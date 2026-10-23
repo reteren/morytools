@@ -40,8 +40,9 @@
   let selected = $state(0)
   let keepAspect = $state(true)
   let filter = $state<ResizeFilter>('lanczos')
-  let dragStart: { x: number; y: number; path: string } | null = null
+  let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   let batchCancelled = false
+  const cancelledJobIds = new Set<string>()
   const history = new History()
 
   const current = $derived(items[selected])
@@ -81,6 +82,7 @@
     })
     return () => {
       cancelJobs()
+      stopDrag()
       offFiles()
       progress.then((un) => un())
     }
@@ -217,15 +219,22 @@
     const jobId = ipc.newJobId('resize')
     item.jobId = jobId
     try {
-      item.result = await ipc.resizeImage(jobId, item.info.path, {
+      const result = await ipc.resizeImage(jobId, item.info.path, {
         width: item.width,
         height: item.height,
         filter,
       })
+      if (cancelledJobIds.has(jobId)) {
+        item.result = null
+        item.error = { code: 'cancelled', message: 'cancelled' }
+      } else {
+        item.result = result
+      }
     } catch (e) {
-      item.error = ipc.asMoryError(e)
+      item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
       item.result = null
     } finally {
+      cancelledJobIds.delete(jobId)
       item.busy = false
       item.cancelling = false
       item.jobId = null
@@ -237,8 +246,8 @@
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
       item.cancelling = true
+      cancelledJobIds.add(item.jobId)
       ipc.cancelJob(item.jobId).catch((error) => {
-        item.cancelling = false
         toast(errorText(ipc.asMoryError(error)))
       })
     }
@@ -262,23 +271,30 @@
 
   // ---- saving -----------------------------------------------------------------
 
+  function isCurrentResult(item: Item, result: StagedResult): boolean {
+    return items.includes(item) && !item.busy && item.result === result
+  }
+
   async function saveItem(item: Item, quiet = false): Promise<string | null> {
     if (!item.result || item.busy) return null
+    const result = item.result
     const args = {
-      staged: item.result.path,
+      staged: result.path,
       source: item.info.path,
       tool: 'resize' as const,
-      width: item.result.width,
-      height: item.result.height,
+      width: result.width,
+      height: result.height,
       overwrite: false,
     }
     try {
       let outcome = await ipc.saveResult(args)
+      if (!isCurrentResult(item, result)) return null
       if (outcome.kind === 'exists') {
         const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
-        if (!yes) return null
+        if (!yes || !isCurrentResult(item, result)) return null
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
+      if (!isCurrentResult(item, result)) return null
       item.savedPath = outcome.path
       if (!quiet) toast(t('result.saved', { path: outcome.path }))
       return outcome.path
@@ -290,14 +306,16 @@
 
   async function saveAs(item: Item): Promise<void> {
     if (!item.result || item.busy) return
+    const result = item.result
     const ext = item.info.ext
     const dest = await save({
       defaultPath: item.info.name,
       filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
     })
-    if (!dest) return
+    if (!dest || !isCurrentResult(item, result)) return
     try {
-      const path = await ipc.saveResultTo(item.result.path, dest)
+      const path = await ipc.saveResultTo(result.path, dest)
+      if (!isCurrentResult(item, result)) return
       item.savedPath = path
       toast(t('result.saved', { path }))
     } catch (e) {
@@ -307,11 +325,15 @@
 
   async function saveAll(): Promise<void> {
     if (anyBusy) return
-    let last: string | null = null
-    for (const item of items) last = (await saveItem(item, true)) ?? last
-    if (last) {
-      toast(t('result.saved', { path: last }))
-      if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
+    let last: { item: Item; result: StagedResult; path: string } | null = null
+    for (const item of items) {
+      const result = item.result
+      const path = await saveItem(item, true)
+      if (result && path && isCurrentResult(item, result)) last = { item, result, path }
+    }
+    if (last && isCurrentResult(last.item, last.result)) {
+      toast(t('result.saved', { path: last.path }))
+      if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last.path)
     }
   }
 
@@ -333,27 +355,37 @@
     }
   }
 
+  function stopDrag(pointerId?: number): void {
+    if (!dragStart || (pointerId !== undefined && dragStart.pointerId !== pointerId)) return
+    const { button, pointerId: capturedId } = dragStart
+    dragStart = null
+    if (button.hasPointerCapture(capturedId)) button.releasePointerCapture(capturedId)
+  }
+
   function startDrag(e: PointerEvent, path: string): void {
     if (e.button !== 0 || e.pointerType !== 'mouse') return
     e.preventDefault()
-    dragStart = { x: e.clientX, y: e.clientY, path }
+    stopDrag()
+    const button = e.currentTarget as HTMLButtonElement
+    button.setPointerCapture(e.pointerId)
+    dragStart = { x: e.clientX, y: e.clientY, path, pointerId: e.pointerId, button }
   }
 
   function moveDrag(e: PointerEvent): void {
-    if (!dragStart) return
+    if (!dragStart || e.pointerId !== dragStart.pointerId) return
     if (!(e.buttons & 1)) {
-      dragStart = null
+      stopDrag(e.pointerId)
       return
     }
     if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 5) return
     const path = dragStart.path
-    dragStart = null
+    stopDrag(e.pointerId)
     ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
   }
 
   function onKey(e: KeyboardEvent): void {
     if (e.defaultPrevented) return
-    if (isEditable(e.target) && !(e.ctrlKey && e.key.toLowerCase() === 's')) return
+    if (isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && anyBusy) {
       cancelJobs()
@@ -395,7 +427,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={() => (dragStart = null)} />
+<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
 
 <div class="tool">
   <!-- file list -->
@@ -556,7 +588,7 @@
             <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
             <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
             <button class="btn" disabled={current.busy} onclick={() => copy(current)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
-            <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)}>{t('action.dragFile')}</button>
+            <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
             {#if current.savedPath}
               <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
             {/if}

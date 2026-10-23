@@ -31,6 +31,11 @@
 
   onMount(() => {
     const cleanups: Array<() => void> = []
+    let disposed = false
+    const addCleanup = (cleanup: () => void) => {
+      if (disposed) cleanup()
+      else cleanups.push(cleanup)
+    }
 
     ;(async () => {
       try {
@@ -39,20 +44,27 @@
           ipc.getSettings(),
           ipc.getSystemLanguages().catch(() => []),
         ])
+        if (disposed) return
         app.tools = tools
         app.settings = settings
         setSystemLanguages(systemLanguages)
         applyAppearance(settings)
         const initial = await ipc.takeInitialLaunch()
+        if (disposed) return
         if (initial) await handleLaunch(initial)
       } catch (e) {
-        toast(errorText(ipc.asMoryError(e)))
+        if (!disposed) toast(errorText(ipc.asMoryError(e)))
       }
 
-      const unLaunch = await ipc.onLaunchRequest((req) => void handleLaunch(req))
-      cleanups.push(unLaunch)
+      if (disposed) return
+      const unLaunch = await ipc.onLaunchRequest((req) => {
+        if (!disposed) void handleLaunch(req)
+      })
+      addCleanup(unLaunch)
 
+      if (disposed) return
       const unDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        if (disposed) return
         const p = event.payload
         if (p.type === 'enter' || p.type === 'over') dragging = true
         else if (p.type === 'leave') dragging = false
@@ -61,10 +73,13 @@
           void deliverPaths(p.paths)
         }
       })
-      cleanups.push(unDrop)
+      addCleanup(unDrop)
     })()
 
-    return () => cleanups.forEach((fn) => fn())
+    return () => {
+      disposed = true
+      cleanups.forEach((fn) => fn())
+    }
   })
 
   async function openFiles(): Promise<void> {
