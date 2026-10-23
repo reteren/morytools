@@ -87,6 +87,8 @@ Output: `target/release/bundle/nsis/`. The build is unsigned, so SmartScreen war
 
 | | |
 |---|---|
+| [`AGENTS.md`](AGENTS.md) | instructions for the AI agent that writes the code — start here |
+| [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | what the author wants, in his words: the source of truth |
 | [`ROADMAP.md`](ROADMAP.md) | phases and checklists |
 | [`docs/UX.md`](docs/UX.md) | input, output, shortcuts, undo, settings — shared by every tool |
 | [`docs/tools/`](docs/tools) | one spec per tool |

@@ -16,9 +16,10 @@ packs/
 *.param
 *.bin
 
-# Local agent/editor state (same rule as Rebuffer)
+# Local agent/editor state. CLAUDE.md IS committed here (unlike Rebuffer):
+# the code is written by Claude, including in cloud sessions that only see
+# what is in git. See docs/DECISIONS.md D-018.
 .claude/
-CLAUDE.md
 .vscode/*
 !.vscode/extensions.json
 .idea/
