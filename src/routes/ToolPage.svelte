@@ -9,6 +9,7 @@
   import { navigate, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
+  import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import ResizeTool from '../tools/resize/ResizeTool.svelte'
   import Planned from './Planned.svelte'
 
@@ -28,6 +29,8 @@
   <div class="body">
     {#if tool === 'resize'}
       <ResizeTool />
+    {:else if tool === 'crop-stretch'}
+      <CropStretchTool />
     {:else}
       <Planned {tool} />
     {/if}

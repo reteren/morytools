@@ -1,0 +1,202 @@
+<script lang="ts">
+  import { onMount, type Snippet } from 'svelte'
+
+  import { t } from '../i18n/index.svelte'
+  import { fileUrl } from '../ipc'
+
+  export interface CanvasPoint { x: number; y: number }
+
+  let {
+    path,
+    width,
+    height,
+    children,
+    onCanvasKeydown,
+    scale = $bindable(1),
+    padding = 0,
+  }: {
+    path: string
+    width: number
+    height: number
+    children?: Snippet
+    onCanvasKeydown?: (event: KeyboardEvent) => void
+    /** Screen pixels per image pixel; bind it to keep overlays a constant size. */
+    scale?: number
+    /** Screen pixels kept free around the image on fit, e.g. for crop handles. */
+    padding?: number
+  } = $props()
+
+  let viewport: HTMLDivElement
+  let offsetX = $state(0)
+  let offsetY = $state(0)
+  let spaceHeld = false
+  let pan: { pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null = null
+  let fittedKey = ''
+
+  export function clientToImage(clientX: number, clientY: number): CanvasPoint {
+    const rect = viewport.getBoundingClientRect()
+    return { x: (clientX - rect.left - offsetX) / scale, y: (clientY - rect.top - offsetY) / scale }
+  }
+
+  export function imageToClient(x: number, y: number): CanvasPoint {
+    const rect = viewport.getBoundingClientRect()
+    return { x: rect.left + offsetX + x * scale, y: rect.top + offsetY + y * scale }
+  }
+
+  export function focus(): void {
+    viewport.focus()
+  }
+
+  export function fit(): void {
+    if (!viewport || width <= 0 || height <= 0) return
+    const room = (size: number) => Math.max(1, size - 2 * padding)
+    scale = Math.min(room(viewport.clientWidth) / width, room(viewport.clientHeight) / height)
+    offsetX = (viewport.clientWidth - width * scale) / 2
+    offsetY = (viewport.clientHeight - height * scale) / 2
+  }
+
+  export function actualSize(): void {
+    if (!viewport) return
+    scale = 1
+    offsetX = (viewport.clientWidth - width) / 2
+    offsetY = (viewport.clientHeight - height) / 2
+  }
+
+  $effect(() => {
+    const key = `${path}\u0000${width}\u0000${height}`
+    if (key !== fittedKey && viewport) {
+      fittedKey = key
+      fit()
+    }
+  })
+
+  onMount(() => {
+    const observer = new ResizeObserver(() => fit())
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  })
+
+  function onWheel(event: WheelEvent): void {
+    if (!event.ctrlKey) return
+    event.preventDefault()
+    const point = clientToImage(event.clientX, event.clientY)
+    const rect = viewport.getBoundingClientRect()
+    scale = Math.max(0.05, Math.min(16, scale * Math.exp(-event.deltaY * 0.002)))
+    offsetX = event.clientX - rect.left - point.x * scale
+    offsetY = event.clientY - rect.top - point.y * scale
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    viewport.focus()
+    if (event.button !== 1 && !(spaceHeld && event.button === 0)) return
+    event.preventDefault()
+    event.stopPropagation()
+    pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX, offsetY }
+    viewport.setPointerCapture(event.pointerId)
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (!pan || event.pointerId !== pan.pointerId) return
+    offsetX = pan.offsetX + event.clientX - pan.x
+    offsetY = pan.offsetY + event.clientY - pan.y
+  }
+
+  function endPan(event: PointerEvent): void {
+    if (!pan || event.pointerId !== pan.pointerId) return
+    pan = null
+    if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId)
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key === '0') {
+      fit()
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === '1') {
+      actualSize()
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (event.code === 'Space' && !event.repeat) {
+      spaceHeld = true
+      event.preventDefault()
+    }
+    onCanvasKeydown?.(event)
+  }
+
+  function onKeyUp(event: KeyboardEvent): void {
+    if (event.code === 'Space') spaceHeld = false
+  }
+</script>
+
+<!-- Focusable so canvas-only shortcuts (A, arrows, Ctrl+0/1) work. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class="viewport"
+  role="application"
+  aria-label={t('canvas.label')}
+  tabindex="0"
+  bind:this={viewport}
+  onwheel={onWheel}
+  onpointerdowncapture={onPointerDown}
+  onpointermove={onPointerMove}
+  onpointerup={endPan}
+  onpointercancel={endPan}
+  onkeydown={onKeyDown}
+  onkeyup={onKeyUp}
+  onblur={() => (spaceHeld = false)}
+>
+  <div
+    class="image-layer"
+    style:width="{width}px"
+    style:height="{height}px"
+    style:transform="translate({offsetX}px, {offsetY}px) scale({scale})"
+  >
+    <img src={fileUrl(path)} alt="" draggable="false" />
+    {@render children?.()}
+  </div>
+</div>
+
+<style>
+  .viewport {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg-0);
+    touch-action: none;
+    outline: none;
+  }
+
+  .viewport:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+
+  .image-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: top left;
+    background-color: var(--surface-2);
+    background-image:
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    user-select: none;
+  }
+</style>
