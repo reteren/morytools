@@ -1,0 +1,128 @@
+//! `morytools-cli` — every tool without the UI.
+//!
+//! ```text
+//! morytools-cli tools
+//! morytools-cli resize <input> --half|--quarter            [-o <output>] [--filter nearest]
+//! morytools-cli resize <input> --width 800 [--height 600]  [-o <output>] [--filter lanczos]
+//! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
+//! ```
+//!
+//! Without `-o`, the output goes next to the input as `<name>_resized.<ext>`.
+//! Argument parsing is hand-rolled on purpose: a handful of flags does not
+//! justify a dependency, and the real UI is the app.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use mory_core::naming::{render_template, NameParts, DEFAULT_TEMPLATE};
+use mory_core::{JobContext, MediaKind, MoryError, ToolId, ToolStatus};
+use mory_tools::resize::{self, ResizeFilter, ResizeParams};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("tools") => {
+            for t in mory_tools::registry() {
+                println!(
+                    "{:<18} {:<8} phase {}",
+                    t.id.as_str(),
+                    format!("{:?}", t.status).to_lowercase(),
+                    t.phase
+                );
+            }
+            Ok(())
+        }
+        Some("resize") => cmd_resize(&args[1..]),
+        Some("menu-preview") => cmd_menu_preview(&args[1..]),
+        _ => {
+            eprintln!("usage: morytools-cli tools | resize <input> (--half|--quarter|--width N [--height N]) [-o out] [--filter lanczos|bilinear|bicubic|nearest]");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error [{}]: {e}", e.code());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+fn parse_u32(args: &[String], name: &str) -> Result<Option<u32>, MoryError> {
+    flag_value(args, name)
+        .map(|v| v.parse::<u32>().map_err(|_| MoryError::InvalidParams(format!("{name} expects a number"))))
+        .transpose()
+}
+
+fn default_output(input: &Path, tool: ToolId) -> PathBuf {
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
+    let ext = input.extension().and_then(|s| s.to_str()).unwrap_or("png");
+    let name = render_template(
+        DEFAULT_TEMPLATE,
+        &NameParts { stem, tool_suffix: tool.file_suffix(), ..Default::default() },
+    );
+    input.with_file_name(format!("{name}.{ext}"))
+}
+
+fn cmd_resize(args: &[String]) -> Result<(), MoryError> {
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let (ow, oh) = mory_tools::imageio::dimensions(&input)?;
+
+    let (width, height) = if args.iter().any(|a| a == "--half") {
+        resize::fraction(ow, oh, 2)
+    } else if args.iter().any(|a| a == "--quarter") {
+        resize::fraction(ow, oh, 4)
+    } else {
+        match (parse_u32(args, "--width")?, parse_u32(args, "--height")?) {
+            (Some(w), Some(h)) => (w, h),
+            (w, h) if w.is_some() || h.is_some() => resize::proportional(ow, oh, w, h),
+            _ => return Err(MoryError::InvalidParams("give --half, --quarter, --width or --height".into())),
+        }
+    };
+
+    let filter = match flag_value(args, "--filter").unwrap_or("lanczos") {
+        "lanczos" => ResizeFilter::Lanczos,
+        "bilinear" => ResizeFilter::Bilinear,
+        "bicubic" => ResizeFilter::Bicubic,
+        "nearest" => ResizeFilter::Nearest,
+        other => return Err(MoryError::InvalidParams(format!("unknown filter '{other}'"))),
+    };
+
+    let output =
+        flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Resize));
+    let ctx = JobContext::detached();
+    let out = resize::run(&input, &output, &ResizeParams { width, height, filter }, &ctx)?;
+    println!(
+        "{} -> {} ({}x{}, {} bytes)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.bytes
+    );
+    Ok(())
+}
+
+/// Prints the Explorer submenu that would be registered for a file kind.
+/// `--all` pretends every tool is implemented, to preview the final menu.
+fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
+    let kind = args.first().filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or("image");
+    let kind = mory_shell::MENU_KINDS
+        .into_iter()
+        .find(|k| format!("{k:?}").eq_ignore_ascii_case(kind))
+        .unwrap_or(MediaKind::Image);
+    let ready: Vec<ToolId> = if args.iter().any(|a| a == "--all") {
+        ToolId::ALL.to_vec()
+    } else {
+        mory_tools::registry().into_iter().filter(|t| t.status != ToolStatus::Planned).map(|t| t.id).collect()
+    };
+    let enabled = mory_core::settings::Settings::default().shell.tools;
+    let items = mory_shell::build_menu(kind, &enabled, &ready);
+    println!("morytools ▸ ({kind:?})");
+    print!("{}", mory_shell::registry::describe(&items, r"C:\Program Files\morytools\morytools.exe"));
+    Ok(())
+}

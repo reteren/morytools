@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mory-core",
+    "crates/mory-tools",
+    "crates/mory-sidecar",
+    "crates/mory-shell",
+    "crates/mory-cli",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "GPL-3.0-or-later"
+authors = ["reteren"]
+repository = "https://github.com/reteren/morytools"
+
+[workspace.dependencies]
+mory-core = { path = "crates/mory-core" }
+mory-tools = { path = "crates/mory-tools" }
+mory-sidecar = { path = "crates/mory-sidecar" }
+mory-shell = { path = "crates/mory-shell" }
+
+# Versions match the ones Rebuffer already builds with, so the lockfile resolves
+# to code that is known to compile on the same machine.
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "tga", "ico", "hdr", "dds", "rayon"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.20"
+tracing = "0.1.44"
+tempfile = "3.27.0"
+
+# Image work is unusable in an unoptimised build: a 12 MP Lanczos resize takes
+# seconds instead of milliseconds. Dependencies are optimised even in dev; our
+# own crates stay debuggable.
+[profile.dev.package."*"]
+opt-level = 2
+
+# opt-level 3, not Rebuffer's "s": this app is CPU-bound pixel work, where speed
+# matters more than a few hundred KB of binary. See docs/DECISIONS.md D-012.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

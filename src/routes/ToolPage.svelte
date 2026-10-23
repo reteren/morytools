@@ -1,0 +1,69 @@
+<!--
+  Frame around every tool: title bar with Back and the tool body. A tool that
+  is not built yet shows its roadmap phase. To add a tool UI: create
+  src/tools/<id>/<Name>Tool.svelte and add a branch below.
+-->
+<script lang="ts">
+  import Icon from '../lib/components/Icon.svelte'
+  import { t } from '../lib/i18n/index.svelte'
+  import { navigate, toolInfo } from '../lib/stores/app.svelte'
+  import { TOOL_META } from '../lib/tools/registry'
+  import type { ToolId } from '../lib/types'
+  import ResizeTool from '../tools/resize/ResizeTool.svelte'
+  import Planned from './Planned.svelte'
+
+  let { tool }: { tool: ToolId } = $props()
+  const status = $derived(toolInfo(tool)?.status ?? 'planned')
+</script>
+
+<div class="page">
+  <header>
+    <button class="btn ghost" onclick={() => navigate({ name: 'home' })} title="Esc">
+      ← {t('nav.home')}
+    </button>
+    <span class="title"><Icon d={TOOL_META[tool].icon} size={18} /> {t(`tool.${tool}.name`)}</span>
+    {#if status === 'preview'}<span class="badge">{t('badge.preview')}</span>{/if}
+  </header>
+
+  <div class="body">
+    {#if tool === 'resize'}
+      <ResizeTool />
+    {:else}
+      <Planned {tool} />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .page {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    height: 100%;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 48px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-1);
+    background: var(--panel);
+  }
+
+  .title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .badge {
+    font-size: var(--fs-2xs);
+    color: var(--warn);
+  }
+
+  .body {
+    min-height: 0;
+  }
+</style>

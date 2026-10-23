@@ -1,0 +1,45 @@
+// Keyboard helpers. The default bindings are listed in docs/UX.md; user
+// overrides (Settings.hotkeys) plug in here once the hotkey editor exists.
+
+/** True when typing should go to a field, not to an app shortcut. */
+export function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type
+    return !['checkbox', 'radio', 'range', 'button', 'submit'].includes(type)
+  }
+  return false
+}
+
+export type Action =
+  | 'open'
+  | 'paste'
+  | 'copy'
+  | 'save'
+  | 'saveAs'
+  | 'saveAll'
+  | 'undo'
+  | 'redo'
+  | 'settings'
+  | 'back'
+
+/** Maps a key event to an app action, or null. */
+export function actionFor(e: KeyboardEvent): Action | null {
+  const ctrl = e.ctrlKey || e.metaKey
+  const k = e.key.toLowerCase()
+  if (ctrl && e.altKey && k === 's') return 'saveAll'
+  if (ctrl && e.shiftKey && k === 's') return 'saveAs'
+  if (ctrl && k === 's') return 'save'
+  if (ctrl && k === 'o') return 'open'
+  if (ctrl && k === 'v') return 'paste'
+  if (ctrl && k === 'c') return 'copy'
+  if (ctrl && e.shiftKey && k === 'z') return 'redo'
+  if (ctrl && k === 'z') return 'undo'
+  if (ctrl && k === 'y') return 'redo'
+  if (ctrl && k === ',') return 'settings'
+  if (e.key === 'Escape') return 'back'
+  return null
+}

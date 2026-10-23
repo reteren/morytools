@@ -1,0 +1,76 @@
+# Сторонний код, программы и модели
+
+Сводка для проверки лицензий. Сверить перед каждым релизом и перед открытием репозитория (Фаза 13). «Встроено» — линкуется в `morytools.exe`; «Пакет» — отдельная программа или файл, скачивается при первом использовании (D-003).
+
+## Встроено (Rust / JS)
+
+| Что | Для чего | Лицензия | Фаза |
+|---|---|---|---|
+| Tauri 2 + плагины dialog, opener, single-instance | приложение | MIT / Apache-2.0 | 0 |
+| Svelte 5, Vite | UI | MIT | 0 |
+| `image` | декодирование и кодирование картинок | MIT / Apache-2.0 | 0 |
+| `arboard` | буфер обмена | MIT / Apache-2.0 | 0 |
+| `serde`, `serde_json`, `thiserror`, `tracing` | инфраструктура | MIT / Apache-2.0 | 0 |
+| `winreg` | меню Проводника | MIT | 4 |
+| **`imagequant`** (libimagequant) | PNG-квантизация | **GPL-3.0** (или коммерческая) → D-002 | 3 |
+| `oxipng` | PNG без потерь | MIT | 3 |
+| `mozjpeg` / mozjpeg | JPEG | IJG / BSD-3 | 3 |
+| `webp` / libwebp | WebP | BSD-3 | 3 |
+| `ravif` | AVIF | BSD-3 | 3 |
+| `imageproc` | гомография (Texture Ripper) | MIT | 5 |
+| `ort` / ONNX Runtime | нейросети | MIT / Apache-2.0 | 7 |
+| `ico` | ICO/CUR | MIT | 9 |
+| `kamadak-exif`, `img-parts`, `little_exif` | метаданные | BSD-2, MIT/Apache | 9 |
+| `palette` | цветовые пространства | MIT / Apache-2.0 | 9 |
+| `rectangle-pack` или `crunch` | упаковка | MIT / Apache-2.0 | 5, 9 |
+| `resvg` | SVG → растр | Apache-2.0 / MIT | 9–10 |
+| `vtracer` | растр → SVG | MIT | 10 |
+| `image_dds` | DDS с BCn | MIT | 10 |
+| `psd` | чтение PSD | MIT | 10 |
+| `pdfium-render` + PDFium | PDF | Apache-2.0 / MIT + BSD-3 | 10–11 |
+| `lopdf` | структура PDF | MIT | 11 |
+
+## Пакеты (отдельные программы)
+
+| Пакет | Что | Лицензия |
+|---|---|---|
+| `ffmpeg` | FFmpeg + ffprobe (сборка с NVENC) | LGPL-2.1+ / GPL (зависит от сборки) |
+| `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
+| `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
+| `remove-bg-models` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet | MIT |
+| `remove-bg-models` (лёгкие) | IS-Net / U²-Net | Apache-2.0 |
+| `onnx-cuda` | CUDA / cuDNN для ONNX Runtime | NVIDIA EULA (проверить условия распространения) |
+| `gifsicle` | оптимизация GIF | GPL-2.0 |
+| `libreoffice` | документы | MPL-2.0 |
+| `calibre` | электронные книги | GPL-3.0 |
+| `inkscape` | вектор | GPL-2.0+ |
+| `ghostscript` | PS/EPS, PDF/A | AGPL-3.0 |
+| `mupdf` (`mutool`) | XPS → PDF | AGPL-3.0 |
+| `uniconvertor` | SK, SK1, CGM | GPL-3.0 (проверить) |
+| `fig2dev` | FIG | xfig license (свободная) |
+| `djvulibre` | DJVU | GPL-2.0 |
+| `pandoc` | DocBook | GPL-2.0 |
+| `abiword` | KWD, AW, ABW | GPL-2.0 |
+| `qpdf` | шифрование, repair | Apache-2.0 |
+| `tesseract` + языки | OCR | Apache-2.0 |
+| `exiftool` | полный доступ к метаданным | Artistic / GPL |
+| `heif` (libheif) | чтение HEIC | LGPL-3.0 |
+
+## Только как референс (код не копируется)
+
+| Проект | Что смотрим | Лицензия |
+|---|---|---|
+| Rebuffer — https://github.com/reteren/Rebuffer | твой проект: темы, i18n, CI, буфер обмена, drag-out, установщик | MIT |
+| Upscayl — https://github.com/upscayl/upscayl | принцип работы Upscale | AGPL-3.0 |
+| libcaesium — https://github.com/Lymphatus/libcaesium | конвейер Compress | Apache-2.0 |
+| Squoosh — https://github.com/GoogleChromeLabs/squoosh | UX сжатия | Apache-2.0 |
+| pngquant — https://github.com/kornelski/pngquant | параметры квантизации | GPL-3.0 |
+| rembg — https://github.com/danielgatis/rembg | конвейер удаления фона | MIT |
+| free-tex-packer — https://github.com/odrek/free-tex-packer | Sprite Sheet | MIT |
+| iloveimg.com / ilovepdf.com, ShoeBox, TexturePacker | UX | закрытые |
+
+## Не используем
+
+- **RMBG-2.0** (BRIA): некоммерческая лицензия.
+- **upscayl-bin / upscayl-ncnn**: AGPL; оригинал под MIT делает то же (D-004).
+- Сторонние модели апскейла (UltraSharp, Remacri…) в пакете: у многих CC BY-NC-SA. Их можно подключить через «свою папку моделей».

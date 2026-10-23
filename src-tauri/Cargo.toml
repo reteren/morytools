@@ -1,0 +1,32 @@
+[package]
+name = "morytools"
+description = "Local all-in-one image and media toolkit for Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "morytools_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mory-core.workspace = true
+mory-tools.workspace = true
+mory-shell.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+# Same clipboard crate Rebuffer uses. Image read/write only for now; file lists
+# (CF_HDROP) get ported from Rebuffer in Phase 0 — see ROADMAP.md.
+arboard = "3.6.1"

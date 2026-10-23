@@ -1,0 +1,108 @@
+// Mirrors of the Rust types that cross IPC. Keep in sync with
+// crates/mory-core (tool.rs, media.rs, settings.rs, launch.rs, error.rs) and
+// src-tauri/src/commands.rs.
+
+export type ToolId =
+  | 'compress'
+  | 'resize'
+  | 'crop-stretch'
+  | 'converter'
+  | 'upscale'
+  | 'texture-ripper'
+  | 'remove-background'
+  | 'ico-generator'
+  | 'metadata'
+  | 'color-picker'
+  | 'sprite-sheet'
+  | 'pdf-editor'
+  | 'editor'
+
+export type ToolStatus = 'ready' | 'preview' | 'planned'
+
+export interface ToolInfo {
+  id: ToolId
+  status: ToolStatus
+  phase: number
+}
+
+export type MediaKind =
+  | 'image'
+  | 'animated'
+  | 'video'
+  | 'audio'
+  | 'vector'
+  | 'pdf'
+  | 'document'
+  | 'ebook'
+  | 'unknown'
+
+export interface FileInfo {
+  path: string
+  name: string
+  ext: string
+  kind: MediaKind
+  bytes: number
+  width: number | null
+  height: number | null
+}
+
+export interface StagedResult {
+  path: string
+  bytes: number
+  width: number | null
+  height: number | null
+}
+
+export type SaveOutcome = { kind: 'saved'; path: string } | { kind: 'exists'; path: string }
+
+export interface LaunchRequest {
+  tool: ToolId | null
+  action: string | null
+  quick: boolean
+  files: string[]
+}
+
+/** Every command error: `code` picks `error.<code>` in the locale. */
+export interface MoryError {
+  code: string
+  message: string
+}
+
+export type ConflictPolicy = 'add-number' | 'overwrite' | 'ask'
+export type OutputLocation = 'folder' | 'next-to-original'
+
+export interface Settings {
+  version: number
+  general: { language: string }
+  appearance: { theme: string; accent: string | null; reducedMotion: boolean }
+  output: {
+    location: OutputLocation
+    folder: string | null
+    nameTemplate: string
+    conflict: ConflictPolicy
+    openFolderAfterSaveAll: boolean
+  }
+  privacy: { stripMetadata: boolean; allowNetwork: boolean }
+  performance: { gpuIndex: number | null; upscaleTile: number; threads: number }
+  shell: { contextMenu: boolean; tools: ToolId[] }
+  updates: { checkOnStart: boolean }
+  hotkeys: Record<string, string>
+}
+
+export type ResizeFilter = 'lanczos' | 'bilinear' | 'bicubic' | 'nearest'
+
+export interface ResizeParams {
+  width: number
+  height: number
+  filter: ResizeFilter
+}
+
+export interface JobProgress {
+  jobId: string
+  fraction: number
+}
+
+export const EVENTS = {
+  jobProgress: 'job://progress',
+  launchRequest: 'launch://request',
+} as const

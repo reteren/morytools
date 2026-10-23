@@ -1,0 +1,310 @@
+//! IPC commands. Mirrored one-to-one by `src/lib/ipc.ts`: same names, same
+//! (camelCase) argument names. Change one side, change the other.
+//!
+//! Rules (docs/ARCHITECTURE.md, "IPC"):
+//! * no image bytes over IPC — paths only; the WebView loads previews through
+//!   the asset protocol;
+//! * anything heavier than a settings read runs on a blocking thread;
+//! * errors are `MoryError`, serialised as `{ code, message }`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use mory_core::naming::{self, NameParts, Resolved};
+use mory_core::settings::{self, OutputLocation, Settings};
+use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
+use mory_tools::resize::{self, ResizeParams};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::events;
+use crate::staging::Staging;
+use crate::AppState;
+
+// ---------------------------------------------------------------------------
+// tools, settings, launch
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn list_tools() -> Vec<ToolInfo> {
+    mory_tools::registry()
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings()
+}
+
+#[tauri::command]
+pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
+    settings::save(&state.settings_path, &settings)?;
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    Ok(())
+}
+
+/// Where "Save" writes when no folder is configured: `Pictures\morytools`.
+#[tauri::command]
+pub fn default_output_folder(app: AppHandle) -> String {
+    default_folder(&app).to_string_lossy().into_owned()
+}
+
+fn default_folder(app: &AppHandle) -> PathBuf {
+    app.path()
+        .picture_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("morytools")
+}
+
+#[tauri::command]
+pub fn take_initial_launch(state: State<'_, AppState>) -> Option<LaunchRequest> {
+    state.take_initial_launch()
+}
+
+// ---------------------------------------------------------------------------
+// files
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub path: String,
+    pub name: String,
+    pub ext: String,
+    pub kind: MediaKind,
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Facts about dropped/pasted/opened files. Folders and unreadable paths are
+/// skipped rather than failing the whole drop.
+#[tauri::command]
+pub async fn probe_files(paths: Vec<String>) -> Vec<FileInfo> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter_map(|p| {
+                let path = PathBuf::from(&p);
+                let meta = fs::metadata(&path).ok().filter(|m| m.is_file())?;
+                let ext = media::extension(&path);
+                let kind = MediaKind::from_extension(&ext);
+                let (width, height) = if kind.is_raster() {
+                    mory_tools::imageio::dimensions(&path)
+                        .map(|(w, h)| (Some(w), Some(h)))
+                        .unwrap_or((None, None))
+                } else {
+                    (None, None)
+                };
+                Some(FileInfo {
+                    name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                    path: p,
+                    ext,
+                    kind,
+                    bytes: meta.len(),
+                    width,
+                    height,
+                })
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// jobs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JobProgress {
+    job_id: String,
+    fraction: f32,
+}
+
+/// A result waiting in the staging folder.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedResult {
+    pub path: String,
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Runs `work` on a blocking thread with a cancellable, progress-reporting
+/// context. Every tool command goes through here.
+async fn run_job<T: Send + 'static>(
+    app: &AppHandle,
+    state: &AppState,
+    job_id: &str,
+    work: impl FnOnce(&JobContext) -> MoryResult<T> + Send + 'static,
+) -> MoryResult<T> {
+    let token = state.start_job(job_id);
+    let emitter = app.clone();
+    let id = job_id.to_string();
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = JobContext::new(token, move |fraction| {
+            let _ = emitter.emit(events::JOB_PROGRESS, JobProgress { job_id: id.clone(), fraction });
+        });
+        work(&ctx)
+    })
+    .await;
+    state.finish_job(job_id);
+    joined.map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>, job_id: String) {
+    state.cancel_job(&job_id);
+}
+
+fn stem_of(path: &Path) -> String {
+    path.file_stem().and_then(|s| s.to_str()).unwrap_or("output").to_string()
+}
+
+#[tauri::command]
+pub async fn resize_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: ResizeParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
+    let out = output.clone();
+    let outcome = run_job(&app, &state, &job_id, move |ctx| resize::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// saving
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SaveOutcome {
+    Saved {
+        path: String,
+    },
+    /// Conflict policy is "ask" and the name is taken; the UI asks and calls
+    /// again with `overwrite: true` or uses Save As.
+    Exists {
+        path: String,
+    },
+}
+
+/// Save (Ctrl+S): staged result → output location, named by the template.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn save_result(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    staged: String,
+    source: Option<String>,
+    tool: ToolId,
+    width: Option<u32>,
+    height: Option<u32>,
+    overwrite: bool,
+) -> Result<SaveOutcome, MoryError> {
+    let staged = PathBuf::from(staged);
+    if !state.staging.contains(&staged) {
+        return Err(MoryError::InvalidParams("not a staged result".into()));
+    }
+    let settings = state.settings();
+    let source = source.map(PathBuf::from);
+
+    let dir = match (settings.output.location, &source) {
+        (OutputLocation::NextToOriginal, Some(src)) if !state.staging.contains(src) => {
+            src.parent().map(Path::to_path_buf).unwrap_or_else(|| default_folder(&app))
+        }
+        _ => settings.output.folder.clone().unwrap_or_else(|| default_folder(&app)),
+    };
+    fs::create_dir_all(&dir)?;
+
+    let stem = source.as_deref().map(stem_of).unwrap_or_else(|| Staging::original_stem(&staged));
+    let today = naming::today();
+    let name = naming::render_template(
+        &settings.output.name_template,
+        &NameParts { stem: &stem, tool_suffix: tool.file_suffix(), width, height, date: Some(&today) },
+    );
+    let ext = media::extension(&staged);
+    let policy = if overwrite { naming::ConflictPolicy::Overwrite } else { settings.output.conflict };
+
+    match naming::resolve_conflict(&dir, &name, &ext, policy, |p| p.exists()) {
+        Resolved::Write(dest) => {
+            fs::copy(&staged, &dest)?;
+            Ok(SaveOutcome::Saved { path: dest.to_string_lossy().into_owned() })
+        }
+        Resolved::NeedsAnswer(dest) => Ok(SaveOutcome::Exists { path: dest.to_string_lossy().into_owned() }),
+    }
+}
+
+/// Save As (Ctrl+Shift+S): the frontend already asked for the path.
+#[tauri::command]
+pub fn save_result_to(state: State<'_, AppState>, staged: String, dest: String) -> Result<String, MoryError> {
+    let staged = PathBuf::from(staged);
+    if !state.staging.contains(&staged) {
+        return Err(MoryError::InvalidParams("not a staged result".into()));
+    }
+    let dest = PathBuf::from(dest);
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::copy(&staged, &dest)?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+// ---------------------------------------------------------------------------
+// clipboard
+// ---------------------------------------------------------------------------
+
+/// Ctrl+C on a result: the image goes on the clipboard as pixels, ready to
+/// paste into Discord, Telegram, Photoshop. Copying it as a *file* (CF_HDROP,
+/// for pasting into Explorer) is ported from Rebuffer in Phase 0.
+#[tauri::command]
+pub async fn copy_image_to_clipboard(path: String) -> Result<(), MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let img = mory_tools::imageio::load_oriented(Path::new(&path))?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let data = arboard::ImageData {
+            width: w as usize,
+            height: h as usize,
+            bytes: std::borrow::Cow::Owned(img.into_raw()),
+        };
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_image(data))
+            .map_err(|e| MoryError::Other(format!("clipboard: {e}")))
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Ctrl+V: an image on the clipboard (a screenshot, "Copy image" in a
+/// browser) is saved as PNG into staging and returned as a path, so it flows
+/// through the same pipeline as a dropped file. Returns an empty list when the
+/// clipboard holds no image.
+#[tauri::command]
+pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<String>, MoryError> {
+    let target = state.staging.new_file("pasted", "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| MoryError::Other(format!("clipboard: {e}")))?;
+        let Ok(img) = clipboard.get_image() else {
+            return Ok(Vec::new());
+        };
+        let buffer = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+            .ok_or_else(|| MoryError::Image("clipboard image has an unexpected size".into()))?;
+        buffer.save(&target).map_err(mory_tools::imageio::img_err)?;
+        Ok(vec![target.to_string_lossy().into_owned()])
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}

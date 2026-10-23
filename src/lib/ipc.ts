@@ -1,0 +1,83 @@
+// The only module that imports @tauri-apps/api/core for commands. Mirrors
+// src-tauri/src/commands.rs exactly: command names and camelCase argument
+// names. Change the Rust side, change this file.
+
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+
+import {
+  EVENTS,
+  type FileInfo,
+  type JobProgress,
+  type LaunchRequest,
+  type MoryError,
+  type ResizeParams,
+  type SaveOutcome,
+  type Settings,
+  type StagedResult,
+  type ToolId,
+  type ToolInfo,
+} from './types'
+
+export type { UnlistenFn }
+
+// ---- tools, settings, launch ------------------------------------------------
+
+export const listTools = () => invoke<ToolInfo[]>('list_tools')
+export const getSettings = () => invoke<Settings>('get_settings')
+export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings })
+export const defaultOutputFolder = () => invoke<string>('default_output_folder')
+export const takeInitialLaunch = () => invoke<LaunchRequest | null>('take_initial_launch')
+
+export function onLaunchRequest(cb: (req: LaunchRequest) => void): Promise<UnlistenFn> {
+  return listen<LaunchRequest>(EVENTS.launchRequest, (e) => cb(e.payload))
+}
+
+// ---- files ------------------------------------------------------------------
+
+export const probeFiles = (paths: string[]) => invoke<FileInfo[]>('probe_files', { paths })
+
+/** A URL the WebView can show directly (asset protocol). No bytes over IPC. */
+export const fileUrl = (path: string) => convertFileSrc(path)
+
+// ---- jobs -------------------------------------------------------------------
+
+let jobCounter = 0
+export const newJobId = (tool: ToolId) => `${tool}-${Date.now()}-${++jobCounter}`
+
+export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+
+export function onJobProgress(cb: (p: JobProgress) => void): Promise<UnlistenFn> {
+  return listen<JobProgress>(EVENTS.jobProgress, (e) => cb(e.payload))
+}
+
+export const resizeImage = (jobId: string, input: string, params: ResizeParams) =>
+  invoke<StagedResult>('resize_image', { jobId, input, params })
+
+// ---- saving -----------------------------------------------------------------
+
+export const saveResult = (args: {
+  staged: string
+  source: string | null
+  tool: ToolId
+  width: number | null
+  height: number | null
+  overwrite: boolean
+}) => invoke<SaveOutcome>('save_result', args)
+
+export const saveResultTo = (staged: string, dest: string) => invoke<string>('save_result_to', { staged, dest })
+
+// ---- clipboard --------------------------------------------------------------
+
+export const copyImageToClipboard = (path: string) => invoke<void>('copy_image_to_clipboard', { path })
+export const pasteFromClipboard = () => invoke<string[]>('paste_from_clipboard')
+
+// ---- errors -----------------------------------------------------------------
+
+/** Commands reject with `{ code, message }`; anything else is wrapped. */
+export function asMoryError(e: unknown): MoryError {
+  if (e && typeof e === 'object' && 'code' in e && 'message' in e) {
+    return { code: String((e as MoryError).code), message: String((e as MoryError).message) }
+  }
+  return { code: 'other', message: String(e) }
+}

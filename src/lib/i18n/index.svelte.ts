@@ -1,0 +1,70 @@
+/** Interface translations (mechanism ported from Rebuffer).
+ *
+ * `en.json` is the contract: the only file written by hand against the UI.
+ * Every future locale mirrors its keys; a key missing from a translation falls
+ * back to English rather than showing the key itself.
+ *
+ * Only English ships today. Adding a language = add `locales/xx.json`, add it
+ * to `DICTS` and `LANGUAGE_NAMES`. Rust never produces user-facing text: errors
+ * arrive as codes (`error.<code>`), the Explorer menu labels are rewritten by
+ * the app in the chosen language (docs/ARCHITECTURE.md, "i18n").
+ */
+
+import en from './locales/en.json'
+
+export type LocaleCode = 'en'
+export type LanguageSetting = 'system' | LocaleCode
+
+type Dict = Record<string, string>
+
+const DICTS: Record<LocaleCode, Dict> = { en }
+
+/** Native names, so people can find their own language in the list. */
+export const LANGUAGE_NAMES: Record<LocaleCode, string> = {
+  en: 'English',
+}
+
+/** Languages written right to left. Empty until e.g. Arabic is added. */
+const RTL: ReadonlySet<LocaleCode> = new Set<LocaleCode>()
+
+function systemLocale(): LocaleCode {
+  const tags = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages ?? [])] : []
+  for (const tag of tags) {
+    const primary = (tag ?? '').toLowerCase().split('-')[0] ?? ''
+    if (primary in DICTS) return primary as LocaleCode
+  }
+  return 'en'
+}
+
+let active = $state<LocaleCode>('en')
+
+export function locale(): LocaleCode {
+  return active
+}
+
+export function setLanguage(value: string | null | undefined): void {
+  const next: LanguageSetting =
+    value !== null && value !== undefined && (value === 'system' || value in DICTS)
+      ? (value as LanguageSetting)
+      : 'system'
+  active = next === 'system' ? systemLocale() : next
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = active
+    document.documentElement.dir = RTL.has(active) ? 'rtl' : 'ltr'
+  }
+}
+
+/** One translated string. `params` fills `{name}` placeholders. Reading
+ *  `active` here makes every call site reactive to language changes. */
+export function t(key: string, params?: Record<string, string | number>): string {
+  const raw = DICTS[active]?.[key] ?? DICTS.en[key] ?? key
+  if (!params) return raw
+  return raw.replace(/\{(\w+)\}/g, (whole, name: string) => (name in params ? String(params[name]) : whole))
+}
+
+/** Human text for a command error. */
+export function errorText(e: { code: string; message: string }): string {
+  const key = `error.${e.code}`
+  const text = t(key)
+  return text === key ? e.message : text
+}
