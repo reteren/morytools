@@ -159,8 +159,8 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 20);
         assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
         assert_eq!(&bytes[bytes.len() - 4..], &[0, 0, 0, 0]);
-        let units: Vec<u16> =
-            bytes[20..].chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        let (pairs, _) = bytes[20..].as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
         let decoded: Vec<PathBuf> = units
             .split(|unit| *unit == 0)
             .filter(|path| !path.is_empty())
