@@ -43,10 +43,10 @@
 Каркас уже лежит в репозитории, но собрать его в среде, где он писался, было нельзя: crates.io и npm там закрыты. Поэтому первая задача — собрать и починить всё на своей машине.
 
 **Первый запуск**
-- [ ] `npm install` → закоммитить `package-lock.json`
-- [ ] `cargo test --workspace` → закоммитить `Cargo.lock`, исправить ошибки компиляции, если будут (код писался без компилятора, частично проверен на чистом Rust: naming, launch, media, меню Проводника, sidecar runner, staging — 35 тестов прошли)
+- [x] `npm install` → закоммитить `package-lock.json`
+- [x] `cargo test --workspace` → закоммитить `Cargo.lock`, исправить ошибки компиляции, если будут (41 Rust-тест прошёл)
 - [ ] `npm run tauri dev` → открывается окно с сеткой из 13 тулов
-- [ ] `npm run check` (svelte-check) без ошибок
+- [x] `npm run check` (svelte-check) без ошибок
 - [ ] Первый push → CI зелёный (`.github/workflows/build.yml`)
 - [ ] Заменить иконки Rebuffer на свои: `npm run tauri icon path/to/icon.png`
 

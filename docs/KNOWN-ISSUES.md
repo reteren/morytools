@@ -4,14 +4,11 @@
 
 ## Каркас не собирался (Фаза 0)
 
-Стартовый код писался в среде без доступа к crates.io и npm, поэтому **ни разу не компилировался целиком**. Проверено отдельно на голом `rustc` (без внешних крейтов): `naming` (шаблон имён, конфликты, даты, Windows-имена), `launch` (командная строка), `media`, `tool`, меню Проводника `mory-shell::build_menu`, `mory-sidecar` (раннер с прогрессом и отменой, парсеры), `job`, `staging::original_stem` — 35 тестов, все зелёные.
+Стартовый код писался в среде без доступа к crates.io и npm. Теперь весь Cargo workspace собирается на Windows: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` и `cargo test --workspace` проходят; 41 Rust-тест зелёный. `Cargo.lock` создан. Для Clippy ручная реализация `Default` у `PerformanceSettings` заменена на эквивалентный `derive`.
 
-Не проверено компилятором (возможны мелкие ошибки API, которые чинятся при первой сборке):
-- `mory-core::settings` (serde), `mory-core::error` (thiserror/serde);
-- `mory-tools::imageio` / `resize` (API `image` 0.25: `into_decoder`, `orientation`, `apply_orientation`, кадры GIF);
-- `mory-shell::registry` (`winreg`);
-- весь `src-tauri` (Tauri 2 API);
-- весь фронтенд (svelte-check не запускался).
+Проверено компиляцией: `mory-core::settings` (serde), `mory-core::error` (thiserror/serde), `mory-tools::imageio` / `resize` (image 0.25), `mory-shell::registry` (winreg), весь `src-tauri` (Tauri 2 API). Фактическая запись меню в реестр и работа окна ещё не проверены запуском приложения; тесты проверяют только данные меню.
+
+Фронтенд проверен в Фазе 0: `npm install` завершился успешно, `npm run check` — 0 ошибок и 0 предупреждений, `npm run build` — успешно. Работа интерфейса в окне Tauri пока не проверена; это отдельный пункт первого запуска.
 
 ## Известное
 

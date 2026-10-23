@@ -133,7 +133,7 @@ impl Default for PrivacySettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PerformanceSettings {
     /// GPU for Upscale / Remove background / NVENC. `None` = automatic.
@@ -142,12 +142,6 @@ pub struct PerformanceSettings {
     pub upscale_tile: u32,
     /// Worker threads for CPU tools; 0 = number of cores.
     pub threads: u32,
-}
-
-impl Default for PerformanceSettings {
-    fn default() -> Self {
-        Self { gpu_index: None, upscale_tile: 0, threads: 0 }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

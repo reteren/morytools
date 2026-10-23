@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 // The version shown in Settings → About comes from tauri.conf.json, which is
 // the file the installer reads its own version from (pattern from Rebuffer).
 const appVersion: string = JSON.parse(
-  readFileSync(resolve(__dirname, 'src-tauri/tauri.conf.json'), 'utf-8'),
+  readFileSync(resolve(import.meta.dirname, 'src-tauri/tauri.conf.json'), 'utf-8'),
 ).version
 
 export default defineConfig({
