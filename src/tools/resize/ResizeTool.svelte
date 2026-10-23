@@ -13,6 +13,8 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import CompareSlider from '../../lib/components/CompareSlider.svelte'
+  import JobProgress from '../../lib/components/JobProgress.svelte'
+  import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
@@ -24,9 +26,12 @@
     info: FileInfo
     width: number
     height: number
+    percent: number | null
     result: StagedResult | null
+    savedPath: string | null
     error: MoryError | null
     busy: boolean
+    cancelling: boolean
     jobId: string | null
     progress: number
   }
@@ -36,8 +41,12 @@
   let keepAspect = $state(true)
   let filter = $state<ResizeFilter>('lanczos')
   let dragStart: { x: number; y: number; path: string } | null = null
+  let batchCancelled = false
+  const history = new History()
 
   const current = $derived(items[selected])
+  const activeJob = $derived(items.find((item) => item.busy))
+  const anyBusy = $derived(activeJob !== undefined)
   const FILTERS: ResizeFilter[] = ['lanczos', 'bicubic', 'bilinear', 'nearest']
 
   function add(files: FileInfo[]): void {
@@ -50,9 +59,12 @@
         info: f,
         width: f.width,
         height: f.height,
+        percent: 100,
         result: null,
+        savedPath: null,
         error: null,
         busy: false,
+        cancelling: false,
         jobId: null,
         progress: 0,
       })
@@ -68,6 +80,7 @@
       if (item) item.progress = p.fraction
     })
     return () => {
+      cancelJobs()
       offFiles()
       progress.then((un) => un())
     }
@@ -75,29 +88,136 @@
 
   // ---- parameters -------------------------------------------------------------
 
+  interface DimensionChange {
+    item: Item
+    width: number
+    height: number
+    percent: number | null
+  }
+
+  function setDimensions(changes: DimensionChange[]): void {
+    const changed = changes.filter(({ item, width, height, percent }) =>
+      item.width !== width || item.height !== height || item.percent !== percent,
+    )
+    if (changed.length === 0) return
+    const previous = changed.map(({ item }) => ({
+      item,
+      width: item.width,
+      height: item.height,
+      percent: item.percent,
+      result: item.result,
+      savedPath: item.savedPath,
+      error: item.error,
+    }))
+    history.execute({
+      do: () => {
+        for (const { item, width, height, percent } of changed) {
+          item.width = width
+          item.height = height
+          item.percent = percent
+          item.result = null
+          item.savedPath = null
+          item.error = null
+        }
+      },
+      undo: () => {
+        for (const { item, width, height, percent, result, savedPath, error } of previous) {
+          item.width = width
+          item.height = height
+          item.percent = percent
+          item.result = result
+          item.savedPath = savedPath
+          item.error = error
+        }
+      },
+    })
+  }
+
+  function scaledPercent(value: number, original: number): number {
+    return Math.max(0.01, Number(((value / original) * 100).toFixed(2)))
+  }
+
   /** Same rule as `resize::proportional` in Rust: round, never 0. */
   function setWidth(item: Item, w: number): void {
-    item.width = Math.max(1, Math.round(w) || 1)
+    if (!Number.isFinite(w)) return
     const { width: ow, height: oh } = item.info
-    if (keepAspect && ow && oh) item.height = Math.max(1, Math.round((item.width * oh) / ow))
+    if (!ow || !oh) return
+    const width = Math.max(1, Math.min(ow, Math.round(w)))
+    const height = keepAspect ? Math.max(1, Math.round((width * oh) / ow)) : item.height
+    setDimensions([{ item, width, height, percent: keepAspect ? scaledPercent(width, ow) : null }])
   }
 
   function setHeight(item: Item, h: number): void {
-    item.height = Math.max(1, Math.round(h) || 1)
+    if (!Number.isFinite(h)) return
     const { width: ow, height: oh } = item.info
-    if (keepAspect && ow && oh) item.width = Math.max(1, Math.round((item.height * ow) / oh))
+    if (!ow || !oh) return
+    const height = Math.max(1, Math.min(oh, Math.round(h)))
+    const width = keepAspect ? Math.max(1, Math.round((height * ow) / oh)) : item.width
+    setDimensions([{ item, width, height, percent: keepAspect ? scaledPercent(height, oh) : null }])
+  }
+
+  function percentFor(item: Item): number | '' {
+    return item.percent ?? ''
+  }
+
+  function setPercent(item: Item, percent: number): void {
+    if (!Number.isFinite(percent) || percent <= 0) return
+    const { width: ow, height: oh } = item.info
+    if (!ow || !oh) return
+    const bounded = Math.max(0.01, Math.min(100, percent))
+    const scale = bounded / 100
+    setDimensions([{
+      item,
+      width: Math.max(1, Math.min(ow, Math.round(ow * scale))),
+      height: Math.max(1, Math.min(oh, Math.round(oh * scale))),
+      percent: bounded,
+    }])
+  }
+
+  function setKeepAspect(next: boolean): void {
+    if (next === keepAspect) return
+    const previous = keepAspect
+    history.execute({ do: () => (keepAspect = next), undo: () => (keepAspect = previous) })
+  }
+
+  function setFilter(next: ResizeFilter): void {
+    if (next === filter) return
+    const previous = filter
+    const oldResults = items.map((item) => ({ item, result: item.result, savedPath: item.savedPath, error: item.error }))
+    history.execute({
+      do: () => {
+        filter = next
+        for (const item of items) {
+          item.result = null
+          item.savedPath = null
+          item.error = null
+        }
+      },
+      undo: () => {
+        filter = previous
+        for (const item of items) {
+          const old = oldResults.find((entry) => entry.item === item)
+          item.result = old?.result ?? null
+          item.savedPath = old?.savedPath ?? null
+          item.error = old?.error ?? null
+        }
+      },
+    })
   }
 
   // ---- running ----------------------------------------------------------------
 
   async function run(item: Item): Promise<void> {
-    if (item.busy) return
+    if (anyBusy) return
     item.busy = true
+    item.cancelling = false
     item.error = null
+    item.savedPath = null
     item.progress = 0
-    item.jobId = ipc.newJobId('resize')
+    const jobId = ipc.newJobId('resize')
+    item.jobId = jobId
     try {
-      item.result = await ipc.resizeImage(item.jobId, item.info.path, {
+      item.result = await ipc.resizeImage(jobId, item.info.path, {
         width: item.width,
         height: item.height,
         filter,
@@ -107,23 +227,43 @@
       item.result = null
     } finally {
       item.busy = false
+      item.cancelling = false
       item.jobId = null
+    }
+  }
+
+  function cancelJobs(): void {
+    batchCancelled = true
+    for (const item of items) {
+      if (!item.busy || !item.jobId || item.cancelling) continue
+      item.cancelling = true
+      ipc.cancelJob(item.jobId).catch((error) => {
+        item.cancelling = false
+        toast(errorText(ipc.asMoryError(error)))
+      })
     }
   }
 
   /** 1/2 and 1/4: the one batch action of this tool (answer 7). */
   async function fraction(divisor: number): Promise<void> {
-    for (const item of items) {
-      item.width = Math.max(1, Math.floor((item.info.width ?? 1) / divisor))
-      item.height = Math.max(1, Math.floor((item.info.height ?? 1) / divisor))
+    if (anyBusy) return
+    setDimensions(items.map((item) => ({
+      item,
+      width: Math.max(1, Math.floor((item.info.width ?? 1) / divisor)),
+      height: Math.max(1, Math.floor((item.info.height ?? 1) / divisor)),
+      percent: 100 / divisor,
+    })))
+    batchCancelled = false
+    for (const item of [...items]) {
+      if (batchCancelled) break
+      await run(item)
     }
-    for (const item of items) await run(item)
   }
 
   // ---- saving -----------------------------------------------------------------
 
   async function saveItem(item: Item, quiet = false): Promise<string | null> {
-    if (!item.result) return null
+    if (!item.result || item.busy) return null
     const args = {
       staged: item.result.path,
       source: item.info.path,
@@ -139,6 +279,7 @@
         if (!yes) return null
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
+      item.savedPath = outcome.path
       if (!quiet) toast(t('result.saved', { path: outcome.path }))
       return outcome.path
     } catch (e) {
@@ -148,7 +289,7 @@
   }
 
   async function saveAs(item: Item): Promise<void> {
-    if (!item.result) return
+    if (!item.result || item.busy) return
     const ext = item.info.ext
     const dest = await save({
       defaultPath: item.info.name,
@@ -157,6 +298,7 @@
     if (!dest) return
     try {
       const path = await ipc.saveResultTo(item.result.path, dest)
+      item.savedPath = path
       toast(t('result.saved', { path }))
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -164,16 +306,25 @@
   }
 
   async function saveAll(): Promise<void> {
+    if (anyBusy) return
     let last: string | null = null
     for (const item of items) last = (await saveItem(item, true)) ?? last
     if (last) {
       toast(t('result.saved', { path: last }))
-      if (app.settings?.output.openFolderAfterSaveAll) revealItemInDir(last).catch(() => {})
+      if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
+    }
+  }
+
+  async function showInFolder(path: string): Promise<void> {
+    try {
+      await revealItemInDir(path)
+    } catch {
+      toast(t('error.revealFile'))
     }
   }
 
   async function copy(item: Item): Promise<void> {
-    if (!item.result) return
+    if (!item.result || item.busy) return
     try {
       await ipc.copyImageToClipboard(item.result.path)
       toast(t('result.copied'))
@@ -201,9 +352,23 @@
   }
 
   function onKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented) return
     if (isEditable(e.target) && !(e.ctrlKey && e.key.toLowerCase() === 's')) return
+    const action = actionFor(e)
+    if (action === 'back' && anyBusy) {
+      cancelJobs()
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     const item = current
-    switch (actionFor(e)) {
+    switch (action) {
+      case 'undo':
+        if (!anyBusy) history.undo()
+        break
+      case 'redo':
+        if (!anyBusy) history.redo()
+        break
       case 'save':
         if (item) void saveItem(item)
         break
@@ -223,12 +388,14 @@
   }
 
   function removeItem(i: number): void {
+    if (anyBusy) return
     items.splice(i, 1)
+    history.clear()
     if (selected >= items.length) selected = Math.max(0, items.length - 1)
   }
 </script>
 
-<svelte:window onkeydown={onKey} onpointermove={moveDrag} onpointerup={() => (dragStart = null)} />
+<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={() => (dragStart = null)} />
 
 <div class="tool">
   <!-- file list -->
@@ -240,7 +407,7 @@
           <span class="fname">{item.info.name}</span>
           {#if item.busy}<span class="bar" style="--p: {item.progress * 100}%"></span>{/if}
         </button>
-        <button class="btn ghost x" title={t('files.remove')} onclick={() => removeItem(i)}>×</button>
+        <button class="btn ghost x" title={t('files.remove')} disabled={anyBusy} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
   </aside>
@@ -269,9 +436,19 @@
             type="number"
             min="1"
             max={current.info.width}
+            disabled={anyBusy}
             value={current.width}
-            onchange={(e) => setWidth(current, e.currentTarget.valueAsNumber)}
-            onkeydown={(e) => e.key === 'Enter' && run(current)}
+            onchange={(e) => {
+              setWidth(current, e.currentTarget.valueAsNumber)
+              e.currentTarget.value = String(current.width)
+            }}
+            onkeydown={(e) => {
+              if (e.key !== 'Enter') return
+              setWidth(current, e.currentTarget.valueAsNumber)
+              e.currentTarget.value = String(current.width)
+              e.preventDefault()
+              void run(current)
+            }}
           />
         </label>
         <label>
@@ -281,34 +458,85 @@
             type="number"
             min="1"
             max={current.info.height}
+            disabled={anyBusy}
             value={current.height}
-            onchange={(e) => setHeight(current, e.currentTarget.valueAsNumber)}
-            onkeydown={(e) => e.key === 'Enter' && run(current)}
+            onchange={(e) => {
+              setHeight(current, e.currentTarget.valueAsNumber)
+              e.currentTarget.value = String(current.height)
+            }}
+            onkeydown={(e) => {
+              if (e.key !== 'Enter') return
+              setHeight(current, e.currentTarget.valueAsNumber)
+              e.currentTarget.value = String(current.height)
+              e.preventDefault()
+              void run(current)
+            }}
           />
         </label>
       </div>
 
+      <label>
+        <span class="label">{t('resize.percent')}</span>
+        <input
+          class="field"
+          type="number"
+          min="0.01"
+          max="100"
+          step="any"
+          disabled={anyBusy}
+          value={percentFor(current)}
+          onchange={(e) => {
+            setPercent(current, e.currentTarget.valueAsNumber)
+            e.currentTarget.value = String(percentFor(current))
+          }}
+          onkeydown={(e) => {
+            if (e.key !== 'Enter') return
+            setPercent(current, e.currentTarget.valueAsNumber)
+            e.currentTarget.value = String(percentFor(current))
+            e.preventDefault()
+            void run(current)
+          }}
+        />
+      </label>
+      <p class="muted small">{t('resize.percentHint')}</p>
+
       <label class="check">
-        <input type="checkbox" bind:checked={keepAspect} />
+        <input type="checkbox" checked={keepAspect} disabled={anyBusy} onchange={(e) => setKeepAspect(e.currentTarget.checked)} />
         {t('resize.keepAspect')}
       </label>
 
       <div class="row">
-        <button class="btn" onclick={() => fraction(2)}>{t('resize.half')}</button>
-        <button class="btn" onclick={() => fraction(4)}>{t('resize.quarter')}</button>
+        <button class="btn" disabled={anyBusy} onclick={() => fraction(2)}>{t('resize.half')}</button>
+        <button class="btn" disabled={anyBusy} onclick={() => fraction(4)}>{t('resize.quarter')}</button>
       </div>
       <p class="muted small">{t('resize.fractionHint')}</p>
 
       <label>
         <span class="label">{t('resize.filter')}</span>
-        <select class="field" bind:value={filter}>
+        <select class="field" value={filter} disabled={anyBusy} onchange={(e) => setFilter(e.currentTarget.value as ResizeFilter)}>
           {#each FILTERS as f (f)}
             <option value={f}>{t(`resize.filter.${f}`)}</option>
           {/each}
         </select>
       </label>
 
-      <button class="btn primary" disabled={current.busy} onclick={() => run(current)}>{t('action.run')}</button>
+      {#if current.info.pixelArtHint && filter !== 'nearest'}
+        <p class="muted small">
+          {t('resize.pixelArtHint')}
+          <button class="btn" disabled={anyBusy} onclick={() => setFilter('nearest')}>{t('resize.useNearest')}</button>
+        </p>
+      {/if}
+
+      <button class="btn primary" disabled={anyBusy} onclick={() => run(current)}>{t('action.run')}</button>
+
+      {#if activeJob}
+        <JobProgress
+          fileName={activeJob.info.name}
+          fraction={activeJob.progress}
+          cancelling={activeJob.cancelling}
+          onCancel={cancelJobs}
+        />
+      {/if}
 
       {#if current.error}
         <p class="error-text small">{errorText(current.error)}</p>
@@ -325,12 +553,15 @@
             <span class="muted">{formatDelta(current.info.bytes, current.result.bytes)}</span>
           </span>
           <div class="actions">
-            <button class="btn primary" onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
-            <button class="btn" onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-            <button class="btn" onclick={() => copy(current)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
-            <button class="btn drag-file" onpointerdown={(e) => startDrag(e, current.result!.path)}>{t('action.dragFile')}</button>
+            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
+            <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
+            <button class="btn" disabled={current.busy} onclick={() => copy(current)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
+            <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)}>{t('action.dragFile')}</button>
+            {#if current.savedPath}
+              <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
+            {/if}
             {#if items.length > 1}
-              <button class="btn" onclick={saveAll}>{t('action.saveAll')} <kbd>Ctrl+Alt+S</kbd></button>
+              <button class="btn" disabled={anyBusy} onclick={saveAll}>{t('action.saveAll')} <kbd>Ctrl+Alt+S</kbd></button>
             {/if}
           </div>
         </div>

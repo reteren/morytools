@@ -16,6 +16,7 @@
 | `oxipng` | PNG без потерь | MIT | 3 |
 | `mozjpeg` / mozjpeg | JPEG | IJG / BSD-3 | 3 |
 | `webp` / libwebp | WebP | BSD-3 | 3 |
+| `webp-animation` 0.9 / `libwebp-sys2` 0.1 / libwebp | анимированный WebP | MIT / Apache-2.0; BSD-3 | 1 |
 | `ravif` | AVIF | BSD-3 | 3 |
 | `imageproc` | гомография (Texture Ripper) | MIT | 5 |
 | `ort` / ONNX Runtime | нейросети | MIT / Apache-2.0 | 7 |

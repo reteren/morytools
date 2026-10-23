@@ -81,6 +81,7 @@ pub struct FileInfo {
     pub bytes: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub pixel_art_hint: bool,
 }
 
 /// Facts about dropped/pasted/opened files. Folders and unreadable paths are
@@ -102,6 +103,10 @@ pub async fn probe_files(paths: Vec<String>) -> Vec<FileInfo> {
                 } else {
                     (None, None)
                 };
+                let pixel_art_hint = match (width, height) {
+                    (Some(w), Some(h)) => mory_tools::pixel_art::hint_for_file(&path, w, h),
+                    _ => false,
+                };
                 Some(FileInfo {
                     name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                     path: p,
@@ -110,6 +115,7 @@ pub async fn probe_files(paths: Vec<String>) -> Vec<FileInfo> {
                     bytes: meta.len(),
                     width,
                     height,
+                    pixel_art_hint,
                 })
             })
             .collect()

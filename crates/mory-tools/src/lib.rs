@@ -10,6 +10,7 @@
 
 pub mod clipboard_image;
 pub mod imageio;
+pub mod pixel_art;
 pub mod resize;
 
 use mory_core::{ToolId, ToolInfo, ToolStatus};

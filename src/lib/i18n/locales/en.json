@@ -62,11 +62,17 @@
   "result.saved": "Saved to {path}",
   "result.copied": "Copied to clipboard",
   "result.exists": "{path} already exists.",
+  "progress.file": "Processing {name}",
+  "progress.label": "Progress for {name}",
+  "progress.percent": "{percent}%",
+  "progress.cancelling": "Cancelling…",
   "compare.before": "Before",
   "compare.after": "After",
 
   "resize.width": "Width",
   "resize.height": "Height",
+  "resize.percent": "Scale (%)",
+  "resize.percentHint": "Scales width and height together; blank means a custom shape.",
   "resize.keepAspect": "Keep aspect ratio",
   "resize.half": "1/2",
   "resize.quarter": "1/4",
@@ -76,6 +82,8 @@
   "resize.filter.bicubic": "Bicubic",
   "resize.filter.bilinear": "Bilinear (smooth)",
   "resize.filter.nearest": "Nearest (pixel art)",
+  "resize.pixelArtHint": "This image looks like pixel art.",
+  "resize.useNearest": "Use Nearest",
   "resize.original": "Original: {w} × {h}",
 
   "settings.title": "Settings",
@@ -132,5 +140,6 @@
   "error.sidecar": "An external tool failed.",
   "error.packMissing": "A required pack is not installed.",
   "error.notImplemented": "Not implemented yet.",
+  "error.revealFile": "Could not show the saved file in Explorer.",
   "error.other": "Something went wrong."
 }

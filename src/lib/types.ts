@@ -44,6 +44,7 @@ export interface FileInfo {
   bytes: number
   width: number | null
   height: number | null
+  pixelArtHint: boolean
 }
 
 export interface StagedResult {

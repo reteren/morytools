@@ -12,6 +12,7 @@ mory-core.workspace = true
 image.workspace = true
 serde.workspace = true
 tracing.workspace = true
+webp-animation = { version = "0.9.0", features = ["static"] }
 
 [dev-dependencies]
 tempfile.workspace = true
