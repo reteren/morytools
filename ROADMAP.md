@@ -62,12 +62,12 @@
 - [~] CI на `windows-latest`: fmt, clippy, тесты, svelte-check, сборка NSIS
 
 **Перенести из Rebuffer** (там это уже работает)
-- [ ] Логирование в `%APPDATA%\morytools\logs` с ротацией — `src-tauri/src/logging.rs`
-- [ ] Чтение файлов из буфера (скопированных в Проводнике, CF_HDROP) — `clipboard/decode.rs`
-- [ ] Ctrl+C результата **как файла** (чтобы вставить в Проводник), а не только как картинки — `clipboard/writer.rs` (`set_clipboard_hdrop`, `png_to_dib`)
-- [ ] Перетаскивание результата наружу (в Discord, Проводник) — `shell.rs` (`begin_drag`, OLE `DoDragDrop`)
-- [ ] Язык системы для `"system"` — `setSystemLanguages` (WebView2 всегда отвечает `en-US`)
-- [ ] Хуки установщика NSIS — `installer/*.nsh` (у нас: `--register-shell` / `--unregister-shell`)
+- [x] Логирование в `%APPDATA%\morytools\logs` с ротацией — `src-tauri/src/logging.rs`
+- [~] Чтение файлов из буфера (скопированных в Проводнике, CF_HDROP) — `src-tauri/src/clipboard.rs`
+- [~] Ctrl+C результата **как файла** (чтобы вставить в Проводник), а не только как картинки — `clipboard.rs` (`set_clipboard_hdrop`) и `mory-tools/src/clipboard_image.rs` (`png_to_dib`)
+- [~] Перетаскивание результата наружу (в Discord, Проводник) — `shell.rs` (`begin_drag`, OLE `DoDragDrop`)
+- [~] Язык системы для `"system"` — `setSystemLanguages` (WebView2 всегда отвечает `en-US`)
+- [~] Хуки установщика NSIS — `installer/*.nsh` (у нас: `--register-shell` / `--unregister-shell`)
 
 **Готово, когда:** установщик из CI ставится, приложение открывается, тема переключается, настройки переживают перезапуск.
 
@@ -89,7 +89,7 @@
 **Ввод файлов** (`docs/UX.md` → «Ввод»)
 - [~] Drag & drop в любое место окна
 - [~] Ctrl+V: картинка из буфера (скриншот, «Копировать изображение» в браузере)
-- [ ] Ctrl+V: файлы, скопированные в Проводнике (перенос из Rebuffer, Фаза 0)
+- [~] Ctrl+V: файлы, скопированные в Проводнике (перенос из Rebuffer, Фаза 0)
 - [~] Ctrl+O: диалог выбора файлов
 - [~] Файлы из командной строки / второго запуска
 
@@ -99,7 +99,7 @@
 - [~] **Save all — Ctrl+Alt+S**: все результаты одной кнопкой в папку выгрузки, по желанию открыть папку
 - [~] Конфликт имён: добавить номер / перезаписать / спросить
 - [~] **Ctrl+C**: результат в буфер как картинка (вставляется в Discord, Telegram, Photoshop)
-- [ ] Ctrl+C как файл + перетаскивание наружу (перенос из Rebuffer)
+- [~] Ctrl+C как файл + перетаскивание наружу (перенос из Rebuffer)
 - [ ] «Show in folder» после сохранения
 - [ ] Индикатор прогресса и отмена (Esc) для долгих задач — механизм уже есть (`job://progress`, `cancel_job`)
 

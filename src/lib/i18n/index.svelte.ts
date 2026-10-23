@@ -28,15 +28,23 @@ export const LANGUAGE_NAMES: Record<LocaleCode, string> = {
 const RTL: ReadonlySet<LocaleCode> = new Set<LocaleCode>()
 
 function systemLocale(): LocaleCode {
-  const tags = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages ?? [])] : []
-  for (const tag of tags) {
+  const fallback = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages ?? [])] : []
+  for (const tag of [...systemTags, ...fallback]) {
     const primary = (tag ?? '').toLowerCase().split('-')[0] ?? ''
     if (primary in DICTS) return primary as LocaleCode
   }
   return 'en'
 }
 
+let setting = $state<LanguageSetting>('system')
 let active = $state<LocaleCode>('en')
+let systemTags: readonly string[] = []
+
+/** Use Windows display languages, which can differ from WebView2's navigator. */
+export function setSystemLanguages(tags: readonly string[]): void {
+  systemTags = [...tags]
+  if (setting === 'system') setLanguage('system')
+}
 
 export function locale(): LocaleCode {
   return active
@@ -47,6 +55,7 @@ export function setLanguage(value: string | null | undefined): void {
     value !== null && value !== undefined && (value === 'system' || value in DICTS)
       ? (value as LanguageSetting)
       : 'system'
+  setting = next
   active = next === 'system' ? systemLocale() : next
   if (typeof document !== 'undefined') {
     document.documentElement.lang = active

@@ -53,6 +53,7 @@
   "action.saveAs": "Save as…",
   "action.saveAll": "Save all",
   "action.copy": "Copy",
+  "action.dragFile": "Drag file",
   "action.cancel": "Cancel",
   "action.overwrite": "Overwrite",
   "action.showInFolder": "Show in folder",

@@ -8,7 +8,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview'
   import { open } from '@tauri-apps/plugin-dialog'
 
-  import { errorText } from './lib/i18n/index.svelte'
+  import { errorText, setSystemLanguages } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
   import { actionFor, isEditable } from './lib/keys'
   import { app, applyAppearance, deliverPaths, navigate, openTool, toast } from './lib/stores/app.svelte'
@@ -34,9 +34,14 @@
 
     ;(async () => {
       try {
-        const [tools, settings] = await Promise.all([ipc.listTools(), ipc.getSettings()])
+        const [tools, settings, systemLanguages] = await Promise.all([
+          ipc.listTools(),
+          ipc.getSettings(),
+          ipc.getSystemLanguages().catch(() => []),
+        ])
         app.tools = tools
         app.settings = settings
+        setSystemLanguages(systemLanguages)
         applyAppearance(settings)
         const initial = await ipc.takeInitialLaunch()
         if (initial) await handleLaunch(initial)

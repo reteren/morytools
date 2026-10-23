@@ -2,9 +2,13 @@
 //! crate wires windows, commands, launch arguments, the staging folder and
 //! the Explorer menu (docs/ARCHITECTURE.md).
 
+mod clipboard;
 mod commands;
+mod logging;
+mod shell;
 mod staging;
 mod state;
+mod system_language;
 
 use std::path::PathBuf;
 
@@ -37,12 +41,18 @@ pub fn packs_dir() -> PathBuf {
 }
 
 pub fn run() {
+    let log_guard = logging::init(&config_dir().join("logs"));
+    logging::install_panic_hook();
+    tracing::info!("morytools starting");
+
     let request = LaunchRequest::parse(std::env::args().skip(1));
 
     // The installer runs `morytools.exe --register-shell`, the uninstaller
     // `--unregister-shell`: registry work only, no window.
     if let Some(cmd) = request.shell {
-        std::process::exit(handle_shell_command(cmd));
+        let code = handle_shell_command(cmd);
+        drop(log_guard);
+        std::process::exit(code);
     }
 
     let settings_path = config_dir().join("settings.json");
@@ -75,6 +85,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_tools,
             commands::get_settings,
+            commands::get_system_languages,
             commands::set_settings,
             commands::default_output_folder,
             commands::take_initial_launch,
@@ -85,6 +96,7 @@ pub fn run() {
             commands::save_result_to,
             commands::copy_image_to_clipboard,
             commands::paste_from_clipboard,
+            commands::begin_drag,
         ])
         .build(tauri::generate_context!())
         .expect("error while building morytools");

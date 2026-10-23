@@ -48,6 +48,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer/shell-menu.nsh",
         "installerIcon": "icons/icon.ico"
       }
     }

@@ -35,6 +35,12 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
     state.settings()
 }
 
+/// Windows UI languages in preference order; WebView2's navigator may differ.
+#[tauri::command]
+pub fn get_system_languages() -> Vec<String> {
+    crate::system_language::system_ui_languages()
+}
+
 #[tauri::command]
 pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
     settings::save(&state.settings_path, &settings)?;
@@ -266,45 +272,53 @@ pub fn save_result_to(state: State<'_, AppState>, staged: String, dest: String) 
 // clipboard
 // ---------------------------------------------------------------------------
 
-/// Ctrl+C on a result: the image goes on the clipboard as pixels, ready to
-/// paste into Discord, Telegram, Photoshop. Copying it as a *file* (CF_HDROP,
-/// for pasting into Explorer) is ported from Rebuffer in Phase 0.
+/// Ctrl+C publishes a staged result as a file plus PNG and DIB image formats.
 #[tauri::command]
-pub async fn copy_image_to_clipboard(path: String) -> Result<(), MoryError> {
+pub async fn copy_image_to_clipboard(state: State<'_, AppState>, path: String) -> Result<(), MoryError> {
+    let path = PathBuf::from(path);
+    if !state.staging.contains(&path) || !path.is_file() {
+        return Err(MoryError::InvalidParams("not a staged result".into()));
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        let img = mory_tools::imageio::load_oriented(Path::new(&path))?.to_rgba8();
-        let (w, h) = img.dimensions();
-        let data = arboard::ImageData {
-            width: w as usize,
-            height: h as usize,
-            bytes: std::borrow::Cow::Owned(img.into_raw()),
-        };
-        arboard::Clipboard::new()
-            .and_then(|mut c| c.set_image(data))
-            .map_err(|e| MoryError::Other(format!("clipboard: {e}")))
+        let (png, dib) = mory_tools::clipboard_image::formats_from_path(&path)?;
+        crate::clipboard::write_image_and_file(&path, &png, &dib)
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
-/// Ctrl+V: an image on the clipboard (a screenshot, "Copy image" in a
-/// browser) is saved as PNG into staging and returned as a path, so it flows
-/// through the same pipeline as a dropped file. Returns an empty list when the
-/// clipboard holds no image.
+/// Ctrl+V prefers Explorer's CF_HDROP paths. Otherwise an image on the
+/// clipboard is saved as PNG in staging. Both return paths for the same intake.
 #[tauri::command]
 pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<String>, MoryError> {
     let target = state.staging.new_file("pasted", "png");
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(paths) = crate::clipboard::copied_file_paths()? {
+            return Ok(paths);
+        }
         let mut clipboard =
             arboard::Clipboard::new().map_err(|e| MoryError::Other(format!("clipboard: {e}")))?;
         let Ok(img) = clipboard.get_image() else {
             return Ok(Vec::new());
         };
-        let buffer = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
-            .ok_or_else(|| MoryError::Image("clipboard image has an unexpected size".into()))?;
-        buffer.save(&target).map_err(mory_tools::imageio::img_err)?;
+        mory_tools::clipboard_image::save_rgba(
+            &target,
+            img.width as u32,
+            img.height as u32,
+            img.bytes.into_owned(),
+        )?;
         Ok(vec![target.to_string_lossy().into_owned()])
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Begins an OLE file drag while the pointer is held on a staged result.
+#[tauri::command]
+pub fn begin_drag(state: State<'_, AppState>, path: String) -> Result<(), MoryError> {
+    let path = PathBuf::from(path);
+    if !state.staging.contains(&path) || !path.is_file() {
+        return Err(MoryError::InvalidParams("not a staged result".into()));
+    }
+    crate::shell::begin_drag(&path)
 }

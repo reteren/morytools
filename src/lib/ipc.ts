@@ -25,6 +25,7 @@ export type { UnlistenFn }
 
 export const listTools = () => invoke<ToolInfo[]>('list_tools')
 export const getSettings = () => invoke<Settings>('get_settings')
+export const getSystemLanguages = () => invoke<string[]>('get_system_languages')
 export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings })
 export const defaultOutputFolder = () => invoke<string>('default_output_folder')
 export const takeInitialLaunch = () => invoke<LaunchRequest | null>('take_initial_launch')
@@ -71,6 +72,7 @@ export const saveResultTo = (staged: string, dest: string) => invoke<string>('sa
 
 export const copyImageToClipboard = (path: string) => invoke<void>('copy_image_to_clipboard', { path })
 export const pasteFromClipboard = () => invoke<string[]>('paste_from_clipboard')
+export const beginDrag = (path: string) => invoke<void>('begin_drag', { path })
 
 // ---- errors -----------------------------------------------------------------
 

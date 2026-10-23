@@ -35,6 +35,7 @@
   let selected = $state(0)
   let keepAspect = $state(true)
   let filter = $state<ResizeFilter>('lanczos')
+  let dragStart: { x: number; y: number; path: string } | null = null
 
   const current = $derived(items[selected])
   const FILTERS: ResizeFilter[] = ['lanczos', 'bicubic', 'bilinear', 'nearest']
@@ -181,6 +182,24 @@
     }
   }
 
+  function startDrag(e: PointerEvent, path: string): void {
+    if (e.button !== 0 || e.pointerType !== 'mouse') return
+    e.preventDefault()
+    dragStart = { x: e.clientX, y: e.clientY, path }
+  }
+
+  function moveDrag(e: PointerEvent): void {
+    if (!dragStart) return
+    if (!(e.buttons & 1)) {
+      dragStart = null
+      return
+    }
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 5) return
+    const path = dragStart.path
+    dragStart = null
+    ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
+  }
+
   function onKey(e: KeyboardEvent): void {
     if (isEditable(e.target) && !(e.ctrlKey && e.key.toLowerCase() === 's')) return
     const item = current
@@ -209,7 +228,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpointermove={moveDrag} onpointerup={() => (dragStart = null)} />
 
 <div class="tool">
   <!-- file list -->
@@ -309,6 +328,7 @@
             <button class="btn primary" onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
             <button class="btn" onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
             <button class="btn" onclick={() => copy(current)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
+            <button class="btn drag-file" onpointerdown={(e) => startDrag(e, current.result!.path)}>{t('action.dragFile')}</button>
             {#if items.length > 1}
               <button class="btn" onclick={saveAll}>{t('action.saveAll')} <kbd>Ctrl+Alt+S</kbd></button>
             {/if}
@@ -466,4 +486,6 @@
     flex-direction: column;
     gap: 6px;
   }
+
+  .drag-file { cursor: grab; }
 </style>
