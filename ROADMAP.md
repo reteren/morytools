@@ -47,7 +47,7 @@
 - [x] `cargo test --workspace` → закоммитить `Cargo.lock`, исправить ошибки компиляции, если будут (41 Rust-тест прошёл)
 - [x] `npm run tauri dev` → открывается окно с сеткой из 13 тулов
 - [x] `npm run check` (svelte-check) без ошибок
-- [ ] Первый push → CI зелёный (`.github/workflows/build.yml`)
+- [x] Первый push → CI зелёный (`.github/workflows/build.yml`)
 - [ ] Заменить иконки Rebuffer на свои: `npm run tauri icon path/to/icon.png`
 
 **Каркас (написан, ждёт проверки)**
