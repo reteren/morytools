@@ -98,6 +98,33 @@ export interface ResizeParams {
   filter: ResizeFilter
 }
 
+/** Source pixels, after EXIF orientation. */
+export interface CropRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface CropStretchParams {
+  /** null = no spatial crop */
+  crop: CropRect | null
+  /** Animated only; null = from the beginning. */
+  startMs: number | null
+  /** Animated only; null = to the end (exclusive). */
+  endMs: number | null
+  /** Animated only; 1 = unchanged, 0.25..4. */
+  speed: number
+}
+
+export interface AnimationInfo {
+  frameCount: number
+  durationMs: number
+  delaysMs: number[]
+  width: number
+  height: number
+}
+
 export interface JobProgress {
   jobId: string
   fraction: number

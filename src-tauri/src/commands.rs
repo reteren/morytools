@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
+use mory_tools::crop_stretch::{self, AnimationInfo, CropRect, CropStretchParams};
 use mory_tools::resize::{self, ResizeParams};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -199,6 +200,45 @@ pub async fn resize_image(
 // ---------------------------------------------------------------------------
 // saving
 // ---------------------------------------------------------------------------
+
+/// Crop & Stretch: spatial crop for images, plus time trim and speed for
+/// GIF / animated WebP. The output keeps the input format.
+#[tauri::command]
+pub async fn crop_stretch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: CropStretchParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| crop_stretch::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
+}
+
+/// Frame timing for the timeline. `None` for still images.
+#[tauri::command]
+pub async fn probe_animation(path: String) -> Result<Option<AnimationInfo>, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || crop_stretch::probe_animation(Path::new(&path)))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Bounding box of non-transparent pixels (union over frames) for "Trim".
+#[tauri::command]
+pub async fn trim_transparent_bounds(path: String) -> Result<Option<CropRect>, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || crop_stretch::trim_transparent_bounds(Path::new(&path)))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+}
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

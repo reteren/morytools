@@ -7,6 +7,9 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import {
   EVENTS,
+  type AnimationInfo,
+  type CropRect,
+  type CropStretchParams,
   type FileInfo,
   type JobProgress,
   type LaunchRequest,
@@ -54,6 +57,16 @@ export function onJobProgress(cb: (p: JobProgress) => void): Promise<UnlistenFn>
 
 export const resizeImage = (jobId: string, input: string, params: ResizeParams) =>
   invoke<StagedResult>('resize_image', { jobId, input, params })
+
+export const cropStretch = (jobId: string, input: string, params: CropStretchParams) =>
+  invoke<StagedResult>('crop_stretch', { jobId, input, params })
+
+/** Frame timing for the timeline; null for still images. */
+export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
+
+/** Bounding box of non-transparent pixels; null if fully transparent or opaque. */
+export const trimTransparentBounds = (path: string) =>
+  invoke<CropRect | null>('trim_transparent_bounds', { path })
 
 // ---- saving -----------------------------------------------------------------
 

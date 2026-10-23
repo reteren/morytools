@@ -4,6 +4,7 @@
 //! morytools-cli tools
 //! morytools-cli resize <input> --half|--quarter            [-o <output>] [--filter nearest]
 //! morytools-cli resize <input> --width 800 [--height 600]  [-o <output>] [--filter lanczos]
+//! morytools-cli crop <input> [--rect x,y,w,h] [--start ms] [--end ms] [--speed 2] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
 //!
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 
 use mory_core::naming::{render_template, NameParts, DEFAULT_TEMPLATE};
 use mory_core::{JobContext, MediaKind, MoryError, ToolId, ToolStatus};
+use mory_tools::crop_stretch::{self, CropRect, CropStretchParams};
 use mory_tools::resize::{self, ResizeFilter, ResizeParams};
 
 fn main() -> ExitCode {
@@ -33,9 +35,10 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("resize") => cmd_resize(&args[1..]),
+        Some("crop") => cmd_crop(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | resize <input> (--half|--quarter|--width N [--height N]) [-o out] [--filter lanczos|bilinear|bicubic|nearest]");
+            eprintln!("usage: morytools-cli tools | resize <input> (--half|--quarter|--width N [--height N]) [-o out] [--filter lanczos|bilinear|bicubic|nearest] | crop <input> [--rect x,y,w,h] [--start ms] [--end ms] [--speed N] [-o out]");
             return ExitCode::from(2);
         }
     };
@@ -104,6 +107,49 @@ fn cmd_resize(args: &[String]) -> Result<(), MoryError> {
         out.height,
         out.bytes
     );
+    Ok(())
+}
+
+fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let crop = flag_value(args, "--rect")
+        .map(|v| {
+            let parts: Vec<u32> = v
+                .split(',')
+                .map(|n| n.trim().parse::<u32>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| MoryError::InvalidParams("--rect expects x,y,w,h".into()))?;
+            match parts[..] {
+                [x, y, width, height] => Ok(CropRect { x, y, width, height }),
+                _ => Err(MoryError::InvalidParams("--rect expects x,y,w,h".into())),
+            }
+        })
+        .transpose()?;
+    let speed = flag_value(args, "--speed")
+        .map(|v| v.parse::<f64>().map_err(|_| MoryError::InvalidParams("--speed expects a number".into())))
+        .transpose()?
+        .unwrap_or(1.0);
+    let params = CropStretchParams {
+        crop,
+        start_ms: parse_u32(args, "--start")?.map(u64::from),
+        end_ms: parse_u32(args, "--end")?.map(u64::from),
+        speed,
+    };
+    let output = flag_value(args, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_output(&input, ToolId::CropStretch));
+    let out = crop_stretch::run(&input, &output, &params, &JobContext::detached())?;
+    println!(
+        "{} -> {} ({}x{}, {} bytes)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.bytes
+    );
+    if let Some(info) = crop_stretch::probe_animation(&output)? {
+        println!("{} frames, {} ms", info.frame_count, info.duration_ms);
+    }
     Ok(())
 }
 

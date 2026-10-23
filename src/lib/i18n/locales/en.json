@@ -135,6 +135,8 @@
   "error.unsupported": "This file type is not supported here.",
   "error.invalidParams": "Check the values: something is out of range.",
   "error.wouldUpscale": "Resize only makes images smaller. Use Upscale to enlarge.",
+  "error.cropEmpty": "The crop area is empty. Drag a frame first.",
+  "error.cropOutOfBounds": "The crop area goes outside the image.",
   "error.noGain": "Already optimal: compressing would not make this file smaller.",
   "error.cancelled": "Cancelled.",
   "error.sidecar": "An external tool failed.",

@@ -9,6 +9,7 @@
 //! their phase starts (ROADMAP.md); `registry()` reports what exists.
 
 pub mod clipboard_image;
+pub mod crop_stretch;
 pub mod imageio;
 pub mod pixel_art;
 pub mod resize;
@@ -21,7 +22,7 @@ pub fn registry() -> Vec<ToolInfo> {
     let entry = |id, status, phase| ToolInfo { id, status, phase };
     vec![
         entry(Resize, ToolStatus::Preview, 1),
-        entry(CropStretch, ToolStatus::Planned, 2),
+        entry(CropStretch, ToolStatus::Preview, 2),
         entry(Compress, ToolStatus::Planned, 3),
         entry(TextureRipper, ToolStatus::Planned, 5),
         entry(Upscale, ToolStatus::Planned, 6),

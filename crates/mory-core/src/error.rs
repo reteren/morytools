@@ -27,6 +27,12 @@ pub enum MoryError {
     #[error("the requested size is larger than the original ({orig_w}x{orig_h})")]
     WouldUpscale { orig_w: u32, orig_h: u32 },
 
+    #[error("crop rectangle must have a nonzero width and height")]
+    CropEmpty,
+
+    #[error("crop rectangle is outside the image")]
+    CropOutOfBounds,
+
     /// Compress produced a file that is not smaller than the input. Nothing is
     /// written; the user sees why (docs/tools/compress.md, "Q3").
     #[error("the file is already optimal: compressing it would not make it smaller")]
@@ -60,6 +66,8 @@ impl MoryError {
             MoryError::Unsupported(_) => "unsupported",
             MoryError::InvalidParams(_) => "invalidParams",
             MoryError::WouldUpscale { .. } => "wouldUpscale",
+            MoryError::CropEmpty => "cropEmpty",
+            MoryError::CropOutOfBounds => "cropOutOfBounds",
             MoryError::NoGain => "noGain",
             MoryError::Cancelled => "cancelled",
             MoryError::Sidecar { .. } => "sidecar",
