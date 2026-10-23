@@ -77,6 +77,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(move |app| {
+            clipboard::cleanup_old_files();
             if !request.is_empty() {
                 app.state::<AppState>().set_initial_launch(request.clone());
             }

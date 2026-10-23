@@ -3,18 +3,22 @@
 //! Phase 1 scope: still images, animated GIF and animated WebP. Video goes
 //! through FFmpeg in Phase 8.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::Path;
 
+use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
-use image::{AnimationDecoder, Frame, ImageDecoder};
+use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder};
 use mory_core::{media, JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use webp_animation::{AnimParams, Encoder, EncoderOptions};
 
 use crate::imageio;
+
+#[cfg(test)]
+use image::metadata::Orientation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -117,34 +121,49 @@ pub fn run(input: &Path, output: &Path, p: &ResizeParams, ctx: &JobContext) -> M
 
 fn run_gif(input: &Path, output: &Path, p: &ResizeParams, ctx: &JobContext) -> MoryResult<ResizeOutcome> {
     ctx.check()?;
-    let frames = imageio::load_gif_frames(input)?;
-    let first = frames.first().ok_or_else(|| MoryError::Image("GIF has no frames".into()))?;
-    let (ow, oh) = first.buffer().dimensions();
-    validate(ow, oh, p)?;
-
-    let total = frames.len() as f32;
-    let mut out = Vec::with_capacity(frames.len());
-    for (i, frame) in frames.into_iter().enumerate() {
+    let mut output_created = false;
+    let result = (|| {
+        let decoder = GifDecoder::new(BufReader::new(File::open(input)?)).map_err(imageio::img_err)?;
+        let (ow, oh) = decoder.dimensions();
+        validate(ow, oh, p)?;
+        let mut encoder = GifEncoder::new(File::create(output)?);
+        output_created = true;
+        encoder.set_repeat(Repeat::Infinite).map_err(imageio::img_err)?;
+        let mut count = 0i32;
+        for result in decoder.into_frames() {
+            ctx.check()?;
+            let frame = result.map_err(imageio::img_err)?;
+            ctx.check()?;
+            let delay = frame.delay();
+            let buf = image::imageops::resize(frame.buffer(), p.width, p.height, p.filter.to_image());
+            ctx.check()?;
+            encoder.encode_frame(Frame::from_parts(buf, 0, 0, delay)).map_err(imageio::img_err)?;
+            count += 1;
+            ctx.progress(0.1 + 0.8 * (1.0 - 0.5f32.powi(count)));
+            ctx.check()?;
+        }
+        if count == 0 {
+            return Err(MoryError::Image("GIF has no frames".into()));
+        }
+        drop(encoder);
         ctx.check()?;
-        let delay = frame.delay();
-        let buf = image::imageops::resize(frame.buffer(), p.width, p.height, p.filter.to_image());
-        out.push(Frame::from_parts(buf, 0, 0, delay));
-        ctx.progress(0.9 * (i as f32 + 1.0) / total);
+        ctx.progress(1.0);
+        Ok(ResizeOutcome { width: p.width, height: p.height, bytes: fs::metadata(output)?.len() })
+    })();
+    if output_created && result.is_err() {
+        let _ = fs::remove_file(output);
     }
-
-    ctx.check()?;
-    imageio::save_gif_frames(out, output)?;
-    ctx.progress(1.0);
-    Ok(ResizeOutcome { width: p.width, height: p.height, bytes: std::fs::metadata(output)?.len() })
+    result
 }
 
 fn run_webp(
-    decoder: WebPDecoder<BufReader<File>>,
+    mut decoder: WebPDecoder<BufReader<File>>,
     output: &Path,
     p: &ResizeParams,
     ctx: &JobContext,
 ) -> MoryResult<ResizeOutcome> {
-    let (ow, oh) = decoder.dimensions();
+    let orientation = decoder.orientation().map_err(imageio::img_err)?;
+    let (ow, oh) = imageio::oriented_size(decoder.dimensions(), orientation);
     validate(ow, oh, p)?;
     let loop_count = match decoder.loop_count() {
         image::metadata::LoopCount::Infinite => 0,
@@ -161,13 +180,18 @@ fn run_webp(
     for result in decoder.into_frames() {
         ctx.check()?;
         let frame = result.map_err(imageio::img_err)?;
-        let resized = image::imageops::resize(frame.buffer(), p.width, p.height, p.filter.to_image());
+        let delay = frame.delay();
+        let mut oriented = DynamicImage::ImageRgba8(frame.into_buffer());
+        oriented.apply_orientation(orientation);
+        let resized = image::imageops::resize(&oriented.into_rgba8(), p.width, p.height, p.filter.to_image());
         ctx.check()?;
         encoder
             .add_frame(resized.as_raw(), timestamp)
             .map_err(|e| MoryError::Image(format!("WebP frame: {e}")))?;
-        let (numerator, denominator) = frame.delay().numer_denom_ms();
-        let duration = numerator / denominator;
+        let (numerator, denominator) = delay.numer_denom_ms();
+        // libwebp requires increasing timestamps; preserve sub-millisecond and
+        // zero-delay frames as the shortest representable interval, 1 ms.
+        let duration = (numerator / denominator).max(1);
         timestamp = timestamp
             .checked_add(
                 i32::try_from(duration).map_err(|_| MoryError::Image("WebP duration is too long".into()))?,
@@ -193,6 +217,38 @@ mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
     use mory_core::CancelToken;
+
+    fn first_anmf_offset(bytes: &[u8]) -> usize {
+        let mut offset = 12;
+        while offset + 8 <= bytes.len() {
+            let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+            if &bytes[offset..offset + 4] == b"ANMF" {
+                return offset;
+            }
+            offset += 8 + size + (size & 1);
+        }
+        panic!("animated WebP has no ANMF chunk");
+    }
+
+    fn add_webp_orientation(bytes: &mut Vec<u8>, orientation: u8) {
+        assert_eq!(&bytes[12..16], b"VP8X");
+        bytes[20] |= 0x08; // EXIF flag in VP8X
+        let mut exif = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0];
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&(orientation as u16).to_le_bytes());
+        exif.extend_from_slice(&0u16.to_le_bytes());
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(b"EXIF");
+        bytes.extend_from_slice(&(exif.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&exif);
+        if exif.len() % 2 != 0 {
+            bytes.push(0);
+        }
+        let riff_size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    }
 
     #[test]
     fn proportional_rounds_and_never_hits_zero() {
@@ -280,7 +336,62 @@ mod tests {
     }
 
     #[test]
-    fn gif_cancel_stops_before_writing_result() {
+    fn zero_duration_webp_frame_gets_one_millisecond() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("zero.webp");
+        let mut encoder = Encoder::new((8, 4)).unwrap();
+        for (i, timestamp) in [0, 100].into_iter().enumerate() {
+            let pixels = RgbaImage::from_pixel(8, 4, Rgba([i as u8 * 100, 20, 40, 255]));
+            encoder.add_frame(pixels.as_raw(), timestamp).unwrap();
+        }
+        let mut bytes = encoder.finalize(200).unwrap().to_vec();
+        let offset = first_anmf_offset(&bytes);
+        bytes[offset + 20..offset + 23].fill(0);
+        fs::write(&src, bytes).unwrap();
+        let source_decoder = WebPDecoder::new(BufReader::new(File::open(&src).unwrap())).unwrap();
+        let source_frames = source_decoder.into_frames().collect_frames().unwrap();
+        assert_eq!(source_frames[0].delay().numer_denom_ms(), (0, 1));
+
+        let out = dir.path().join("resized.webp");
+        let p = ResizeParams { width: 4, height: 2, filter: ResizeFilter::Nearest };
+        run(&src, &out, &p, &JobContext::detached()).unwrap();
+        let decoder = WebPDecoder::new(BufReader::new(File::open(&out).unwrap())).unwrap();
+        let frames = decoder.into_frames().collect_frames().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].delay().numer_denom_ms(), (1, 1));
+    }
+
+    #[test]
+    fn animated_webp_applies_exif_orientation_to_each_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("rotated.webp");
+        let mut encoder = Encoder::new((4, 2)).unwrap();
+        for (i, timestamp) in [0, 100].into_iter().enumerate() {
+            let mut pixels = RgbaImage::from_pixel(4, 2, Rgba([i as u8 * 50, 0, 0, 255]));
+            pixels.put_pixel(0, 1, Rgba([0, 255, 0, 255]));
+            pixels.put_pixel(3, 0, Rgba([0, 0, 255, 255]));
+            encoder.add_frame(pixels.as_raw(), timestamp).unwrap();
+        }
+        let mut bytes = encoder.finalize(200).unwrap().to_vec();
+        add_webp_orientation(&mut bytes, 6);
+        fs::write(&src, bytes).unwrap();
+        let mut source_decoder = WebPDecoder::new(BufReader::new(File::open(&src).unwrap())).unwrap();
+        assert_eq!(source_decoder.orientation().unwrap(), Orientation::Rotate90);
+        assert_eq!(imageio::dimensions(&src).unwrap(), (2, 4));
+
+        let out = dir.path().join("upright.webp");
+        let p = ResizeParams { width: 2, height: 4, filter: ResizeFilter::Nearest };
+        run(&src, &out, &p, &JobContext::detached()).unwrap();
+        let decoder = WebPDecoder::new(BufReader::new(File::open(&out).unwrap())).unwrap();
+        let frames = decoder.into_frames().collect_frames().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert!(frames.iter().all(|frame| frame.buffer().dimensions() == (2, 4)));
+        assert_eq!(frames[0].buffer().get_pixel(0, 0), &Rgba([0, 255, 0, 255]));
+        assert_eq!(frames[0].buffer().get_pixel(1, 3), &Rgba([0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn gif_cancel_during_stream_removes_partial_output() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("in.gif");
         let frames: Vec<Frame> =
@@ -290,6 +401,24 @@ mod tests {
         let cancel_on_progress = token.clone();
         let ctx = JobContext::new(token, move |_| cancel_on_progress.cancel());
         let out = dir.path().join("out.gif");
+        let p = ResizeParams { width: 20, height: 10, filter: ResizeFilter::Nearest };
+        assert!(matches!(run(&src, &out, &p, &ctx), Err(MoryError::Cancelled)));
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn gif_cancel_after_last_frame_removes_partial_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("single.gif");
+        imageio::save_gif_frames(
+            vec![Frame::new(RgbaImage::from_pixel(40, 20, Rgba([10, 20, 30, 255])))],
+            &src,
+        )
+        .unwrap();
+        let token = CancelToken::new();
+        let cancel_on_progress = token.clone();
+        let ctx = JobContext::new(token, move |_| cancel_on_progress.cancel());
+        let out = dir.path().join("partial.gif");
         let p = ResizeParams { width: 20, height: 10, filter: ResizeFilter::Nearest };
         assert!(matches!(run(&src, &out, &p, &ctx), Err(MoryError::Cancelled)));
         assert!(!out.exists());

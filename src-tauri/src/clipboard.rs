@@ -1,13 +1,15 @@
 //! Windows clipboard plumbing for Explorer file lists and image formats.
 //! Image decoding and conversion live in mory-tools.
 
+use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mory_core::{MoryError, MoryResult};
 use windows::core::w;
-use windows::Win32::Foundation::{GlobalFree, HANDLE};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
@@ -15,8 +17,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
-const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
 const CF_HDROP: u32 = 15;
+static COPY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn clipboard_error(context: &str, error: impl std::fmt::Display) -> MoryError {
     MoryError::Other(format!("clipboard {context}: {error}"))
@@ -25,11 +28,11 @@ fn clipboard_error(context: &str, error: impl std::fmt::Display) -> MoryError {
 struct ClipboardGuard;
 
 impl ClipboardGuard {
-    fn open() -> MoryResult<Self> {
+    fn open(owner: Option<HWND>) -> MoryResult<Self> {
         for attempt in 0..10 {
             // Windows permits one clipboard owner at a time. A short retry
             // covers transient contention with Explorer and screenshot tools.
-            if unsafe { OpenClipboard(None) }.is_ok() {
+            if unsafe { OpenClipboard(owner) }.is_ok() {
                 return Ok(Self);
             }
             if attempt < 9 {
@@ -51,7 +54,7 @@ impl Drop for ClipboardGuard {
 /// Reads only paths while holding the clipboard lock. File probing happens
 /// later through the same intake as drag and drop.
 pub fn copied_file_paths() -> MoryResult<Option<Vec<String>>> {
-    let _guard = ClipboardGuard::open()?;
+    let _guard = ClipboardGuard::open(None)?;
     if unsafe { IsClipboardFormatAvailable(CF_HDROP) }.is_err() {
         return Ok(None);
     }
@@ -99,17 +102,62 @@ pub fn build_cf_hdrop(paths: &[PathBuf]) -> MoryResult<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Files placed on the clipboard outlive the current staging session.
+pub fn durable_copy(path: &Path) -> MoryResult<PathBuf> {
+    copy_to_dir(path, &clipboard_dir())
+}
+
+fn copy_to_dir(path: &Path, dir: &Path) -> MoryResult<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let name =
+        path.file_name().ok_or_else(|| MoryError::InvalidParams("clipboard file has no name".into()))?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let counter = COPY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dest = dir.join(format!("{}-{stamp}-{counter}-{}", std::process::id(), name.to_string_lossy()));
+    fs::copy(path, &dest)?;
+    Ok(dest)
+}
+
+fn clipboard_dir() -> PathBuf {
+    std::env::temp_dir().join("morytools").join("clipboard")
+}
+
+/// On startup, discard earlier copies unless the clipboard still advertises
+/// their paths. A busy clipboard leaves all copies intact until a later start.
+pub fn cleanup_old_files() {
+    let Ok(active) = copied_file_paths() else { return };
+    cleanup_except(
+        &clipboard_dir(),
+        &active.unwrap_or_default().into_iter().map(PathBuf::from).collect::<Vec<_>>(),
+    );
+}
+
+fn cleanup_except(dir: &Path, active: &[PathBuf]) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && !active.contains(&path) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// Publishes an already staged result as both an image and a file. Explorer
-/// reads CF_HDROP; image editors and chat apps can read PNG or CF_DIB.
-pub fn write_image_and_file(path: &Path, png: &[u8], dib: &[u8]) -> MoryResult<()> {
+/// reads CF_HDROP; image editors and chat apps can read PNG or CF_DIBV5.
+pub fn write_image_and_file(owner: usize, path: &Path, png: &[u8], dib_v5: &[u8]) -> MoryResult<()> {
     let hdrop = build_cf_hdrop(&[path.to_path_buf()])?;
-    let _guard = ClipboardGuard::open()?;
-    unsafe { EmptyClipboard() }.map_err(|e| clipboard_error("clear", e))?;
     let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     let image_png_format = unsafe { RegisterClipboardFormatW(w!("image/png")) };
+    if png_format == 0 || image_png_format == 0 {
+        return Err(MoryError::Other("clipboard PNG format registration failed".into()));
+    }
+    // Tauri's HWND comes from windows 0.62; this crate uses windows 0.61.
+    // Pass its raw pointer-sized value across the blocking-thread boundary.
+    let _guard = ClipboardGuard::open(Some(HWND(owner as *mut _)))?;
+    unsafe { EmptyClipboard() }.map_err(|e| clipboard_error("clear", e))?;
     set_clipboard_raw(png_format, png)?;
     set_clipboard_raw(image_png_format, png)?;
-    set_clipboard_raw(CF_DIB, dib)?;
+    set_clipboard_raw(CF_DIBV5, dib_v5)?;
     set_clipboard_hdrop(&hdrop)?;
     Ok(())
 }
@@ -167,5 +215,27 @@ mod tests {
             .map(|path| PathBuf::from(OsString::from_wide(path)))
             .collect();
         assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn cleanup_preserves_the_current_clipboard_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let active = temp.path().join("active.png");
+        let stale = temp.path().join("stale.png");
+        fs::write(&active, b"active").unwrap();
+        fs::write(&stale, b"stale").unwrap();
+        cleanup_except(temp.path(), std::slice::from_ref(&active));
+        assert!(active.exists());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn clipboard_copy_survives_source_removal() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source.png");
+        fs::write(&source, b"result bytes").unwrap();
+        let copied = copy_to_dir(&source, &temp.path().join("clipboard")).unwrap();
+        fs::remove_file(source).unwrap();
+        assert_eq!(fs::read(copied).unwrap(), b"result bytes");
     }
 }

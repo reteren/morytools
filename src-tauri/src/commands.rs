@@ -278,16 +278,31 @@ pub fn save_result_to(state: State<'_, AppState>, staged: String, dest: String) 
 // clipboard
 // ---------------------------------------------------------------------------
 
-/// Ctrl+C publishes a staged result as a file plus PNG and DIB image formats.
+/// Ctrl+C publishes a staged result as a durable file plus PNG and DIBV5.
 #[tauri::command]
-pub async fn copy_image_to_clipboard(state: State<'_, AppState>, path: String) -> Result<(), MoryError> {
+pub async fn copy_image_to_clipboard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), MoryError> {
     let path = PathBuf::from(path);
     if !state.staging.contains(&path) || !path.is_file() {
         return Err(MoryError::InvalidParams("not a staged result".into()));
     }
+    let owner = app
+        .get_webview_window("main")
+        .ok_or_else(|| MoryError::Other("main window is unavailable".into()))?
+        .hwnd()
+        .map_err(|e| MoryError::Other(format!("main window handle: {e}")))?
+        .0 as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        let (png, dib) = mory_tools::clipboard_image::formats_from_path(&path)?;
-        crate::clipboard::write_image_and_file(&path, &png, &dib)
+        let (png, dib_v5) = mory_tools::clipboard_image::formats_from_path(&path)?;
+        let durable = crate::clipboard::durable_copy(&path)?;
+        let result = crate::clipboard::write_image_and_file(owner, &durable, &png, &dib_v5);
+        if result.is_err() {
+            let _ = fs::remove_file(&durable);
+        }
+        result
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?

@@ -13,6 +13,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::Path;
 
 use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
+use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader};
 use mory_core::{media, MoryError, MoryResult};
 
@@ -31,9 +32,22 @@ pub fn load_oriented(path: &Path) -> MoryResult<DynamicImage> {
     Ok(img)
 }
 
-/// Pixel dimensions without decoding the whole image.
+/// Display dimensions after EXIF orientation, without decoding pixels.
 pub fn dimensions(path: &Path) -> MoryResult<(u32, u32)> {
-    ImageReader::open(path)?.with_guessed_format()?.into_dimensions().map_err(img_err)
+    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut decoder = reader.into_decoder().map_err(img_err)?;
+    let orientation = decoder.orientation().map_err(img_err)?;
+    Ok(oriented_size(decoder.dimensions(), orientation))
+}
+
+pub(crate) fn oriented_size((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (height, width),
+        _ => (width, height),
+    }
 }
 
 /// Encoder chosen from the output extension.
