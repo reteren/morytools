@@ -56,16 +56,17 @@ mod imp {
 
     /// Writes the menu for every supported extension. Existing entries are
     /// replaced, so this is also how the menu is refreshed after an update or
-    /// a settings change.
-    pub fn register(exe: &str, enabled: &[ToolId], ready: &[ToolId]) -> io::Result<()> {
+    /// a settings change. `ready(tool, ext)`: can the tool process that
+    /// extension today; extensions with no ready tool get no menu at all.
+    pub fn register(exe: &str, enabled: &[ToolId], ready: &dyn Fn(ToolId, &str) -> bool) -> io::Result<()> {
         unregister()?;
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for kind in MENU_KINDS {
-            let items = build_menu(kind, enabled, ready);
-            if items.is_empty() {
-                continue;
-            }
             for ext in kind.extensions() {
+                let items = build_menu(kind, enabled, &|tool| ready(tool, ext));
+                if items.is_empty() {
+                    continue;
+                }
                 let (root, _) = hkcu.create_subkey(verb_path(ext))?;
                 root.set_value("MUIVerb", &"morytools")?;
                 root.set_value("Icon", &format!("\"{exe}\",0"))?;
@@ -102,7 +103,11 @@ mod imp {
 
     use mory_core::ToolId;
 
-    pub fn register(_exe: &str, _enabled: &[ToolId], _ready: &[ToolId]) -> io::Result<()> {
+    pub fn register(
+        _exe: &str,
+        _enabled: &[ToolId],
+        _ready: &dyn Fn(ToolId, &str) -> bool,
+    ) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is Windows-only"))
     }
 

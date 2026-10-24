@@ -9,7 +9,7 @@
   import { LANGUAGE_NAMES, t } from '../lib/i18n/index.svelte'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
-  import type { ConflictPolicy } from '../lib/types'
+  import type { ConflictPolicy, ToolId } from '../lib/types'
 
   const THEMES = [
     'darkblue',
@@ -45,6 +45,15 @@
         .replaceAll('{date}', new Date().toISOString().slice(0, 10)) + '.png'
     )
   })
+
+  // Tools that can appear in the Explorer menu today: implemented ones.
+  const menuTools = $derived(app.tools.filter((tool) => tool.status !== 'planned' && tool.id !== 'editor').map((tool) => tool.id))
+
+  function toggleMenuTool(id: ToolId, on: boolean): void {
+    if (!s) return
+    s.shell.tools = on ? [...s.shell.tools.filter((t) => t !== id), id] : s.shell.tools.filter((t) => t !== id)
+    saveSettingsSoon()
+  }
 
   async function browse(): Promise<void> {
     if (!s) return
@@ -158,6 +167,15 @@
           <input type="checkbox" bind:checked={s.shell.contextMenu} onchange={saveSettingsSoon} />
           {t('settings.explorer.enable')}
         </label>
+        {#if s.shell.contextMenu}
+          <p class="muted small">{t('settings.explorer.tools')}</p>
+          {#each menuTools as id (id)}
+            <label class="check">
+              <input type="checkbox" checked={s.shell.tools.includes(id)} onchange={(e) => toggleMenuTool(id, e.currentTarget.checked)} />
+              {t(`tool.${id}.name`)}
+            </label>
+          {/each}
+        {/if}
         <p class="muted small">{t('settings.explorer.note')}</p>
       </section>
 

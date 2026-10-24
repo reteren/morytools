@@ -20,7 +20,7 @@
   let dragging = $state(false)
 
   async function handleLaunch(req: LaunchRequest): Promise<void> {
-    // Quick actions (headless) arrive in Phase 4; until then they open the tool.
+    // Quick actions never get here: Rust runs them headless (quick.rs).
     if (req.tool) {
       const files = req.files.length ? await ipc.probeFiles(req.files) : []
       openTool(req.tool, files)
@@ -50,8 +50,10 @@
         setSystemLanguages(systemLanguages)
         applyAppearance(settings)
         const initial = await ipc.takeInitialLaunch()
-        if (disposed) return
-        if (initial) await handleLaunch(initial)
+        for (const req of initial) {
+          if (disposed) return
+          await handleLaunch(req)
+        }
       } catch (e) {
         if (!disposed) toast(errorText(ipc.asMoryError(e)))
       }

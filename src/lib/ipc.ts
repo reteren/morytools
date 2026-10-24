@@ -31,7 +31,8 @@ export const getSettings = () => invoke<Settings>('get_settings')
 export const getSystemLanguages = () => invoke<string[]>('get_system_languages')
 export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings })
 export const defaultOutputFolder = () => invoke<string>('default_output_folder')
-export const takeInitialLaunch = () => invoke<LaunchRequest | null>('take_initial_launch')
+/** Launch batches that arrived before the frontend listened. */
+export const takeInitialLaunch = () => invoke<LaunchRequest[]>('take_initial_launch')
 
 export function onLaunchRequest(cb: (req: LaunchRequest) => void): Promise<UnlistenFn> {
   return listen<LaunchRequest>(EVENTS.launchRequest, (e) => cb(e.payload))

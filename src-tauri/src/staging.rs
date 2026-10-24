@@ -6,8 +6,9 @@
 //! drag-out work before anything has touched the user's folders.
 //!
 //! The folder is removed on exit; leftovers from a crash are removed on the
-//! next start. Only one instance runs (single-instance plugin), so any other
-//! `session-*` folder is stale.
+//! next start. "Leftover" means its process is gone: Explorer starts a
+//! short-lived `morytools.exe` per selected file, and those must not wipe the
+//! running instance's unsaved results.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,12 @@ impl Staging {
         if let Ok(entries) = fs::read_dir(&base) {
             for e in entries.flatten() {
                 let p = e.path();
-                let stale = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("session-"));
+                let pid = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix("session-"))
+                    .and_then(|n| n.parse::<u32>().ok());
+                let stale = pid.is_some_and(|pid| !process_alive(pid));
                 if stale && p != dir {
                     let _ = fs::remove_dir_all(&p);
                 }
@@ -65,9 +71,38 @@ impl Staging {
     }
 }
 
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: the handle is checked, only queried, and closed before return.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code = 0u32;
+        let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
+        let _ = CloseHandle(handle);
+        alive
+    }
+}
+
+#[cfg(not(windows))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_live_and_dead_processes() {
+        assert!(process_alive(std::process::id()));
+        assert!(!process_alive(u32::MAX - 1));
+    }
 
     #[test]
     fn original_stem_strips_counter() {

@@ -4,7 +4,10 @@
 
 mod clipboard;
 mod commands;
+mod explorer;
+mod launches;
 mod logging;
+mod quick;
 mod shell;
 mod staging;
 mod state;
@@ -13,8 +16,8 @@ mod system_language;
 use std::path::PathBuf;
 
 use mory_core::settings;
-use mory_core::{LaunchRequest, ShellCommand, ToolStatus};
-use tauri::{Emitter, Manager, RunEvent};
+use mory_core::{LaunchRequest, ShellCommand};
+use tauri::{Manager, RunEvent};
 
 pub use state::AppState;
 
@@ -64,23 +67,24 @@ pub fn run() {
         // one per selected file) hands its argv to us and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let req = LaunchRequest::parse(argv.into_iter().skip(1));
-            if !req.is_empty() {
-                let _ = app.emit(events::LAUNCH_REQUEST, &req);
+            // Quick actions stay headless; anything else brings the window up.
+            if !req.quick {
+                show_main(app);
             }
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            launches::receive(app, req);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         .setup(move |app| {
             clipboard::cleanup_old_files();
-            if !request.is_empty() {
-                app.state::<AppState>().set_initial_launch(request.clone());
+            // The window starts hidden (tauri.conf.json) so a quick action
+            // from Explorer never flashes it.
+            if !request.quick {
+                show_main(app.handle());
             }
+            launches::receive(app.handle(), request.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -112,22 +116,19 @@ pub fn run() {
     });
 }
 
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 fn handle_shell_command(cmd: ShellCommand) -> i32 {
     let result = match cmd {
         ShellCommand::Register => {
             let s = settings::load(&config_dir().join("settings.json"));
-            let ready: Vec<_> = mory_tools::registry()
-                .into_iter()
-                .filter(|t| t.status != ToolStatus::Planned)
-                .map(|t| t.id)
-                .collect();
-            std::env::current_exe().and_then(|exe| {
-                if s.shell.context_menu {
-                    mory_shell::registry::register(&exe.to_string_lossy(), &s.shell.tools, &ready)
-                } else {
-                    mory_shell::registry::unregister()
-                }
-            })
+            explorer::apply_explorer_menu(&s.shell)
         }
         ShellCommand::Unregister => mory_shell::registry::unregister(),
     };

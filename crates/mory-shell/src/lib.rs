@@ -108,14 +108,11 @@ pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
 /// Items of the `morytools ▸` submenu for one file kind.
 ///
 /// `enabled`: tools ticked in Settings → Explorer menu.
-/// `ready`: tools that are implemented (status ≠ planned).
-pub fn build_menu(kind: MediaKind, enabled: &[ToolId], ready: &[ToolId]) -> Vec<MenuItem> {
+/// `ready`: whether a tool can process this file type today.
+pub fn build_menu(kind: MediaKind, enabled: &[ToolId], ready: &dyn Fn(ToolId) -> bool) -> Vec<MenuItem> {
     let mut items = Vec::new();
     for (i, tool) in ToolId::ALL.into_iter().enumerate() {
-        if !tool.in_explorer()
-            || !enabled.contains(&tool)
-            || !ready.contains(&tool)
-            || !tool.accepts().contains(&kind)
+        if !tool.in_explorer() || !enabled.contains(&tool) || !ready(tool) || !tool.accepts().contains(&kind)
         {
             continue;
         }
@@ -196,13 +193,17 @@ mod tests {
         ToolId::ALL.to_vec()
     }
 
+    fn any(_: ToolId) -> bool {
+        true
+    }
+
     fn find<'a>(items: &'a [MenuItem], suffix: &str) -> Option<&'a MenuItem> {
         items.iter().find(|i| i.key.ends_with(suffix))
     }
 
     #[test]
     fn not_ready_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &all(), &[ToolId::CropStretch]);
+        let items = build_menu(MediaKind::Image, &all(), &|t| t == ToolId::CropStretch);
         assert!(find(&items, "_upscale").is_none());
         let crop = find(&items, "_crop-stretch").expect("crop & stretch in menu");
         assert!(find(&crop.children, "_half").is_some());
@@ -211,7 +212,7 @@ mod tests {
 
     #[test]
     fn disabled_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &all());
+        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any);
         assert_eq!(items.len(), 1);
         assert!(items[0].key.ends_with("_crop-stretch"));
         assert_eq!(items[0].children.len(), 3);
@@ -219,21 +220,21 @@ mod tests {
 
     #[test]
     fn only_tools_for_the_kind() {
-        let items = build_menu(MediaKind::Pdf, &all(), &all());
+        let items = build_menu(MediaKind::Pdf, &all(), &any);
         assert!(find(&items, "_crop-stretch").is_none());
         assert!(find(&items, "_pdf-editor").is_some());
     }
 
     #[test]
     fn video_crop_stretch_has_no_raster_presets() {
-        let items = build_menu(MediaKind::Video, &all(), &all());
+        let items = build_menu(MediaKind::Video, &all(), &any);
         let crop = find(&items, "_crop-stretch").unwrap();
         assert_eq!(crop.children.len(), 1);
     }
 
     #[test]
     fn keys_sort_in_tool_order() {
-        let items = build_menu(MediaKind::Image, &all(), &all());
+        let items = build_menu(MediaKind::Image, &all(), &any);
         let keys: Vec<_> = items.iter().map(|i| i.key.clone()).collect();
         let mut sorted = keys.clone();
         sorted.sort();

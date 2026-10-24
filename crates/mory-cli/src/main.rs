@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use mory_core::naming::{render_template, NameParts, DEFAULT_TEMPLATE};
-use mory_core::{JobContext, MediaKind, MoryError, ToolId, ToolStatus};
+use mory_core::{JobContext, MediaKind, MoryError, ToolId};
 use mory_tools::compress;
 use mory_tools::crop_stretch::{self, CropRect, CropStretchParams, OutputSize, ResampleFilter};
 
@@ -191,11 +191,10 @@ fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
         .into_iter()
         .find(|k| format!("{k:?}").eq_ignore_ascii_case(kind))
         .unwrap_or(MediaKind::Image);
-    let ready: Vec<ToolId> = if args.iter().any(|a| a == "--all") {
-        ToolId::ALL.to_vec()
-    } else {
-        mory_tools::registry().into_iter().filter(|t| t.status != ToolStatus::Planned).map(|t| t.id).collect()
-    };
+    let all = args.iter().any(|a| a == "--all");
+    // The first extension of the kind a tool opens decides; the real menu is
+    // written per extension (`--register-shell`).
+    let ready = |tool: ToolId| all || kind.extensions().iter().any(|ext| mory_tools::opens(tool, ext));
     let enabled = mory_core::settings::Settings::default().shell.tools;
     let items = mory_shell::build_menu(kind, &enabled, &ready);
     println!("morytools ▸ ({kind:?})");

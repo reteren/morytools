@@ -45,7 +45,12 @@ pub fn get_system_languages() -> Vec<String> {
 #[tauri::command]
 pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
     settings::save(&state.settings_path, &settings)?;
-    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    let old =
+        std::mem::replace(&mut *state.settings.lock().unwrap_or_else(|e| e.into_inner()), settings.clone());
+    // The Explorer menu follows the toggle and the tool list right away.
+    if old.shell != settings.shell {
+        crate::explorer::apply_explorer_menu(&settings.shell)?;
+    }
     Ok(())
 }
 
@@ -64,8 +69,8 @@ fn default_folder(app: &AppHandle) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn take_initial_launch(state: State<'_, AppState>) -> Option<LaunchRequest> {
-    state.take_initial_launch()
+pub fn take_initial_launch(state: State<'_, AppState>) -> Vec<LaunchRequest> {
+    state.launches.take_for_frontend()
 }
 
 // ---------------------------------------------------------------------------
@@ -272,31 +277,57 @@ pub async fn save_result(
     }
     let settings = state.settings();
     let source = source.map(PathBuf::from);
-
-    let dir = match (settings.output.location, &source) {
-        (OutputLocation::NextToOriginal, Some(src)) if !state.staging.contains(src) => {
-            src.parent().map(Path::to_path_buf).unwrap_or_else(|| default_folder(&app))
-        }
-        _ => settings.output.folder.clone().unwrap_or_else(|| default_folder(&app)),
-    };
-    fs::create_dir_all(&dir)?;
-
-    let stem = source.as_deref().map(stem_of).unwrap_or_else(|| Staging::original_stem(&staged));
-    let today = naming::today();
-    let name = naming::render_template(
-        &settings.output.name_template,
-        &NameParts { stem: &stem, tool_suffix: tool.file_suffix(), width, height, date: Some(&today) },
-    );
-    let ext = media::extension(&staged);
     let policy = if overwrite { naming::ConflictPolicy::Overwrite } else { settings.output.conflict };
-
-    match naming::resolve_conflict(&dir, &name, &ext, policy, |p| p.exists()) {
+    let target = OutputTarget { source: source.as_deref(), tool, width, height };
+    match output_path(&app, &state, &settings, &staged, &target, policy)? {
         Resolved::Write(dest) => {
             fs::copy(&staged, &dest)?;
             Ok(SaveOutcome::Saved { path: dest.to_string_lossy().into_owned() })
         }
         Resolved::NeedsAnswer(dest) => Ok(SaveOutcome::Exists { path: dest.to_string_lossy().into_owned() }),
     }
+}
+
+/// What a saved file is named after.
+pub(crate) struct OutputTarget<'a> {
+    pub source: Option<&'a Path>,
+    pub tool: ToolId,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Where Save writes a staged result: Settings → Output folder or next to
+/// the original, named by the template, with the conflict policy applied.
+/// Shared by Save and the headless quick actions.
+pub(crate) fn output_path(
+    app: &AppHandle,
+    state: &AppState,
+    settings: &Settings,
+    staged: &Path,
+    target: &OutputTarget<'_>,
+    policy: naming::ConflictPolicy,
+) -> MoryResult<Resolved> {
+    let dir = match (settings.output.location, target.source) {
+        (OutputLocation::NextToOriginal, Some(src)) if !state.staging.contains(src) => {
+            src.parent().map(Path::to_path_buf).unwrap_or_else(|| default_folder(app))
+        }
+        _ => settings.output.folder.clone().unwrap_or_else(|| default_folder(app)),
+    };
+    fs::create_dir_all(&dir)?;
+    let stem = target.source.map(stem_of).unwrap_or_else(|| Staging::original_stem(staged));
+    let today = naming::today();
+    let name = naming::render_template(
+        &settings.output.name_template,
+        &NameParts {
+            stem: &stem,
+            tool_suffix: target.tool.file_suffix(),
+            width: target.width,
+            height: target.height,
+            date: Some(&today),
+        },
+    );
+    let ext = media::extension(staged);
+    Ok(naming::resolve_conflict(&dir, &name, &ext, policy, |p| p.exists()))
 }
 
 /// Save As (Ctrl+Shift+S): the frontend already asked for the path.

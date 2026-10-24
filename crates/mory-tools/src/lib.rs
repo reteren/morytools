@@ -36,8 +36,33 @@ pub fn registry() -> Vec<ToolInfo> {
     ]
 }
 
+/// Extensions the image tools decode (the `image` features in Cargo.toml).
+const RASTER: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "tif", "tiff", "tga", "ico"];
+
+/// Whether `tool` can really process a file with extension `ext` today. The
+/// Explorer menu is built from this per extension, so it never offers an
+/// action that would fail (a Compress entry on .mp4 before FFmpeg, say).
+pub fn opens(tool: ToolId, ext: &str) -> bool {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    match tool {
+        ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()),
+        ToolId::CropStretch => RASTER.contains(&ext.as_str()),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opens_only_what_is_implemented() {
+        use mory_core::ToolId::*;
+        assert!(super::opens(Compress, "PNG"));
+        assert!(super::opens(CropStretch, ".gif"));
+        assert!(!super::opens(Compress, "mp4"));
+        assert!(!super::opens(Compress, "avif"));
+        assert!(!super::opens(Upscale, "png"));
+    }
+
     #[test]
     fn registry_lists_every_tool_once() {
         let reg = super::registry();
