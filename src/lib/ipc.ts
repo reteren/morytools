@@ -8,6 +8,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   EVENTS,
   type AnimationInfo,
+  type CompressDefaults,
+  type CompressParams,
   type CropStretchParams,
   type FileInfo,
   type JobProgress,
@@ -57,6 +59,11 @@ export const cropStretch = (jobId: string, input: string, params: CropStretchPar
   invoke<StagedResult>('crop_stretch', { jobId, input, params })
 
 /** Frame timing for the timeline; null for still images. */
+export const compressImage = (jobId: string, input: string, params: CompressParams) =>
+  invoke<StagedResult>('compress_image', { jobId, input, params })
+
+export const compressDefaults = (strength: number) => invoke<CompressDefaults>('compress_defaults', { strength })
+
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 
 /** Bounding box of non-transparent pixels; null if fully transparent or opaque. */

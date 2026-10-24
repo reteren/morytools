@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
+use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -201,6 +202,34 @@ pub async fn crop_stretch(
         width: Some(outcome.width),
         height: Some(outcome.height),
     })
+}
+
+/// Compress: smaller file, same format. `noGain` when it would not shrink.
+#[tauri::command]
+pub async fn compress_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: CompressParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| compress::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
+}
+
+/// Per-format options a strength maps to, for the advanced panel.
+#[tauri::command]
+pub fn compress_defaults(strength: u8) -> FormatDefaults {
+    compress::defaults(strength)
 }
 
 /// Frame timing for the timeline. `None` for still images.

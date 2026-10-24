@@ -9,7 +9,7 @@ A local, all-in-one image and media toolkit for Windows: think iloveimg on your 
 | Tool | What it does | Phase |
 |---|---|---|
 | **Crop & Stretch** | Crop images, GIFs and video; trim and change speed per track | 2 |
-| **Compress** | Smaller files, same format: PNG palette quantisation, mozjpeg, FFmpeg | 3 |
+| **Compress** | Smaller files, same format: PNG palette quantisation, mozjpeg, FFmpeg | 3 · preview |
 | **Explorer menu** | Right-click any file → morytools ▸ … | 4 |
 | **Texture Ripper** | Cut flat textures out of photos at any angle (ShoeBox-style) | 5 |
 | **Upscale** | AI upscaling with Real-ESRGAN, Upscayl-style | 6 |

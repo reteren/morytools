@@ -5,6 +5,7 @@
 //! morytools-cli crop <input> [--rect x,y,w,h] [--half|--quarter|--scale 1.5|--size 800x600]
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
+//! morytools-cli compress <input> [--strength 0-100] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
 //!
@@ -17,6 +18,7 @@ use std::process::ExitCode;
 
 use mory_core::naming::{render_template, NameParts, DEFAULT_TEMPLATE};
 use mory_core::{JobContext, MediaKind, MoryError, ToolId, ToolStatus};
+use mory_tools::compress;
 use mory_tools::crop_stretch::{self, CropRect, CropStretchParams, OutputSize, ResampleFilter};
 
 fn main() -> ExitCode {
@@ -34,9 +36,10 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("crop") => cmd_crop(&args[1..]),
+        Some("compress") => cmd_compress(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -123,6 +126,34 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
     if let Some(info) = crop_stretch::probe_animation(&output)? {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
+    Ok(())
+}
+
+fn cmd_compress(args: &[String]) -> Result<(), MoryError> {
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let strength = parse_u32(args, "--strength")?.unwrap_or(u32::from(compress::DEFAULT_STRENGTH));
+    let strength =
+        u8::try_from(strength).map_err(|_| MoryError::InvalidParams("--strength is 0-100".into()))?;
+    let output =
+        flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Compress));
+    let started = std::time::Instant::now();
+    let out = compress::run(
+        &input,
+        &output,
+        &compress::CompressParams::with_strength(strength),
+        &JobContext::detached(),
+    )?;
+    println!(
+        "{} -> {} ({}x{}, {} -> {} bytes, {:+.1}%, {} ms)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.original_bytes,
+        out.bytes,
+        (out.bytes as f64 / out.original_bytes as f64 - 1.0) * 100.0,
+        started.elapsed().as_millis()
+    );
     Ok(())
 }
 

@@ -1086,6 +1086,11 @@
     background: var(--panel);
   }
 
+  /* A long panel scrolls; its rows must not shrink to fit instead. */
+  .panel > :global(*) {
+    flex-shrink: 0;
+  }
+
   .panel label {
     display: flex;
     flex-direction: column;

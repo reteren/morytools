@@ -93,6 +93,8 @@ pub fn run() {
             commands::probe_files,
             commands::cancel_job,
             commands::crop_stretch,
+            commands::compress_image,
+            commands::compress_defaults,
             commands::probe_animation,
             commands::save_result,
             commands::save_result_to,

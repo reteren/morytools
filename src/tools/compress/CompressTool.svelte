@@ -1,0 +1,780 @@
+<!--
+  Compress for images (docs/tools/compress.md).
+
+    file list with "before → after" (left) · before/after slider (center) · strength + advanced (right)
+
+  A batch tool from day one: one set of settings for every file. Moving the
+  strength slider throws away stale results and re-estimates the selected
+  file 300 ms after the slider stops; "Compress all" (Enter) runs the rest.
+  No undo (Q16): the tool does not edit, it produces files.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { ask, save } from '@tauri-apps/plugin-dialog'
+  import { revealItemInDir } from '@tauri-apps/plugin-opener'
+
+  import CompareSlider from '../../lib/components/CompareSlider.svelte'
+  import JobProgress from '../../lib/components/JobProgress.svelte'
+  import { errorText, t } from '../../lib/i18n/index.svelte'
+  import * as ipc from '../../lib/ipc'
+  import { actionFor, isEditable } from '../../lib/keys'
+  import { formatBytes, formatDelta } from '../../lib/format'
+  import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import type {
+    CompressDefaults,
+    CompressParams,
+    FileInfo,
+    JpegSubsampling,
+    MoryError,
+    StagedResult,
+  } from '../../lib/types'
+
+  type Format = keyof CompressDefaults
+
+  interface Item {
+    info: FileInfo
+    result: StagedResult | null
+    savedPath: string | null
+    error: MoryError | null
+    busy: boolean
+    cancelling: boolean
+    jobId: string | null
+    progress: number
+  }
+
+  const DEFAULT_STRENGTH = 40 // mirrors compress::DEFAULT_STRENGTH
+  const ESTIMATE_DELAY_MS = 300
+  const FORMAT_OF: Record<string, Format> = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', webp: 'webp', gif: 'gif' }
+  const SUBSAMPLING: JpegSubsampling[] = ['s444', 's422', 's420']
+
+  let items = $state<Item[]>([])
+  let selected = $state(0)
+  let strength = $state(DEFAULT_STRENGTH)
+  let advanced = $state(false)
+  let options = $state<CompressDefaults | null>(null)
+  // Formats whose advanced fields the user touched; only those override.
+  let custom = $state<Format[]>([])
+  let batchCancelled = false
+  let estimateTimer: ReturnType<typeof setTimeout> | undefined
+  // Bumped on every settings change; a job started under an older version
+  // finished with stale settings and its result is dropped.
+  let version = 0
+  let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
+  const cancelledJobIds = new Set<string>()
+
+  const current = $derived(items[selected])
+  const activeJob = $derived(items.find((item) => item.busy))
+  const busy = $derived(activeJob !== undefined)
+  const formats = $derived([...new Set(items.map((item) => FORMAT_OF[item.info.ext.toLowerCase()]).filter((f) => f !== undefined))])
+  const totals = $derived.by(() => {
+    const done = items.filter((item) => item.result)
+    return {
+      count: done.length,
+      before: done.reduce((sum, item) => sum + item.info.bytes, 0),
+      after: done.reduce((sum, item) => sum + (item.result?.bytes ?? 0), 0),
+    }
+  })
+
+  // ---- intake -----------------------------------------------------------------
+
+  function add(files: FileInfo[]): void {
+    for (const info of files) {
+      if (info.kind !== 'image' && info.kind !== 'animated') {
+        toast(t('files.unsupported', { name: info.name, ext: info.ext }))
+        continue
+      }
+      items.push({
+        info,
+        result: null,
+        savedPath: null,
+        error: null,
+        busy: false,
+        cancelling: false,
+        jobId: null,
+        progress: 0,
+      })
+    }
+    if (items.length > 0 && selected >= items.length) selected = items.length - 1
+    scheduleEstimate(0)
+  }
+
+  onMount(() => {
+    add(takePending())
+    const offFiles = onFiles(add)
+    const progress = ipc.onJobProgress((p) => {
+      const item = items.find((i) => i.jobId === p.jobId)
+      if (item) item.progress = p.fraction
+    })
+    return () => {
+      clearTimeout(estimateTimer)
+      cancelJobs()
+      stopDrag()
+      offFiles()
+      progress.then((un) => un())
+    }
+  })
+
+  // ---- settings ----------------------------------------------------------------
+
+  function params(): CompressParams {
+    const pick = <F extends Format>(f: F) => (advanced && options && custom.includes(f) ? options[f] : null)
+    return { strength, png: pick('png'), jpeg: pick('jpeg'), webp: pick('webp'), gif: pick('gif') }
+  }
+
+  /** Any settings change: results are stale, estimate the selected file again. */
+  function settingsChanged(): void {
+    version += 1
+    for (const item of items) {
+      if (item.busy) continue
+      item.result = null
+      item.savedPath = null
+      item.error = null
+    }
+    scheduleEstimate(ESTIMATE_DELAY_MS)
+  }
+
+  async function loadDefaults(): Promise<void> {
+    try {
+      options = await ipc.compressDefaults(strength)
+      custom = []
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  function setStrength(value: number): void {
+    if (!Number.isFinite(value)) return
+    strength = Math.max(0, Math.min(100, Math.round(value)))
+    if (advanced) void loadDefaults()
+    settingsChanged()
+  }
+
+  async function toggleAdvanced(on: boolean): Promise<void> {
+    advanced = on
+    if (on && !options) await loadDefaults()
+    if (custom.length > 0) settingsChanged()
+  }
+
+  /** An advanced field changed: that format now overrides the slider. */
+  function touch(format: Format): void {
+    if (!custom.includes(format)) custom = [...custom, format]
+    settingsChanged()
+  }
+
+  function scheduleEstimate(delay: number): void {
+    clearTimeout(estimateTimer)
+    estimateTimer = setTimeout(() => {
+      const item = items[selected]
+      if (item && !item.result && !item.error && !busy) void run(item)
+    }, delay)
+  }
+
+  function select(i: number): void {
+    selected = i
+    scheduleEstimate(0)
+  }
+
+  // ---- running ----------------------------------------------------------------
+
+  async function run(item: Item): Promise<void> {
+    if (busy) return
+    item.busy = true
+    item.cancelling = false
+    item.error = null
+    item.savedPath = null
+    item.progress = 0
+    const jobId = ipc.newJobId('compress')
+    const started = version
+    item.jobId = jobId
+    try {
+      const result = await ipc.compressImage(jobId, item.info.path, params())
+      if (cancelledJobIds.has(jobId)) item.error = { code: 'cancelled', message: 'cancelled' }
+      else if (started === version) item.result = result
+    } catch (e) {
+      if (started === version || cancelledJobIds.has(jobId)) {
+        item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
+      }
+    } finally {
+      cancelledJobIds.delete(jobId)
+      item.busy = false
+      item.cancelling = false
+      item.jobId = null
+    }
+    // Settings moved while this ran: the selected file needs a fresh estimate.
+    if (started !== version) scheduleEstimate(0)
+  }
+
+  async function runAll(): Promise<void> {
+    if (busy) return
+    batchCancelled = false
+    for (const item of [...items]) {
+      if (batchCancelled) break
+      if (!item.result && !item.error) await run(item)
+    }
+  }
+
+  function cancelJobs(): void {
+    batchCancelled = true
+    for (const item of items) {
+      if (!item.busy || !item.jobId || item.cancelling) continue
+      item.cancelling = true
+      cancelledJobIds.add(item.jobId)
+      ipc.cancelJob(item.jobId).catch((error) => toast(errorText(ipc.asMoryError(error))))
+    }
+  }
+
+  // ---- saving (same flow as Crop & Stretch) ---------------------------------------
+
+  function isCurrentResult(item: Item, result: StagedResult): boolean {
+    return items.includes(item) && !item.busy && item.result === result
+  }
+
+  async function saveItem(item: Item, quiet = false): Promise<string | null> {
+    if (!item.result || item.busy) return null
+    const result = item.result
+    const args = {
+      staged: result.path,
+      source: item.info.path,
+      tool: 'compress' as const,
+      width: result.width,
+      height: result.height,
+      overwrite: false,
+    }
+    try {
+      let outcome = await ipc.saveResult(args)
+      if (!isCurrentResult(item, result)) return null
+      if (outcome.kind === 'exists') {
+        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        if (!yes || !isCurrentResult(item, result)) return null
+        outcome = await ipc.saveResult({ ...args, overwrite: true })
+      }
+      if (!isCurrentResult(item, result)) return null
+      item.savedPath = outcome.path
+      if (!quiet) toast(t('result.saved', { path: outcome.path }))
+      return outcome.path
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+      return null
+    }
+  }
+
+  async function saveAs(item: Item): Promise<void> {
+    if (!item.result || item.busy) return
+    const result = item.result
+    const ext = item.info.ext
+    const dest = await save({ defaultPath: item.info.name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
+    if (!dest || !isCurrentResult(item, result)) return
+    try {
+      const path = await ipc.saveResultTo(result.path, dest)
+      if (!isCurrentResult(item, result)) return
+      item.savedPath = path
+      toast(t('result.saved', { path }))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function saveAll(): Promise<void> {
+    if (busy) return
+    let last: string | null = null
+    for (const item of items) last = (await saveItem(item, true)) ?? last
+    if (last) {
+      toast(t('result.saved', { path: last }))
+      if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
+    }
+  }
+
+  async function showInFolder(path: string): Promise<void> {
+    try {
+      await revealItemInDir(path)
+    } catch {
+      toast(t('error.revealFile'))
+    }
+  }
+
+  async function copy(item: Item): Promise<void> {
+    if (!item.result || item.busy) return
+    try {
+      await ipc.copyImageToClipboard(item.result.path)
+      toast(t('result.copied'))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  function stopDrag(pointerId?: number): void {
+    if (!dragStart || (pointerId !== undefined && dragStart.pointerId !== pointerId)) return
+    const { button, pointerId: capturedId } = dragStart
+    dragStart = null
+    if (button.hasPointerCapture(capturedId)) button.releasePointerCapture(capturedId)
+  }
+
+  function startDrag(e: PointerEvent, path: string): void {
+    if (e.button !== 0 || e.pointerType !== 'mouse') return
+    e.preventDefault()
+    stopDrag()
+    const button = e.currentTarget as HTMLButtonElement
+    button.setPointerCapture(e.pointerId)
+    dragStart = { x: e.clientX, y: e.clientY, path, pointerId: e.pointerId, button }
+  }
+
+  function moveDrag(e: PointerEvent): void {
+    if (!dragStart || e.pointerId !== dragStart.pointerId) return
+    if (!(e.buttons & 1)) {
+      stopDrag(e.pointerId)
+      return
+    }
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 5) return
+    const path = dragStart.path
+    stopDrag(e.pointerId)
+    ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
+  }
+
+  function onKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || isEditable(e.target)) return
+    const action = actionFor(e)
+    if (action === 'back' && busy) {
+      cancelJobs()
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
+      void runAll()
+      e.preventDefault()
+      return
+    }
+    const item = current
+    switch (action) {
+      case 'save':
+        if (item) void saveItem(item)
+        break
+      case 'saveAs':
+        if (item) void saveAs(item)
+        break
+      case 'saveAll':
+        void saveAll()
+        break
+      case 'copy':
+        if (item) void copy(item)
+        break
+      default:
+        return
+    }
+    e.preventDefault()
+  }
+
+  function removeItem(i: number): void {
+    if (busy) return
+    items.splice(i, 1)
+    if (selected >= items.length) selected = Math.max(0, items.length - 1)
+  }
+</script>
+
+<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
+
+{#snippet number(format: Format, label: string, value: number, min: number, max: number, step: number, apply: (v: number) => void)}
+  <label>
+    <span class="label">{label}</span>
+    <input
+      class="field"
+      type="number"
+      {min}
+      {max}
+      {step}
+      disabled={busy}
+      {value}
+      onchange={(e) => {
+        const v = e.currentTarget.valueAsNumber
+        if (!Number.isFinite(v)) return
+        apply(Math.max(min, Math.min(max, v)))
+        touch(format)
+      }}
+    />
+  </label>
+{/snippet}
+
+{#snippet check(format: Format, label: string, value: boolean, apply: (v: boolean) => void)}
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={value}
+      disabled={busy}
+      onchange={(e) => {
+        apply(e.currentTarget.checked)
+        touch(format)
+      }}
+    />
+    {label}
+  </label>
+{/snippet}
+
+<div class="tool">
+  <!-- file list -->
+  <aside class="files">
+    {#each items as item, i (item.info.path + i)}
+      <div class="file" class:active={i === selected}>
+        <button class="pick" onclick={() => select(i)}>
+          <img src={ipc.fileUrl(item.result?.path ?? item.info.path)} alt="" />
+          <span class="meta">
+            <span class="fname">{item.info.name}</span>
+            <span class="status small">
+              {#if item.result}
+                {formatBytes(item.info.bytes)} → {formatBytes(item.result.bytes)}
+                <span class="gain">{formatDelta(item.info.bytes, item.result.bytes)}</span>
+              {:else if item.error}
+                <span class="error-text">{errorText(item.error)}</span>
+              {:else}
+                <span class="muted">{formatBytes(item.info.bytes)}</span>
+              {/if}
+            </span>
+          </span>
+          {#if item.busy}<span class="bar" style="--p: {item.progress * 100}%"></span>{/if}
+        </button>
+        <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeItem(i)}>×</button>
+      </div>
+    {/each}
+  </aside>
+
+  <!-- preview -->
+  <main class="preview">
+    {#if !current}
+      <p class="empty muted">{t('files.empty')}</p>
+    {:else if current.result}
+      <CompareSlider before={ipc.fileUrl(current.info.path)} after={ipc.fileUrl(current.result.path)} />
+    {:else}
+      <img class="single" src={ipc.fileUrl(current.info.path)} alt={current.info.name} />
+    {/if}
+  </main>
+
+  <!-- settings -->
+  <aside class="panel">
+    {#if current}
+      <label>
+        <span class="label row-label">
+          {t('compress.strength')}
+          <span class="value">{advanced && custom.length > 0 ? t('compress.custom') : strength}</span>
+        </span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value={strength}
+          oninput={(e) => setStrength(e.currentTarget.valueAsNumber)}
+        />
+        <span class="scale small muted"><span>{t('compress.gentle')}</span><span>{t('compress.smallest')}</span></span>
+      </label>
+
+      <label class="check">
+        <input type="checkbox" checked={advanced} onchange={(e) => toggleAdvanced(e.currentTarget.checked)} />
+        {t('compress.advanced')}
+      </label>
+
+      {#if advanced && options}
+        {@const o = options}
+        {#if formats.includes('png')}
+          <fieldset>
+            <legend>PNG</legend>
+            <div class="row">
+              {@render number('png', t('compress.qualityMin'), o.png.qualityMin, 0, 100, 1, (v) => (o.png.qualityMin = v))}
+              {@render number('png', t('compress.qualityMax'), o.png.qualityMax, 0, 100, 1, (v) => (o.png.qualityMax = v))}
+              {@render number('png', t('compress.maxColors'), o.png.maxColors, 2, 256, 1, (v) => (o.png.maxColors = v))}
+              {@render number('png', t('compress.dithering'), o.png.dithering, 0, 1, 0.1, (v) => (o.png.dithering = v))}
+              {@render number('png', t('compress.speed'), o.png.speed, 1, 10, 1, (v) => (o.png.speed = v))}
+              {@render number('png', t('compress.level'), o.png.level, 0, 6, 1, (v) => (o.png.level = v))}
+            </div>
+            {@render check('png', t('compress.losslessOnly'), o.png.losslessOnly, (v) => (o.png.losslessOnly = v))}
+            {@render check('png', t('compress.zopfli'), o.png.zopfli, (v) => (o.png.zopfli = v))}
+          </fieldset>
+        {/if}
+        {#if formats.includes('jpeg')}
+          <fieldset>
+            <legend>JPEG</legend>
+            <div class="row">
+              {@render number('jpeg', t('compress.quality'), o.jpeg.quality, 1, 100, 1, (v) => (o.jpeg.quality = v))}
+              {@render number('jpeg', t('compress.smoothing'), o.jpeg.smoothing, 0, 100, 1, (v) => (o.jpeg.smoothing = v))}
+            </div>
+            <label>
+              <span class="label">{t('compress.subsampling')}</span>
+              <select
+                class="field"
+                value={o.jpeg.subsampling}
+                disabled={busy}
+                onchange={(e) => {
+                  o.jpeg.subsampling = e.currentTarget.value as JpegSubsampling
+                  touch('jpeg')
+                }}
+              >
+                {#each SUBSAMPLING as s (s)}
+                  <option value={s}>{t(`compress.subsampling.${s}`)}</option>
+                {/each}
+              </select>
+            </label>
+            {@render check('jpeg', t('compress.progressive'), o.jpeg.progressive, (v) => (o.jpeg.progressive = v))}
+          </fieldset>
+        {/if}
+        {#if formats.includes('webp')}
+          <fieldset>
+            <legend>WebP</legend>
+            <div class="row">
+              {@render number('webp', t('compress.quality'), o.webp.quality, 0, 100, 1, (v) => (o.webp.quality = v))}
+              {@render number('webp', t('compress.method'), o.webp.method, 0, 6, 1, (v) => (o.webp.method = v))}
+            </div>
+            <p class="muted small">{t('compress.webpKind')}</p>
+          </fieldset>
+        {/if}
+        {#if formats.includes('gif')}
+          <fieldset>
+            <legend>GIF</legend>
+            <div class="row">
+              {@render number('gif', t('compress.colors'), o.gif.colors, 2, 256, 1, (v) => (o.gif.colors = v))}
+              {@render number('gif', t('compress.quality'), o.gif.quality, 0, 100, 1, (v) => (o.gif.quality = v))}
+              {@render number('gif', t('compress.dithering'), o.gif.dithering, 0, 1, 0.1, (v) => (o.gif.dithering = v))}
+            </div>
+          </fieldset>
+        {/if}
+      {/if}
+
+      <button class="btn primary" title={t('compress.runAllTip')} disabled={busy} onclick={runAll}>
+        {items.length > 1 ? t('compress.runAll') : t('compress.run')}
+      </button>
+
+      {#if activeJob}
+        <JobProgress fileName={activeJob.info.name} fraction={activeJob.progress} cancelling={activeJob.cancelling} onCancel={cancelJobs} />
+      {/if}
+
+      {#if totals.count > 1}
+        <p class="small">
+          {t('compress.total', { count: totals.count, before: formatBytes(totals.before), after: formatBytes(totals.after) })}
+          <span class="gain">{formatDelta(totals.before, totals.after)}</span>
+        </p>
+      {/if}
+
+      {#if current.error}
+        <p class="error-text small">{errorText(current.error)}</p>
+      {/if}
+
+      {#if current.result}
+        <div class="result">
+          <span>
+            {formatBytes(current.info.bytes)} → {formatBytes(current.result.bytes)}
+            <span class="gain">{formatDelta(current.info.bytes, current.result.bytes)}</span>
+          </span>
+          <div class="actions">
+            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
+            <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
+            <button class="btn" disabled={current.busy} onclick={() => copy(current)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
+            <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
+            {#if current.savedPath}
+              <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
+            {/if}
+            {#if items.length > 1}
+              <button class="btn" disabled={busy} onclick={saveAll}>{t('action.saveAll')} <kbd>Ctrl+Alt+S</kbd></button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    {/if}
+  </aside>
+</div>
+
+<style>
+  .tool {
+    display: grid;
+    grid-template-columns: 240px 1fr 300px;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .files {
+    overflow: auto;
+    padding: 10px;
+    border-inline-end: 1px solid var(--border-1);
+  }
+
+  .file {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin-bottom: 6px;
+    border-radius: var(--r-md);
+    border: 1px solid transparent;
+  }
+
+  .file.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .pick {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    padding: 6px;
+    border: 0;
+    background: none;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .pick img {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+  }
+
+  .meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .fname,
+  .status {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fname {
+    font-size: var(--fs-sm);
+  }
+
+  .gain {
+    color: var(--accent);
+  }
+
+  .bar {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 2px;
+    height: 2px;
+    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+  }
+
+  .x {
+    height: 26px;
+    padding: 0 8px;
+  }
+
+  .preview {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 0;
+    padding: 16px;
+    /* Checkerboard so transparency is visible. */
+    background-color: var(--bg-0);
+    background-image:
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+  }
+
+  .single {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+
+  .empty {
+    max-width: 280px;
+    text-align: center;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: auto;
+    padding: 16px;
+    border-inline-start: 1px solid var(--border-1);
+    background: var(--panel);
+  }
+
+  /* A long panel scrolls; its rows must not shrink to fit instead. */
+  .panel > :global(*) {
+    flex-shrink: 0;
+  }
+
+  .panel label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .panel label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .row-label {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .value {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scale {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--border-1);
+    border-radius: var(--r-md);
+  }
+
+  legend {
+    padding: 0 4px;
+    font-size: var(--fs-sm);
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .row .field {
+    width: 100%;
+  }
+
+  .small {
+    margin: 0;
+    font-size: var(--fs-sm);
+  }
+
+  .result {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-1);
+  }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .drag-file { cursor: grab; }
+</style>

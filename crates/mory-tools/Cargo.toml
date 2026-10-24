@@ -13,6 +13,18 @@ image.workspace = true
 serde.workspace = true
 tracing.workspace = true
 webp-animation = { version = "0.9.0", features = ["static"] }
+# Compress (docs/tools/compress.md). imagequant is GPL-3 (D-002).
+imagequant = "4.4.1"
+oxipng = { version = "10.2.1", default-features = false, features = ["parallel", "zopfli"] }
+# No NASM on the build machines: mozjpeg's SIMD stays off, trellis still on.
+mozjpeg = { version = "0.10.13", default-features = false }
+# Same libwebp that webp-animation links; used for still WebP encoding.
+libwebp-sys2 = { version = "0.1.11", features = ["static"] }
+# The same versions `image` already builds; used where we need encoder knobs
+# `image` does not expose (palette PNG + iCCP, GIF frame diffs, TIFF deflate).
+png = "0.18.1"
+gif = "0.14.2"
+tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
 
 [dev-dependencies]
 tempfile.workspace = true

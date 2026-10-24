@@ -97,6 +97,56 @@ export interface OutputSize {
   height: number
 }
 
+export type JpegSubsampling = 's444' | 's422' | 's420'
+
+export interface PngOptions {
+  qualityMin: number
+  qualityMax: number
+  maxColors: number
+  dithering: number
+  speed: number
+  losslessOnly: boolean
+  level: number
+  zopfli: boolean
+}
+
+export interface JpegOptions {
+  quality: number
+  subsampling: JpegSubsampling
+  progressive: boolean
+  smoothing: number
+}
+
+export interface WebpOptions {
+  quality: number
+  method: number
+  lossless: boolean
+  nearLossless: number
+  exact: boolean
+}
+
+export interface GifOptions {
+  colors: number
+  dithering: number
+  quality: number
+}
+
+/** Mirrors `compress::CompressParams`; null formats follow `strength`. */
+export interface CompressParams {
+  strength: number
+  png: PngOptions | null
+  jpeg: JpegOptions | null
+  webp: WebpOptions | null
+  gif: GifOptions | null
+}
+
+export interface CompressDefaults {
+  png: PngOptions
+  jpeg: JpegOptions
+  webp: WebpOptions
+  gif: GifOptions
+}
+
 /** Source pixels, after EXIF orientation. */
 export interface CropRect {
   x: number
