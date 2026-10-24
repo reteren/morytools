@@ -13,6 +13,7 @@
   import { ask, save } from '@tauri-apps/plugin-dialog'
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
+  import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
   import CompareSlider from '../../lib/components/CompareSlider.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -440,6 +441,13 @@
   <main class="preview">
     {#if !current}
       <p class="empty muted">{t('files.empty')}</p>
+    {:else if current.info.width && current.info.height}
+      <CompareCanvas
+        before={current.info.path}
+        after={current.result?.path ?? null}
+        width={current.info.width}
+        height={current.info.height}
+      />
     {:else if current.result}
       <CompareSlider before={ipc.fileUrl(current.info.path)} after={ipc.fileUrl(current.result.path)} />
     {:else}
@@ -670,7 +678,6 @@
     place-items: center;
     min-width: 0;
     min-height: 0;
-    padding: 16px;
     /* Checkerboard so transparency is visible. */
     background-color: var(--bg-0);
     background-image:
@@ -681,6 +688,8 @@
   }
 
   .single {
+    box-sizing: border-box;
+    padding: 16px;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;

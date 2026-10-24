@@ -16,6 +16,9 @@
     padding = 0,
     fitKey,
     pixelated = false,
+    leftPans = false,
+    offsetX = $bindable(0),
+    offsetY = $bindable(0),
   }: {
     path: string
     /** Content size in canvas units; the image is stretched to fill it. */
@@ -31,11 +34,14 @@
     fitKey?: string
     /** Show pixels as hard squares (Nearest filter, pixel art). */
     pixelated?: boolean
+    /** A plain left drag pans (views with nothing else to drag). */
+    leftPans?: boolean
+    /** Screen position of the content's top-left corner in the viewport. */
+    offsetX?: number
+    offsetY?: number
   } = $props()
 
   let viewport: HTMLDivElement
-  let offsetX = $state(0)
-  let offsetY = $state(0)
   let spaceHeld = false
   let pan: { pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null = null
   let fittedKey = ''
@@ -148,7 +154,7 @@
 
   function onPointerDown(event: PointerEvent): void {
     viewport.focus()
-    if (event.button !== 1 && !(spaceHeld && event.button === 0)) return
+    if (event.button !== 1 && !((spaceHeld || leftPans) && event.button === 0)) return
     event.preventDefault()
     event.stopPropagation()
     stopTween()
@@ -198,6 +204,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   class="viewport"
+  class:grab={leftPans}
   role="application"
   aria-label={t('canvas.label')}
   tabindex="0"
@@ -234,6 +241,14 @@
     background: var(--bg-0);
     touch-action: none;
     outline: none;
+  }
+
+  .viewport.grab {
+    cursor: grab;
+  }
+
+  .viewport.grab:active {
+    cursor: grabbing;
   }
 
   .viewport:focus-visible {
