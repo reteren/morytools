@@ -11,6 +11,7 @@ use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
 use mory_tools::compress::{self, CompressParams};
 use mory_tools::crop_stretch::{self, CropStretchParams};
+use mory_tools::upscale::{self, Target, UpscaleParams};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -64,6 +65,28 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             let out = crop_stretch::run(input, staged, &params, &ctx)?;
             Ok((out.width, out.height))
         }
+        ToolId::Upscale => {
+            let factor = match action {
+                Some("x2") => 2,
+                Some("x4") => 4,
+                _ => return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}"))),
+            };
+            let packs = mory_sidecar::packs::Packs::new(crate::packs_dir());
+            let exe = packs.realesrgan()?;
+            let models =
+                upscale::list_models(&[(packs.dir(mory_sidecar::packs::REALESRGAN).join("models"), true)]);
+            let params = UpscaleParams {
+                model: "realesrgan-x4plus".into(),
+                target: Target::Factor(factor),
+                double: false,
+                tta: false,
+                tile: 0,
+                gpu: None,
+            };
+            let work = std::env::temp_dir().join("morytools").join("upscale-work");
+            let out = upscale::run(&exe, &models, input, staged, &work, &params, &ctx)?;
+            Ok((out.width, out.height))
+        }
         other => Err(MoryError::NotImplemented(other)),
     }
 }
@@ -71,7 +94,9 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
 fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path) -> Outcome {
     let state = app.state::<AppState>();
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
-    let staged = state.staging.new_file(stem, &media::extension(input));
+    let ext =
+        if tool == ToolId::Upscale { crate::commands::upscale_ext(input) } else { media::extension(input) };
+    let staged = state.staging.new_file(stem, &ext);
     let result = process(tool, req.action.as_deref(), input, &staged).and_then(|(width, height)| {
         let settings = state.settings();
         let policy = match settings.output.conflict {
@@ -108,6 +133,8 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
     let title = match action {
         Some("half") => format!("{label} 1/2"),
         Some("quarter") => format!("{label} 1/4"),
+        Some("x2") => format!("{label} \u{d7}2"),
+        Some("x4") => format!("{label} \u{d7}4"),
         _ => label,
     };
     let (mut saved, mut before, mut after, mut no_gain, mut failed) = (0, 0u64, 0u64, 0, 0);

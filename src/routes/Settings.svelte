@@ -7,6 +7,7 @@
   import { onMount } from 'svelte'
 
   import { LANGUAGE_NAMES, t } from '../lib/i18n/index.svelte'
+  import PackCard from '../lib/components/PackCard.svelte'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import type { ConflictPolicy, ToolId } from '../lib/types'
@@ -53,6 +54,15 @@
     if (!s) return
     s.shell.tools = on ? [...s.shell.tools.filter((t) => t !== id), id] : s.shell.tools.filter((t) => t !== id)
     saveSettingsSoon()
+  }
+
+  async function browseModels(): Promise<void> {
+    if (!s) return
+    const dir = await open({ directory: true, defaultPath: s.performance.upscaleModels ?? undefined })
+    if (typeof dir === 'string') {
+      s.performance.upscaleModels = dir
+      saveSettingsSoon()
+    }
   }
 
   async function browse(): Promise<void> {
@@ -133,6 +143,28 @@
           <input type="checkbox" bind:checked={s.privacy.allowNetwork} onchange={saveSettingsSoon} />
           {t('settings.privacy.network')}
         </label>
+      </section>
+
+      <section>
+        <h3>{t('settings.packs')}</h3>
+        <p class="muted small">{t('settings.packs.note')}</p>
+        <PackCard id="realesrgan" />
+        <span class="label">{t('settings.upscale.models')}</span>
+        <div class="inline">
+          <input class="field grow" readonly value={s.performance.upscaleModels ?? t('settings.upscale.none')} />
+          <button class="btn" onclick={browseModels}>{t('settings.output.browse')}</button>
+          {#if s.performance.upscaleModels}
+            <button
+              class="btn ghost"
+              onclick={() => {
+                if (!s) return
+                s.performance.upscaleModels = null
+                saveSettingsSoon()
+              }}>{t('settings.upscale.clear')}</button
+            >
+          {/if}
+        </div>
+        <p class="muted small">{t('settings.upscale.modelsNote')}</p>
       </section>
 
       <section>

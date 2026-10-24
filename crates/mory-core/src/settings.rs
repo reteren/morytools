@@ -140,6 +140,9 @@ pub struct PerformanceSettings {
     pub gpu_index: Option<u32>,
     /// Tile size for upscaling; 0 = automatic.
     pub upscale_tile: u32,
+    /// Extra folder with NCNN upscale models (`.param` + `.bin`), like
+    /// Upscayl's "Custom models folder".
+    pub upscale_models: Option<PathBuf>,
     /// Worker threads for CPU tools; 0 = number of cores.
     pub threads: u32,
 }

@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 mory-core.workspace = true
+mory-sidecar.workspace = true
 image.workspace = true
 serde.workspace = true
 tracing.workspace = true

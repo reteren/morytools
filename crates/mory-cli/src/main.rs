@@ -6,6 +6,8 @@
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
+//! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 2|3|4 | --width N | --height N] [--double] [-o <output>]
+//! morytools-cli pack list | download <id> | install <zip> | remove <id>
 //! morytools-cli compress <input> [--strength 0-100] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
@@ -39,9 +41,11 @@ fn main() -> ExitCode {
         Some("crop") => cmd_crop(&args[1..]),
         Some("compress") => cmd_compress(&args[1..]),
         Some("rip") => cmd_rip(&args[1..]),
+        Some("upscale") => cmd_upscale(&args[1..]),
+        Some("pack") => cmd_pack(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N|--width N|--height N] [--double] [-o out] | pack list|download <id>|install <zip>|remove <id> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -128,6 +132,105 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
     if let Some(info) = crop_stretch::probe_animation(&output)? {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
+    Ok(())
+}
+
+/// `%LOCALAPPDATA%\morytools\packs`, the same folder the app uses.
+fn packs() -> mory_sidecar::packs::Packs {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    mory_sidecar::packs::Packs::new(base.join("morytools").join("packs"))
+}
+
+fn cmd_pack(args: &[String]) -> Result<(), MoryError> {
+    use mory_sidecar::install;
+    let packs = packs();
+    let ctx = JobContext::new(Default::default(), |p| eprint!("\r{:5.1}%", p * 100.0));
+    match (args.first().map(String::as_str), args.get(1)) {
+        (Some("list"), _) | (None, _) => {
+            for s in install::SOURCES {
+                match install::read_manifest(&packs, s.id) {
+                    Some(m) => println!(
+                        "{:<12} installed {} ({} files, {} bytes)",
+                        s.id,
+                        m.version,
+                        m.files.len(),
+                        m.size
+                    ),
+                    None => println!("{:<12} not installed (download {} bytes)", s.id, s.size),
+                }
+            }
+        }
+        (Some("download"), Some(id)) => {
+            let source =
+                install::source(id).ok_or_else(|| MoryError::InvalidParams(format!("unknown pack {id}")))?;
+            std::fs::create_dir_all(packs.root())?;
+            let zip = packs.root().join(format!(".download-{id}.zip"));
+            let result = install::download(source, &zip, &ctx, 0.8)
+                .and_then(|()| install::install_zip(&packs, &zip, &ctx, 0.8));
+            let _ = std::fs::remove_file(&zip);
+            let m = result?;
+            eprintln!();
+            println!("installed {} {}", m.id, m.version);
+        }
+        (Some("install"), Some(zip)) => {
+            let m = install::install_zip(&packs, Path::new(zip), &ctx, 0.0)?;
+            eprintln!();
+            println!("installed {} {} ({} files)", m.id, m.version, m.files.len());
+        }
+        (Some("remove"), Some(id)) => install::remove(&packs, id)?,
+        _ => {
+            return Err(MoryError::InvalidParams(
+                "pack list | download <id> | install <zip> | remove <id>".into(),
+            ))
+        }
+    }
+    Ok(())
+}
+
+fn cmd_upscale(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::upscale::{self, Target, UpscaleParams};
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let packs = packs();
+    let exe = packs.realesrgan()?;
+    let models = upscale::list_models(&[(packs.dir(mory_sidecar::packs::REALESRGAN).join("models"), true)]);
+    let target = if let Some(w) = parse_u32(args, "--width")? {
+        Target::Width(w)
+    } else if let Some(h) = parse_u32(args, "--height")? {
+        Target::Height(h)
+    } else {
+        Target::Factor(parse_u32(args, "--scale")?.unwrap_or(4))
+    };
+    let params = UpscaleParams {
+        model: flag_value(args, "--model").unwrap_or("realesrgan-x4plus").to_string(),
+        target,
+        double: args.iter().any(|a| a == "--double"),
+        tta: args.iter().any(|a| a == "--tta"),
+        tile: parse_u32(args, "--tile")?.unwrap_or(0),
+        gpu: parse_u32(args, "--gpu")?,
+    };
+    let output =
+        flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Upscale));
+    let ctx = JobContext::new(Default::default(), |p| eprint!("\r{:5.1}%", p * 100.0));
+    let started = std::time::Instant::now();
+    let out = upscale::run(
+        &exe,
+        &models,
+        &input,
+        &output,
+        &std::env::temp_dir().join("morytools-cli"),
+        &params,
+        &ctx,
+    )?;
+    eprintln!();
+    println!(
+        "{} -> {} ({}x{}, {} bytes, {} ms)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.bytes,
+        started.elapsed().as_millis()
+    );
     Ok(())
 }
 

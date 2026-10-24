@@ -38,6 +38,7 @@
 | `ffmpeg` | FFmpeg + ffprobe (сборка с NVENC) | LGPL-2.1+ / GPL (зависит от сборки) |
 | `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
+| `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |
 | `remove-bg-models` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet | MIT |
 | `remove-bg-models` (лёгкие) | IS-Net / U²-Net | Apache-2.0 |
 | `onnx-cuda` | CUDA / cuDNN для ONNX Runtime | NVIDIA EULA (проверить условия распространения) |
@@ -75,3 +76,5 @@
 - **RMBG-2.0** (BRIA): некоммерческая лицензия.
 - **upscayl-bin / upscayl-ncnn**: AGPL; оригинал под MIT делает то же (D-004).
 - Сторонние модели апскейла (UltraSharp, Remacri…) в пакете: у многих CC BY-NC-SA. Их можно подключить через «свою папку моделей».
+
+Крейты Фазы 6: `zip` (MIT), `sha2` (MIT / Apache-2.0), `ureq` с `rustls` и `webpki-roots` (MIT / Apache-2.0 / ISC / MPL-2.0 для корней сертификатов) — всё совместимо с GPL-3.0. Пакет `realesrgan` ставится из оригинального архива `realesrgan-ncnn-vulkan-20220424-windows.zip` (релиз v0.2.5.0 репозитория xinntao/Real-ESRGAN); тексты лицензий MIT и BSD-3 кладутся в папку пакета при установке (`crates/mory-sidecar/licenses/`).

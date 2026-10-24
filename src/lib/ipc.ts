@@ -10,6 +10,10 @@ import {
   type AnimationInfo,
   type CompressDefaults,
   type CompressParams,
+  type PackInfo,
+  type PackManifest,
+  type UpscaleModel,
+  type UpscaleParams,
   type RipParams,
   type CropStretchParams,
   type FileInfo,
@@ -49,7 +53,7 @@ export const fileUrl = (path: string) => convertFileSrc(path)
 // ---- jobs -------------------------------------------------------------------
 
 let jobCounter = 0
-export const newJobId = (tool: ToolId) => `${tool}-${Date.now()}-${++jobCounter}`
+export const newJobId = (scope: ToolId | `pack-${string}`) => `${scope}-${Date.now()}-${++jobCounter}`
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
 
@@ -68,6 +72,20 @@ export const compressDefaults = (strength: number) => invoke<CompressDefaults>('
 
 export const textureRip = (jobId: string, input: string, params: RipParams) =>
   invoke<StagedResult>('texture_rip', { jobId, input, params })
+
+export const listPacks = () => invoke<PackInfo[]>('list_packs')
+
+export const installPack = (jobId: string, id: string) => invoke<PackManifest>('install_pack', { jobId, id })
+
+export const installPackFile = (jobId: string, path: string) =>
+  invoke<PackManifest>('install_pack_file', { jobId, path })
+
+export const removePack = (id: string) => invoke<void>('remove_pack', { id })
+
+export const upscaleModels = () => invoke<UpscaleModel[]>('upscale_models')
+
+export const upscaleImage = (jobId: string, input: string, params: UpscaleParams) =>
+  invoke<StagedResult>('upscale_image', { jobId, input, params })
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 

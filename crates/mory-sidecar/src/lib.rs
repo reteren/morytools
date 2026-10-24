@@ -8,6 +8,7 @@
 //! This crate only knows how to start a program, turn its output into progress
 //! and kill it on cancel. Which arguments to pass is each tool's business.
 
+pub mod install;
 pub mod packs;
 pub mod progress;
 pub mod runner;

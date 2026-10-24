@@ -13,9 +13,12 @@ use std::path::{Path, PathBuf};
 use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
+use mory_sidecar::install::{self, Manifest};
+use mory_sidecar::packs::{Packs, REALESRGAN};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::texture_ripper::{self, RipParams};
+use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -246,6 +249,148 @@ pub async fn texture_rip(
     let out = output.clone();
     let outcome =
         run_job(&app, &state, &job_id, move |ctx| texture_ripper::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// packs
+// ---------------------------------------------------------------------------
+
+fn packs() -> Packs {
+    Packs::new(crate::packs_dir())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackInfo {
+    pub id: String,
+    pub installed: Option<Manifest>,
+    /// Bytes to download, when a download source is known.
+    pub download_size: Option<u64>,
+    pub version: Option<String>,
+}
+
+/// Every pack morytools knows, installed or not.
+#[tauri::command]
+pub fn list_packs() -> Vec<PackInfo> {
+    let packs = packs();
+    install::SOURCES
+        .iter()
+        .map(|s| PackInfo {
+            id: s.id.to_string(),
+            installed: install::read_manifest(&packs, s.id),
+            download_size: Some(s.size),
+            version: Some(s.version.to_string()),
+        })
+        .collect()
+}
+
+fn after_pack_change(state: &AppState) {
+    // Tools that need a pack appear in (or leave) the Explorer menu.
+    if let Err(e) = crate::explorer::apply_explorer_menu(&state.settings().shell) {
+        tracing::warn!("explorer menu refresh failed: {e}");
+    }
+}
+
+/// Download + verify + install. Needs Settings → Privacy → Allow network.
+#[tauri::command]
+pub async fn install_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    id: String,
+) -> Result<Manifest, MoryError> {
+    if !state.settings().privacy.allow_network {
+        return Err(MoryError::Other("network is off in Settings → Privacy".into()));
+    }
+    let source =
+        install::source(&id).ok_or_else(|| MoryError::InvalidParams(format!("unknown pack {id}")))?;
+    let manifest = run_job(&app, &state, &job_id, move |ctx| {
+        let packs = packs();
+        std::fs::create_dir_all(packs.root())?;
+        let zip = packs.root().join(format!(".download-{}-{}.zip", source.id, std::process::id()));
+        let result = install::download(source, &zip, ctx, 0.8)
+            .and_then(|()| install::install_zip(&packs, &zip, ctx, 0.8));
+        let _ = std::fs::remove_file(&zip);
+        result
+    })
+    .await?;
+    after_pack_change(&state);
+    Ok(manifest)
+}
+
+/// "Install from file…": a pack zip or a known upstream release.
+#[tauri::command]
+pub async fn install_pack_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    path: String,
+) -> Result<Manifest, MoryError> {
+    let manifest =
+        run_job(&app, &state, &job_id, move |ctx| install::install_zip(&packs(), Path::new(&path), ctx, 0.0))
+            .await?;
+    after_pack_change(&state);
+    Ok(manifest)
+}
+
+#[tauri::command]
+pub fn remove_pack(state: State<'_, AppState>, id: String) -> Result<(), MoryError> {
+    install::remove(&packs(), &id)?;
+    after_pack_change(&state);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// upscale
+// ---------------------------------------------------------------------------
+
+fn model_dirs(state: &AppState) -> Vec<(PathBuf, bool)> {
+    let mut dirs = vec![(packs().dir(REALESRGAN).join("models"), true)];
+    if let Some(custom) = state.settings().performance.upscale_models {
+        dirs.push((custom, false));
+    }
+    dirs
+}
+
+/// Models from the pack plus the user's own folder.
+#[tauri::command]
+pub fn upscale_models(state: State<'_, AppState>) -> Vec<UpscaleModel> {
+    upscale::list_models(&model_dirs(&state))
+}
+
+/// Formats the upscaler writes back as-is; anything else (ICO, TGA, …) becomes PNG.
+pub(crate) fn upscale_ext(input: &Path) -> String {
+    let ext = media::extension(input);
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => ext,
+        _ => "png".into(),
+    }
+}
+
+#[tauri::command]
+pub async fn upscale_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: UpscaleParams,
+) -> Result<StagedResult, MoryError> {
+    let exe = packs().realesrgan()?;
+    let models = upscale::list_models(&model_dirs(&state));
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &upscale_ext(&input));
+    let work = std::env::temp_dir().join("morytools").join("upscale-work");
+    let out = output.clone();
+    let outcome = run_job(&app, &state, &job_id, move |ctx| {
+        upscale::run(&exe, &models, &input, &out, &work, &params, ctx)
+    })
+    .await?;
     Ok(StagedResult {
         path: output.to_string_lossy().into_owned(),
         bytes: outcome.bytes,

@@ -83,7 +83,7 @@ export interface Settings {
     openFolderAfterSaveAll: boolean
   }
   privacy: { stripMetadata: boolean; allowNetwork: boolean }
-  performance: { gpuIndex: number | null; upscaleTile: number; threads: number }
+  performance: { gpuIndex: number | null; upscaleTile: number; upscaleModels: string | null; threads: number }
   shell: { contextMenu: boolean; tools: ToolId[] }
   updates: { checkOnStart: boolean }
   hotkeys: Record<string, string>
@@ -165,6 +165,43 @@ export interface RipRegion {
 
 export interface RipParams {
   regions: RipRegion[]
+}
+
+/** Mirrors `mory_sidecar::install::Manifest`. */
+export interface PackManifest {
+  id: string
+  version: string
+  files: { path: string; sha256: string }[]
+  licenses: string[]
+  size: number
+}
+
+export interface PackInfo {
+  id: string
+  installed: PackManifest | null
+  downloadSize: number | null
+  version: string | null
+}
+
+export interface UpscaleModel {
+  name: string
+  scales: number[]
+  dir: string
+  builtin: boolean
+}
+
+export type UpscaleTarget =
+  | { kind: 'factor'; value: number }
+  | { kind: 'width'; value: number }
+  | { kind: 'height'; value: number }
+
+export interface UpscaleParams {
+  model: string
+  target: UpscaleTarget
+  double: boolean
+  tta: boolean
+  tile: number
+  gpu: number | null
 }
 
 /** Source pixels, after EXIF orientation. */

@@ -14,6 +14,7 @@ pub mod crop_stretch;
 pub mod imageio;
 pub mod pixel_art;
 pub mod texture_ripper;
+pub mod upscale;
 
 use mory_core::{ToolId, ToolInfo, ToolStatus};
 
@@ -25,7 +26,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(CropStretch, ToolStatus::Preview, 2),
         entry(Compress, ToolStatus::Preview, 3),
         entry(TextureRipper, ToolStatus::Preview, 5),
-        entry(Upscale, ToolStatus::Planned, 6),
+        entry(Upscale, ToolStatus::Preview, 6),
         entry(RemoveBackground, ToolStatus::Planned, 7),
         entry(IcoGenerator, ToolStatus::Planned, 9),
         entry(Metadata, ToolStatus::Planned, 9),
@@ -47,7 +48,7 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     match tool {
         ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()),
-        ToolId::CropStretch | ToolId::TextureRipper => RASTER.contains(&ext.as_str()),
+        ToolId::CropStretch | ToolId::TextureRipper | ToolId::Upscale => RASTER.contains(&ext.as_str()),
         _ => false,
     }
 }
@@ -61,7 +62,8 @@ mod tests {
         assert!(super::opens(CropStretch, ".gif"));
         assert!(!super::opens(Compress, "mp4"));
         assert!(!super::opens(Compress, "avif"));
-        assert!(!super::opens(Upscale, "png"));
+        assert!(super::opens(Upscale, "png"));
+        assert!(!super::opens(Metadata, "png"));
     }
 
     #[test]

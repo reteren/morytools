@@ -12,6 +12,7 @@
   import CompressTool from '../tools/compress/CompressTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
+  import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
   import Planned from './Planned.svelte'
 
   let { tool }: { tool: ToolId } = $props()
@@ -34,6 +35,8 @@
       <CompressTool />
     {:else if tool === 'texture-ripper'}
       <TextureRipperTool />
+    {:else if tool === 'upscale'}
+      <UpscaleTool />
     {:else}
       <Planned {tool} />
     {/if}
