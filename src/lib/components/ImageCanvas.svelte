@@ -136,6 +136,14 @@
     scale = Math.max(0.05, Math.min(16, scale * Math.exp(-event.deltaY * 0.002)))
     offsetX = event.clientX - rect.left - point.x * scale
     offsetY = event.clientY - rect.top - point.y * scale
+    // Zooming mid-pan (wheel turned while held): continue the pan from here.
+    if (pan) pan = { ...pan, x: event.clientX, y: event.clientY, offsetX, offsetY }
+  }
+
+  // The middle button would start Chromium's autoscroll, which swallows the
+  // wheel until the button is released.
+  function onMouseDown(event: MouseEvent): void {
+    if (event.button === 1) event.preventDefault()
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -196,6 +204,7 @@
   bind:this={viewport}
   onwheel={onWheel}
   onpointerdowncapture={onPointerDown}
+  onmousedown={onMouseDown}
   onpointermove={onPointerMove}
   onpointerup={endPan}
   onpointercancel={endPan}
