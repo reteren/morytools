@@ -10,6 +10,7 @@ import {
   type AnimationInfo,
   type CompressDefaults,
   type CompressParams,
+  type RipParams,
   type CropStretchParams,
   type FileInfo,
   type JobProgress,
@@ -64,6 +65,9 @@ export const compressImage = (jobId: string, input: string, params: CompressPara
   invoke<StagedResult>('compress_image', { jobId, input, params })
 
 export const compressDefaults = (strength: number) => invoke<CompressDefaults>('compress_defaults', { strength })
+
+export const textureRip = (jobId: string, input: string, params: RipParams) =>
+  invoke<StagedResult>('texture_rip', { jobId, input, params })
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 

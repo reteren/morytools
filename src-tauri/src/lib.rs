@@ -99,6 +99,7 @@ pub fn run() {
             commands::crop_stretch,
             commands::compress_image,
             commands::compress_defaults,
+            commands::texture_rip,
             commands::probe_animation,
             commands::save_result,
             commands::save_result_to,

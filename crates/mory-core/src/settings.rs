@@ -164,6 +164,7 @@ impl Default for ShellSettings {
                 ToolId::Upscale,
                 ToolId::Metadata,
                 ToolId::CropStretch,
+                ToolId::TextureRipper,
             ],
         }
     }

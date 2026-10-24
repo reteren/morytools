@@ -5,6 +5,7 @@
 //! morytools-cli crop <input> [--rect x,y,w,h] [--half|--quarter|--scale 1.5|--size 800x600]
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
+//! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
 //! morytools-cli compress <input> [--strength 0-100] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
@@ -37,9 +38,10 @@ fn main() -> ExitCode {
         }
         Some("crop") => cmd_crop(&args[1..]),
         Some("compress") => cmd_compress(&args[1..]),
+        Some("rip") => cmd_rip(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -126,6 +128,54 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
     if let Some(info) = crop_stretch::probe_animation(&output)? {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
+    Ok(())
+}
+
+fn cmd_rip(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::texture_ripper::{self, Point, Region, RipParams};
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let size = flag_value(args, "--size")
+        .map(|v| {
+            v.split_once(['x', 'X'])
+                .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+                .ok_or_else(|| MoryError::InvalidParams("--size expects WxH".into()))
+        })
+        .transpose()?;
+    let mut regions = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if arg != "--quad" {
+            continue;
+        }
+        let bad = || MoryError::InvalidParams("--quad expects x1,y1,x2,y2,x3,y3,x4,y4".into());
+        let n: Vec<f64> = args
+            .get(i + 1)
+            .ok_or_else(bad)?
+            .split(',')
+            .map(|s| s.trim().parse::<f64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad())?;
+        let [x1, y1, x2, y2, x3, y3, x4, y4] = n[..] else { return Err(bad()) };
+        let p = |x, y| Point { x, y };
+        regions.push(Region {
+            corners: [p(x1, y1), p(x2, y2), p(x3, y3), p(x4, y4)],
+            width: size.map(|s| s.0),
+            height: size.map(|s| s.1),
+            rotate: 0,
+            flip: false,
+        });
+    }
+    let output = flag_value(args, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_output(&input, ToolId::TextureRipper).with_extension("png"));
+    let out = texture_ripper::run(&input, &output, &RipParams { regions }, &JobContext::detached())?;
+    println!(
+        "{} -> {} ({}x{}, {} bytes)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.bytes
+    );
     Ok(())
 }
 

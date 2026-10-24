@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "src/tools/texture-ripper/TextureRipperTool.svelte"
+        ],
+        "createdAt": "2026-10-24T20:07:18.467Z",
+        "reason": "Claude: L110 is a JS new Image() whose src is set on the next line, used only to draw the loupe; not a markup img"
+      }
+    ]
+  }
+}

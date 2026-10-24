@@ -15,6 +15,7 @@ use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
+use mory_tools::texture_ripper::{self, RipParams};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -223,6 +224,28 @@ pub async fn compress_image(
     let out = output.clone();
     let outcome =
         run_job(&app, &state, &job_id, move |ctx| compress::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
+}
+
+/// Texture Ripper: flattened regions as one PNG (packed when several).
+#[tauri::command]
+pub async fn texture_rip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: RipParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), "png");
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| texture_ripper::run(&input, &out, &params, ctx)).await?;
     Ok(StagedResult {
         path: output.to_string_lossy().into_owned(),
         bytes: outcome.bytes,

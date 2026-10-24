@@ -147,6 +147,26 @@ export interface CompressDefaults {
   gif: GifOptions
 }
 
+export interface RipPoint {
+  x: number
+  y: number
+}
+
+/** Mirrors `texture_ripper::Region`. Corners: TL, TR, BR, BL of the result. */
+export interface RipRegion {
+  corners: [RipPoint, RipPoint, RipPoint, RipPoint]
+  /** null = automatic from edge lengths */
+  width: number | null
+  height: number | null
+  /** Clockwise quarter turns, 0–3. */
+  rotate: number
+  flip: boolean
+}
+
+export interface RipParams {
+  regions: RipRegion[]
+}
+
 /** Source pixels, after EXIF orientation. */
 export interface CropRect {
   x: number
