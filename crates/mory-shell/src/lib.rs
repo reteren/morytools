@@ -9,8 +9,7 @@
 //!
 //! ```text
 //! photo.png ▸ morytools ▸ Compress
-//!                         Resize ▸ 1/2 · 1/4 · Open in morytools…
-//!                         Crop & Stretch
+//!                         Crop & Stretch ▸ 1/2 · 1/4 · Open in morytools…
 //!                         Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · PDF · Other…
 //!                         Upscale ▸ x2 · x4 · Open in morytools…
 //!                         Remove background
@@ -77,7 +76,6 @@ fn quick(tool: ToolId, action: Option<&str>) -> LaunchRequest {
 pub fn tool_label(tool: ToolId) -> &'static str {
     match tool {
         ToolId::Compress => "Compress",
-        ToolId::Resize => "Resize",
         ToolId::CropStretch => "Crop && Stretch",
         ToolId::Converter => "Convert to",
         ToolId::Upscale => "Upscale",
@@ -130,7 +128,7 @@ pub fn build_menu(kind: MediaKind, enabled: &[ToolId], ready: &[ToolId]) -> Vec<
             ToolId::Compress | ToolId::RemoveBackground => {
                 MenuItem::leaf(order, id, label, quick(tool, None))
             }
-            ToolId::Resize => {
+            ToolId::CropStretch => {
                 // Quick presets are raster-only until the FFmpeg pack lands.
                 let mut c = Vec::new();
                 if kind.is_raster() {
@@ -204,11 +202,11 @@ mod tests {
 
     #[test]
     fn not_ready_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &all(), &[ToolId::Resize]);
+        let items = build_menu(MediaKind::Image, &all(), &[ToolId::CropStretch]);
         assert!(find(&items, "_upscale").is_none());
-        let resize = find(&items, "_resize").expect("resize in menu");
-        assert!(find(&resize.children, "_half").is_some());
-        assert!(find(&resize.children, "_quarter").is_some());
+        let crop = find(&items, "_crop-stretch").expect("crop & stretch in menu");
+        assert!(find(&crop.children, "_half").is_some());
+        assert!(find(&crop.children, "_quarter").is_some());
     }
 
     #[test]
@@ -216,20 +214,21 @@ mod tests {
         let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &all());
         assert_eq!(items.len(), 1);
         assert!(items[0].key.ends_with("_crop-stretch"));
+        assert_eq!(items[0].children.len(), 3);
     }
 
     #[test]
     fn only_tools_for_the_kind() {
         let items = build_menu(MediaKind::Pdf, &all(), &all());
-        assert!(find(&items, "_resize").is_none());
+        assert!(find(&items, "_crop-stretch").is_none());
         assert!(find(&items, "_pdf-editor").is_some());
     }
 
     #[test]
-    fn video_resize_has_no_raster_presets() {
+    fn video_crop_stretch_has_no_raster_presets() {
         let items = build_menu(MediaKind::Video, &all(), &all());
-        let resize = find(&items, "_resize").unwrap();
-        assert_eq!(resize.children.len(), 1);
+        let crop = find(&items, "_crop-stretch").unwrap();
+        assert_eq!(crop.children.len(), 1);
     }
 
     #[test]
@@ -243,10 +242,10 @@ mod tests {
 
     #[test]
     fn command_line_quotes_exe_and_file() {
-        let l = quick(ToolId::Resize, Some("half"));
+        let l = quick(ToolId::CropStretch, Some("half"));
         assert_eq!(
             command_line(r"C:\Program Files\morytools\morytools.exe", &l),
-            r#""C:\Program Files\morytools\morytools.exe" --tool resize --action half --quick -- "%1""#
+            r#""C:\Program Files\morytools\morytools.exe" --tool crop-stretch --action half --quick -- "%1""#
         );
     }
 

@@ -22,11 +22,6 @@ pub enum MoryError {
     #[error("invalid parameters: {0}")]
     InvalidParams(String),
 
-    /// Resize is downscale-only (docs/tools/resize.md). Bigger output belongs
-    /// to Upscale.
-    #[error("the requested size is larger than the original ({orig_w}x{orig_h})")]
-    WouldUpscale { orig_w: u32, orig_h: u32 },
-
     #[error("crop rectangle must have a nonzero width and height")]
     CropEmpty,
 
@@ -65,7 +60,6 @@ impl MoryError {
             MoryError::Image(_) => "image",
             MoryError::Unsupported(_) => "unsupported",
             MoryError::InvalidParams(_) => "invalidParams",
-            MoryError::WouldUpscale { .. } => "wouldUpscale",
             MoryError::CropEmpty => "cropEmpty",
             MoryError::CropOutOfBounds => "cropOutOfBounds",
             MoryError::NoGain => "noGain",

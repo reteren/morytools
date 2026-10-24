@@ -14,16 +14,23 @@
     onCanvasKeydown,
     scale = $bindable(1),
     padding = 0,
+    fitKey,
+    pixelated = false,
   }: {
     path: string
+    /** Content size in canvas units; the image is stretched to fill it. */
     width: number
     height: number
     children?: Snippet
     onCanvasKeydown?: (event: KeyboardEvent) => void
-    /** Screen pixels per image pixel; bind it to keep overlays a constant size. */
+    /** Screen pixels per canvas unit; bind it to keep overlays a constant size. */
     scale?: number
     /** Screen pixels kept free around the image on fit, e.g. for crop handles. */
     padding?: number
+    /** The view refits when this changes. Default: path and size. */
+    fitKey?: string
+    /** Show pixels as hard squares (Nearest filter, pixel art). */
+    pixelated?: boolean
   } = $props()
 
   let viewport: HTMLDivElement
@@ -32,6 +39,7 @@
   let spaceHeld = false
   let pan: { pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null = null
   let fittedKey = ''
+  let tween = 0
 
   export function clientToImage(clientX: number, clientY: number): CanvasPoint {
     const rect = viewport.getBoundingClientRect()
@@ -47,23 +55,63 @@
     viewport.focus()
   }
 
-  export function fit(): void {
+  export function viewportRect(): DOMRect {
+    return viewport.getBoundingClientRect()
+  }
+
+  /** Moves the view so canvas point (x, y) sits under client point (clientX, clientY). */
+  export function pin(x: number, y: number, clientX: number, clientY: number): void {
+    stopTween()
+    const rect = viewport.getBoundingClientRect()
+    offsetX = clientX - rect.left - x * scale
+    offsetY = clientY - rect.top - y * scale
+  }
+
+  /** Centers the whole content in the view; `animate` glides there. */
+  export function fit(animate = false): void {
     if (!viewport || width <= 0 || height <= 0) return
     const room = (size: number) => Math.max(1, size - 2 * padding)
-    scale = Math.min(room(viewport.clientWidth) / width, room(viewport.clientHeight) / height)
-    offsetX = (viewport.clientWidth - width * scale) / 2
-    offsetY = (viewport.clientHeight - height * scale) / 2
+    const nextScale = Math.min(room(viewport.clientWidth) / width, room(viewport.clientHeight) / height)
+    const target = {
+      scale: nextScale,
+      x: (viewport.clientWidth - width * nextScale) / 2,
+      y: (viewport.clientHeight - height * nextScale) / 2,
+    }
+    stopTween()
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      scale = target.scale
+      offsetX = target.x
+      offsetY = target.y
+      return
+    }
+    const from = { scale, x: offsetX, y: offsetY }
+    const started = performance.now()
+    const step = (now: number) => {
+      const p = Math.min(1, (now - started) / 240)
+      const k = 1 - (1 - p) ** 3
+      scale = from.scale + (target.scale - from.scale) * k
+      offsetX = from.x + (target.x - from.x) * k
+      offsetY = from.y + (target.y - from.y) * k
+      tween = p < 1 ? requestAnimationFrame(step) : 0
+    }
+    tween = requestAnimationFrame(step)
+  }
+
+  function stopTween(): void {
+    if (tween) cancelAnimationFrame(tween)
+    tween = 0
   }
 
   export function actualSize(): void {
     if (!viewport) return
+    stopTween()
     scale = 1
     offsetX = (viewport.clientWidth - width) / 2
     offsetY = (viewport.clientHeight - height) / 2
   }
 
   $effect(() => {
-    const key = `${path}\u0000${width}\u0000${height}`
+    const key = fitKey ?? `${path}\u0000${width}\u0000${height}`
     if (key !== fittedKey && viewport) {
       fittedKey = key
       fit()
@@ -73,12 +121,16 @@
   onMount(() => {
     const observer = new ResizeObserver(() => fit())
     observer.observe(viewport)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      stopTween()
+    }
   })
 
+  // Plain wheel zooms around the cursor; there is nothing to scroll here.
   function onWheel(event: WheelEvent): void {
-    if (!event.ctrlKey) return
     event.preventDefault()
+    stopTween()
     const point = clientToImage(event.clientX, event.clientY)
     const rect = viewport.getBoundingClientRect()
     scale = Math.max(0.05, Math.min(16, scale * Math.exp(-event.deltaY * 0.002)))
@@ -91,6 +143,7 @@
     if (event.button !== 1 && !(spaceHeld && event.button === 0)) return
     event.preventDefault()
     event.stopPropagation()
+    stopTween()
     pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX, offsetY }
     viewport.setPointerCapture(event.pointerId)
   }
@@ -156,7 +209,7 @@
     style:height="{height}px"
     style:transform="translate({offsetX}px, {offsetY}px) scale({scale})"
   >
-    <img src={fileUrl(path)} alt="" draggable="false" />
+    <img src={fileUrl(path)} alt="" draggable="false" class:pixelated />
     {@render children?.()}
   </div>
 </div>
@@ -198,5 +251,9 @@
     height: 100%;
     pointer-events: none;
     user-select: none;
+  }
+
+  img.pixelated {
+    image-rendering: pixelated;
   }
 </style>

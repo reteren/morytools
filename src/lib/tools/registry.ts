@@ -16,10 +16,6 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: ['image', 'animated', 'video', 'audio'],
     icon: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7',
   },
-  resize: {
-    accepts: ['image', 'animated', 'video'],
-    icon: 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7',
-  },
   'crop-stretch': {
     accepts: ['image', 'animated', 'video', 'audio'],
     icon: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2',
@@ -69,7 +65,6 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
 /** Grid order: the iloveimg-style essentials first, then the rest. */
 export const TOOL_ORDER: ToolId[] = [
   'compress',
-  'resize',
   'crop-stretch',
   'converter',
   'upscale',

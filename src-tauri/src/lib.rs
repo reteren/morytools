@@ -92,7 +92,6 @@ pub fn run() {
             commands::take_initial_launch,
             commands::probe_files,
             commands::cancel_job,
-            commands::resize_image,
             commands::crop_stretch,
             commands::probe_animation,
             commands::trim_transparent_bounds,

@@ -9,12 +9,12 @@
 //!     Icon             = "C:\...\morytools.exe",0
 //!     SubCommands      = ""            (makes it a cascading submenu)
 //!     MultiSelectModel = "Player"      (keeps the menu with >15 files selected)
-//!     shell\02_resize
-//!         MUIVerb      = "Resize"
+//!     shell\02_crop-stretch
+//!         MUIVerb      = "Crop & Stretch"
 //!         SubCommands  = ""
 //!         shell\01_half
 //!             MUIVerb  = "1/2"
-//!             command\(Default) = "C:\...\morytools.exe" --tool resize --action half --quick -- "%1"
+//!             command\(Default) = "C:\...\morytools.exe" --tool crop-stretch --action half --quick -- "%1"
 //! ```
 //!
 //! Explorer re-reads these keys on every right-click, so no shell

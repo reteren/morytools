@@ -12,7 +12,7 @@
 │  src-tauri (Rust): commands.rs · state.rs · staging.rs · lib.rs      │
 │         │                                                             │
 │         ▼                                                             │
-│  mory-tools ── resize, compress, crop_stretch, …  (чистые функции)   │
+│  mory-tools ── crop_stretch, compress, …          (чистые функции)   │
 │  mory-sidecar ── запуск FFmpeg / Real-ESRGAN / …, прогресс, отмена   │
 │  mory-shell ── меню Проводника                                        │
 │  mory-core ── ToolId, MediaKind, JobContext, MoryError, Settings,     │
@@ -33,7 +33,7 @@
 | `crates/mory-tools` | Сами тулы: модуль на тул, функция `run(input, output, &params, &ctx)` | core, image |
 | `crates/mory-sidecar` | Внешние программы: запуск, построчный разбор вывода в прогресс, убийство процесса при отмене, поиск exe в пакетах | core |
 | `crates/mory-shell` | Меню Проводника как данные + запись в реестр (только Windows) | core, winreg |
-| `crates/mory-cli` | `morytools-cli tools / resize / menu-preview` | core, tools, shell |
+| `crates/mory-cli` | `morytools-cli tools / crop / menu-preview` | core, tools, shell |
 | `src-tauri` | Окно, команды, staging, single instance, обработка `--register-shell` | всё выше + tauri |
 
 Правило: **пиксели обрабатываются только в `mory-tools`.** `src-tauri` — тонкая прослойка, которая принимает пути, запускает задачу и возвращает путь к результату.
@@ -67,7 +67,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 7. Если нужен в ПКМ — подпункты в `crates/mory-shell/src/lib.rs` (`build_menu`) + тест.
 8. Галочки в `ROADMAP.md`.
 
-Образец — Resize: `resize.rs` → `resize_image` → `ResizeTool.svelte`.
+Образец — Crop & Stretch: `crop_stretch.rs` → `crop_stretch` → `CropStretchTool.svelte`.
 
 ## IPC
 
@@ -120,7 +120,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 ## Тесты
 
 - Логика — unit-тесты в каждом крейте (`cargo test --workspace`).
-- Тулы — на сгенерированных картинках в tempdir (см. `resize.rs`); для Compress — набор файлов `tests/fixtures/` и сравнение по DSSIM.
+- Тулы — на сгенерированных картинках в tempdir (см. `crop_stretch.rs`); для Compress — набор файлов `tests/fixtures/` и сравнение по DSSIM.
 - Внешние программы — тест раннера на `sh` / `cmd`, отдельные тесты интеграции с пакетами помечены `#[ignore]` и запускаются вручную.
 - CI: `windows-latest`, fmt + clippy `-D warnings` + тесты + svelte-check; установщик собирается на `main`.
 
@@ -133,7 +133,7 @@ src-tauri/                    приложение Tauri (иконки пока 
 src/                          фронтенд
   App.svelte  main.ts
   routes/     Home, ToolPage, Planned, Settings
-  tools/      UI конкретных тулов (resize/…)
+  tools/      UI конкретных тулов (crop-stretch/…)
   lib/        ipc, types, keys, format, stores/, i18n/, styles/ (11 тем), components/
 docs/                         эта документация, tools/<tool>.md — спеки
 tools/gen_themes.py           генератор тем (из Rebuffer)

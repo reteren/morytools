@@ -159,7 +159,6 @@ impl Default for ShellSettings {
             context_menu: true,
             tools: vec![
                 ToolId::Compress,
-                ToolId::Resize,
                 ToolId::Converter,
                 ToolId::RemoveBackground,
                 ToolId::Upscale,

@@ -1,14 +1,13 @@
 # morytools
 
-A local, all-in-one image and media toolkit for Windows: think iloveimg on your own machine. Compress, resize, crop, convert, upscale and remove backgrounds without uploading anything.
+A local, all-in-one image and media toolkit for Windows: think iloveimg on your own machine. Compress, crop, stretch, convert, upscale and remove backgrounds without uploading anything.
 
-> **Status: pre-alpha scaffold.** The architecture, the roadmap and the first tool (Resize) are in place; nothing has been released yet. See [`ROADMAP.md`](ROADMAP.md).
+> **Status: pre-alpha scaffold.** The architecture, the roadmap and the first tool (Crop & Stretch) are in place; nothing has been released yet. See [`ROADMAP.md`](ROADMAP.md).
 
 ## Tools
 
 | Tool | What it does | Phase |
 |---|---|---|
-| **Resize** | Downscale images and GIFs by size or by 1/2 and 1/4 | 1 · preview |
 | **Crop & Stretch** | Crop images, GIFs and video; trim and change speed per track | 2 |
 | **Compress** | Smaller files, same format: PNG palette quantisation, mozjpeg, FFmpeg | 3 |
 | **Explorer menu** | Right-click any file → morytools ▸ … | 4 |
@@ -71,7 +70,7 @@ npm run check
 
 ```
 cargo run -p mory-cli -- tools
-cargo run -p mory-cli -- resize photo.png --half
+cargo run -p mory-cli -- crop photo.png --half
 cargo run -p mory-cli -- menu-preview image --all
 ```
 

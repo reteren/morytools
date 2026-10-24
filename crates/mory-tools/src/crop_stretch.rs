@@ -1,4 +1,5 @@
-//! Spatial crop and temporal trim/stretch for raster images and animations.
+//! Spatial crop, stretch (resample to any output size) and temporal
+//! trim/speed for raster images and animations.
 
 use std::fs::{self, File};
 use std::io::BufReader;
@@ -6,6 +7,7 @@ use std::path::Path;
 
 use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
 use image::codecs::webp::WebPDecoder;
+use image::imageops::FilterType;
 use image::metadata::{LoopCount, Orientation};
 use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageDecoder, RgbaImage};
 use mory_core::{media, JobContext, MoryError, MoryResult};
@@ -23,13 +25,71 @@ pub struct CropRect {
     pub height: u32,
 }
 
+/// Final size of the cropped area. Any size: stretch may enlarge, shrink and
+/// change the proportion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Largest output side; keeps a stray scale from allocating gigabytes.
+pub const MAX_OUTPUT_SIDE: u32 = 16_384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResampleFilter {
+    /// Sharp, best for photos. Default.
+    #[default]
+    Lanczos,
+    /// Between Lanczos and bilinear.
+    Bicubic,
+    /// Smooth and fast.
+    Bilinear,
+    /// No interpolation. The only right choice for pixel art.
+    Nearest,
+}
+
+impl ResampleFilter {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "lanczos" => Some(Self::Lanczos),
+            "bicubic" => Some(Self::Bicubic),
+            "bilinear" => Some(Self::Bilinear),
+            "nearest" => Some(Self::Nearest),
+            _ => None,
+        }
+    }
+
+    fn to_image(self) -> FilterType {
+        match self {
+            ResampleFilter::Lanczos => FilterType::Lanczos3,
+            ResampleFilter::Bicubic => FilterType::CatmullRom,
+            ResampleFilter::Bilinear => FilterType::Triangle,
+            ResampleFilter::Nearest => FilterType::Nearest,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CropStretchParams {
     pub crop: Option<CropRect>,
+    /// `None` keeps the crop size.
+    #[serde(default)]
+    pub output: Option<OutputSize>,
+    #[serde(default)]
+    pub filter: ResampleFilter,
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
     pub speed: f64,
+}
+
+/// 1/2 and 1/4: `divisor` times smaller, at least 1 px per side.
+pub fn fraction(width: u32, height: u32, divisor: u32) -> OutputSize {
+    let d = divisor.max(1);
+    OutputSize { width: (width / d).max(1), height: (height / d).max(1) }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,7 +117,46 @@ fn validate_params(p: &CropStretchParams) -> MoryResult<()> {
     if p.end_ms.is_some_and(|end| end <= p.start_ms.unwrap_or(0)) {
         return Err(MoryError::InvalidParams("endMs must be greater than startMs".into()));
     }
+    if let Some(size) = p.output {
+        if size.width == 0 || size.height == 0 {
+            return Err(MoryError::InvalidParams("output size must be at least 1x1".into()));
+        }
+        if size.width > MAX_OUTPUT_SIDE || size.height > MAX_OUTPUT_SIDE {
+            return Err(MoryError::InvalidParams(format!(
+                "output size must be at most {MAX_OUTPUT_SIDE} px per side"
+            )));
+        }
+    }
     Ok(())
+}
+
+/// What happens to every frame: crop to `rect`, then resample to `size`.
+#[derive(Clone, Copy)]
+struct Geometry {
+    rect: CropRect,
+    size: OutputSize,
+    filter: FilterType,
+}
+
+impl Geometry {
+    fn new(p: &CropStretchParams, width: u32, height: u32) -> MoryResult<Self> {
+        let rect = validate_rect(p.crop, width, height)?;
+        let size = p.output.unwrap_or(OutputSize { width: rect.width, height: rect.height });
+        Ok(Self { rect, size, filter: p.filter.to_image() })
+    }
+
+    fn stretches(&self) -> bool {
+        self.size.width != self.rect.width || self.size.height != self.rect.height
+    }
+
+    fn apply(&self, image: &DynamicImage) -> DynamicImage {
+        let cropped = image.crop_imm(self.rect.x, self.rect.y, self.rect.width, self.rect.height);
+        if self.stretches() {
+            cropped.resize_exact(self.size.width, self.size.height, self.filter)
+        } else {
+            cropped
+        }
+    }
 }
 
 fn validate_rect(crop: Option<CropRect>, width: u32, height: u32) -> MoryResult<CropRect> {
@@ -80,12 +179,12 @@ fn delay_ms(delay: Delay) -> u32 {
     (numerator / denominator).max(1)
 }
 
-fn crop_pixels(pixels: RgbaImage, rect: CropRect, orientation: Option<Orientation>) -> RgbaImage {
+fn oriented(pixels: RgbaImage, orientation: Option<Orientation>) -> DynamicImage {
     let mut image = DynamicImage::ImageRgba8(pixels);
     if let Some(orientation) = orientation {
         image.apply_orientation(orientation);
     }
-    image::imageops::crop_imm(&image, rect.x, rect.y, rect.width, rect.height).to_image()
+    image
 }
 
 struct TimedFrame {
@@ -95,7 +194,7 @@ struct TimedFrame {
 
 fn process_frames<I>(
     frames: I,
-    rect: CropRect,
+    geometry: Geometry,
     orientation: Option<Orientation>,
     p: &CropStretchParams,
     ctx: &JobContext,
@@ -124,7 +223,7 @@ where
                 .ok_or_else(|| MoryError::Image("animation duration is too long".into()))?;
             // Round cumulative time, rather than each frame, to avoid drift.
             let next_scaled = (retained_clock as f64 / p.speed).round() as u64;
-            let pixels = crop_pixels(frame.into_buffer(), rect, orientation);
+            let pixels = geometry.apply(&oriented(frame.into_buffer(), orientation)).into_rgba8();
             result.push(TimedFrame { pixels, duration_ms: next_scaled - scaled_clock });
             scaled_clock = next_scaled;
         }
@@ -141,7 +240,7 @@ where
     Ok(result)
 }
 
-/// Crops an image or animation while keeping its input format.
+/// Crops and/or stretches an image or animation, keeping its input format.
 pub fn run(
     input: &Path,
     output: &Path,
@@ -183,16 +282,24 @@ fn run_still(
         return Err(MoryError::InvalidParams("time and speed require an animation".into()));
     }
     let image = imageio::load_oriented(input)?;
-    let rect = validate_rect(p.crop, image.width(), image.height())?;
+    let geometry = Geometry::new(p, image.width(), image.height())?;
     ctx.progress(0.35);
     ctx.check()?;
-    let cropped = image.crop_imm(rect.x, rect.y, rect.width, rect.height);
+    let result = geometry.apply(&image);
     ctx.progress(0.7);
     ctx.check()?;
-    imageio::save_like(&cropped, output)?;
+    imageio::save_like(&result, output)?;
     ctx.check()?;
     ctx.progress(1.0);
-    Ok(CropStretchOutcome { width: rect.width, height: rect.height, bytes: fs::metadata(output)?.len() })
+    outcome(geometry, output)
+}
+
+fn outcome(geometry: Geometry, output: &Path) -> MoryResult<CropStretchOutcome> {
+    Ok(CropStretchOutcome {
+        width: geometry.size.width,
+        height: geometry.size.height,
+        bytes: fs::metadata(output)?.len(),
+    })
 }
 
 fn compact_gif_frames(frames: Vec<TimedFrame>) -> Vec<TimedFrame> {
@@ -231,8 +338,8 @@ fn run_gif(
 ) -> MoryResult<CropStretchOutcome> {
     let decoder = GifDecoder::new(BufReader::new(File::open(input)?)).map_err(imageio::img_err)?;
     let (width, height) = decoder.dimensions();
-    let rect = validate_rect(p.crop, width, height)?;
-    let frames = process_frames(decoder.into_frames(), rect, None, p, ctx)?;
+    let geometry = Geometry::new(p, width, height)?;
+    let frames = process_frames(decoder.into_frames(), geometry, None, p, ctx)?;
     let frames = compact_gif_frames(frames);
     ctx.check()?;
     let mut encoder = GifEncoder::new(File::create(output)?);
@@ -250,7 +357,7 @@ fn run_gif(
     drop(encoder);
     ctx.check()?;
     ctx.progress(1.0);
-    Ok(CropStretchOutcome { width: rect.width, height: rect.height, bytes: fs::metadata(output)?.len() })
+    outcome(geometry, output)
 }
 
 fn run_webp(
@@ -261,16 +368,16 @@ fn run_webp(
 ) -> MoryResult<CropStretchOutcome> {
     let orientation = decoder.orientation().map_err(imageio::img_err)?;
     let (width, height) = imageio::oriented_size(decoder.dimensions(), orientation);
-    let rect = validate_rect(p.crop, width, height)?;
+    let geometry = Geometry::new(p, width, height)?;
     let loop_count = match decoder.loop_count() {
         LoopCount::Infinite => 0,
         LoopCount::Finite(count) => {
             i32::try_from(count.get()).map_err(|_| MoryError::Image("WebP loop count is too large".into()))?
         }
     };
-    let frames = process_frames(decoder.into_frames(), rect, Some(orientation), p, ctx)?;
+    let frames = process_frames(decoder.into_frames(), geometry, Some(orientation), p, ctx)?;
     let options = EncoderOptions { anim_params: AnimParams { loop_count }, ..Default::default() };
-    let mut encoder = Encoder::new_with_options((rect.width, rect.height), options)
+    let mut encoder = Encoder::new_with_options((geometry.size.width, geometry.size.height), options)
         .map_err(|e| MoryError::Image(format!("WebP encoder: {e}")))?;
     let mut timestamp = 0i32;
     let count = frames.len();
@@ -293,7 +400,7 @@ fn run_webp(
     fs::write(output, &*encoded)?;
     ctx.check()?;
     ctx.progress(1.0);
-    Ok(CropStretchOutcome { width: rect.width, height: rect.height, bytes: fs::metadata(output)?.len() })
+    outcome(geometry, output)
 }
 
 fn animation_info<I>(frames: I, width: u32, height: u32) -> MoryResult<AnimationInfo>
@@ -388,14 +495,9 @@ pub fn trim_transparent_bounds(path: &Path) -> MoryResult<Option<CropRect>> {
         let mut decoder = WebPDecoder::new(BufReader::new(File::open(path)?)).map_err(imageio::img_err)?;
         if decoder.has_animation() {
             let orientation = decoder.orientation().map_err(imageio::img_err)?;
-            let (width, height) = imageio::oriented_size(decoder.dimensions(), orientation);
             for frame in decoder.into_frames() {
                 let image = frame.map_err(imageio::img_err)?;
-                bounds.add(&crop_pixels(
-                    image.into_buffer(),
-                    CropRect { x: 0, y: 0, width, height },
-                    Some(orientation),
-                ));
+                bounds.add(&oriented(image.into_buffer(), Some(orientation)).into_rgba8());
             }
         } else {
             bounds.add(&imageio::load_oriented(path)?.to_rgba8());
@@ -413,7 +515,14 @@ mod tests {
     use mory_core::CancelToken;
 
     fn params(crop: Option<CropRect>) -> CropStretchParams {
-        CropStretchParams { crop, start_ms: None, end_ms: None, speed: 1.0 }
+        CropStretchParams {
+            crop,
+            output: None,
+            filter: ResampleFilter::default(),
+            start_ms: None,
+            end_ms: None,
+            speed: 1.0,
+        }
     }
 
     fn rect() -> CropRect {
@@ -548,6 +657,46 @@ mod tests {
         let info = probe_animation(&output).unwrap().unwrap();
         assert_eq!((info.width, info.height, info.frame_count), (2, 2, 3));
         assert_eq!(info.delays_ms, vec![50, 50, 50]);
+    }
+
+    #[test]
+    fn stretches_png_after_crop_and_rejects_huge_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.png");
+        let output = dir.path().join("out.png");
+        let mut image = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
+        image.put_pixel(1, 1, Rgba([255, 0, 0, 255]));
+        image.save(&input).unwrap();
+        let mut p = params(Some(rect()));
+        p.output = Some(OutputSize { width: 6, height: 2 });
+        p.filter = ResampleFilter::Nearest;
+        let result = run(&input, &output, &p, &JobContext::detached()).unwrap();
+        assert_eq!((result.width, result.height), (6, 2));
+        let out = image::open(&output).unwrap().to_rgba8();
+        assert_eq!(out.dimensions(), (6, 2));
+        assert_eq!(out.get_pixel(0, 0), &Rgba([255, 0, 0, 255]));
+        assert_eq!(out.get_pixel(5, 1), &Rgba([0, 0, 0, 255]));
+
+        p.output = Some(OutputSize { width: MAX_OUTPUT_SIDE + 1, height: 2 });
+        assert!(matches!(
+            run(&input, &output, &p, &JobContext::detached()),
+            Err(MoryError::InvalidParams(_))
+        ));
+        assert_eq!(fraction(5, 3, 2), OutputSize { width: 2, height: 1 });
+        assert_eq!(fraction(3, 1, 4), OutputSize { width: 1, height: 1 });
+    }
+
+    #[test]
+    fn stretches_every_gif_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.gif");
+        let output = dir.path().join("out.gif");
+        gif_frames(&input, &[100, 100]);
+        let mut p = params(None);
+        p.output = Some(OutputSize { width: 8, height: 2 });
+        run(&input, &output, &p, &JobContext::detached()).unwrap();
+        let info = probe_animation(&output).unwrap().unwrap();
+        assert_eq!((info.width, info.height, info.frame_count), (8, 2, 2));
     }
 
     #[test]

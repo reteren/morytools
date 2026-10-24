@@ -9,7 +9,8 @@ use crate::media::MediaKind;
 #[serde(rename_all = "kebab-case")]
 pub enum ToolId {
     Compress,
-    Resize,
+    /// Also reads `resize`: Resize was folded into Crop & Stretch.
+    #[serde(alias = "resize")]
     CropStretch,
     Converter,
     Upscale,
@@ -24,9 +25,8 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 12] = [
         ToolId::Compress,
-        ToolId::Resize,
         ToolId::CropStretch,
         ToolId::Converter,
         ToolId::Upscale,
@@ -45,7 +45,6 @@ impl ToolId {
     pub fn as_str(self) -> &'static str {
         match self {
             ToolId::Compress => "compress",
-            ToolId::Resize => "resize",
             ToolId::CropStretch => "crop-stretch",
             ToolId::Converter => "converter",
             ToolId::Upscale => "upscale",
@@ -61,6 +60,9 @@ impl ToolId {
     }
 
     pub fn parse(s: &str) -> Option<ToolId> {
+        if s == "resize" {
+            return Some(ToolId::CropStretch);
+        }
         ToolId::ALL.into_iter().find(|t| t.as_str() == s)
     }
 
@@ -70,7 +72,6 @@ impl ToolId {
         use MediaKind::*;
         match self {
             ToolId::Compress => &[Image, Animated, Video, Audio],
-            ToolId::Resize => &[Image, Animated, Video],
             ToolId::CropStretch => &[Image, Animated, Video, Audio],
             ToolId::Converter => &[Image, Animated, Video, Audio, Vector, Pdf, Document, Ebook],
             ToolId::Upscale => &[Image],
@@ -95,7 +96,6 @@ impl ToolId {
     pub fn file_suffix(self) -> &'static str {
         match self {
             ToolId::Compress => "compressed",
-            ToolId::Resize => "resized",
             ToolId::CropStretch => "cropped",
             ToolId::Converter => "converted",
             ToolId::Upscale => "upscaled",
@@ -142,5 +142,11 @@ mod tests {
             let json = serde_json::to_string(&t).unwrap();
             assert_eq!(json, format!("\"{}\"", t.as_str()));
         }
+    }
+
+    #[test]
+    fn old_resize_id_opens_crop_stretch() {
+        assert_eq!(ToolId::parse("resize"), Some(ToolId::CropStretch));
+        assert_eq!(serde_json::from_str::<ToolId>("\"resize\"").unwrap(), ToolId::CropStretch);
     }
 }

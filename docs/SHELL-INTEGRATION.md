@@ -9,7 +9,7 @@
 
 ```
 photo.png ▸ morytools ▸ Compress                         ← быстро, без окна
-                        Resize ▸ 1/2 · 1/4 · Open in morytools…
+                        Crop & Stretch ▸ 1/2 · 1/4 · Open in morytools…
                         Crop & Stretch                   ← открывает тул
                         Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · PDF · Other…
                         Upscale ▸ x2 · x4 · Open in morytools…
@@ -20,7 +20,7 @@ photo.png ▸ morytools ▸ Compress                         ← быстро, �
                         Color Picker
                         Sprite Sheet
 
-video.mp4 ▸ morytools ▸ Compress · Resize ▸ Open… · Crop & Stretch · Convert to ▸ MP4 · WEBM · GIF · MP3 · Other… · Metadata ▸ … · Sprite Sheet
+video.mp4 ▸ morytools ▸ Compress · Crop & Stretch ▸ Open… · Convert to ▸ MP4 · WEBM · GIF · MP3 · Other… · Metadata ▸ … · Sprite Sheet
 song.mp3  ▸ morytools ▸ Compress · Crop & Stretch · Convert to ▸ MP3 · WAV · FLAC · OGG · Other… · Metadata ▸ …
 doc.pdf   ▸ morytools ▸ Convert to ▸ DOCX · XLSX · JPG · PNG · Other… · Metadata ▸ … · PDF Editor
 ```
@@ -47,13 +47,13 @@ HKCU\Software\Classes\SystemFileAssociations\.png\shell\morytools
     SubCommands      = ""                  ← делает пункт подменю
     MultiSelectModel = "Player"            ← не прятать меню при >15 выделенных файлах
     shell\
-      02_resize\
-        MUIVerb      = "Resize"
+      02_crop-stretch\
+        MUIVerb      = "Crop & Stretch"
         SubCommands  = ""
         shell\
           01_half\
             MUIVerb  = "1/2"
-            command\(Default) = "C:\...\morytools.exe" --tool resize --action half --quick -- "%1"
+            command\(Default) = "C:\...\morytools.exe" --tool crop-stretch --action half --quick -- "%1"
 ```
 
 - Регистрируется **на каждое расширение** из списков `MediaKind` (`crates/mory-core/src/media.rs`), а не на «perceived type», чтобы точно контролировать, где появляется меню.
@@ -88,7 +88,7 @@ morytools.exe [--tool <id>] [--action <name>] [--quick] [--] [files…]
 morytools.exe --register-shell | --unregister-shell
 ```
 
-`<id>`: `compress`, `resize`, `crop-stretch`, `converter`, `upscale`, `texture-ripper`, `remove-background`, `ico-generator`, `metadata`, `color-picker`, `sprite-sheet`, `pdf-editor`.
-`<action>`: `half`, `quarter` (resize) · `x2`, `x4` (upscale) · `to:<ext>` (converter) · `strip` (metadata).
+`<id>`: `compress`, `crop-stretch` (старый `resize` читается так же), `converter`, `upscale`, `texture-ripper`, `remove-background`, `ico-generator`, `metadata`, `color-picker`, `sprite-sheet`, `pdf-editor`.
+`<action>`: `half`, `quarter` (crop-stretch) · `x2`, `x4` (upscale) · `to:<ext>` (converter) · `strip` (metadata).
 
 Парсер: `crates/mory-core/src/launch.rs` (с тестами, включая цикл «команда меню → парсер»).

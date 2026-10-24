@@ -10,7 +10,6 @@
   import { TOOL_META } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
-  import ResizeTool from '../tools/resize/ResizeTool.svelte'
   import Planned from './Planned.svelte'
 
   let { tool }: { tool: ToolId } = $props()
@@ -27,9 +26,7 @@
   </header>
 
   <div class="body">
-    {#if tool === 'resize'}
-      <ResizeTool />
-    {:else if tool === 'crop-stretch'}
+    {#if tool === 'crop-stretch'}
       <CropStretchTool />
     {:else}
       <Planned {tool} />

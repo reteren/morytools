@@ -12,7 +12,6 @@ pub mod clipboard_image;
 pub mod crop_stretch;
 pub mod imageio;
 pub mod pixel_art;
-pub mod resize;
 
 use mory_core::{ToolId, ToolInfo, ToolStatus};
 
@@ -21,7 +20,6 @@ pub fn registry() -> Vec<ToolInfo> {
     use ToolId::*;
     let entry = |id, status, phase| ToolInfo { id, status, phase };
     vec![
-        entry(Resize, ToolStatus::Preview, 1),
         entry(CropStretch, ToolStatus::Preview, 2),
         entry(Compress, ToolStatus::Planned, 3),
         entry(TextureRipper, ToolStatus::Planned, 5),

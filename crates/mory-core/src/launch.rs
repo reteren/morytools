@@ -6,8 +6,8 @@
 //! ```text
 //! morytools.exe                                         → home screen
 //! morytools.exe a.png b.png                             → home, files queued
-//! morytools.exe --tool resize -- a.png                  → Resize, a.png loaded
-//! morytools.exe --tool resize --action half --quick -- a.png
+//! morytools.exe --tool crop-stretch -- a.png            → Crop & Stretch, a.png loaded
+//! morytools.exe --tool crop-stretch --action half --quick -- a.png
 //!                                                       → headless quick action
 //! morytools.exe --register-shell | --unregister-shell   → installer hooks
 //! ```
@@ -119,8 +119,8 @@ mod tests {
 
     #[test]
     fn full_quick_action() {
-        let r = p(&["--tool", "resize", "--action", "half", "--quick", "--", "-weird.png"]);
-        assert_eq!(r.tool, Some(ToolId::Resize));
+        let r = p(&["--tool", "crop-stretch", "--action", "half", "--quick", "--", "-weird.png"]);
+        assert_eq!(r.tool, Some(ToolId::CropStretch));
         assert_eq!(r.action.as_deref(), Some("half"));
         assert!(r.quick);
         assert_eq!(r.files, vec![PathBuf::from("-weird.png")]);

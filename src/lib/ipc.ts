@@ -14,7 +14,6 @@ import {
   type JobProgress,
   type LaunchRequest,
   type MoryError,
-  type ResizeParams,
   type SaveOutcome,
   type Settings,
   type StagedResult,
@@ -54,9 +53,6 @@ export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId }
 export function onJobProgress(cb: (p: JobProgress) => void): Promise<UnlistenFn> {
   return listen<JobProgress>(EVENTS.jobProgress, (e) => cb(e.payload))
 }
-
-export const resizeImage = (jobId: string, input: string, params: ResizeParams) =>
-  invoke<StagedResult>('resize_image', { jobId, input, params })
 
 export const cropStretch = (jobId: string, input: string, params: CropStretchParams) =>
   invoke<StagedResult>('crop_stretch', { jobId, input, params })

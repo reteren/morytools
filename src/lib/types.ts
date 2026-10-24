@@ -4,7 +4,6 @@
 
 export type ToolId =
   | 'compress'
-  | 'resize'
   | 'crop-stretch'
   | 'converter'
   | 'upscale'
@@ -90,12 +89,12 @@ export interface Settings {
   hotkeys: Record<string, string>
 }
 
-export type ResizeFilter = 'lanczos' | 'bilinear' | 'bicubic' | 'nearest'
+export type ResampleFilter = 'lanczos' | 'bicubic' | 'bilinear' | 'nearest'
 
-export interface ResizeParams {
+/** Final size of the cropped area (stretch / scale). */
+export interface OutputSize {
   width: number
   height: number
-  filter: ResizeFilter
 }
 
 /** Source pixels, after EXIF orientation. */
@@ -109,6 +108,9 @@ export interface CropRect {
 export interface CropStretchParams {
   /** null = no spatial crop */
   crop: CropRect | null
+  /** null = keep the crop size; otherwise stretch to this size. */
+  output: OutputSize | null
+  filter: ResampleFilter
   /** Animated only; null = from the beginning. */
   startMs: number | null
   /** Animated only; null = to the end (exclusive). */

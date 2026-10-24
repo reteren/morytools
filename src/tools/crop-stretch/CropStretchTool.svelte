@@ -4,11 +4,18 @@
     file queue (left) · canvas with the crop frame + timeline (center) · fields + actions (right)
 
   No batch crop (Q9): files go one by one, "Next file" moves down the queue.
-  Every frame / time / speed change goes through History, so Ctrl+Z / Ctrl+Y
-  undo each action.
+  The one batch action is 1/2 · 1/4 (inherited from Resize, which was folded
+  in here). Every frame / stretch / time / speed change goes through History,
+  so Ctrl+Z / Ctrl+Y undo each action.
+
+  Stretch: the canvas shows the source stretched by (stretch.x, stretch.y),
+  so the frame is drawn in display units = source px × stretch. In Stretch
+  mode (button or Ctrl held) the handles change the stretch instead of the
+  crop; the anchor edge stays pinned on screen, the view edge-scrolls after
+  the cursor and glides back to fit on release.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { ask, save } from '@tauri-apps/plugin-dialog'
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
@@ -21,7 +28,15 @@
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes, formatDelta } from '../../lib/format'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { AnimationInfo, CropRect, FileInfo, MoryError, StagedResult } from '../../lib/types'
+  import type {
+    AnimationInfo,
+    CropRect,
+    FileInfo,
+    MoryError,
+    OutputSize,
+    ResampleFilter,
+    StagedResult,
+  } from '../../lib/types'
   import {
     HANDLES,
     RATIO_PRESETS,
@@ -39,11 +54,40 @@
     type Size,
   } from './geometry'
 
+  /** Output px per source px, per axis. */
+  interface Stretch {
+    x: number
+    y: number
+  }
+
   interface Edit {
     rect: CropRect
+    stretch: Stretch
     startMs: number | null
     endMs: number | null
     speed: number
+  }
+
+  const MAX_OUTPUT_SIDE = 16384 // mirrors crop_stretch::MAX_OUTPUT_SIDE
+  const FILTERS: ResampleFilter[] = ['lanczos', 'bicubic', 'bilinear', 'nearest']
+  const ONE: Stretch = { x: 1, y: 1 }
+
+  function sameStretch(a: Stretch, b: Stretch): boolean {
+    return a.x === b.x && a.y === b.y
+  }
+
+  /** Keeps every output side within 1..MAX_OUTPUT_SIDE px. */
+  function clampStretch(s: Stretch, rect: CropRect): Stretch {
+    const axis = (v: number, side: number) =>
+      Math.min(MAX_OUTPUT_SIDE / side, Math.max(1 / side, Number.isFinite(v) ? v : 1))
+    return { x: axis(s.x, rect.width), y: axis(s.y, rect.height) }
+  }
+
+  function outputOf(rect: CropRect, s: Stretch): OutputSize {
+    return {
+      width: Math.max(1, Math.round(rect.width * s.x)),
+      height: Math.max(1, Math.round(rect.height * s.y)),
+    }
   }
 
   interface Item extends Edit {
@@ -62,9 +106,13 @@
   let items = $state<Item[]>([])
   let selected = $state(0)
   let preset = $state<RatioPreset>('free')
+  let filter = $state<ResampleFilter>('lanczos')
+  let stretchMode = $state(false)
+  let ctrlHeld = $state(false)
   let scale = $state(1)
   let canvas = $state<ImageCanvas>()
   let draft = $state<CropRect | null>(null)
+  let draftStretch = $state<Stretch | null>(null)
   let gesture: {
     pointerId: number
     target: Element
@@ -72,13 +120,35 @@
     origin: { x: number; y: number }
     from: CropRect
   } | null = null
+  // A Stretch-mode handle drag. `anchor` is the pinned point as fractions of
+  // the frame; `anchorClient` is where it stays on screen.
+  let stretching: {
+    pointerId: number
+    target: Element
+    handle: Handle
+    from: Stretch
+    rect: CropRect
+    anchor: { x: number; y: number }
+    anchorClient: { x: number; y: number }
+    client: { x: number; y: number }
+    shift: boolean
+    alt: boolean
+    frame: number
+  } | null = null
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
+  let batchCancelled = false
   const cancelledJobIds = new Set<string>()
   const history = new History()
 
   const current = $derived(items[selected])
   const busy = $derived(items.some((item) => item.busy))
+  const stretchActive = $derived(stretchMode !== ctrlHeld)
   const shownRect = $derived(draft ?? current?.rect)
+  const shownStretch = $derived(draftStretch ?? current?.stretch ?? ONE)
+  const shownOutput = $derived(current && shownRect ? outputOf(shownRect, shownStretch) : null)
+  const stretched = $derived(
+    !!current && !!shownOutput && (shownOutput.width !== shownRect!.width || shownOutput.height !== shownRect!.height),
+  )
   const handleSize = $derived(10 / scale)
 
   // ---- intake -----------------------------------------------------------------
@@ -102,6 +172,7 @@
         size,
         animation,
         rect: fullRect(size),
+        stretch: ONE,
         startMs: null,
         endMs: null,
         speed: 1,
@@ -127,45 +198,114 @@
     return () => {
       cancelJob()
       stopDrag()
+      stopStretch()
       offFiles()
       progress.then((un) => un())
     }
   })
 
+  // A committed stretch change (release, Scale field, 1/2, undo) refits the
+  // view so the whole stretched image is in frame again.
+  let fittedStretch = ''
+  $effect(() => {
+    const key = current ? `${current.info.path}\u0000${current.stretch.x}\u0000${current.stretch.y}` : ''
+    const samePath = !!current && fittedStretch.startsWith(`${current.info.path}\u0000`)
+    if (key === fittedStretch) return
+    fittedStretch = key
+    if (samePath) void tick().then(() => canvas?.fit(true))
+  })
+
   // ---- edits (all undoable) -----------------------------------------------------
 
   function change(item: Item, patch: Partial<Edit>): void {
-    const next: Edit = { rect: item.rect, startMs: item.startMs, endMs: item.endMs, speed: item.speed, ...patch }
-    if (
-      sameRect(next.rect, item.rect) &&
-      next.startMs === item.startMs &&
-      next.endMs === item.endMs &&
-      next.speed === item.speed
-    ) {
-      return
-    }
-    const before = {
-      rect: item.rect,
-      startMs: item.startMs,
-      endMs: item.endMs,
-      speed: item.speed,
-      result: item.result,
-      savedPath: item.savedPath,
-      error: item.error,
-    }
+    changeMany([[item, patch]])
+  }
+
+  /** One undo step for any number of items (1/2 and 1/4 touch them all). */
+  function changeMany(patches: [Item, Partial<Edit>][]): void {
+    const steps = patches
+      .map(([item, patch]) => {
+        const next: Edit = {
+          rect: item.rect,
+          stretch: item.stretch,
+          startMs: item.startMs,
+          endMs: item.endMs,
+          speed: item.speed,
+          ...patch,
+        }
+        const same =
+          sameRect(next.rect, item.rect) &&
+          sameStretch(next.stretch, item.stretch) &&
+          next.startMs === item.startMs &&
+          next.endMs === item.endMs &&
+          next.speed === item.speed
+        const before = {
+          rect: item.rect,
+          stretch: item.stretch,
+          startMs: item.startMs,
+          endMs: item.endMs,
+          speed: item.speed,
+          result: item.result,
+          savedPath: item.savedPath,
+          error: item.error,
+        }
+        return same ? null : { item, next, before }
+      })
+      .filter((step) => step !== null)
+    if (steps.length === 0) return
     history.execute({
       do: () => {
-        Object.assign(item, next)
-        item.result = null
-        item.savedPath = null
-        item.error = null
+        for (const { item, next } of steps) {
+          Object.assign(item, next)
+          item.result = null
+          item.savedPath = null
+          item.error = null
+        }
       },
-      undo: () => Object.assign(item, before),
+      undo: () => {
+        for (const { item, before } of steps) Object.assign(item, before)
+      },
+    })
+  }
+
+  function setStretch(item: Item, s: Stretch): void {
+    change(item, { stretch: clampStretch(s, item.rect) })
+  }
+
+  function setScale(item: Item, value: number): void {
+    if (!Number.isFinite(value) || value <= 0) return
+    setStretch(item, { x: value, y: value })
+  }
+
+  /** The Scale field: the common factor, blank when the axes differ. */
+  function scaleValue(s: Stretch): number | '' {
+    return s.x === s.y ? Math.round(s.x * 1000) / 1000 : ''
+  }
+
+  function chooseFilter(next: ResampleFilter): void {
+    if (next === filter) return
+    const previous = filter
+    const touched = items.filter((item) => item.result || item.error)
+    const old = touched.map((item) => ({ item, result: item.result, savedPath: item.savedPath, error: item.error }))
+    history.execute({
+      do: () => {
+        filter = next
+        for (const item of touched) {
+          item.result = null
+          item.savedPath = null
+          item.error = null
+        }
+      },
+      undo: () => {
+        filter = previous
+        for (const { item, result, savedPath, error } of old) Object.assign(item, { result, savedPath, error })
+      },
     })
   }
 
   function setRect(item: Item, rect: CropRect): void {
-    change(item, { rect: clampRect(rect, item.size) })
+    const next = clampRect(rect, item.size)
+    change(item, { rect: next, stretch: clampStretch(item.stretch, next) })
   }
 
   function setField(item: Item, field: keyof CropRect, value: number): void {
@@ -200,22 +340,145 @@
 
   // ---- frame gestures ------------------------------------------------------------
 
+  /** Pointer position in source pixels (the canvas works in stretched units). */
   function imagePoint(e: PointerEvent): { x: number; y: number } {
-    return canvas?.clientToImage(e.clientX, e.clientY) ?? { x: 0, y: 0 }
+    const p = canvas?.clientToImage(e.clientX, e.clientY) ?? { x: 0, y: 0 }
+    return { x: p.x / shownStretch.x, y: p.y / shownStretch.y }
   }
 
   function beginGesture(e: PointerEvent, kind: 'move' | 'draw' | Handle): void {
     if (e.button !== 0 || !current || busy) return
+    ctrlHeld = e.ctrlKey
+    const stretch = stretchMode !== e.ctrlKey
+    // Stretch mode has nothing to draw; a click outside the frame is a no-op.
+    if (stretch && kind === 'draw') return
     e.preventDefault()
     e.stopPropagation()
     canvas?.focus()
     const target = e.currentTarget as Element
     target.setPointerCapture(e.pointerId)
+    if (stretch && kind !== 'move' && kind !== 'draw') {
+      beginStretch(e, target, kind)
+      return
+    }
     gesture = { pointerId: e.pointerId, target, kind, origin: imagePoint(e), from: current.rect }
     draft = current.rect
   }
 
+  // ---- stretch gestures ----------------------------------------------------------
+
+  function beginStretch(e: PointerEvent, target: Element, handle: Handle): void {
+    if (!current || !canvas) return
+    const rect = current.rect
+    const from = current.stretch
+    // The opposite edge stays put; Alt pins the center instead. An axis the
+    // handle does not move is pinned at its middle.
+    const fraction = (grows: boolean, shrinks: boolean) => (e.altKey || (!grows && !shrinks) ? 0.5 : grows ? 0 : 1)
+    const anchor = {
+      x: fraction(handle.includes('e'), handle.includes('w')),
+      y: fraction(handle.includes('s'), handle.includes('n')),
+    }
+    const anchorClient = canvas.imageToClient(
+      (rect.x + anchor.x * rect.width) * from.x,
+      (rect.y + anchor.y * rect.height) * from.y,
+    )
+    stretching = {
+      pointerId: e.pointerId,
+      target,
+      handle,
+      from,
+      rect,
+      anchor,
+      anchorClient,
+      client: { x: e.clientX, y: e.clientY },
+      shift: e.shiftKey,
+      alt: e.altKey,
+      frame: requestAnimationFrame(edgeScroll),
+    }
+    draftStretch = from
+  }
+
+  /** New stretch from the cursor, then re-pin the anchor under its screen point. */
+  function applyStretch(): void {
+    const s = stretching
+    if (!s || !canvas) return
+    const { handle, rect, from, anchorClient: a, client: c } = s
+    // Screen distance from the anchor to the cursor along the dragged side.
+    const reach = (plus: boolean, minus: boolean, cursor: number, anchor: number, side: number, base: number) => {
+      if (!plus && !minus) return base
+      const distance = plus ? cursor - anchor : anchor - cursor
+      return ((s.alt ? 2 : 1) * distance) / scale / side
+    }
+    let x = reach(handle.includes('e'), handle.includes('w'), c.x, a.x, rect.width, from.x)
+    let y = reach(handle.includes('s'), handle.includes('n'), c.y, a.y, rect.height, from.y)
+    if (s.shift) {
+      // Keep the proportion: follow the axis that moved more.
+      const kx = x / from.x
+      const ky = y / from.y
+      const k = handle === 'n' || handle === 's' ? ky : handle === 'e' || handle === 'w' ? kx : Math.abs(Math.log(kx)) >= Math.abs(Math.log(ky)) ? kx : ky
+      x = from.x * k
+      y = from.y * k
+    }
+    const next = clampStretch({ x, y }, rect)
+    draftStretch = next
+    canvas.pin(
+      (rect.x + s.anchor.x * rect.width) * next.x,
+      (rect.y + s.anchor.y * rect.height) * next.y,
+      a.x,
+      a.y,
+    )
+  }
+
+  // While the cursor is past the canvas edge the camera keeps following it:
+  // the pinned anchor drifts the other way, so the stretch keeps growing.
+  function edgeScroll(): void {
+    const s = stretching
+    if (!s || !canvas) return
+    const view = canvas.viewportRect()
+    const margin = 12
+    const over = (value: number, low: number, high: number) =>
+      value < low + margin ? value - low - margin : value > high - margin ? value - high + margin : 0
+    const step = (overshoot: number) => Math.max(-40, Math.min(40, overshoot * 0.25))
+    const movesX = s.handle.includes('e') || s.handle.includes('w')
+    const movesY = s.handle.includes('n') || s.handle.includes('s')
+    const dx = movesX ? step(over(s.client.x, view.left, view.right)) : 0
+    const dy = movesY ? step(over(s.client.y, view.top, view.bottom)) : 0
+    if (dx || dy) {
+      s.anchorClient = { x: s.anchorClient.x - dx, y: s.anchorClient.y - dy }
+      applyStretch()
+    }
+    s.frame = requestAnimationFrame(edgeScroll)
+  }
+
+  function moveStretch(e: PointerEvent): boolean {
+    if (!stretching || e.pointerId !== stretching.pointerId) return false
+    stretching.client = { x: e.clientX, y: e.clientY }
+    stretching.shift = e.shiftKey
+    applyStretch()
+    return true
+  }
+
+  function stopStretch(): Stretch | null {
+    const s = stretching
+    if (!s) return null
+    cancelAnimationFrame(s.frame)
+    if (s.target.hasPointerCapture(s.pointerId)) s.target.releasePointerCapture(s.pointerId)
+    stretching = null
+    const next = draftStretch
+    draftStretch = null
+    return next
+  }
+
+  function endStretch(e: PointerEvent): boolean {
+    if (!stretching || e.pointerId !== stretching.pointerId) return false
+    const next = stopStretch()
+    if (current && next) setStretch(current, next)
+    canvas?.fit(true)
+    return true
+  }
+
   function moveGesture(e: PointerEvent): void {
+    if (moveStretch(e)) return
     if (!gesture || e.pointerId !== gesture.pointerId || !current) return
     const point = imagePoint(e)
     const dx = point.x - gesture.origin.x
@@ -229,6 +492,7 @@
   }
 
   function endGesture(e: PointerEvent): void {
+    if (endStretch(e)) return
     if (!gesture || e.pointerId !== gesture.pointerId) return
     const { target, pointerId } = gesture
     gesture = null
@@ -253,6 +517,7 @@
     if (e.key.toLowerCase() === 'a' && !e.altKey) selectAll(item)
     else if (move && !ctrl) setRect(item, moveRect(item.rect, move[0], move[1], item.size))
     else if (e.key === 'Enter') void run(item)
+    else if (e.key === 'Escape' && stretchActive) setStretch(item, ONE)
     else if (e.key === 'Escape') setRect(item, fullRect(item.size))
     else return
     // Keep A / Esc away from the page-level shortcuts (Esc = back).
@@ -273,8 +538,12 @@
     item.jobId = jobId
     try {
       const animated = item.animation !== null
+      const output = outputOf(item.rect, item.stretch)
+      const resampled = output.width !== item.rect.width || output.height !== item.rect.height
       const result = await ipc.cropStretch(jobId, item.info.path, {
         crop: isFull(item.rect, item.size) ? null : item.rect,
+        output: resampled ? output : null,
+        filter,
         startMs: animated ? item.startMs : null,
         endMs: animated ? item.endMs : null,
         speed: animated ? item.speed : 1,
@@ -296,7 +565,19 @@
     }
   }
 
+  /** 1/2 and 1/4: shrink every file in the list, one undo step, then run them all. */
+  async function fraction(divisor: number): Promise<void> {
+    if (busy) return
+    changeMany(items.map((item) => [item, { stretch: clampStretch({ x: 1 / divisor, y: 1 / divisor }, item.rect) }]))
+    batchCancelled = false
+    for (const item of [...items]) {
+      if (batchCancelled) break
+      await run(item)
+    }
+  }
+
   function cancelJob(): void {
+    batchCancelled = true
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
       item.cancelling = true
@@ -417,6 +698,7 @@
   }
 
   function onKey(e: KeyboardEvent): void {
+    if (e.key === 'Control') ctrlHeld = true
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && busy) {
@@ -459,7 +741,17 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
+<svelte:window
+  onkeydowncapture={onKey}
+  onkeyup={(e) => {
+    if (e.key === 'Control') ctrlHeld = false
+  }}
+  onblur={() => (ctrlHeld = false)}
+  onpointermove={(e) => {
+    // Ctrl released outside the window never sends keyup; pointers carry the truth.
+    ctrlHeld = e.ctrlKey
+    moveDrag(e)
+  }} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
 
 <div class="tool">
   <!-- queue -->
@@ -488,13 +780,16 @@
             bind:scale
             padding={24}
             path={current.info.path}
-            width={current.size.width}
-            height={current.size.height}
+            fitKey={current.info.path}
+            pixelated={filter === 'nearest'}
+            width={current.size.width * shownStretch.x}
+            height={current.size.height * shownStretch.y}
             onCanvasKeydown={onCanvasKey}
           >
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="overlay"
+              class:stretch={stretchActive}
               onpointerdown={(e) => beginGesture(e, 'draw')}
               onpointermove={moveGesture}
               onpointerup={endGesture}
@@ -502,17 +797,17 @@
             >
               <div
                 class="frame"
-                style:left="{shownRect.x}px"
-                style:top="{shownRect.y}px"
-                style:width="{shownRect.width}px"
-                style:height="{shownRect.height}px"
+                style:left="{shownRect.x * shownStretch.x}px"
+                style:top="{shownRect.y * shownStretch.y}px"
+                style:width="{shownRect.width * shownStretch.x}px"
+                style:height="{shownRect.height * shownStretch.y}px"
                 style:--line="{1 / scale}px"
                 onpointerdown={(e) => beginGesture(e, 'move')}
                 onpointermove={moveGesture}
                 onpointerup={endGesture}
                 onpointercancel={endGesture}
               >
-                {#if draft}
+                {#if draft || draftStretch}
                   <div class="thirds"></div>
                 {/if}
                 {#each HANDLES as handle (handle)}
@@ -547,7 +842,35 @@
   <!-- parameters -->
   <aside class="panel">
     {#if current}
-      <p class="muted small">{t('resize.original', { w: current.size.width, h: current.size.height })}</p>
+      <p class="muted small">{t('crop.original', { w: current.size.width, h: current.size.height })}</p>
+
+      <button
+        class="btn"
+        class:primary={stretchActive}
+        aria-pressed={stretchMode}
+        title={t('crop.stretchTip')}
+        disabled={busy}
+        onclick={() => (stretchMode = !stretchMode)}
+      >
+        {t('crop.stretch')} <kbd>Ctrl</kbd>
+      </button>
+
+      <label title={t('crop.scaleHint')}>
+        <span class="label">{t('crop.scale')}</span>
+        <input
+          class="field"
+          type="number"
+          min="0.01"
+          step="0.1"
+          placeholder={t('crop.scaleMixed')}
+          disabled={busy}
+          value={scaleValue(shownStretch)}
+          onchange={(e) => {
+            setScale(current, e.currentTarget.valueAsNumber)
+            e.currentTarget.value = String(scaleValue(current.stretch))
+          }}
+        />
+      </label>
 
       <div class="row">
         {#each ['x', 'y', 'width', 'height'] as const as field (field)}
@@ -568,6 +891,27 @@
         {/each}
       </div>
 
+      {#if shownOutput}
+        <p class="small">{t('crop.output', { w: shownOutput.width, h: shownOutput.height })}</p>
+      {/if}
+
+      {#if stretched}
+        <label>
+          <span class="label">{t('crop.filter')}</span>
+          <select class="field" value={filter} disabled={busy} onchange={(e) => chooseFilter(e.currentTarget.value as ResampleFilter)}>
+            {#each FILTERS as f (f)}
+              <option value={f}>{t(`crop.filter.${f}`)}</option>
+            {/each}
+          </select>
+        </label>
+        {#if current.info.pixelArtHint && filter !== 'nearest'}
+          <p class="muted small">
+            {t('crop.pixelArtHint')}
+            <button class="btn" disabled={busy} onclick={() => chooseFilter('nearest')}>{t('crop.useNearest')}</button>
+          </p>
+        {/if}
+      {/if}
+
       <label>
         <span class="label">{t('crop.ratio')}</span>
         <select class="field" value={preset} disabled={busy} onchange={(e) => choosePreset(e.currentTarget.value as RatioPreset)}>
@@ -581,6 +925,13 @@
         <button class="btn" disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')} <kbd>A</kbd></button>
         <button class="btn" disabled={busy} onclick={() => trim(current)}>{t('crop.trim')}</button>
       </div>
+      <div class="row">
+        <button class="btn" disabled={busy} onclick={() => fraction(2)}>{t('crop.half')}</button>
+        <button class="btn" disabled={busy} onclick={() => fraction(4)}>{t('crop.quarter')}</button>
+      </div>
+      {#if items.length > 1}
+        <p class="muted small">{t('crop.fractionHint')}</p>
+      {/if}
       <p class="muted small">{t('crop.hint')}</p>
 
       <button class="btn primary" disabled={busy} onclick={() => run(current)}>{t('action.run')} <kbd>Enter</kbd></button>
@@ -715,6 +1066,15 @@
     position: absolute;
     inset: 0;
     cursor: crosshair;
+  }
+
+  .overlay.stretch {
+    cursor: default;
+  }
+
+  /* Round handles tell Stretch from Crop at a glance. */
+  .overlay.stretch .handle {
+    border-radius: 50%;
   }
 
   .frame {

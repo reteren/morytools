@@ -6,7 +6,7 @@
 //! | placeholder | value                                   |
 //! |-------------|-----------------------------------------|
 //! | `{name}`    | original file name without extension    |
-//! | `{tool}`    | tool suffix: `compressed`, `resized`, … |
+//! | `{tool}`    | tool suffix: `compressed`, `cropped`, … |
 //! | `{w}` `{h}` | output width / height (empty if n/a)    |
 //! | `{date}`    | `YYYY-MM-DD`, supplied by the caller    |
 //!

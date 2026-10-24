@@ -36,7 +36,7 @@
 ### Имена файлов (Настройки → Output)
 
 - Шаблон, по умолчанию `{name}_{tool}` → `photo_compressed.png`.
-- Плейсхолдеры: `{name}` — имя оригинала, `{tool}` — суффикс тула (`compressed`, `resized`, `cropped`, `converted`, `upscaled`, `nobg`, `ripped`, `icon`, `clean`, `sheet`, `edited`), `{w}` `{h}` — размер результата, `{date}` — сегодня (`YYYY-MM-DD`). Пример виден прямо в настройках.
+- Плейсхолдеры: `{name}` — имя оригинала, `{tool}` — суффикс тула (`compressed`, `cropped`, `converted`, `upscaled`, `nobg`, `ripped`, `icon`, `clean`, `sheet`, `edited`), `{w}` `{h}` — размер результата, `{date}` — сегодня (`YYYY-MM-DD`). Пример виден прямо в настройках.
 - Запрещённые в Windows символы заменяются на `_`, зарезервированные имена (`CON`, `NUL`…) получают `_`.
 - **Если файл уже есть:** добавить номер `photo_compressed (2).png` (по умолчанию) / перезаписать / спросить.
 - У вставленных из буфера картинок нет оригинала → имя `pasted`, всегда в папку выгрузки.
@@ -45,7 +45,7 @@
 
 ## Сравнение до/после
 
-Слайдер-шторка (`CompareSlider`) в **Compress, Upscale, Resize, Remove background** (идея 8). Результат показывается в том же размере, что и оригинал.
+Слайдер-шторка (`CompareSlider`) в **Compress, Upscale, Remove background** (у Crop & Stretch — позже, D-021) (идея 8). Результат показывается в том же размере, что и оригинал.
 
 ## Undo / Redo
 
@@ -54,7 +54,6 @@
 | Тул | Undo/redo |
 |---|---|
 | Crop & Stretch, Texture Ripper, Remove background (кисть), PDF Editor (операции со страницами), Editor | **да**, по каждому действию |
-| Resize | изменения параметров |
 | Compress, Converter, Upscale, Metadata, ICO, Sprite Sheet, Color Picker | **нет**: тул выдаёт файл, а не редактирует |
 
 Реализация: стек команд `{ do, undo }` на тул; результаты в staging не перезаписываются (у каждого свой файл), поэтому откат результата бесплатный.

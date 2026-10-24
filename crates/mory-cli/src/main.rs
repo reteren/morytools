@@ -2,13 +2,13 @@
 //!
 //! ```text
 //! morytools-cli tools
-//! morytools-cli resize <input> --half|--quarter            [-o <output>] [--filter nearest]
-//! morytools-cli resize <input> --width 800 [--height 600]  [-o <output>] [--filter lanczos]
-//! morytools-cli crop <input> [--rect x,y,w,h] [--start ms] [--end ms] [--speed 2] [-o <output>]
+//! morytools-cli crop <input> [--rect x,y,w,h] [--half|--quarter|--scale 1.5|--size 800x600]
+//!                    [--filter lanczos|bicubic|bilinear|nearest]
+//!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
 //!
-//! Without `-o`, the output goes next to the input as `<name>_resized.<ext>`.
+//! Without `-o`, the output goes next to the input as `<name>_cropped.<ext>`.
 //! Argument parsing is hand-rolled on purpose: a handful of flags does not
 //! justify a dependency, and the real UI is the app.
 
@@ -17,8 +17,7 @@ use std::process::ExitCode;
 
 use mory_core::naming::{render_template, NameParts, DEFAULT_TEMPLATE};
 use mory_core::{JobContext, MediaKind, MoryError, ToolId, ToolStatus};
-use mory_tools::crop_stretch::{self, CropRect, CropStretchParams};
-use mory_tools::resize::{self, ResizeFilter, ResizeParams};
+use mory_tools::crop_stretch::{self, CropRect, CropStretchParams, OutputSize, ResampleFilter};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,11 +33,10 @@ fn main() -> ExitCode {
             }
             Ok(())
         }
-        Some("resize") => cmd_resize(&args[1..]),
         Some("crop") => cmd_crop(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | resize <input> (--half|--quarter|--width N [--height N]) [-o out] [--filter lanczos|bilinear|bicubic|nearest] | crop <input> [--rect x,y,w,h] [--start ms] [--end ms] [--speed N] [-o out]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -71,45 +69,6 @@ fn default_output(input: &Path, tool: ToolId) -> PathBuf {
     input.with_file_name(format!("{name}.{ext}"))
 }
 
-fn cmd_resize(args: &[String]) -> Result<(), MoryError> {
-    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
-    let (ow, oh) = mory_tools::imageio::dimensions(&input)?;
-
-    let (width, height) = if args.iter().any(|a| a == "--half") {
-        resize::fraction(ow, oh, 2)
-    } else if args.iter().any(|a| a == "--quarter") {
-        resize::fraction(ow, oh, 4)
-    } else {
-        match (parse_u32(args, "--width")?, parse_u32(args, "--height")?) {
-            (Some(w), Some(h)) => (w, h),
-            (w, h) if w.is_some() || h.is_some() => resize::proportional(ow, oh, w, h),
-            _ => return Err(MoryError::InvalidParams("give --half, --quarter, --width or --height".into())),
-        }
-    };
-
-    let filter = match flag_value(args, "--filter").unwrap_or("lanczos") {
-        "lanczos" => ResizeFilter::Lanczos,
-        "bilinear" => ResizeFilter::Bilinear,
-        "bicubic" => ResizeFilter::Bicubic,
-        "nearest" => ResizeFilter::Nearest,
-        other => return Err(MoryError::InvalidParams(format!("unknown filter '{other}'"))),
-    };
-
-    let output =
-        flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Resize));
-    let ctx = JobContext::detached();
-    let out = resize::run(&input, &output, &ResizeParams { width, height, filter }, &ctx)?;
-    println!(
-        "{} -> {} ({}x{}, {} bytes)",
-        input.display(),
-        output.display(),
-        out.width,
-        out.height,
-        out.bytes
-    );
-    Ok(())
-}
-
 fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
     let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
     let crop = flag_value(args, "--rect")
@@ -129,8 +88,22 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         .map(|v| v.parse::<f64>().map_err(|_| MoryError::InvalidParams("--speed expects a number".into())))
         .transpose()?
         .unwrap_or(1.0);
+    let (crop_w, crop_h) = match crop {
+        Some(rect) => (rect.width, rect.height),
+        None => crop_stretch::probe_animation(&input)?
+            .map(|info| (info.width, info.height))
+            .map_or_else(|| mory_tools::imageio::dimensions(&input), Ok)?,
+    };
+    let output_size = output_size(args, crop_w, crop_h)?;
+    let filter = match flag_value(args, "--filter") {
+        Some(name) => ResampleFilter::parse(name)
+            .ok_or_else(|| MoryError::InvalidParams(format!("unknown filter '{name}'")))?,
+        None => ResampleFilter::default(),
+    };
     let params = CropStretchParams {
         crop,
+        output: output_size,
+        filter,
         start_ms: parse_u32(args, "--start")?.map(u64::from),
         end_ms: parse_u32(args, "--end")?.map(u64::from),
         speed,
@@ -151,6 +124,32 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
     Ok(())
+}
+
+/// `--half`, `--quarter`, `--scale N` or `--size WxH`, applied to the crop.
+fn output_size(args: &[String], width: u32, height: u32) -> Result<Option<OutputSize>, MoryError> {
+    if args.iter().any(|a| a == "--half") {
+        return Ok(Some(crop_stretch::fraction(width, height, 2)));
+    }
+    if args.iter().any(|a| a == "--quarter") {
+        return Ok(Some(crop_stretch::fraction(width, height, 4)));
+    }
+    if let Some(v) = flag_value(args, "--scale") {
+        let scale = v
+            .parse::<f64>()
+            .ok()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .ok_or_else(|| MoryError::InvalidParams("--scale expects a positive number".into()))?;
+        let side = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
+        return Ok(Some(OutputSize { width: side(width), height: side(height) }));
+    }
+    if let Some(v) = flag_value(args, "--size") {
+        let parsed = v.split_once(['x', 'X']).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        let (width, height) =
+            parsed.ok_or_else(|| MoryError::InvalidParams("--size expects WxH, e.g. 800x600".into()))?;
+        return Ok(Some(OutputSize { width, height }));
+    }
+    Ok(None)
 }
 
 /// Prints the Explorer submenu that would be registered for a file kind.
