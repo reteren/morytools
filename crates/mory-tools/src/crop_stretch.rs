@@ -436,78 +436,6 @@ pub fn probe_animation(path: &Path) -> MoryResult<Option<AnimationInfo>> {
     Ok(None)
 }
 
-struct AlphaBounds {
-    left: u32,
-    top: u32,
-    right: u32,
-    bottom: u32,
-    saw_transparency: bool,
-    saw_content: bool,
-}
-
-impl AlphaBounds {
-    fn new() -> Self {
-        Self {
-            left: u32::MAX,
-            top: u32::MAX,
-            right: 0,
-            bottom: 0,
-            saw_transparency: false,
-            saw_content: false,
-        }
-    }
-
-    fn add(&mut self, image: &RgbaImage) {
-        for (x, y, pixel) in image.enumerate_pixels() {
-            if pixel[3] < 255 {
-                self.saw_transparency = true;
-            }
-            if pixel[3] > 0 {
-                self.saw_content = true;
-                self.left = self.left.min(x);
-                self.top = self.top.min(y);
-                self.right = self.right.max(x);
-                self.bottom = self.bottom.max(y);
-            }
-        }
-    }
-
-    fn rect(self) -> Option<CropRect> {
-        (self.saw_transparency && self.saw_content).then(|| CropRect {
-            x: self.left,
-            y: self.top,
-            width: self.right - self.left + 1,
-            height: self.bottom - self.top + 1,
-        })
-    }
-}
-
-/// Union of nontransparent pixels across every frame. Returns `None` for a
-/// fully transparent image or one without transparency.
-pub fn trim_transparent_bounds(path: &Path) -> MoryResult<Option<CropRect>> {
-    let mut bounds = AlphaBounds::new();
-    if imageio::is_gif(path) {
-        let decoder = GifDecoder::new(BufReader::new(File::open(path)?)).map_err(imageio::img_err)?;
-        for frame in decoder.into_frames() {
-            bounds.add(frame.map_err(imageio::img_err)?.buffer());
-        }
-    } else if media::extension(path) == "webp" {
-        let mut decoder = WebPDecoder::new(BufReader::new(File::open(path)?)).map_err(imageio::img_err)?;
-        if decoder.has_animation() {
-            let orientation = decoder.orientation().map_err(imageio::img_err)?;
-            for frame in decoder.into_frames() {
-                let image = frame.map_err(imageio::img_err)?;
-                bounds.add(&oriented(image.into_buffer(), Some(orientation)).into_rgba8());
-            }
-        } else {
-            bounds.add(&imageio::load_oriented(path)?.to_rgba8());
-        }
-    } else {
-        bounds.add(&imageio::load_oriented(path)?.to_rgba8());
-    }
-    Ok(bounds.rect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,37 +498,6 @@ mod tests {
             ),
             Err(MoryError::CropEmpty)
         ));
-    }
-
-    #[test]
-    fn trims_transparent_border_and_unions_animation_frames() {
-        let dir = tempfile::tempdir().unwrap();
-        let input = dir.path().join("sprite.png");
-        let mut image = RgbaImage::from_pixel(5, 5, Rgba([0, 0, 0, 0]));
-        image.put_pixel(1, 2, Rgba([255, 0, 0, 255]));
-        image.put_pixel(3, 3, Rgba([0, 255, 0, 255]));
-        image.save(&input).unwrap();
-        assert_eq!(
-            trim_transparent_bounds(&input).unwrap(),
-            Some(CropRect { x: 1, y: 2, width: 3, height: 2 })
-        );
-        let empty = dir.path().join("empty.png");
-        RgbaImage::from_pixel(2, 2, Rgba([0, 0, 0, 0])).save(&empty).unwrap();
-        assert_eq!(trim_transparent_bounds(&empty).unwrap(), None);
-        let opaque = dir.path().join("opaque.png");
-        RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])).save(&opaque).unwrap();
-        assert_eq!(trim_transparent_bounds(&opaque).unwrap(), None);
-
-        let gif = dir.path().join("sprite.gif");
-        let mut first = RgbaImage::from_pixel(5, 5, Rgba([0, 0, 0, 0]));
-        first.put_pixel(1, 1, Rgba([255, 0, 0, 255]));
-        let mut second = RgbaImage::from_pixel(5, 5, Rgba([0, 0, 0, 0]));
-        second.put_pixel(3, 3, Rgba([0, 255, 0, 255]));
-        imageio::save_gif_frames(vec![Frame::new(first), Frame::new(second)], &gif).unwrap();
-        assert_eq!(
-            trim_transparent_bounds(&gif).unwrap(),
-            Some(CropRect { x: 1, y: 1, width: 3, height: 3 })
-        );
     }
 
     #[test]

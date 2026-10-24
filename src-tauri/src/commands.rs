@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
-use mory_tools::crop_stretch::{self, AnimationInfo, CropRect, CropStretchParams};
+use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -207,14 +207,6 @@ pub async fn crop_stretch(
 #[tauri::command]
 pub async fn probe_animation(path: String) -> Result<Option<AnimationInfo>, MoryError> {
     tauri::async_runtime::spawn_blocking(move || crop_stretch::probe_animation(Path::new(&path)))
-        .await
-        .map_err(|e| MoryError::Other(e.to_string()))?
-}
-
-/// Bounding box of non-transparent pixels (union over frames) for "Trim".
-#[tauri::command]
-pub async fn trim_transparent_bounds(path: String) -> Result<Option<CropRect>, MoryError> {
-    tauri::async_runtime::spawn_blocking(move || crop_stretch::trim_transparent_bounds(Path::new(&path)))
         .await
         .map_err(|e| MoryError::Other(e.to_string()))?
 }

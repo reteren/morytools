@@ -8,7 +8,6 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   EVENTS,
   type AnimationInfo,
-  type CropRect,
   type CropStretchParams,
   type FileInfo,
   type JobProgress,
@@ -61,9 +60,6 @@ export const cropStretch = (jobId: string, input: string, params: CropStretchPar
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 
 /** Bounding box of non-transparent pixels; null if fully transparent or opaque. */
-export const trimTransparentBounds = (path: string) =>
-  invoke<CropRect | null>('trim_transparent_bounds', { path })
-
 // ---- saving -----------------------------------------------------------------
 
 export const saveResult = (args: {

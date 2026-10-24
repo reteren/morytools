@@ -4,8 +4,7 @@
     file queue (left) · canvas with the crop frame + timeline (center) · fields + actions (right)
 
   No batch crop (Q9): files go one by one, "Next file" moves down the queue.
-  The one batch action is 1/2 · 1/4 (inherited from Resize, which was folded
-  in here). Every frame / stretch / time / speed change goes through History,
+  Resize was folded in here (D-021): Scale W / H and Stretch. Every frame / stretch / time / speed change goes through History,
   so Ctrl+Z / Ctrl+Y undo each action.
 
   Stretch: the canvas shows the source stretched by (stretch.x, stretch.y),
@@ -136,7 +135,6 @@
     frame: number
   } | null = null
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
-  let batchCancelled = false
   const cancelledJobIds = new Set<string>()
   const history = new History()
 
@@ -145,10 +143,11 @@
   const stretchActive = $derived(stretchMode !== ctrlHeld)
   const shownRect = $derived(draft ?? current?.rect)
   const shownStretch = $derived(draftStretch ?? current?.stretch ?? ONE)
-  const shownOutput = $derived(current && shownRect ? outputOf(shownRect, shownStretch) : null)
-  const stretched = $derived(
-    !!current && !!shownOutput && (shownOutput.width !== shownRect!.width || shownOutput.height !== shownRect!.height),
-  )
+  const stretched = $derived.by(() => {
+    if (!shownRect) return false
+    const out = outputOf(shownRect, shownStretch)
+    return out.width !== shownRect.width || out.height !== shownRect.height
+  })
   const handleSize = $derived(10 / scale)
 
   // ---- intake -----------------------------------------------------------------
@@ -218,53 +217,41 @@
   // ---- edits (all undoable) -----------------------------------------------------
 
   function change(item: Item, patch: Partial<Edit>): void {
-    changeMany([[item, patch]])
-  }
-
-  /** One undo step for any number of items (1/2 and 1/4 touch them all). */
-  function changeMany(patches: [Item, Partial<Edit>][]): void {
-    const steps = patches
-      .map(([item, patch]) => {
-        const next: Edit = {
-          rect: item.rect,
-          stretch: item.stretch,
-          startMs: item.startMs,
-          endMs: item.endMs,
-          speed: item.speed,
-          ...patch,
-        }
-        const same =
-          sameRect(next.rect, item.rect) &&
-          sameStretch(next.stretch, item.stretch) &&
-          next.startMs === item.startMs &&
-          next.endMs === item.endMs &&
-          next.speed === item.speed
-        const before = {
-          rect: item.rect,
-          stretch: item.stretch,
-          startMs: item.startMs,
-          endMs: item.endMs,
-          speed: item.speed,
-          result: item.result,
-          savedPath: item.savedPath,
-          error: item.error,
-        }
-        return same ? null : { item, next, before }
-      })
-      .filter((step) => step !== null)
-    if (steps.length === 0) return
+    const next: Edit = {
+      rect: item.rect,
+      stretch: item.stretch,
+      startMs: item.startMs,
+      endMs: item.endMs,
+      speed: item.speed,
+      ...patch,
+    }
+    if (
+      sameRect(next.rect, item.rect) &&
+      sameStretch(next.stretch, item.stretch) &&
+      next.startMs === item.startMs &&
+      next.endMs === item.endMs &&
+      next.speed === item.speed
+    ) {
+      return
+    }
+    const before = {
+      rect: item.rect,
+      stretch: item.stretch,
+      startMs: item.startMs,
+      endMs: item.endMs,
+      speed: item.speed,
+      result: item.result,
+      savedPath: item.savedPath,
+      error: item.error,
+    }
     history.execute({
       do: () => {
-        for (const { item, next } of steps) {
-          Object.assign(item, next)
-          item.result = null
-          item.savedPath = null
-          item.error = null
-        }
+        Object.assign(item, next)
+        item.result = null
+        item.savedPath = null
+        item.error = null
       },
-      undo: () => {
-        for (const { item, before } of steps) Object.assign(item, before)
-      },
+      undo: () => Object.assign(item, before),
     })
   }
 
@@ -272,14 +259,22 @@
     change(item, { stretch: clampStretch(s, item.rect) })
   }
 
-  function setScale(item: Item, value: number): void {
+  /** Scale W / Scale H: one axis of the stretch. */
+  function setScaleAxis(item: Item, axis: keyof Stretch, value: number): void {
     if (!Number.isFinite(value) || value <= 0) return
-    setStretch(item, { x: value, y: value })
+    setStretch(item, { ...item.stretch, [axis]: value })
   }
 
-  /** The Scale field: the common factor, blank when the axes differ. */
-  function scaleValue(s: Stretch): number | '' {
-    return s.x === s.y ? Math.round(s.x * 1000) / 1000 : ''
+  function round3(value: number): number {
+    return Math.round(value * 1000) / 1000
+  }
+
+  /** The X / Y / W / H fields show result pixels: the crop times the stretch. */
+  function fieldValue(rect: CropRect, s: Stretch, field: keyof CropRect): number {
+    const factor = field === 'x' || field === 'width' ? s.x : s.y
+    return field === 'width' || field === 'height'
+      ? Math.max(1, Math.round(rect[field] * factor))
+      : Math.round(rect[field] * factor)
   }
 
   function chooseFilter(next: ResampleFilter): void {
@@ -310,10 +305,12 @@
 
   function setField(item: Item, field: keyof CropRect, value: number): void {
     if (!Number.isFinite(value)) return
-    const rect = { ...item.rect, [field]: value }
+    // Typed in result pixels; the crop lives in source pixels.
+    const source = value / (field === 'x' || field === 'width' ? item.stretch.x : item.stretch.y)
+    const rect = { ...item.rect, [field]: source }
     const ratio = ratioOf(preset, item.size)
-    if (ratio !== null && field === 'width') rect.height = value / ratio
-    if (ratio !== null && field === 'height') rect.width = value * ratio
+    if (ratio !== null && field === 'width') rect.height = source / ratio
+    if (ratio !== null && field === 'height') rect.width = source * ratio
     setRect(item, rect)
   }
 
@@ -326,16 +323,6 @@
 
   function selectAll(item: Item): void {
     setRect(item, fitRatio(fullRect(item.size), ratioOf(preset, item.size), item.size))
-  }
-
-  async function trim(item: Item): Promise<void> {
-    try {
-      const bounds = await ipc.trimTransparentBounds(item.info.path)
-      if (bounds) setRect(item, bounds)
-      else toast(t('crop.nothingToTrim'))
-    } catch (e) {
-      toast(errorText(ipc.asMoryError(e)))
-    }
   }
 
   // ---- frame gestures ------------------------------------------------------------
@@ -565,19 +552,7 @@
     }
   }
 
-  /** 1/2 and 1/4: shrink every file in the list, one undo step, then run them all. */
-  async function fraction(divisor: number): Promise<void> {
-    if (busy) return
-    changeMany(items.map((item) => [item, { stretch: clampStretch({ x: 1 / divisor, y: 1 / divisor }, item.rect) }]))
-    batchCancelled = false
-    for (const item of [...items]) {
-      if (batchCancelled) break
-      await run(item)
-    }
-  }
-
   function cancelJob(): void {
-    batchCancelled = true
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
       item.cancelling = true
@@ -844,6 +819,42 @@
     {#if current}
       <p class="muted small">{t('crop.original', { w: current.size.width, h: current.size.height })}</p>
 
+      <div class="row">
+        {#each ['x', 'y'] as const as axis (axis)}
+          <label title={t('crop.scaleHint')}>
+            <span class="label">{t(`crop.scale.${axis}`)}</span>
+            <input
+              class="field"
+              type="number"
+              min="0.01"
+              step="0.1"
+              disabled={busy}
+              value={round3(shownStretch[axis])}
+              onchange={(e) => {
+                setScaleAxis(current, axis, e.currentTarget.valueAsNumber)
+                e.currentTarget.value = String(round3(current.stretch[axis]))
+              }}
+            />
+          </label>
+        {/each}
+        {#each ['width', 'height', 'x', 'y'] as const as field (field)}
+          <label>
+            <span class="label">{t(`crop.${field}`)}</span>
+            <input
+              class="field"
+              type="number"
+              min={field === 'width' || field === 'height' ? 1 : 0}
+              disabled={busy}
+              value={fieldValue(shownRect!, shownStretch, field)}
+              onchange={(e) => {
+                setField(current, field, e.currentTarget.valueAsNumber)
+                e.currentTarget.value = String(fieldValue(current.rect, current.stretch, field))
+              }}
+            />
+          </label>
+        {/each}
+      </div>
+
       <button
         class="btn"
         class:primary={stretchActive}
@@ -852,48 +863,8 @@
         disabled={busy}
         onclick={() => (stretchMode = !stretchMode)}
       >
-        {t('crop.stretch')} <kbd>Ctrl</kbd>
+        {t('crop.stretch')}
       </button>
-
-      <label title={t('crop.scaleHint')}>
-        <span class="label">{t('crop.scale')}</span>
-        <input
-          class="field"
-          type="number"
-          min="0.01"
-          step="0.1"
-          placeholder={t('crop.scaleMixed')}
-          disabled={busy}
-          value={scaleValue(shownStretch)}
-          onchange={(e) => {
-            setScale(current, e.currentTarget.valueAsNumber)
-            e.currentTarget.value = String(scaleValue(current.stretch))
-          }}
-        />
-      </label>
-
-      <div class="row">
-        {#each ['x', 'y', 'width', 'height'] as const as field (field)}
-          <label>
-            <span class="label">{t(`crop.${field}`)}</span>
-            <input
-              class="field"
-              type="number"
-              min={field === 'width' || field === 'height' ? 1 : 0}
-              disabled={busy}
-              value={current.rect[field]}
-              onchange={(e) => {
-                setField(current, field, e.currentTarget.valueAsNumber)
-                e.currentTarget.value = String(current.rect[field])
-              }}
-            />
-          </label>
-        {/each}
-      </div>
-
-      {#if shownOutput}
-        <p class="small">{t('crop.output', { w: shownOutput.width, h: shownOutput.height })}</p>
-      {/if}
 
       {#if stretched}
         <label>
@@ -921,20 +892,10 @@
         </select>
       </label>
 
-      <div class="row">
-        <button class="btn" disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')} <kbd>A</kbd></button>
-        <button class="btn" disabled={busy} onclick={() => trim(current)}>{t('crop.trim')}</button>
-      </div>
-      <div class="row">
-        <button class="btn" disabled={busy} onclick={() => fraction(2)}>{t('crop.half')}</button>
-        <button class="btn" disabled={busy} onclick={() => fraction(4)}>{t('crop.quarter')}</button>
-      </div>
-      {#if items.length > 1}
-        <p class="muted small">{t('crop.fractionHint')}</p>
-      {/if}
+      <button class="btn" title={t('crop.selectAllTip')} disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')}</button>
       <p class="muted small">{t('crop.hint')}</p>
 
-      <button class="btn primary" disabled={busy} onclick={() => run(current)}>{t('action.run')} <kbd>Enter</kbd></button>
+      <button class="btn primary" title={t('crop.applyTip')} disabled={busy} onclick={() => run(current)}>{t('action.run')}</button>
 
       {#if current.busy}
         <JobProgress fileName={current.info.name} fraction={current.progress} cancelling={current.cancelling} onCancel={cancelJob} />

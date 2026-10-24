@@ -94,7 +94,6 @@ pub fn run() {
             commands::cancel_job,
             commands::crop_stretch,
             commands::probe_animation,
-            commands::trim_transparent_bounds,
             commands::save_result,
             commands::save_result_to,
             commands::copy_image_to_clipboard,
