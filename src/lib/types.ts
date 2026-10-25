@@ -204,6 +204,45 @@ export interface UpscaleParams {
   gpu: number | null
 }
 
+/** Mirrors `remove_bg::refine::Stroke`; source-image pixels. */
+export interface NobgStroke {
+  keep: boolean
+  size: number
+  hardness: number
+  points: [number, number][]
+}
+
+/** Mirrors `remove_bg::Background`. */
+export type NobgBackground =
+  | { kind: 'transparent' }
+  | { kind: 'color'; color: [number, number, number] }
+  | { kind: 'image'; path: string }
+  | { kind: 'mask' }
+
+/** Mirrors `remove_bg::RemoveBgParams`. */
+export interface NobgParams {
+  edge: number
+  decontaminate: boolean
+  strokes: NobgStroke[]
+  background: NobgBackground
+  trim: boolean
+}
+
+/** Mirrors `commands::MaskResult`. */
+export interface NobgMask {
+  path: string
+  width: number
+  height: number
+  provider: 'directMl' | 'cpu'
+  millis: number
+}
+
+/** Mirrors `commands::NobgResult`: a staged result and its place in the source. */
+export interface NobgResult extends StagedResult {
+  x: number
+  y: number
+}
+
 /** Source pixels, after EXIF orientation. */
 export interface CropRect {
   x: number

@@ -14,9 +14,10 @@ use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_sidecar::install::{self, Manifest};
-use mory_sidecar::packs::{Packs, REALESRGAN};
+use mory_sidecar::packs::{Packs, ONNXRUNTIME, REALESRGAN};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
+use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
@@ -396,6 +397,99 @@ pub async fn upscale_image(
         bytes: outcome.bytes,
         width: Some(outcome.width),
         height: Some(outcome.height),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// remove background
+// ---------------------------------------------------------------------------
+
+/// The runtime and model `id` from the packs, or `PackMissing`.
+pub(crate) fn remove_bg_model(id: &str) -> Result<remove_bg::Model, MoryError> {
+    let packs = packs();
+    let spec = remove_bg::MODELS
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| MoryError::InvalidParams(format!("unknown model {id}")))?;
+    let file = packs.dir(spec.id).join("models").join(format!("{}.onnx", spec.id));
+    if !file.is_file() {
+        return Err(MoryError::PackMissing(spec.id.to_string()));
+    }
+    Ok(remove_bg::Model { id: spec.id.to_string(), runtime: packs.onnxruntime()?, file, gpu: true })
+}
+
+/// The first installed model in order of quality (the default model first).
+pub(crate) fn remove_bg_best_model() -> Option<String> {
+    let packs = packs();
+    if !packs.is_installed(ONNXRUNTIME) {
+        return None;
+    }
+    remove_bg::MODELS.iter().find(|m| packs.is_installed(m.id)).map(|m| m.id.to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaskResult {
+    /// Full-resolution 8-bit mask in staging.
+    pub path: String,
+    #[serde(flatten)]
+    pub outcome: MaskOutcome,
+}
+
+/// Step 1: the model's mask (seconds on the first call while the model loads).
+#[tauri::command]
+pub async fn remove_bg_mask(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    model: String,
+) -> Result<MaskResult, MoryError> {
+    let model = remove_bg_model(&model)?;
+    let input = PathBuf::from(input);
+    let mask = state.staging.new_file(&format!("{}_mask", stem_of(&input)), "png");
+    let out = mask.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| remove_bg::compute_mask(&model, &input, &out, ctx)).await?;
+    Ok(MaskResult { path: mask.to_string_lossy().into_owned(), outcome })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NobgResult {
+    #[serde(flatten)]
+    pub staged: StagedResult,
+    /// The result's top-left in the source (non-zero after trimming).
+    pub x: u32,
+    pub y: u32,
+}
+
+/// Step 2: refinement, brush strokes and background over a mask from step 1.
+#[tauri::command]
+pub async fn remove_bg_render(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    mask: String,
+    params: RemoveBgParams,
+) -> Result<NobgResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), "png");
+    let out = output.clone();
+    let outcome = run_job(&app, &state, &job_id, move |ctx| {
+        remove_bg::render(&input, Path::new(&mask), &out, &params, ctx)
+    })
+    .await?;
+    Ok(NobgResult {
+        staged: StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes: outcome.bytes,
+            width: Some(outcome.width),
+            height: Some(outcome.height),
+        },
+        x: outcome.x,
+        y: outcome.y,
     })
 }
 

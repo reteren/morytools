@@ -106,6 +106,8 @@ pub fn run() {
             commands::remove_pack,
             commands::upscale_models,
             commands::upscale_image,
+            commands::remove_bg_mask,
+            commands::remove_bg_render,
             commands::probe_animation,
             commands::save_result,
             commands::save_result_to,

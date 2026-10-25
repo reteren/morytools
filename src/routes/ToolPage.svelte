@@ -11,6 +11,7 @@
   import type { ToolId } from '../lib/types'
   import CompressTool from '../tools/compress/CompressTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
+  import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
   import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
   import Planned from './Planned.svelte'
@@ -37,6 +38,8 @@
       <TextureRipperTool />
     {:else if tool === 'upscale'}
       <UpscaleTool />
+    {:else if tool === 'remove-background'}
+      <RemoveBackgroundTool />
     {:else}
       <Planned {tool} />
     {/if}

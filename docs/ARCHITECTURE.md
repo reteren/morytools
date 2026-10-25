@@ -91,7 +91,8 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 %LOCALAPPDATA%\morytools\packs\
   ffmpeg\            pack.json  bin\ffmpeg.exe  bin\ffprobe.exe  LICENSE.txt
   realesrgan\        pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin  LICENSE*
-  remove-bg-models\  pack.json  birefnet-fp16.onnx  LICENSE
+  onnxruntime\       pack.json  bin\onnxruntime.dll  bin\DirectML.dll  LICENSE*
+  birefnet\          pack.json  models\birefnet.onnx  LICENSE-BiRefNet.txt   (и birefnet-lite\, isnet\)
   libreoffice\  calibre\  inkscape\  ghostscript\  tesseract\  qpdf\  gifsicle\  exiftool\
 ```
 
@@ -102,7 +103,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 ## GPU и ML
 
 - Upscale: Real-ESRGAN-ncnn-vulkan (Vulkan, любая видеокарта) как внешняя программа (D-004).
-- Remove background: ONNX Runtime (`ort`) в процессе, CUDA / DirectML / CPU (D-005).
+- Remove background: ONNX Runtime (`ort`, `load-dynamic`) в процессе, DirectML / CPU (D-005, D-026).
 - Видео: NVENC / AMF / QSV через FFmpeg, откат на CPU.
 - Выбор устройства — Settings → Performance.
 

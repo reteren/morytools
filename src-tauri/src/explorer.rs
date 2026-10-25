@@ -12,10 +12,16 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
         return mory_shell::registry::unregister();
     }
     let exe = std::env::current_exe()?;
-    // Upscale needs its pack; the menu is rewritten when packs change.
+    // Upscale and Remove background need packs; the menu is rewritten when packs change.
     let packs = mory_sidecar::packs::Packs::new(crate::packs_dir());
     let upscale_ready = packs.is_installed(mory_sidecar::packs::REALESRGAN);
+    let nobg_ready = crate::commands::remove_bg_best_model().is_some();
     mory_shell::registry::register(&exe.to_string_lossy(), &shell.tools, &|tool, ext| {
-        mory_tools::opens(tool, ext) && (tool != mory_core::ToolId::Upscale || upscale_ready)
+        mory_tools::opens(tool, ext)
+            && match tool {
+                mory_core::ToolId::Upscale => upscale_ready,
+                mory_core::ToolId::RemoveBackground => nobg_ready,
+                _ => true,
+            }
     })
 }

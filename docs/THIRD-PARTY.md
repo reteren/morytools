@@ -39,8 +39,10 @@
 | `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
 | `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |
-| `remove-bg-models` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet | MIT |
-| `remove-bg-models` (лёгкие) | IS-Net / U²-Net | Apache-2.0 |
+| `onnxruntime` | ONNX Runtime 1.24.4 с DirectML — колесо `onnxruntime-directml` с PyPI (Microsoft) | MIT (+ ThirdPartyNotices из колеса) |
+| `onnxruntime` (DirectML) | `DirectML.dll` из того же колеса | лицензия Microsoft DirectML (распространяемый компонент) |
+| `birefnet`, `birefnet-lite` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet, ONNX от onnx-community (Hugging Face) | MIT |
+| `isnet` | IS-Net general-use — https://github.com/xuebinqin/DIS, ONNX из релиза rembg | Apache-2.0 |
 | `onnx-cuda` | CUDA / cuDNN для ONNX Runtime | NVIDIA EULA (проверить условия распространения) |
 | `gifsicle` | оптимизация GIF | GPL-2.0 |
 | `libreoffice` | документы | MPL-2.0 |
@@ -78,3 +80,5 @@
 - Сторонние модели апскейла (UltraSharp, Remacri…) в пакете: у многих CC BY-NC-SA. Их можно подключить через «свою папку моделей».
 
 Крейты Фазы 6: `zip` (MIT), `sha2` (MIT / Apache-2.0), `ureq` с `rustls` и `webpki-roots` (MIT / Apache-2.0 / ISC / MPL-2.0 для корней сертификатов) — всё совместимо с GPL-3.0. Пакет `realesrgan` ставится из оригинального архива `realesrgan-ncnn-vulkan-20220424-windows.zip` (релиз v0.2.5.0 репозитория xinntao/Real-ESRGAN); тексты лицензий MIT и BSD-3 кладутся в папку пакета при установке (`crates/mory-sidecar/licenses/`).
+
+Фаза 7: крейты `ort` 2.0.0-rc.13 и `ort-sys` (MIT / Apache-2.0), `half` (MIT / Apache-2.0), `libloading` (ISC) — совместимы с GPL-3.0. ONNX Runtime в exe не линкуется: `onnxruntime.dll` грузится из пакета (D-026). Модели качаются с исходных мест (закреплённый коммит Hugging Face, релиз rembg) и проверяются по SHA-256; в пакет кладутся тексты MIT (BiRefNet) и Apache-2.0 (IS-Net), а из колеса ORT — его LICENSE и ThirdPartyNotices.

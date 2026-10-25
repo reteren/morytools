@@ -6,6 +6,8 @@
 //! %LOCALAPPDATA%\morytools\packs\
 //!   ffmpeg\        pack.json  bin\ffmpeg.exe  bin\ffprobe.exe  LICENSE*
 //!   realesrgan\    pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin
+//!   onnxruntime\   pack.json  bin\onnxruntime.dll  bin\DirectML.dll
+//!   birefnet\      pack.json  models\birefnet.onnx      (one pack per model)
 //!   ...
 //! ```
 //!
@@ -20,7 +22,11 @@ use mory_core::{MoryError, MoryResult};
 pub const FFMPEG: &str = "ffmpeg";
 pub const REALESRGAN: &str = "realesrgan";
 pub const GIFSICLE: &str = "gifsicle";
-pub const REMBG_MODELS: &str = "remove-bg-models";
+pub const ONNXRUNTIME: &str = "onnxruntime";
+/// Remove-background models, one pack each (they are hundreds of MB).
+pub const BIREFNET: &str = "birefnet";
+pub const BIREFNET_LITE: &str = "birefnet-lite";
+pub const ISNET: &str = "isnet";
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -65,5 +71,15 @@ impl Packs {
 
     pub fn realesrgan(&self) -> MoryResult<PathBuf> {
         self.exe(REALESRGAN, "realesrgan-ncnn-vulkan")
+    }
+
+    /// `packs\onnxruntime\bin\onnxruntime.dll`, or `PackMissing`.
+    pub fn onnxruntime(&self) -> MoryResult<PathBuf> {
+        let path = self.dir(ONNXRUNTIME).join("bin").join("onnxruntime.dll");
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(MoryError::PackMissing(ONNXRUNTIME.to_string()))
+        }
     }
 }

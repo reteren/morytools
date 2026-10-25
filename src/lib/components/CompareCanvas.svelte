@@ -6,8 +6,16 @@
   belongs to the canvas. Both images must have the same size (Compress).
   Without `after` it is just the zoomable image, so the view keeps its zoom
   when a result arrives.
+
+  Remove background: `afterRect` places a trimmed result inside the source,
+  `checker` lays the transparency checkerboard under "after" so the source
+  does not show through its transparent parts, and `children` adds a layer
+  in image units on top (the brush). With `leftPans` off, a plain left drag
+  goes to that layer.
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte'
+
   import { t } from '../i18n/index.svelte'
   import { fileUrl } from '../ipc'
   import ImageCanvas from './ImageCanvas.svelte'
@@ -17,18 +25,30 @@
     after,
     width,
     height,
+    afterRect = null,
+    checker = false,
+    leftPans = true,
+    children,
+    scale = $bindable(1),
   }: {
     before: string
     /** null: nothing to compare yet, just the zoomable "before". */
     after: string | null
     width: number
     height: number
+    /** Where "after" sits in "before" (image pixels); null: it covers it. */
+    afterRect?: { x: number; y: number; width: number; height: number } | null
+    /** Checkerboard under "after", for results with transparency. */
+    checker?: boolean
+    leftPans?: boolean
+    children?: Snippet
+    scale?: number
   } = $props()
 
+  let canvas: ImageCanvas
   let wrap: HTMLDivElement
   let viewWidth = $state(0)
   let position = $state(50)
-  let scale = $state(1)
   let offsetX = $state(0)
   let offsetY = $state(0)
   let dragging: number | null = null
@@ -38,6 +58,14 @@
 
   // Divider in image pixels: everything left of it shows "before".
   const clip = $derived(Math.max(0, Math.min(width, ((position / 100) * viewWidth - offsetX) / scale)))
+
+  export function clientToImage(clientX: number, clientY: number): { x: number; y: number } {
+    return canvas.clientToImage(clientX, clientY)
+  }
+
+  export function focus(): void {
+    canvas.focus()
+  }
 
   function moveTo(clientX: number): void {
     const rect = wrap.getBoundingClientRect()
@@ -73,10 +101,23 @@
 </script>
 
 <div class="compare" bind:this={wrap} bind:clientWidth={viewWidth}>
-  <ImageCanvas path={before} {width} {height} padding={16} leftPans {pixelated} bind:scale bind:offsetX bind:offsetY>
+  <ImageCanvas bind:this={canvas} path={before} {width} {height} padding={16} {leftPans} {pixelated} bind:scale bind:offsetX bind:offsetY>
     {#if after}
-      <img class="after" class:pixelated src={fileUrl(after)} alt="" draggable="false" style:clip-path="inset(0 0 0 {clip}px)" />
+      <div class="after-layer" class:checker style:clip-path="inset(0 0 0 {clip}px)">
+        <img
+          class="after"
+          class:pixelated
+          src={fileUrl(after)}
+          alt=""
+          draggable="false"
+          style:left="{afterRect?.x ?? 0}px"
+          style:top="{afterRect?.y ?? 0}px"
+          style:width={afterRect ? `${afterRect.width}px` : '100%'}
+          style:height={afterRect ? `${afterRect.height}px` : '100%'}
+        />
+      </div>
     {/if}
+    {@render children?.()}
   </ImageCanvas>
   {#if after}
     <div class="divider" style:left="{position}%">
@@ -111,12 +152,25 @@
     user-select: none;
   }
 
-  .after {
+  .after-layer {
     position: absolute;
     inset: 0;
+    pointer-events: none;
+  }
+
+  /* The same checkerboard as ImageCanvas, so "after" hides the source. */
+  .after-layer.checker {
+    background-color: var(--surface-2);
+    background-image:
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+  }
+
+  .after {
+    position: absolute;
     display: block;
-    width: 100%;
-    height: 100%;
     pointer-events: none;
   }
 

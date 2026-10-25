@@ -1,11 +1,12 @@
 //! Installing, verifying and removing packs (docs/ARCHITECTURE.md, "Пакеты").
 //!
 //! A pack lands in `packs\<id>\` with a `pack.json` listing every file and
-//! its SHA-256. Two kinds of archive install:
-//! - a **known upstream release** (e.g. the official Real-ESRGAN-ncnn-vulkan
-//!   zip from xinntao), recognised by the SHA-256 of the whole archive and
-//!   laid out by a fixed map. This is also what "Download" fetches, while
-//!   morytools' own release assets are private;
+//! its SHA-256. Two kinds of file install:
+//! - a **known upstream release** (the official Real-ESRGAN-ncnn-vulkan zip
+//!   from xinntao, the onnxruntime-directml wheel, a model's `.onnx`),
+//!   recognised by the SHA-256 of the whole file and laid out by a fixed map
+//!   (an archive) or copied to one path (a single file). This is also what
+//!   "Download" fetches, while morytools' own release assets are private;
 //! - a **morytools pack zip** that carries its own `pack.json`; every listed
 //!   file must match its hash.
 //!
@@ -21,7 +22,7 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, REALESRGAN};
+use crate::packs::{Packs, BIREFNET, BIREFNET_LITE, ISNET, ONNXRUNTIME, REALESRGAN};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -42,16 +43,23 @@ pub struct Manifest {
     pub size: u64,
 }
 
-/// An upstream archive we know how to install.
+/// How an upstream file becomes a pack.
+pub enum Layout {
+    /// A zip (or wheel): archive entry → path inside the pack, or `None` to skip it.
+    Zip(fn(&str) -> Option<String>),
+    /// One file copied to this path inside the pack.
+    File(&'static str),
+}
+
+/// An upstream file we know how to install.
 pub struct Source {
     pub id: &'static str,
     pub version: &'static str,
     pub url: &'static str,
     pub sha256: &'static str,
     pub size: u64,
-    /// Archive entry → path inside the pack, or `None` to skip it.
-    pub map: fn(&str) -> Option<String>,
-    /// License texts we add, since the upstream zip carries none.
+    pub layout: Layout,
+    /// License texts we add, since the upstream file carries none.
     pub licenses: &'static [(&'static str, &'static str)],
 }
 
@@ -65,18 +73,73 @@ fn realesrgan_map(entry: &str) -> Option<String> {
     }
 }
 
-pub const SOURCES: &[Source] = &[Source {
-    id: REALESRGAN,
-    version: "20220424",
-    url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
-    sha256: "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
-    size: 45_474_481,
-    map: realesrgan_map,
-    licenses: &[
-        ("LICENSE-Real-ESRGAN.txt", include_str!("../licenses/Real-ESRGAN-BSD-3-Clause.txt")),
-        ("LICENSE-realesrgan-ncnn-vulkan.txt", include_str!("../licenses/Real-ESRGAN-ncnn-vulkan-MIT.txt")),
-    ],
-}];
+/// The onnxruntime-directml wheel: the runtime, DirectML and their notices.
+fn onnxruntime_map(entry: &str) -> Option<String> {
+    let name = entry.strip_prefix("onnxruntime/")?;
+    match name {
+        "capi/onnxruntime.dll" | "capi/DirectML.dll" | "capi/onnxruntime_providers_shared.dll" => {
+            Some(format!("bin/{}", &name["capi/".len()..]))
+        }
+        "LICENSE" => Some("LICENSE-onnxruntime.txt".into()),
+        "ThirdPartyNotices.txt" => Some("ThirdPartyNotices-onnxruntime.txt".into()),
+        _ => None,
+    }
+}
+
+pub const SOURCES: &[Source] = &[
+    Source {
+        id: REALESRGAN,
+        version: "20220424",
+        url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
+        sha256: "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
+        size: 45_474_481,
+        layout: Layout::Zip(realesrgan_map),
+        licenses: &[
+            ("LICENSE-Real-ESRGAN.txt", include_str!("../licenses/Real-ESRGAN-BSD-3-Clause.txt")),
+            ("LICENSE-realesrgan-ncnn-vulkan.txt", include_str!("../licenses/Real-ESRGAN-ncnn-vulkan-MIT.txt")),
+        ],
+    },
+    // Microsoft's own build from PyPI: the wheel is a zip holding the plain
+    // onnxruntime.dll (C API) next to the DirectML.dll it was built against.
+    Source {
+        id: ONNXRUNTIME,
+        version: "1.24.4",
+        url: "https://files.pythonhosted.org/packages/88/ea/33814eb0ec96775eda4c1d30b0d86e91d7d2cd0d84c66d3915aef0e06fa3/onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl",
+        sha256: "f2ecb68b7b7b259d2ef3112ae760149f9b5a1e7c0fbb73d539da6250a648a614",
+        size: 25_111_930,
+        layout: Layout::Zip(onnxruntime_map),
+        licenses: &[("NOTICE-DirectML.txt", include_str!("../licenses/DirectML-NOTICE.txt"))],
+    },
+    // BiRefNet (MIT) as converted by onnx-community, pinned to a commit.
+    Source {
+        id: BIREFNET,
+        version: "fp16-534d3c8",
+        url: "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/534d3c82d3bb8b2f0867db6dfbc3a525b8e42f67/onnx/model_fp16.onnx",
+        sha256: "3654c741eb80bd926ada8fed1713b506ccf8d30eb1f6487e87eb9f234f33df09",
+        size: 489_666_272,
+        layout: Layout::File("models/birefnet.onnx"),
+        licenses: &[("LICENSE-BiRefNet.txt", include_str!("../licenses/BiRefNet-MIT.txt"))],
+    },
+    Source {
+        id: BIREFNET_LITE,
+        version: "fp32-de15b22",
+        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+        sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+        size: 224_005_088,
+        layout: Layout::File("models/birefnet-lite.onnx"),
+        licenses: &[("LICENSE-BiRefNet.txt", include_str!("../licenses/BiRefNet-MIT.txt"))],
+    },
+    // IS-Net "general use" (Apache-2.0), the export rembg publishes.
+    Source {
+        id: ISNET,
+        version: "general-use",
+        url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+        sha256: "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
+        size: 178_648_008,
+        layout: Layout::File("models/isnet.onnx"),
+        licenses: &[("LICENSE-IS-Net.txt", include_str!("../licenses/IS-Net-Apache-2.0.txt"))],
+    },
+];
 
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.id == id)
@@ -126,6 +189,13 @@ pub fn read_manifest(packs: &Packs, id: &str) -> Option<Manifest> {
 pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -> MoryResult<Manifest> {
     let digest = sha256_file(archive, ctx)?;
     let known = SOURCES.iter().find(|s| s.sha256 == digest);
+    if let Some(source @ Source { layout: Layout::File(dest), .. }) = known {
+        return install_single(packs, source, dest, archive, &digest, ctx);
+    }
+    let map = match known {
+        Some(Source { layout: Layout::Zip(map), .. }) => Some(*map),
+        _ => None,
+    };
     let mut zip =
         zip::ZipArchive::new(File::open(archive)?).map_err(|e| pack_err(format!("not a zip: {e}")))?;
     let embedded: Option<Manifest> = match zip.by_name(MANIFEST) {
@@ -159,8 +229,8 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
                 continue;
             }
             let name = entry.name().map_err(|e| pack_err(e.to_string()))?.replace('\\', "/");
-            let dest = match known {
-                Some(s) => match (s.map)(&name) {
+            let dest = match map {
+                Some(map) => match map(&name) {
                     Some(dest) => dest,
                     None => continue,
                 },
@@ -187,7 +257,11 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
             files.push(PackFile { path: dest, sha256: hex(&hasher.finalize()) });
             ctx.progress(from + (1.0 - from) * 0.9 * (i + 1) as f32 / count as f32);
         }
-        let mut licenses = Vec::new();
+        let mut licenses: Vec<String> = files
+            .iter()
+            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .map(|f| f.path.clone())
+            .collect();
         if let Some(s) = known {
             for (name, text) in s.licenses {
                 fs::write(staging.join(name), text)?;
@@ -216,22 +290,76 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
         )?;
         Ok(manifest)
     })();
+    commit(packs, &id, &staging, result, ctx)
+}
+
+/// Swaps a fully checked staging folder in for the pack, or throws it away.
+fn commit(
+    packs: &Packs,
+    id: &str,
+    staging: &Path,
+    result: MoryResult<Manifest>,
+    ctx: &JobContext,
+) -> MoryResult<Manifest> {
     match result {
         Ok(manifest) => {
-            let dest = packs.dir(&id);
+            let dest = packs.dir(id);
             if dest.exists() {
                 fs::remove_dir_all(&dest)?;
             }
-            fs::rename(&staging, &dest)?;
+            fs::rename(staging, &dest)?;
             ctx.progress(1.0);
             tracing::info!("pack {id} {} installed", manifest.version);
             Ok(manifest)
         }
         Err(e) => {
-            let _ = fs::remove_dir_all(&staging);
+            let _ = fs::remove_dir_all(staging);
             Err(e)
         }
     }
+}
+
+/// A known single-file release (a model): copied, already verified by hash.
+fn install_single(
+    packs: &Packs,
+    source: &Source,
+    dest: &str,
+    file: &Path,
+    digest: &str,
+    ctx: &JobContext,
+) -> MoryResult<Manifest> {
+    fs::create_dir_all(packs.root())?;
+    let staging = packs.root().join(format!(".install-{}-{}", source.id, std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+    let result = (|| -> MoryResult<Manifest> {
+        let path = staging.join(safe_relative(dest)?);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        // A rename would be instant for a download, but "Install from file"
+        // must leave the user's file where it is.
+        fs::copy(file, &path)?;
+        ctx.check()?;
+        let mut licenses = Vec::new();
+        for (name, text) in source.licenses {
+            fs::write(staging.join(name), text)?;
+            licenses.push(name.to_string());
+        }
+        let manifest = Manifest {
+            id: source.id.to_string(),
+            version: source.version.to_string(),
+            files: vec![PackFile { path: dest.to_string(), sha256: digest.to_string() }],
+            licenses,
+            size: source.size,
+        };
+        fs::write(
+            staging.join(MANIFEST),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| pack_err(e.to_string()))?,
+        )?;
+        Ok(manifest)
+    })();
+    commit(packs, source.id, &staging, result, ctx)
 }
 
 /// Downloads a known source to `dest` (verifying size and SHA-256 as it
@@ -332,6 +460,48 @@ mod tests {
         assert!(safe_relative("../evil.exe").is_err());
         assert!(safe_relative("C:/evil.exe").is_err());
         assert!(safe_relative("models/x.bin").is_ok());
+    }
+
+    #[test]
+    fn installs_a_known_single_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = Packs::new(dir.path().join("packs"));
+        let source = Source {
+            id: "demo-model",
+            version: "1",
+            url: "",
+            sha256: "",
+            size: 5,
+            layout: Layout::File("models/demo.onnx"),
+            licenses: &[("LICENSE.txt", "MIT")],
+        };
+        let file = dir.path().join("model.onnx");
+        fs::write(&file, b"onnx!").unwrap();
+        let m = install_single(
+            &packs,
+            &source,
+            "models/demo.onnx",
+            &file,
+            &sha(b"onnx!"),
+            &JobContext::detached(),
+        )
+        .unwrap();
+        assert_eq!(m.files[0].path, "models/demo.onnx");
+        assert_eq!(fs::read(packs.dir("demo-model").join("models/demo.onnx")).unwrap(), b"onnx!");
+        assert!(file.is_file(), "the user's file stays");
+        assert!(packs.is_installed("demo-model"));
+    }
+
+    #[test]
+    fn onnxruntime_map_keeps_dlls_and_notices() {
+        assert_eq!(
+            onnxruntime_map("onnxruntime/capi/onnxruntime.dll").as_deref(),
+            Some("bin/onnxruntime.dll")
+        );
+        assert_eq!(onnxruntime_map("onnxruntime/capi/DirectML.dll").as_deref(), Some("bin/DirectML.dll"));
+        assert_eq!(onnxruntime_map("onnxruntime/LICENSE").as_deref(), Some("LICENSE-onnxruntime.txt"));
+        assert_eq!(onnxruntime_map("onnxruntime/capi/onnxruntime_pybind11_state.pyd"), None);
+        assert_eq!(onnxruntime_map("onnxruntime/datasets/mul_1.onnx"), None);
     }
 
     #[test]

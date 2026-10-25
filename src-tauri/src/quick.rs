@@ -11,6 +11,7 @@ use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
 use mory_tools::compress::{self, CompressParams};
 use mory_tools::crop_stretch::{self, CropStretchParams};
+use mory_tools::remove_bg::{self, RemoveBgParams};
 use mory_tools::upscale::{self, Target, UpscaleParams};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -87,6 +88,13 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             let out = upscale::run(&exe, &models, input, staged, &work, &params, &ctx)?;
             Ok((out.width, out.height))
         }
+        ToolId::RemoveBackground => {
+            let id = crate::commands::remove_bg_best_model()
+                .ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::ONNXRUNTIME.into()))?;
+            let model = crate::commands::remove_bg_model(&id)?;
+            let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
+            Ok((out.width, out.height))
+        }
         other => Err(MoryError::NotImplemented(other)),
     }
 }
@@ -94,8 +102,12 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
 fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path) -> Outcome {
     let state = app.state::<AppState>();
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
-    let ext =
-        if tool == ToolId::Upscale { crate::commands::upscale_ext(input) } else { media::extension(input) };
+    let ext = match tool {
+        ToolId::Upscale => crate::commands::upscale_ext(input),
+        // Transparency needs PNG whatever the source was.
+        ToolId::RemoveBackground => "png".into(),
+        _ => media::extension(input),
+    };
     let staged = state.staging.new_file(stem, &ext);
     let result = process(tool, req.action.as_deref(), input, &staged).and_then(|(width, height)| {
         let settings = state.settings();
@@ -170,10 +182,13 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
         return;
     }
     tracing::info!("quick {tool:?} {:?} on {} files", req.action, files.len());
-    // Files are independent: one worker per core.
+    // Files are independent: one worker per core. Remove background shares
+    // one model session, so more than two workers would only wait on it
+    // while holding full-size images in memory.
     let next = AtomicUsize::new(0);
     let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..files.len()).map(|_| None).collect());
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(files.len());
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let workers = if tool == ToolId::RemoveBackground { 2 } else { cores }.min(files.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {

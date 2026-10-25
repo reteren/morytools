@@ -13,6 +13,7 @@ pub mod compress;
 pub mod crop_stretch;
 pub mod imageio;
 pub mod pixel_art;
+pub mod remove_bg;
 pub mod texture_ripper;
 pub mod upscale;
 
@@ -27,7 +28,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Compress, ToolStatus::Preview, 3),
         entry(TextureRipper, ToolStatus::Preview, 5),
         entry(Upscale, ToolStatus::Preview, 6),
-        entry(RemoveBackground, ToolStatus::Planned, 7),
+        entry(RemoveBackground, ToolStatus::Preview, 7),
         entry(IcoGenerator, ToolStatus::Planned, 9),
         entry(Metadata, ToolStatus::Planned, 9),
         entry(ColorPicker, ToolStatus::Planned, 9),
@@ -48,7 +49,9 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     match tool {
         ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()),
-        ToolId::CropStretch | ToolId::TextureRipper | ToolId::Upscale => RASTER.contains(&ext.as_str()),
+        ToolId::CropStretch | ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => {
+            RASTER.contains(&ext.as_str())
+        }
         _ => false,
     }
 }

@@ -67,7 +67,7 @@
   }
 
   async function fromFile(): Promise<void> {
-    const path = await open({ filters: [{ name: t('pack.fileFilter'), extensions: ['zip'] }] })
+    const path = await open({ filters: [{ name: t('pack.fileFilter'), extensions: ['zip', 'whl', 'onnx'] }] })
     if (typeof path === 'string') void run((job) => ipc.installPackFile(job, path))
   }
 

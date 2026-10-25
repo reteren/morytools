@@ -1,0 +1,11 @@
+DirectML.dll in this pack comes unchanged from Microsoft's onnxruntime-directml
+1.24.4 wheel on PyPI (https://pypi.org/project/onnxruntime-directml/), the
+package Microsoft publishes for ONNX Runtime with the DirectML execution
+provider.
+
+DirectML is Microsoft software, redistributed under the Microsoft DirectML
+license terms: https://www.nuget.org/packages/Microsoft.AI.DirectML/ (License)
+and https://github.com/microsoft/DirectML.
+
+ONNX Runtime itself is MIT-licensed (LICENSE-onnxruntime.txt); the notices of
+the libraries it includes are in ThirdPartyNotices-onnxruntime.txt.
