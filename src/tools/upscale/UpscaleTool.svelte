@@ -20,6 +20,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
+  import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, StagedResult, UpscaleModel, UpscaleParams, UpscaleTarget } from '../../lib/types'
 
@@ -409,13 +410,13 @@
       {#if mode !== 'factor'}
         <input
           class="field"
-          type="number"
+          type="text" inputmode="decimal" use:numeric
           min="1"
           max="32768"
           disabled={busy}
           value={side}
           onchange={(e) => {
-            const v = e.currentTarget.valueAsNumber
+            const v = evalNumber(e.currentTarget.value)
             if (Number.isFinite(v) && v >= 1) side = Math.min(32768, Math.round(v))
             e.currentTarget.value = String(side)
             changed()
@@ -437,18 +438,25 @@
       <div class="row">
         <label>
           <span class="label">{t('upscale.tile')}</span>
-          <input class="field" type="number" min="0" step="32" bind:value={tile} disabled={busy} onchange={changed} />
+          <input class="field" type="text" inputmode="decimal" use:numeric min="0" step="32" value={tile}
+            disabled={busy}
+            onchange={(e) => {
+              const v = evalNumber(e.currentTarget.value)
+              if (Number.isFinite(v) && v >= 0) tile = Math.round(v)
+              e.currentTarget.value = String(tile)
+              changed()
+            }} />
         </label>
         <label>
           <span class="label">{t('upscale.gpu')}</span>
           <input
             class="field"
-            type="number"
+            type="text" inputmode="decimal" use:numeric
             min="0"
             disabled={busy}
             value={gpu ?? ''}
             onchange={(e) => {
-              const v = e.currentTarget.valueAsNumber
+              const v = evalNumber(e.currentTarget.value)
               gpu = Number.isFinite(v) && v >= 0 ? Math.round(v) : null
               changed()
             }}

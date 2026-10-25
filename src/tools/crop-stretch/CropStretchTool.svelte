@@ -26,6 +26,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
+  import { evalNumber, numeric } from '../../lib/numeric'
   import { formatBytes, formatDelta } from '../../lib/format'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
@@ -826,13 +827,13 @@
             <span class="label">{t(`crop.scale.${axis}`)}</span>
             <input
               class="field"
-              type="number"
+              type="text" inputmode="decimal" use:numeric
               min="0.01"
               step="0.1"
               disabled={busy}
               value={round3(shownStretch[axis])}
               onchange={(e) => {
-                setScaleAxis(current, axis, e.currentTarget.valueAsNumber)
+                setScaleAxis(current, axis, evalNumber(e.currentTarget.value))
                 e.currentTarget.value = String(round3(current.stretch[axis]))
               }}
             />
@@ -843,12 +844,12 @@
             <span class="label">{t(`crop.${field}`)}</span>
             <input
               class="field"
-              type="number"
+              type="text" inputmode="decimal" use:numeric
               min={field === 'width' || field === 'height' ? 1 : 0}
               disabled={busy}
               value={fieldValue(shownRect!, shownStretch, field)}
               onchange={(e) => {
-                setField(current, field, e.currentTarget.valueAsNumber)
+                setField(current, field, evalNumber(e.currentTarget.value))
                 e.currentTarget.value = String(fieldValue(current.rect, current.stretch, field))
               }}
             />

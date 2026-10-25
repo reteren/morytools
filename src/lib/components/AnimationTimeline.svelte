@@ -3,6 +3,7 @@
 
   import { t } from '../i18n/index.svelte'
   import { isEditable, shortcutKey } from '../keys'
+  import { evalNumber, numeric } from '../numeric'
   import type { AnimationInfo } from '../types'
 
   let {
@@ -119,7 +120,7 @@
 
   function commitCustomSpeed(event: Event): void {
     const input = event.currentTarget as HTMLInputElement
-    const value = Number(input.value)
+    const value = evalNumber(input.value)
     if (Number.isFinite(value)) onSpeed(Math.max(0.25, Math.min(4, value)))
     input.value = String(speed)
   }
@@ -143,7 +144,7 @@
       </select>
     </label>
     {#if selectedSpeed === 'custom'}
-      <input class="field custom" type="number" min="0.25" max="4" step="0.05" value={speed} aria-label={t('timeline.customSpeed')} onchange={commitCustomSpeed} />
+      <input class="field custom" type="text" inputmode="decimal" use:numeric min="0.25" max="4" step="0.05" value={speed} aria-label={t('timeline.customSpeed')} onchange={commitCustomSpeed} />
     {/if}
   </div>
   <div class="tracks">

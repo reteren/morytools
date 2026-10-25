@@ -21,6 +21,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes, formatDelta } from '../../lib/format'
+  import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
     CompressDefaults,
@@ -380,14 +381,14 @@
     <span class="label">{label}</span>
     <input
       class="field"
-      type="number"
+      type="text" inputmode="decimal" use:numeric
       {min}
       {max}
       {step}
       disabled={busy}
       {value}
       onchange={(e) => {
-        const v = e.currentTarget.valueAsNumber
+        const v = evalNumber(e.currentTarget.value)
         if (!Number.isFinite(v)) return
         apply(Math.max(min, Math.min(max, v)))
         touch(format)
