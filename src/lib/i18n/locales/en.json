@@ -119,7 +119,7 @@
   "compress.runAllTip": "Compress every file in the list (Enter)",
   "compress.total": "{count} files: {before} → {after}",
   "rip.regionCount": "Regions: {count}",
-  "rip.empty": "Drag a rectangle over a flat surface, or click its four corners in order: top-left, top-right, bottom-right, bottom-left.",
+  "rip.empty": "Click the four corners of a flat surface in order: top-left, top-right, bottom-right, bottom-left. Or hold the mouse button for a moment and drag a rectangle.",
   "rip.corner": "Corner {n}",
   "rip.hint": "Corners snap to other regions and move together. Selected region: R rotate, F flip, Ctrl+D duplicate, Delete remove. Enter or RIP renders and saves; Ctrl+C copies the result.",
   "rip.run": "RIP",

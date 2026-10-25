@@ -4,9 +4,10 @@
 
     file queue (left) · canvas with regions + loupe (center) · live preview + RIP (right)
 
-  Add a region by dragging a rectangle or by clicking its four corners in
-  order (TL, TR, BR, BL). Corners move freely (perspective); Shift keeps the
-  quad a rectangle. A corner placed near another region's corner snaps onto
+  Add a region by clicking its four corners in order (TL, TR, BR, BL), or by
+  holding the button for a moment and dragging a rectangle: a quick click
+  that slips is still a corner, and rectangles too small to mean anything
+  are dropped. Corners move freely (perspective). A corner placed near another region's corner snaps onto
   it, and corners that coincide move together, so boxes can share edges.
   The preview flattens every region live with a CSS matrix3d; RIP renders
   the real PNG in Rust and saves it. Every change is one undo step.
@@ -31,7 +32,6 @@
     insideQuad,
     moveQuad,
     polygonPoints,
-    rectCorner,
     rectQuad,
     snapPoint,
     withCorner,
@@ -51,6 +51,10 @@
   const LOUPE = 120 // px on screen
   const ZOOM = 4
   const SNAP_PX = 10 // screen px
+  // Holding the button this long before moving draws a rectangle; a quicker
+  // press is a click, even if the mouse slips while it is released.
+  const HOLD_MS = 250
+  const MIN_RECT_PX = 40 // screen px, the shorter side of a drawn rectangle
   const PREVIEW_W = 236 // px: column 300 − padding − piece frame
 
   let items = $state<Item[]>([])
@@ -72,6 +76,8 @@
     region: number | null
     origin: RipPoint
     client: { x: number; y: number }
+    /** performance.now() at the press. */
+    pressed: number
     from: Quad
     /** Other regions' corners sitting on the dragged corner: they follow it. */
     linked: CornerRef[]
@@ -194,7 +200,7 @@
       typeof kind === 'number' && region !== null
         ? cornersNear(quads(current), at(from, kind), 0.01, (ref) => ref.region === region)
         : []
-    gesture = { pointerId: e.pointerId, target, kind, region, origin, client: { x: e.clientX, y: e.clientY }, from, linked, moved: false }
+    gesture = { pointerId: e.pointerId, target, kind, region, origin, client: { x: e.clientX, y: e.clientY }, pressed: performance.now(), from, linked, moved: false }
     draft = null
     if (typeof kind === 'number') showLoupe(e, at(from, kind))
   }
@@ -202,7 +208,8 @@
   function move(e: PointerEvent): void {
     const g = gesture
     if (!g || e.pointerId !== g.pointerId || !current) return
-    if (Math.hypot(e.clientX - g.client.x, e.clientY - g.client.y) > 3) g.moved = true
+    const held = g.kind !== 'draw' || performance.now() - g.pressed >= HOLD_MS
+    if (held && Math.hypot(e.clientX - g.client.x, e.clientY - g.client.y) > 3) g.moved = true
     if (!g.moved) return
     const p = imagePoint(e)
     if (g.kind === 'draw') {
@@ -212,7 +219,7 @@
     } else if (typeof g.kind === 'number' && g.region !== null) {
       // Corners riding along must not attract the corner they follow.
       const point = snapped(current, p, g.region, g.linked)
-      const own = e.shiftKey ? rectCorner(g.from, g.kind, point) : withCorner(g.from, g.kind, point)
+      const own = withCorner(g.from, g.kind, point)
       const moved = at(own, g.kind)
       const map = new Map<number, Quad>([[g.region, own]])
       for (const l of g.linked) {
@@ -233,9 +240,13 @@
     const shape = draft
     draft = null
     if (g.kind === 'draw') {
-      if (g.moved && shape?.fresh) {
-        clicks = []
-        addRegion(current, shape.fresh)
+      if (g.moved) {
+        // A drawn rectangle; one too small is a slip, not a region.
+        const q = shape?.fresh
+        if (q && Math.min(Math.abs(q[1].x - q[0].x), Math.abs(q[3].y - q[0].y)) * scale >= MIN_RECT_PX) {
+          clicks = []
+          addRegion(current, q)
+        }
       } else {
         // A click: the next corner of a four-click region (snapped in begin).
         clicks = [...clicks, g.origin]

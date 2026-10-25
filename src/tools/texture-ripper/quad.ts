@@ -42,27 +42,6 @@ export function withCorner(q: Quad, i: number, p: RipPoint): Quad {
   return q.map((c, j) => (j === i ? p : c)) as Quad
 }
 
-/**
- * Shift while dragging a corner: the quad stays a rectangle with its current
- * rotation, the opposite corner fixed.
- */
-export function rectCorner(q: Quad, i: number, p: RipPoint): Quad {
-  const o = (i + 2) % 4
-  const c = at(q, o)
-  const angle = Math.atan2(q[1].y - q[0].y, q[1].x - q[0].x) || 0
-  const u = { x: Math.cos(angle), y: Math.sin(angle) }
-  const v = { x: -u.y, y: u.x }
-  const pu = (p.x - c.x) * u.x + (p.y - c.y) * u.y
-  const pv = (p.x - c.x) * v.x + (p.y - c.y) * v.y
-  const next = [...q] as Quad
-  next[i] = { x: c.x + u.x * pu + v.x * pv, y: c.y + u.y * pu + v.y * pv }
-  // The corner sharing i's width edge differs from the fixed one along v,
-  // the corner sharing its height edge along u.
-  next[i ^ 1] = { x: c.x + v.x * pv, y: c.y + v.y * pv }
-  next[3 - i] = { x: c.x + u.x * pu, y: c.y + u.y * pu }
-  return next
-}
-
 /** Even-odd point-in-polygon. */
 export function insideQuad(q: Quad, p: RipPoint): boolean {
   let inside = false
