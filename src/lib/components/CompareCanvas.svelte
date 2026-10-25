@@ -156,14 +156,18 @@
     pointer-events: none;
   }
 
-  /* The same checkerboard as ImageCanvas, so "after" hides the source. */
+  /* The same checkerboard as ImageCanvas, so "after" hides the source. Most
+     themes have a translucent --surface-2, so it sits on the opaque --bg-0
+     (as ImageCanvas's does on the viewport); otherwise the source shows
+     through the transparent parts of the result. */
   .after-layer.checker {
-    background-color: var(--surface-2);
+    background-color: var(--bg-0);
     background-image:
       linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
-      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%);
+      linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
+      linear-gradient(var(--surface-2), var(--surface-2));
     background-size: 16px 16px;
-    background-position: 0 0, 8px 8px;
+    background-position: 0 0, 8px 8px, 0 0;
   }
 
   .after {
