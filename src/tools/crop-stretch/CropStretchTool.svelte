@@ -20,11 +20,12 @@
 
   import AnimationTimeline from '../../lib/components/AnimationTimeline.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
+  import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { formatBytes, formatDelta } from '../../lib/format'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
@@ -501,7 +502,7 @@
       ArrowDown: [0, step],
     }
     const move = moves[e.key]
-    if (e.key.toLowerCase() === 'a' && !e.altKey) selectAll(item)
+    if (shortcutKey(e) === 'a' && !e.altKey) selectAll(item)
     else if (move && !ctrl) setRect(item, moveRect(item.rect, move[0], move[1], item.size))
     else if (e.key === 'Enter') void run(item)
     else if (e.key === 'Escape' && stretchActive) setStretch(item, ONE)
@@ -746,7 +747,7 @@
   <!-- canvas + timeline -->
   <main class="stage">
     {#if !current || !shownRect}
-      <p class="empty muted">{t('files.empty')}</p>
+      <div class="empty"><EmptyIntake /></div>
     {:else}
       <div class="canvas">
         {#key current.info.path}

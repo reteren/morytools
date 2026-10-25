@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
 
   import { t } from '../i18n/index.svelte'
-  import { isEditable } from '../keys'
+  import { isEditable, shortcutKey } from '../keys'
   import type { AnimationInfo } from '../types'
 
   let {
@@ -97,7 +97,7 @@
 
   function onKeydown(event: KeyboardEvent): void {
     if (isEditable(event.target)) return
-    const key = event.key.toLowerCase()
+    const key = shortcutKey(event)
     if (event.code === 'Space') {
       playing = !playing
     } else if (key === 'i') {

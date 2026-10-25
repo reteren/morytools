@@ -15,6 +15,7 @@
   import { onMount } from 'svelte'
   import { ask, save } from '@tauri-apps/plugin-dialog'
 
+  import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -502,7 +503,7 @@
   <!-- canvas -->
   <main class="stage" bind:this={stage}>
     {#if !current}
-      <p class="empty muted">{t('files.empty')}</p>
+      <div class="empty"><EmptyIntake /></div>
     {:else}
       {#key current.info.path}
         <ImageCanvas

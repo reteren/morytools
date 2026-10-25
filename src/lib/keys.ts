@@ -26,10 +26,20 @@ export type Action =
   | 'settings'
   | 'back'
 
+/**
+ * The key as printed on a US keyboard, lowercased. Letter shortcuts go by the
+ * physical key: with a Russian layout Ctrl+V reports `key` "м", not "v".
+ */
+export function shortcutKey(e: KeyboardEvent): string {
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase()
+  if (e.code === 'Comma') return ','
+  return e.key.toLowerCase()
+}
+
 /** Maps a key event to an app action, or null. */
 export function actionFor(e: KeyboardEvent): Action | null {
   const ctrl = e.ctrlKey || e.metaKey
-  const k = e.key.toLowerCase()
+  const k = shortcutKey(e)
   if (ctrl && e.altKey && k === 's') return 'saveAll'
   if (ctrl && e.shiftKey && k === 's') return 'saveAs'
   if (ctrl && k === 's') return 'save'

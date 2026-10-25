@@ -13,6 +13,7 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
+  import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import PackCard from '../../lib/components/PackCard.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -349,7 +350,7 @@
   <!-- preview -->
   <main class="preview">
     {#if !current}
-      <p class="empty muted">{t('files.empty')}</p>
+      <div class="empty"><EmptyIntake /></div>
     {:else}
       <CompareCanvas
         before={current.info.path}

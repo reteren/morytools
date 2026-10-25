@@ -6,12 +6,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getCurrentWebview } from '@tauri-apps/api/webview'
-  import { open } from '@tauri-apps/plugin-dialog'
 
-  import { errorText, setSystemLanguages } from './lib/i18n/index.svelte'
+  import { errorText, setSystemLanguages, t } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
   import { actionFor, isEditable } from './lib/keys'
-  import { app, applyAppearance, deliverPaths, navigate, openTool, toast } from './lib/stores/app.svelte'
+  import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
@@ -84,15 +83,11 @@
     }
   })
 
-  async function openFiles(): Promise<void> {
-    const picked = await open({ multiple: true })
-    if (Array.isArray(picked)) await deliverPaths(picked)
-    else if (typeof picked === 'string') await deliverPaths([picked])
-  }
-
   async function paste(): Promise<void> {
     try {
-      await deliverPaths(await ipc.pasteFromClipboard())
+      const paths = await ipc.pasteFromClipboard()
+      if (paths.length === 0) toast(t('files.pasteEmpty'))
+      else await deliverPaths(paths)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -102,7 +97,7 @@
     if (isEditable(e.target)) return
     switch (actionFor(e)) {
       case 'open':
-        void openFiles()
+        void openFilesDialog()
         break
       case 'paste':
         void paste()

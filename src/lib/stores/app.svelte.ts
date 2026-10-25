@@ -2,6 +2,8 @@
 // file-intake pipe (drop / paste / open / Explorer launch → whoever is on
 // screen).
 
+import { open } from '@tauri-apps/plugin-dialog'
+
 import * as ipc from '../ipc'
 import { setLanguage } from '../i18n/index.svelte'
 import type { FileInfo, Settings, ToolId, ToolInfo } from '../types'
@@ -80,6 +82,13 @@ export async function deliverPaths(paths: string[]): Promise<void> {
   const top = handlers[handlers.length - 1]
   if (top) top(files)
   else app.pending = [...app.pending, ...files]
+}
+
+/** Ctrl+O and the "Open file" buttons: the system file picker into the intake. */
+export async function openFilesDialog(): Promise<void> {
+  const picked = await open({ multiple: true })
+  if (Array.isArray(picked)) await deliverPaths(picked)
+  else if (typeof picked === 'string') await deliverPaths([picked])
 }
 
 /** Opens a tool. Files given here are delivered once the tool registered its handler. */

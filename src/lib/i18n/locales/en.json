@@ -37,6 +37,8 @@
   "planned.body": "This tool is designed but not built yet. The full spec is in docs/tools/{id}.md.",
   "files.add": "Add files",
   "files.empty": "Drop images here, paste with Ctrl+V, or press Ctrl+O.",
+  "files.open": "Open file",
+  "files.pasteEmpty": "The clipboard has no image or files to paste.",
   "files.unsupported": "{name}: this tool does not open .{ext} files yet.",
   "files.remove": "Remove",
   "action.run": "Apply",
