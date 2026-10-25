@@ -77,3 +77,81 @@ export function insideQuad(q: Quad, p: RipPoint): boolean {
 export function polygonPoints(q: RipPoint[]): string {
   return q.map((p) => `${p.x},${p.y}`).join(' ')
 }
+
+type Mat3 = [number, number, number, number, number, number, number, number, number]
+
+/** Unit square → quad, the same closed form as `texture_ripper.rs` (Heckbert). */
+function squareToQuad(q: Quad): Mat3 | null {
+  const [p0, p1, p2, p3] = q
+  const dx1 = p1.x - p2.x
+  const dx2 = p3.x - p2.x
+  const dx3 = p0.x - p1.x + p2.x - p3.x
+  const dy1 = p1.y - p2.y
+  const dy2 = p3.y - p2.y
+  const dy3 = p0.y - p1.y + p2.y - p3.y
+  let g = 0
+  let h = 0
+  if (Math.abs(dx3) > 1e-12 || Math.abs(dy3) > 1e-12) {
+    const den = dx1 * dy2 - dx2 * dy1
+    if (Math.abs(den) < 1e-12) return null
+    g = (dx3 * dy2 - dx2 * dy3) / den
+    h = (dx1 * dy3 - dx3 * dy1) / den
+  }
+  return [p1.x - p0.x + g * p1.x, p3.x - p0.x + h * p3.x, p0.x, p1.y - p0.y + g * p1.y, p3.y - p0.y + h * p3.y, p0.y, g, h, 1]
+}
+
+function invert([a, b, c, d, e, f, g, h, i]: Mat3): Mat3 | null {
+  const A = e * i - f * h
+  const B = -(d * i - f * g)
+  const C = d * h - e * g
+  const det = a * A + b * B + c * C
+  if (Math.abs(det) < 1e-12) return null
+  return [
+    A / det,
+    -(b * i - c * h) / det,
+    (b * f - c * e) / det,
+    B / det,
+    (a * i - c * g) / det,
+    -(a * f - c * d) / det,
+    C / det,
+    -(a * h - b * g) / det,
+    (a * e - b * d) / det,
+  ]
+}
+
+/**
+ * CSS `matrix3d` that maps the source image so `q` lands on the rectangle
+ * 0,0 – width,height: a live, GPU-drawn version of the Rust rectification.
+ */
+export function flattenTransform(q: Quad, width: number, height: number): string | null {
+  const m = squareToQuad(q)
+  const inv = m && invert(m)
+  if (!inv) return null
+  const s = [inv[0] * width, inv[1] * width, inv[2] * width, inv[3] * height, inv[4] * height, inv[5] * height, inv[6], inv[7], inv[8]]
+  const n = s[8]!
+  const [a, b, c, d, e, f, g, h] = s.map((v) => v / n) as Mat3
+  return `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,1)`
+}
+
+export interface CornerRef {
+  region: number
+  corner: number
+}
+
+/** Corners of other regions within `radius` of `p`, nearest first. */
+export function cornersNear(quads: Quad[], p: RipPoint, radius: number, skip: (ref: CornerRef) => boolean): CornerRef[] {
+  const found: { ref: CornerRef; d: number }[] = []
+  quads.forEach((q, region) =>
+    q.forEach((c, corner) => {
+      const d = Math.hypot(c.x - p.x, c.y - p.y)
+      if (d <= radius && !skip({ region, corner })) found.push({ ref: { region, corner }, d })
+    }),
+  )
+  return found.sort((x, y) => x.d - y.d).map((f) => f.ref)
+}
+
+/** `p`, moved onto the nearest corner of another region when close enough. */
+export function snapPoint(quads: Quad[], p: RipPoint, radius: number, skip: (ref: CornerRef) => boolean): RipPoint {
+  const near = cornersNear(quads, p, radius, skip)[0]
+  return near ? { ...at(quads[near.region]!, near.corner) } : p
+}
