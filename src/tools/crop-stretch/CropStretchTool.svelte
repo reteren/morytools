@@ -1,5 +1,5 @@
 <!--
-  Crop & Stretch for images, GIF, animated WebP and video (docs/tools/crop-stretch.md).
+  Crop & Stretch for images, GIF, animated WebP, video and audio (docs/tools/crop-stretch.md).
 
     file queue (left) · canvas with the crop frame + timeline (center) · fields + actions (right)
 
@@ -22,22 +22,26 @@
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import MediaTimeline from '../../lib/components/MediaTimeline.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { formatBytes, formatDelta } from '../../lib/format'
+  import { formatBytes, formatDelta, formatDuration } from '../../lib/format'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
     AnimationInfo,
     CropRect,
     FileInfo,
+    LengthFit,
     MediaInfo,
     MoryError,
     OutputSize,
     ResampleFilter,
     StagedResult,
+    TimeEdit,
+    TrackParams,
   } from '../../lib/types'
   import {
     HANDLES,
@@ -68,7 +72,12 @@
     startMs: number | null
     endMs: number | null
     speed: number
+    /** Video and audio: the tracks (startMs / endMs / speed above are the video's). */
+    tracks: TrackParams
   }
+
+  const FITS: LengthFit[] = ['pad', 'shortest', 'stretch']
+  const NO_TRACKS: TrackParams = { dropVideo: false, dropAudio: false, audio: null, record: false, fit: 'pad', fast: false }
 
   const MAX_OUTPUT_SIDE = 16384 // mirrors crop_stretch::MAX_OUTPUT_SIDE
   const FILTERS: ResampleFilter[] = ['lanczos', 'bicubic', 'bilinear', 'nearest']
@@ -101,9 +110,10 @@
     info: FileInfo
     size: Size
     animation: AnimationInfo | null
-    /** Video only: streams, and a still of it the canvas shows. */
+    /** Video and audio: streams; for video a still the canvas shows and timeline thumbnails. */
     media: MediaInfo | null
     poster: string | null
+    strip: string[]
     result: StagedResult | null
     savedPath: string | null
     error: MoryError | null
@@ -121,6 +131,8 @@
   let ctrlHeld = $state(false)
   let scale = $state(1)
   let canvas = $state<ImageCanvas>()
+  // Plays the current video / audio for the timeline.
+  let player = $state<HTMLMediaElement>()
   let draft = $state<CropRect | null>(null)
   let draftStretch = $state<Stretch | null>(null)
   let gesture: {
@@ -165,8 +177,8 @@
 
   async function add(files: FileInfo[]): Promise<void> {
     for (const info of files) {
-      if (info.kind === 'video') {
-        await addVideo(info)
+      if (info.kind === 'video' || info.kind === 'audio') {
+        await addMedia(info)
         continue
       }
       if ((info.kind !== 'image' && info.kind !== 'animated') || info.width === null || info.height === null) {
@@ -186,20 +198,47 @@
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
   }
 
-  /** Video goes through the FFmpeg pack: its size from ffprobe, a still for the canvas. */
-  async function addVideo(info: FileInfo): Promise<void> {
+  /** Video and audio go through the FFmpeg pack: streams from ffprobe, for
+   *  video a still for the canvas and thumbnails for the timeline. */
+  async function addMedia(info: FileInfo): Promise<void> {
     try {
       const media = await ipc.probeMedia(info.path)
-      if (!media.video) {
+      const video = info.kind === 'video' ? media.video : null
+      if (info.kind === 'video' && !video) {
+        toast(t('files.unsupported', { name: info.name, ext: info.ext }))
+        return
+      }
+      if (!video && !media.audio) {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
         return
       }
       // A tenth in: the first frame is often black.
-      const poster = await ipc.videoFrame(info.path, Math.floor(media.durationMs / 10))
-      push(info, { width: media.video.width, height: media.video.height }, null, media, poster)
+      const poster = video ? await ipc.videoFrame(info.path, Math.floor(media.durationMs / 10)) : null
+      const item = push(info, { width: video?.width ?? 1, height: video?.height ?? 1 }, null, media, poster)
+      if (video) {
+        ipc
+          .videoStrip(info.path, media.durationMs, STRIP_COUNT)
+          .then((strip) => (item.strip = strip))
+          .catch(() => {})
+      }
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
+  }
+
+  const STRIP_COUNT = 12
+
+  function mediaLine(item: Item): string {
+    const m = item.media
+    if (!m) return ''
+    const parts = [formatDuration(m.durationMs)]
+    if (m.video && !isAudio(item)) parts.push(`${m.video.width}×${m.video.height}`, m.video.codec)
+    if (m.audio) parts.push(m.audio.codec, `${m.audio.sampleRate / 1000} kHz`)
+    return parts.join(' · ')
+  }
+
+  function isAudio(item: Item): boolean {
+    return item.media !== null && item.poster === null
   }
 
   function push(
@@ -208,13 +247,15 @@
     animation: AnimationInfo | null,
     media: MediaInfo | null,
     poster: string | null,
-  ): void {
+  ): Item {
     items.push({
       info,
       size,
       animation,
       media,
       poster,
+      strip: [],
+      tracks: NO_TRACKS,
       rect: fullRect(size),
       stretch: ONE,
       startMs: null,
@@ -228,6 +269,7 @@
       jobId: null,
       progress: 0,
     })
+    return items[items.length - 1]!
   }
 
   onMount(() => {
@@ -266,6 +308,7 @@
       startMs: item.startMs,
       endMs: item.endMs,
       speed: item.speed,
+      tracks: item.tracks,
       ...patch,
     }
     if (
@@ -273,7 +316,8 @@
       sameStretch(next.stretch, item.stretch) &&
       next.startMs === item.startMs &&
       next.endMs === item.endMs &&
-      next.speed === item.speed
+      next.speed === item.speed &&
+      JSON.stringify(next.tracks) === JSON.stringify(item.tracks)
     ) {
       return
     }
@@ -283,6 +327,7 @@
       startMs: item.startMs,
       endMs: item.endMs,
       speed: item.speed,
+      tracks: item.tracks,
       result: item.result,
       savedPath: item.savedPath,
       error: item.error,
@@ -296,6 +341,38 @@
       },
       undo: () => Object.assign(item, before),
     })
+  }
+
+  function setTracks(item: Item, patch: Partial<TrackParams>): void {
+    change(item, { tracks: { ...item.tracks, ...patch } })
+  }
+
+  function setVideoTime(item: Item, edit: TimeEdit): void {
+    change(item, { startMs: edit.startMs, endMs: edit.endMs, speed: edit.speed })
+  }
+
+  /** Output length of each kept track, ms (null when the track is off or absent). */
+  function lengths(item: Item): { video: number | null; audio: number | null } {
+    const total = item.media?.durationMs ?? 0
+    const len = (e: TimeEdit) => ((e.endMs ?? total) - (e.startMs ?? 0)) / e.speed
+    const main: TimeEdit = { startMs: item.startMs, endMs: item.endMs, speed: item.speed }
+    const hasVideo = !!item.media?.video && !isAudio(item)
+    return {
+      video: hasVideo && !item.tracks.dropVideo ? len(main) : null,
+      audio: item.media?.audio && !item.tracks.dropAudio ? len(hasVideo && item.tracks.audio ? item.tracks.audio : main) : null,
+    }
+  }
+
+  /** "Fast" copies the streams: only the length may change, the same cut on both tracks. */
+  function fastAllowed(item: Item): boolean {
+    if (!item.media) return false
+    const a = item.tracks.audio
+    const sameCut = !a || item.tracks.dropAudio || item.tracks.dropVideo || (a.startMs === item.startMs && a.endMs === item.endMs)
+    const speeds = item.speed === 1 && (!a || a.speed === 1 || item.tracks.dropAudio)
+    const picture = isAudio(item) || item.tracks.dropVideo || (isFull(item.rect, item.size) && sameStretch(item.stretch, ONE))
+    const audioMain = item.tracks.dropVideo && a ? a : { startMs: item.startMs, endMs: item.endMs }
+    const trimmed = audioMain.startMs !== null || audioMain.endMs !== null
+    return sameCut && speeds && picture && trimmed
   }
 
   function setStretch(item: Item, s: Stretch): void {
@@ -568,16 +645,17 @@
     const jobId = ipc.newJobId('crop-stretch')
     item.jobId = jobId
     try {
-      const animated = item.animation !== null
+      const animated = item.animation !== null || item.media !== null
       const output = outputOf(item.rect, item.stretch)
       const resampled = output.width !== item.rect.width || output.height !== item.rect.height
       const result = await ipc.cropStretch(jobId, item.info.path, {
-        crop: isFull(item.rect, item.size) ? null : item.rect,
-        output: resampled ? output : null,
+        crop: isAudio(item) || isFull(item.rect, item.size) ? null : item.rect,
+        output: resampled && !isAudio(item) ? output : null,
         filter,
         startMs: animated ? item.startMs : null,
         endMs: animated ? item.endMs : null,
         speed: animated ? item.speed : 1,
+        tracks: item.media ? { ...item.tracks, fast: item.tracks.fast && fastAllowed(item) } : undefined,
       })
       if (cancelledJobIds.has(jobId)) {
         item.result = null
@@ -778,7 +856,11 @@
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" disabled={busy} onclick={() => (selected = i)}>
-          <img src={ipc.fileUrl(item.poster ?? item.result?.path ?? item.info.path)} alt="" />
+          {#if isAudio(item)}
+            <span class="note-thumb"></span>
+          {:else}
+            <img src={ipc.fileUrl(item.poster ?? item.result?.path ?? item.info.path)} alt="" />
+          {/if}
           <span class="fname">{item.info.name}</span>
           {#if item.busy}<span class="bar" style="--p: {item.progress * 100}%"></span>{/if}
         </button>
@@ -791,6 +873,12 @@
   <main class="stage">
     {#if !current || !shownRect}
       <div class="empty"><EmptyIntake /></div>
+    {:else if isAudio(current)}
+      <div class="audio-stage">
+        <audio bind:this={player} src={ipc.fileUrl(current.info.path)} preload="auto"></audio>
+        <p>{current.info.name}</p>
+        <p class="muted small">{mediaLine(current)}</p>
+      </div>
     {:else}
       <div class="canvas">
         {#key current.info.path}
@@ -805,6 +893,19 @@
             height={current.size.height * shownStretch.y}
             onCanvasKeydown={onCanvasKey}
           >
+            {#if current.media}
+              {@const at = current.media.durationMs / 10000}
+              <!-- Over the still: shows the playing frame; a codec WebView2 cannot play leaves the still. -->
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video
+                class="preview"
+                class:pixelated={filter === 'nearest'}
+                bind:this={player}
+                src={ipc.fileUrl(current.info.path)}
+                preload="auto"
+                onloadedmetadata={(e) => (e.currentTarget.currentTime = at)}
+              ></video>
+            {/if}
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="overlay"
@@ -856,11 +957,39 @@
         />
       {/if}
     {/if}
+    {#if current?.media}
+      {@const hasVideo = !isAudio(current)}
+      <MediaTimeline
+        durationMs={current.media.durationMs}
+        element={player}
+        {hasVideo}
+        hasAudio={!!current.media.audio}
+        video={{ startMs: current.startMs, endMs: current.endMs, speed: current.speed }}
+        audio={current.tracks.audio}
+        videoOn={!current.tracks.dropVideo}
+        audioOn={!current.tracks.dropAudio}
+        record={current.tracks.record}
+        strip={current.strip}
+        onVideo={(edit) => setVideoTime(current, edit)}
+        onAudio={(edit) => setTracks(current, { audio: edit })}
+        onToggle={(track, on) => {
+          // Audio files have one track; it cannot be switched off.
+          if (!hasVideo) return
+          const patch = track === 'video' ? { dropVideo: !on } : { dropAudio: !on }
+          const next = { ...current.tracks, ...patch }
+          if (next.dropVideo && next.dropAudio) toast(t('crop.bothOff'))
+          else setTracks(current, patch)
+        }}
+      />
+    {/if}
   </main>
 
   <!-- parameters -->
   <aside class="panel">
     {#if current}
+      {#if isAudio(current)}
+        <p class="muted small">{mediaLine(current)}</p>
+      {:else}
       <p class="muted small">{t('crop.original', { w: current.size.width, h: current.size.height })}</p>
 
       <div class="row">
@@ -941,6 +1070,59 @@
 
       <button class="btn" title={t('crop.selectAllTip')} disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')}</button>
       <p class="muted small">{t('crop.hint')}</p>
+      {/if}
+
+      {#if current.media}
+        {@const len = lengths(current)}
+        {@const pitchShown = current.speed !== 1 || (!!current.tracks.audio && current.tracks.audio.speed !== 1)}
+        {@const fitShown = len.video !== null && len.audio !== null && Math.abs(len.video - len.audio) > 1}
+        {@const fastShown = fastAllowed(current)}
+        {#if pitchShown || fitShown || fastShown}
+        <fieldset>
+          <legend>{t('crop.av.title')}</legend>
+          {#if pitchShown}
+            <label class="check" title={t('crop.av.keepPitchTip')}>
+              <input
+                type="checkbox"
+                checked={!current.tracks.record}
+                disabled={busy}
+                onchange={(e) => setTracks(current, { record: !e.currentTarget.checked })}
+              />
+              {t('crop.av.keepPitch')}
+            </label>
+          {/if}
+          {#if fitShown}
+            <label>
+              <span class="label">{t('crop.av.fit')}</span>
+              <select
+                class="field"
+                value={current.tracks.fit}
+                disabled={busy}
+                onchange={(e) => setTracks(current, { fit: e.currentTarget.value as LengthFit })}
+              >
+                {#each FITS as f (f)}
+                  <option value={f}>{t(`crop.av.fit.${f}`)}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if fastShown}
+            <label class="check" title={t('crop.av.fastTip')}>
+              <input
+                type="checkbox"
+                checked={current.tracks.fast}
+                disabled={busy}
+                onchange={(e) => setTracks(current, { fast: e.currentTarget.checked })}
+              />
+              {t('crop.av.fast')}
+            </label>
+            {#if current.tracks.fast}
+              <p class="muted small">{t('crop.av.fastHint')}</p>
+            {/if}
+          {/if}
+        </fieldset>
+        {/if}
+      {/if}
 
       <button class="btn primary" title={t('crop.applyTip')} disabled={busy} onclick={() => run(current)}>{t('action.run')}</button>
 
@@ -954,14 +1136,18 @@
 
       {#if current.result}
         <div class="result">
-          {#if current.media}
+          {#if current.media && (isAudio(current) || current.tracks.dropVideo)}
+            <audio class="thumb" src={ipc.fileUrl(current.result.path)} controls></audio>
+          {:else if current.media}
             <!-- svelte-ignore a11y_media_has_caption -->
             <video class="thumb" src={ipc.fileUrl(current.result.path)} controls></video>
           {:else}
             <img class="thumb" src={ipc.fileUrl(current.result.path)} alt="" />
           {/if}
           <span>
-            {t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}
+            {current.result.width
+              ? t('result.size', { w: current.result.width, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })
+              : formatBytes(current.result.bytes)}
             <span class="muted">{formatDelta(current.info.bytes, current.result.bytes)}</span>
           </span>
           <div class="actions">
@@ -1186,4 +1372,50 @@
   }
 
   .drag-file { cursor: grab; }
+
+  .preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+    pointer-events: none;
+  }
+
+  .preview.pixelated {
+    image-rendering: pixelated;
+  }
+
+  .audio-stage {
+    display: grid;
+    place-content: center;
+    gap: 6px;
+    text-align: center;
+  }
+
+  .audio-stage p {
+    margin: 0;
+  }
+
+  .note-thumb {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+  }
+
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--border-1);
+    border-radius: var(--r-md);
+  }
+
+  .check {
+    flex-direction: row !important;
+    align-items: center;
+  }
 </style>

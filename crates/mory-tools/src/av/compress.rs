@@ -13,7 +13,7 @@ use mory_sidecar::progress::parse_ffmpeg_progress;
 use mory_sidecar::runner::{self, Stream};
 use serde::{Deserialize, Serialize};
 
-use super::probe::{probe, MediaInfo};
+use super::probe::{probe, AudioStream, MediaInfo};
 use crate::compress::{curve, CompressOutcome};
 
 /// Containers Compress keeps (the rest need the Converter).
@@ -33,6 +33,48 @@ pub struct AvOptions {
     /// Never use the graphics card.
     #[serde(default)]
     pub cpu_only: bool,
+    /// Advanced mode (docs/tools/compress.md, "Продвинутый режим").
+    #[serde(default)]
+    pub preset: EncoderPreset,
+    /// Video bit rate ceiling, kbit/s.
+    #[serde(default)]
+    pub max_kbps: Option<u32>,
+    /// Frame rate limit; a slower source is left alone.
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub audio: AudioMode,
+    /// Audio bit rate for `AudioMode::Encode`, kbit/s; `None` = by strength.
+    #[serde(default)]
+    pub audio_kbps: Option<u32>,
+    #[serde(default)]
+    pub sample_rate: Option<u32>,
+    /// 1 = mono, 2 = stereo.
+    #[serde(default)]
+    pub channels: Option<u8>,
+}
+
+/// Encoder speed against size: NVENC p3 / p5 / p7, x264 faster / medium / slow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EncoderPreset {
+    Fast,
+    #[default]
+    Balanced,
+    Slow,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioMode {
+    /// Bit rate by strength, copied when that would not shrink it.
+    #[default]
+    Auto,
+    Copy,
+    /// Always re-encode (at `audio_kbps` when set).
+    Encode,
+    /// Video only: drop the sound.
+    Remove,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +139,7 @@ impl VideoCodec {
 
 /// How the audio is rewritten.
 #[derive(Debug, Clone, PartialEq)]
-enum AudioPlan {
+pub(super) enum AudioPlan {
     Copy,
     /// Encoder and its arguments.
     Encode(&'static str, Vec<String>),
@@ -138,6 +180,62 @@ fn audio_plan(codec: &str, strength: u8, max_bps: Option<u64>, in_video: bool) -
     }
 }
 
+/// The encoder that writes `codec` again, and whether it takes a bit rate.
+pub(super) fn audio_encoder(codec: &str) -> Option<(&'static str, bool)> {
+    Some(match codec {
+        "aac" => ("aac", true),
+        "mp3" => ("libmp3lame", true),
+        "opus" => ("libopus", true),
+        "vorbis" => ("libvorbis", true),
+        "flac" => ("flac", false),
+        c if c.starts_with("pcm_") => ("pcm_s16le", false),
+        _ => return None,
+    })
+}
+
+/// The audio plan after the advanced options; `None` drops the sound.
+fn audio_choice(
+    a: &AudioStream,
+    strength: u8,
+    opts: &AvOptions,
+    in_video: bool,
+) -> MoryResult<Option<AudioPlan>> {
+    let reshape = opts.sample_rate.is_some() || opts.channels.is_some();
+    let encode = |kbps: Option<u32>| -> MoryResult<AudioPlan> {
+        let (encoder, rated) = audio_encoder(&a.codec)
+            .ok_or_else(|| MoryError::Unsupported(format!("re-encoding {} audio", a.codec)))?;
+        let mut args = Vec::new();
+        if rated {
+            let k = kbps
+                .map(u64::from)
+                .unwrap_or_else(|| curve(strength, &[(0, 192.0), (40, 128.0), (100, 64.0)]).round() as u64);
+            args.extend(["-b:a".to_string(), format!("{k}k")]);
+        }
+        Ok(AudioPlan::Encode(encoder, args))
+    };
+    let mut plan = match opts.audio {
+        AudioMode::Remove if in_video => return Ok(None),
+        AudioMode::Remove => {
+            return Err(MoryError::InvalidParams("an audio file cannot lose its sound".into()))
+        }
+        AudioMode::Copy => return Ok(Some(AudioPlan::Copy)),
+        AudioMode::Encode => encode(opts.audio_kbps)?,
+        AudioMode::Auto => match audio_plan(&a.codec, strength, a.bit_rate, in_video) {
+            AudioPlan::Copy if reshape => encode(None)?,
+            plan => plan,
+        },
+    };
+    if let AudioPlan::Encode(_, args) = &mut plan {
+        if let Some(rate) = opts.sample_rate {
+            args.extend(["-ar".to_string(), rate.to_string()]);
+        }
+        if let Some(channels) = opts.channels {
+            args.extend(["-ac".to_string(), channels.to_string()]);
+        }
+    }
+    Ok(Some(plan))
+}
+
 /// 10-bit sources stay 10-bit where the encoder can; H.264 is 8-bit for players.
 fn pix_fmt(codec: VideoCodec, source: &str, gpu: bool) -> &'static str {
     let deep = source.contains("10") || source.contains("12");
@@ -148,7 +246,21 @@ fn pix_fmt(codec: VideoCodec, source: &str, gpu: bool) -> &'static str {
     }
 }
 
-/// The FFmpeg arguments for one attempt (all but input / output / progress).
+/// Every stream of the source: the first video, all audio and, in MKV,
+/// subtitles and attachments.
+pub(super) fn source_maps(ext: &str, audio: bool) -> Vec<String> {
+    let mut a = vec!["-map".to_string(), "0:v:0".to_string()];
+    if audio {
+        a.extend(["-map".to_string(), "0:a?".to_string()]);
+    }
+    if ext == "mkv" {
+        a.extend(["-map", "0:s?", "-map", "0:t?", "-c:s", "copy"].iter().map(|s| s.to_string()));
+    }
+    a
+}
+
+/// The video encoder arguments for one attempt. `video_kbps` is a target
+/// bit rate ("fit into N MB"); without it the quality follows `strength`.
 pub(super) fn video_args(
     info: &MediaInfo,
     codec: VideoCodec,
@@ -156,47 +268,72 @@ pub(super) fn video_args(
     strength: u8,
     video_kbps: Option<u64>,
     ext: &str,
+    opts: &AvOptions,
 ) -> Vec<String> {
     let v = info.video.as_ref().expect("video");
     let mut a: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
-    push(&["-map", "0:v:0", "-map", "0:a?"]);
-    if ext == "mkv" {
-        push(&["-map", "0:s?", "-map", "0:t?", "-c:s", "copy"]);
-    }
     let encoder = if gpu { codec.gpu_encoder().expect("gpu encoder") } else { codec.cpu_encoder() };
     push(&["-c:v", encoder, "-pix_fmt", pix_fmt(codec, &v.pix_fmt, gpu)]);
     let q = codec.quality(strength, gpu).to_string();
-    match (gpu, video_kbps) {
-        (true, None) => push(&["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", &q, "-b:v", "0"]),
-        (true, Some(k)) => {
-            let (b, max, buf) = (format!("{k}k"), format!("{}k", k * 3 / 2), format!("{}k", k * 2));
-            push(&["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-multipass", "fullres"]);
-            push(&["-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
+    let ceiling = opts.max_kbps.map(u64::from);
+    // A target rate: peaks up to 1.5x, never over the ceiling.
+    let rated = |k: u64| {
+        let k = ceiling.map_or(k, |c| k.min(c));
+        let max = ceiling.map_or(k * 3 / 2, |c| (k * 3 / 2).min(c));
+        [format!("{k}k"), format!("{max}k"), format!("{}k", k * 2)]
+    };
+    let capped = ceiling.map(|c| [format!("{c}k"), format!("{}k", c * 2)]);
+    if gpu {
+        let preset = match opts.preset {
+            EncoderPreset::Fast => "p3",
+            EncoderPreset::Balanced => "p5",
+            EncoderPreset::Slow => "p7",
+        };
+        push(&["-preset", preset, "-tune", "hq", "-rc", "vbr"]);
+        match video_kbps {
+            None => {
+                push(&["-cq", &q, "-b:v", "0"]);
+                if let Some([max, buf]) = &capped {
+                    push(&["-maxrate", max, "-bufsize", buf]);
+                }
+            }
+            Some(k) => {
+                let [b, max, buf] = rated(k);
+                push(&["-multipass", "fullres", "-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
+            }
         }
-        (false, kbps) => {
-            match codec {
-                VideoCodec::H264 | VideoCodec::Hevc => push(&["-preset", "medium"]),
-                VideoCodec::Av1 => push(&["-cpu-used", "6", "-row-mt", "1"]),
-                VideoCodec::Vp9 | VideoCodec::Vp8 => {
-                    push(&["-deadline", "good", "-cpu-used", "2", "-row-mt", "1"])
-                }
+    } else {
+        let (x26x, aom, vpx) = match opts.preset {
+            EncoderPreset::Fast => ("faster", "8", "4"),
+            EncoderPreset::Balanced => ("medium", "6", "2"),
+            EncoderPreset::Slow => ("slow", "4", "1"),
+        };
+        match codec {
+            VideoCodec::H264 | VideoCodec::Hevc => push(&["-preset", x26x]),
+            VideoCodec::Av1 => push(&["-cpu-used", aom, "-row-mt", "1"]),
+            VideoCodec::Vp9 | VideoCodec::Vp8 => {
+                push(&["-deadline", "good", "-cpu-used", vpx, "-row-mt", "1"])
             }
-            match kbps {
-                None => {
-                    push(&["-crf", &q]);
-                    if matches!(codec, VideoCodec::Vp9 | VideoCodec::Vp8 | VideoCodec::Av1) {
-                        push(&["-b:v", "0"]);
+        }
+        match video_kbps {
+            None => {
+                push(&["-crf", &q]);
+                match &capped {
+                    Some([max, buf]) => push(&["-maxrate", max, "-bufsize", buf]),
+                    None if matches!(codec, VideoCodec::Vp9 | VideoCodec::Vp8 | VideoCodec::Av1) => {
+                        push(&["-b:v", "0"])
                     }
-                }
-                Some(k) => {
-                    let (b, max, buf) = (format!("{k}k"), format!("{}k", k * 3 / 2), format!("{}k", k * 2));
-                    push(&["-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
+                    None => {}
                 }
             }
-            if codec == VideoCodec::Hevc {
-                push(&["-x265-params", "log-level=error"]);
+            Some(k) => {
+                let [b, max, buf] = rated(k);
+                push(&["-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
             }
+        }
+        if codec == VideoCodec::Hevc {
+            push(&["-x265-params", "log-level=error"]);
         }
     }
     if codec == VideoCodec::Hevc && ["mp4", "m4v", "mov"].contains(&ext) {
@@ -206,7 +343,7 @@ pub(super) fn video_args(
     a
 }
 
-fn audio_args(plan: &AudioPlan) -> Vec<String> {
+pub(super) fn audio_args(plan: &AudioPlan) -> Vec<String> {
     match plan {
         AudioPlan::Copy => vec!["-c:a".into(), "copy".into()],
         AudioPlan::Encode(encoder, extra) => {
@@ -256,11 +393,26 @@ pub(super) fn ffmpeg_run(
     info: &MediaInfo,
     ctx: &JobContext,
 ) -> MoryResult<()> {
+    ffmpeg_run_with(ffmpeg, &[], input, output, args, info.duration_ms, ctx)
+}
+
+/// `before_input` goes in front of `-i` (input seeking); `duration_ms` is
+/// the length of the result, for the progress bar.
+pub(super) fn ffmpeg_run_with(
+    ffmpeg: &Path,
+    before_input: &[String],
+    input: &Path,
+    output: &Path,
+    args: &[String],
+    duration_ms: u64,
+    ctx: &JobContext,
+) -> MoryResult<()> {
     let mut all: Vec<String> =
         ["-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-loglevel", "error"]
             .iter()
             .map(|s| s.to_string())
             .collect();
+    all.extend(before_input.iter().cloned());
     all.push("-i".into());
     all.push(input.to_string_lossy().into_owned());
     all.extend(args.iter().cloned());
@@ -269,7 +421,7 @@ pub(super) fn ffmpeg_run(
         all.extend(["-movflags".into(), "+faststart".into()]);
     }
     all.push(output.to_string_lossy().into_owned());
-    let duration_us = info.duration_ms * 1000;
+    let duration_us = duration_ms * 1000;
     runner::run(ffmpeg, &all, ctx, |stream, line| {
         if stream == Stream::Stdout {
             parse_ffmpeg_progress(line, duration_us).map(|f| 0.02 + 0.95 * f)
@@ -339,15 +491,23 @@ fn compress_video(
     let v = info.video.as_ref().expect("video");
     let codec = VideoCodec::pick(&v.codec, ext)
         .ok_or_else(|| MoryError::Unsupported(format!("{} video", v.codec)))?;
-    let audio = info.audio.as_ref().map(|a| audio_plan(&a.codec, strength, a.bit_rate, true));
+    let audio = match &info.audio {
+        Some(a) => audio_choice(a, strength, opts, true)?,
+        None => None,
+    };
     let kbps = match opts.target_mb {
         Some(mb) => {
             Some(budget_kbps(mb, info.duration_ms, audio.as_ref().map_or(0, |p| audio_bps(p, info)))?)
         }
         None => None,
     };
+    let fps = opts.fps.filter(|f| f.is_finite() && *f > 0.0 && *f < v.fps - 0.01);
     let attempt = |gpu: bool, kbps: Option<u64>| {
-        let mut args = video_args(info, codec, gpu, strength, kbps, ext);
+        let mut args = source_maps(ext, audio.is_some());
+        args.extend(video_args(info, codec, gpu, strength, kbps, ext, opts));
+        if let Some(f) = fps {
+            args.extend(["-vf".into(), format!("fps={f}")]);
+        }
         if let Some(plan) = &audio {
             args.extend(audio_args(plan));
         }
@@ -421,8 +581,8 @@ fn compress_audio(
     ctx: &JobContext,
 ) -> MoryResult<()> {
     let a = info.audio.as_ref().expect("audio");
-    let mut plan = audio_plan(&a.codec, strength, a.bit_rate, false);
-    if let (Some(mb), AudioPlan::Encode(encoder, _)) = (opts.target_mb, &plan) {
+    let mut plan = audio_choice(a, strength, opts, false)?.expect("audio files keep their sound");
+    if let (Some(mb), AudioPlan::Encode(encoder, extra)) = (opts.target_mb, &plan) {
         // A size limit on audio: the bit rate that fits, never above the plan's.
         if info.duration_ms == 0 {
             return Err(MoryError::InvalidParams("size limit needs a known duration".into()));
@@ -434,7 +594,14 @@ fn compress_audio(
             if fit < 24 {
                 return Err(MoryError::InvalidParams(format!("{mb} MB is too small for this audio")));
             }
-            plan = AudioPlan::Encode(encoder, vec!["-b:a".into(), format!("{fit}k")]);
+            // Keep -ar / -ac, replace the rate.
+            let mut args: Vec<String> = vec!["-b:a".into(), format!("{fit}k")];
+            for pair in extra.chunks(2) {
+                if pair[0] != "-b:a" {
+                    args.extend(pair.iter().cloned());
+                }
+            }
+            plan = AudioPlan::Encode(encoder, args);
         }
     }
     if plan == AudioPlan::Copy {
@@ -450,7 +617,7 @@ fn compress_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::av::probe::{AudioStream, VideoStream};
+    use crate::av::probe::VideoStream;
 
     fn info(codec: &str, pix: &str, audio: Option<(&str, u64)>) -> MediaInfo {
         MediaInfo {
@@ -492,12 +659,42 @@ mod tests {
     #[test]
     fn quality_mode_uses_cq_on_gpu_and_crf_on_cpu() {
         let i = info("h264", "yuv420p", Some(("aac", 192_000)));
-        let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4");
+        let o = AvOptions::default();
+        let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4", &o);
         assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&gpu, ["-cq", "26"]));
-        let cpu = video_args(&i, VideoCodec::H264, false, 40, None, "mp4");
+        let cpu = video_args(&i, VideoCodec::H264, false, 40, None, "mp4", &o);
         assert!(has(&cpu, ["-c:v", "libx264"]) && has(&cpu, ["-crf", "24"]));
-        let hevc = video_args(&info("hevc", "yuv420p10le", None), VideoCodec::Hevc, true, 0, None, "mov");
+        let hevc = video_args(&info("hevc", "yuv420p10le", None), VideoCodec::Hevc, true, 0, None, "mov", &o);
         assert!(has(&hevc, ["-pix_fmt", "p010le"]) && has(&hevc, ["-tag:v", "hvc1"]));
+    }
+
+    #[test]
+    fn advanced_preset_and_ceiling() {
+        let i = info("h264", "yuv420p", None);
+        let o = AvOptions { preset: EncoderPreset::Slow, max_kbps: Some(2000), ..Default::default() };
+        let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4", &o);
+        assert!(has(&gpu, ["-preset", "p7"]) && has(&gpu, ["-maxrate", "2000k"]));
+        let cpu = video_args(&i, VideoCodec::H264, false, 40, Some(3000), "mp4", &o);
+        assert!(
+            has(&cpu, ["-preset", "slow"])
+                && has(&cpu, ["-b:v", "2000k"])
+                && has(&cpu, ["-maxrate", "2000k"])
+        );
+    }
+
+    #[test]
+    fn audio_modes() {
+        let a = AudioStream { codec: "aac".into(), sample_rate: 48_000, channels: 2, bit_rate: Some(96_000) };
+        let o = |audio, rate, ch| AvOptions { audio, sample_rate: rate, channels: ch, ..Default::default() };
+        assert_eq!(audio_choice(&a, 40, &o(AudioMode::Remove, None, None), true).unwrap(), None);
+        assert!(audio_choice(&a, 40, &o(AudioMode::Remove, None, None), false).is_err());
+        // Auto would copy 96k, but mono needs a new encode.
+        let plan = audio_choice(&a, 40, &o(AudioMode::Auto, Some(44_100), Some(1)), true).unwrap().unwrap();
+        let AudioPlan::Encode("aac", args) = plan else { panic!("{plan:?}") };
+        assert!(has(&args, ["-ar", "44100"]) && has(&args, ["-ac", "1"]) && has(&args, ["-b:a", "128k"]));
+        let flac = AudioStream { codec: "flac".into(), ..a };
+        let plan = audio_choice(&flac, 40, &o(AudioMode::Encode, None, None), false).unwrap().unwrap();
+        assert_eq!(plan, AudioPlan::Encode("flac", vec![]));
     }
 
     #[test]

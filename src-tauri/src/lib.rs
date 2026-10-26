@@ -111,6 +111,7 @@ pub fn run() {
             commands::probe_animation,
             commands::probe_media,
             commands::video_frame,
+            commands::video_strip,
             commands::save_result,
             commands::save_result_to,
             commands::copy_image_to_clipboard,

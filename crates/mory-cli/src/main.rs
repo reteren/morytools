@@ -5,7 +5,9 @@
 //! morytools-cli crop <input> [--rect x,y,w,h] [--half|--quarter|--scale 1.5|--size 800x600]
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [--cpu] [-o <output>]
-//!                    (video: crop and stretch through the FFmpeg pack)
+//!                    [--no-video] [--no-audio] [--audio-start ms] [--audio-end ms]
+//!                    [--audio-speed N] [--record] [--fit pad|shortest|stretch] [--fast]
+//!                    (video and audio go through the FFmpeg pack)
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
@@ -49,7 +51,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -106,8 +108,7 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         Some(rect) => (rect.width, rect.height),
         None if video => {
             let info = mory_tools::av::probe(&packs().ffprobe()?, &input, &JobContext::detached())?;
-            let v = info.video.ok_or_else(|| MoryError::Unsupported("no video stream".into()))?;
-            (v.width, v.height)
+            info.video.map_or((0, 0), |v| (v.width, v.height))
         }
         None => crop_stretch::probe_animation(&input)?
             .map(|info| (info.width, info.height))
@@ -126,6 +127,7 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         start_ms: parse_u32(args, "--start")?.map(u64::from),
         end_ms: parse_u32(args, "--end")?.map(u64::from),
         speed,
+        tracks: track_params(args)?,
     };
     let output = flag_value(args, "-o")
         .map(PathBuf::from)
@@ -165,6 +167,39 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
     Ok(())
+}
+
+/// Video and audio: `--no-video`, `--no-audio`, `--audio-start/--audio-end/--audio-speed`,
+/// `--record`, `--fit pad|shortest|stretch`, `--fast`.
+fn track_params(args: &[String]) -> Result<mory_tools::crop_stretch::TrackParams, MoryError> {
+    use mory_tools::crop_stretch::{LengthFit, TimeEdit, TrackParams};
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let audio_speed = flag_value(args, "--audio-speed")
+        .map(|v| {
+            v.parse::<f64>().map_err(|_| MoryError::InvalidParams("--audio-speed expects a number".into()))
+        })
+        .transpose()?;
+    let audio_start = parse_u32(args, "--audio-start")?.map(u64::from);
+    let audio_end = parse_u32(args, "--audio-end")?.map(u64::from);
+    let audio = (audio_speed.is_some() || audio_start.is_some() || audio_end.is_some()).then(|| TimeEdit {
+        start_ms: audio_start,
+        end_ms: audio_end,
+        speed: audio_speed.unwrap_or(1.0),
+    });
+    let fit = match flag_value(args, "--fit") {
+        None | Some("pad") => LengthFit::Pad,
+        Some("shortest") => LengthFit::Shortest,
+        Some("stretch") => LengthFit::Stretch,
+        Some(other) => return Err(MoryError::InvalidParams(format!("unknown --fit '{other}'"))),
+    };
+    Ok(TrackParams {
+        drop_video: flag("--no-video"),
+        drop_audio: flag("--no-audio"),
+        audio,
+        record: flag("--record"),
+        fit,
+        fast: flag("--fast"),
+    })
 }
 
 /// `%LOCALAPPDATA%\morytools\packs`, the same folder the app uses.

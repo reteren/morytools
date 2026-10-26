@@ -142,10 +142,21 @@ export interface CompressParams {
   av: AvOptions
 }
 
+export type EncoderPreset = 'fast' | 'balanced' | 'slow'
+export type AudioMode = 'auto' | 'copy' | 'encode' | 'remove'
+
 export interface AvOptions {
   /** Fit the whole file into this many MB (MiB); null = by strength. */
   targetMb: number | null
   cpuOnly: boolean
+  /** Advanced mode; all optional (the Rust side defaults them). */
+  preset?: EncoderPreset
+  maxKbps?: number | null
+  fps?: number | null
+  audio?: AudioMode
+  audioKbps?: number | null
+  sampleRate?: number | null
+  channels?: number | null
 }
 
 export interface CompressDefaults {
@@ -248,6 +259,29 @@ export interface CropStretchParams {
   endMs: number | null
   /** Animated only; 1 = unchanged, 0.25..4. */
   speed: number
+  /** Video and audio; mirrors `crop_stretch::TrackParams`. Optional for images. */
+  tracks?: TrackParams
+}
+
+/** One track's piece and speed; mirrors `crop_stretch::TimeEdit`. */
+export interface TimeEdit {
+  startMs: number | null
+  endMs: number | null
+  speed: number
+}
+
+export type LengthFit = 'pad' | 'shortest' | 'stretch'
+
+export interface TrackParams {
+  dropVideo: boolean
+  dropAudio: boolean
+  /** The audio's own trim and speed; null follows the video. */
+  audio: TimeEdit | null
+  /** Speed changes the pitch, like a record. */
+  record: boolean
+  fit: LengthFit
+  /** Copy the streams, cut on key frames (only the length changes). */
+  fast: boolean
 }
 
 export interface AnimationInfo {

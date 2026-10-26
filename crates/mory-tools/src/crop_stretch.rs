@@ -81,9 +81,58 @@ pub struct CropStretchParams {
     pub output: Option<OutputSize>,
     #[serde(default)]
     pub filter: ResampleFilter,
+    /// GIF / WebP timing; for video and audio the video track (or the only one).
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
     pub speed: f64,
+    /// Video and audio files only (`av::crop_stretch`).
+    #[serde(default)]
+    pub tracks: TrackParams,
+}
+
+/// The two tracks of a video, each with its own length and speed (Q8).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackParams {
+    /// Save the sound only.
+    #[serde(default)]
+    pub drop_video: bool,
+    /// Save the picture only.
+    #[serde(default)]
+    pub drop_audio: bool,
+    /// The audio's own trim and speed; `None` follows the video.
+    #[serde(default)]
+    pub audio: Option<TimeEdit>,
+    /// Speed changes the pitch, like a record (default: the pitch stays).
+    #[serde(default)]
+    pub record: bool,
+    /// What to do when the tracks come out of different lengths.
+    #[serde(default)]
+    pub fit: LengthFit,
+    /// Only the length changes: copy the streams instead of encoding. Cuts
+    /// land on the key frame at or before the start.
+    #[serde(default)]
+    pub fast: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeEdit {
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    pub speed: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LengthFit {
+    /// The shorter track gets silence / its last frame held.
+    #[default]
+    Pad,
+    /// Cut both to the shorter one.
+    Shortest,
+    /// Speed the audio up or down to the video's length.
+    Stretch,
 }
 
 /// 1/2 and 1/4: `divisor` times smaller, at least 1 px per side.
@@ -450,6 +499,7 @@ mod tests {
             start_ms: None,
             end_ms: None,
             speed: 1.0,
+            tracks: TrackParams::default(),
         }
     }
 

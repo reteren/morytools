@@ -65,6 +65,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 start_ms: None,
                 end_ms: None,
                 speed: 1.0,
+                tracks: Default::default(),
             };
             let out = crate::commands::crop_stretch_file(input, staged, &params, &ctx)?;
             Ok((out.width, out.height))

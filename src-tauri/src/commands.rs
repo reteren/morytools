@@ -540,12 +540,47 @@ pub async fn video_frame(state: State<'_, AppState>, path: String, at_ms: u64) -
     let input = PathBuf::from(path);
     let output = state.staging.new_file(&format!("{}_frame", stem_of(&input)), "png");
     tauri::async_runtime::spawn_blocking(move || {
-        av::frame(&packs().ffmpeg()?, &input, at_ms, &output, &JobContext::detached())?;
+        av::frame(&packs().ffmpeg()?, &input, at_ms, None, &output, &JobContext::detached())?;
         Ok(output.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
+
+/// `count` small stills spread over the video, for the timeline. A frame
+/// that cannot be read (past the end) is an empty string.
+#[tauri::command]
+pub async fn video_strip(
+    state: State<'_, AppState>,
+    path: String,
+    duration_ms: u64,
+    count: u32,
+) -> Result<Vec<String>, MoryError> {
+    let input = PathBuf::from(path);
+    let count = count.clamp(1, 40);
+    let outputs: Vec<PathBuf> =
+        (0..count).map(|i| state.staging.new_file(&format!("{}_strip{i}", stem_of(&input)), "png")).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let ffmpeg = packs().ffmpeg()?;
+        let ctx = JobContext::detached();
+        Ok(outputs
+            .iter()
+            .enumerate()
+            .map(|(i, out)| {
+                let at = (duration_ms as f64 * (i as f64 + 0.5) / count as f64) as u64;
+                match av::frame(&ffmpeg, &input, at, Some(STRIP_HEIGHT), out, &ctx) {
+                    Ok(()) => out.to_string_lossy().into_owned(),
+                    Err(_) => String::new(),
+                }
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Timeline thumbnail height, px (twice the track for sharp HiDPI).
+const STRIP_HEIGHT: u32 = 72;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

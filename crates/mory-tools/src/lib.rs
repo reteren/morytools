@@ -50,9 +50,7 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     match tool {
         ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
-        ToolId::CropStretch => {
-            RASTER.contains(&ext.as_str()) || av::compress::VIDEO_EXTENSIONS.contains(&ext.as_str())
-        }
+        ToolId::CropStretch => RASTER.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => RASTER.contains(&ext.as_str()),
         _ => false,
     }
@@ -73,7 +71,7 @@ mod tests {
         use mory_core::ToolId::*;
         assert!(super::opens(Compress, "PNG"));
         assert!(super::opens(CropStretch, ".gif") && super::opens(CropStretch, "mkv"));
-        assert!(!super::opens(CropStretch, "mp3"));
+        assert!(super::opens(CropStretch, "mp3"));
         assert!(super::opens(Compress, "mp4") && super::needs_ffmpeg("MP4"));
         assert!(!super::opens(Compress, "wmv"));
         assert!(!super::opens(Compress, "avif"));
