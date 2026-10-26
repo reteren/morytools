@@ -12,7 +12,7 @@ use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId}
 use mory_tools::compress::{self, CompressParams};
 use mory_tools::crop_stretch::{self, CropStretchParams};
 use mory_tools::remove_bg::{self, RemoveBgParams};
-use mory_tools::upscale::{self, Target, UpscaleParams};
+use mory_tools::upscale::{self, UpscaleParams};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -67,23 +67,16 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             Ok((out.width, out.height))
         }
         ToolId::Upscale => {
-            let factor = match action {
-                Some("x2") => 2,
-                Some("x4") => 4,
+            let scale = match action {
+                Some("x2") => 2.0,
+                Some("x4") => 4.0,
                 _ => return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}"))),
             };
             let packs = mory_sidecar::packs::Packs::new(crate::packs_dir());
             let exe = packs.realesrgan()?;
             let models =
                 upscale::list_models(&[(packs.dir(mory_sidecar::packs::REALESRGAN).join("models"), true)]);
-            let params = UpscaleParams {
-                model: "realesrgan-x4plus".into(),
-                target: Target::Factor(factor),
-                double: false,
-                tta: false,
-                tile: 0,
-                gpu: None,
-            };
+            let params = UpscaleParams { model: "realesrgan-x4plus".into(), scale, tta: false };
             let work = std::env::temp_dir().join("morytools").join("upscale-work");
             let out = upscale::run(&exe, &models, input, staged, &work, &params, &ctx)?;
             Ok((out.width, out.height))

@@ -190,18 +190,11 @@ export interface UpscaleModel {
   builtin: boolean
 }
 
-export type UpscaleTarget =
-  | { kind: 'factor'; value: number }
-  | { kind: 'width'; value: number }
-  | { kind: 'height'; value: number }
-
 export interface UpscaleParams {
   model: string
-  target: UpscaleTarget
-  double: boolean
+  /** Times the source; the app offers 1.5–8 in halves. */
+  scale: number
   tta: boolean
-  tile: number
-  gpu: number | null
 }
 
 /** Mirrors `remove_bg::refine::Stroke`; source-image pixels. */

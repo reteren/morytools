@@ -3,11 +3,12 @@
 //!
 //! 1. The source is decoded here (EXIF orientation applied) and written as a
 //!    plain RGB PNG for the binary; alpha, if any, is kept aside.
-//! 2. The binary runs at the model's native scale (`-s`), once or twice
-//!    ("double"), reporting `12.50%` lines on stderr.
-//! 3. The result is resized with Lanczos to the exact target (2×/3×/4× of the
-//!    source, a width or a height): the original binary cannot do arbitrary
-//!    scales, Upscayl's fork does it inside, we do it after.
+//! 2. The binary runs at the model's native scale (`-s`), twice when one
+//!    pass does not reach the scale (8× with a 4× model), with its automatic
+//!    tile size and graphics card, reporting `12.50%` lines on stderr.
+//! 3. The result is resized with Lanczos to the exact scale (1.5×–8× in the
+//!    app): the original binary cannot do arbitrary scales, Upscayl's fork
+//!    does it inside, we do it after.
 //! 4. Alpha is enlarged with Lanczos and merged back; the file is written in
 //!    the output's format by our own encoders (metadata dropped).
 
@@ -22,33 +23,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::imageio;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "camelCase")]
-pub enum Target {
-    /// 2, 3 or 4 times the source.
-    Factor(u32),
-    Width(u32),
-    Height(u32),
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleParams {
     /// Model name, i.e. the `.param` / `.bin` file stem.
     pub model: String,
-    pub target: Target,
-    /// Two model passes (e.g. 4×·4×) before the final resize.
-    #[serde(default)]
-    pub double: bool,
+    /// Times the source, 1–16 (the app offers 1.5–8 in halves).
+    pub scale: f64,
     /// Test-time augmentation: 8 runs, a little better, 8× slower.
     #[serde(default)]
     pub tta: bool,
-    /// 0 = automatic.
-    #[serde(default)]
-    pub tile: u32,
-    /// `None` = automatic.
-    #[serde(default)]
-    pub gpu: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,16 +111,13 @@ pub fn list_models(dirs: &[(PathBuf, bool)]) -> Vec<UpscaleModel> {
     models
 }
 
-/// Final size for `target` from a `width × height` source.
-pub fn target_size(width: u32, height: u32, target: Target) -> MoryResult<(u32, u32)> {
+/// Final size for `scale` × a `width × height` source.
+pub fn target_size(width: u32, height: u32, scale: f64) -> MoryResult<(u32, u32)> {
+    if !(1.0..=16.0).contains(&scale) {
+        return Err(MoryError::InvalidParams("bad upscale scale".into()));
+    }
     let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
-    let (tw, th) = match target {
-        Target::Factor(f) if (1..=16).contains(&f) => (w * f64::from(f), h * f64::from(f)),
-        Target::Width(n) if n > 0 => (f64::from(n), h * f64::from(n) / w),
-        Target::Height(n) if n > 0 => (w * f64::from(n) / h, f64::from(n)),
-        _ => return Err(MoryError::InvalidParams("bad upscale target".into())),
-    };
-    let (tw, th) = (tw.round().max(1.0) as u32, th.round().max(1.0) as u32);
+    let (tw, th) = ((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32);
     if tw > MAX_SIDE || th > MAX_SIDE {
         return Err(MoryError::InvalidParams(format!("the result would exceed {MAX_SIDE} px")));
     }
@@ -146,11 +127,8 @@ pub fn target_size(width: u32, height: u32, target: Target) -> MoryResult<(u32, 
 /// The model scale to run and the number of passes (1 or 2) so the model
 /// output is at least `need`× the source: the smallest native scale that
 /// reaches it in one pass, else the largest twice.
-fn plan(scales: &[u32], need: f64, double: bool) -> (u32, u32) {
+fn plan(scales: &[u32], need: f64) -> (u32, u32) {
     let largest = scales.iter().copied().max().unwrap_or(4);
-    if double {
-        return (largest, 2);
-    }
     match scales.iter().copied().filter(|&s| f64::from(s) >= need - 1e-6).min() {
         Some(s) => (s, 1),
         None => (largest, 2),
@@ -181,12 +159,7 @@ fn run_binary(
         model.dir.to_string_lossy().into_owned(),
         "-f".into(),
         "png".into(),
-        "-t".into(),
-        p.tile.to_string(),
     ];
-    if let Some(gpu) = p.gpu {
-        args.extend(["-g".into(), gpu.to_string()]);
-    }
     if p.tta {
         args.push("-x".into());
     }
@@ -222,7 +195,7 @@ pub fn run(
         .ok_or_else(|| MoryError::InvalidParams(format!("model not found: {}", p.model)))?;
     let source = imageio::load_oriented(input)?;
     let (sw, sh) = source.dimensions();
-    let (tw, th) = target_size(sw, sh, p.target)?;
+    let (tw, th) = target_size(sw, sh, p.scale)?;
     let need = (f64::from(tw) / f64::from(sw)).max(f64::from(th) / f64::from(sh));
     let alpha = source.color().has_alpha().then(|| source.to_luma_alpha8());
 
@@ -230,7 +203,7 @@ pub fn run(
     let stem = format!("upscale-{}", std::process::id());
     let rgb_in = work_dir.join(format!("{stem}-in.png"));
     DynamicImage::ImageRgb8(source.to_rgb8()).save(&rgb_in).map_err(imageio::img_err)?;
-    let (scale, count) = plan(&model.scales, need, p.double);
+    let (scale, count) = plan(&model.scales, need);
     let mut current = rgb_in.clone();
     let mut temps = vec![rgb_in];
     let result = (|| -> MoryResult<UpscaleOutcome> {
@@ -281,16 +254,16 @@ mod tests {
 
     #[test]
     fn targets_and_passes() {
-        assert_eq!(target_size(100, 50, Target::Factor(3)).unwrap(), (300, 150));
-        assert_eq!(target_size(100, 50, Target::Width(1000)).unwrap(), (1000, 500));
-        assert_eq!(target_size(100, 50, Target::Height(75)).unwrap(), (150, 75));
-        assert!(target_size(100, 50, Target::Factor(0)).is_err());
-        assert!(target_size(20_000, 10, Target::Factor(4)).is_err());
-        assert_eq!(plan(&[4], 3.0, false), (4, 1));
-        assert_eq!(plan(&[4], 6.0, false), (4, 2));
-        assert_eq!(plan(&[2, 3, 4], 2.0, false), (2, 1));
-        assert_eq!(plan(&[2, 3, 4], 2.5, false), (3, 1));
-        assert_eq!(plan(&[2, 3, 4], 2.0, true), (4, 2));
+        assert_eq!(target_size(100, 50, 3.0).unwrap(), (300, 150));
+        assert_eq!(target_size(101, 51, 1.5).unwrap(), (152, 77));
+        assert_eq!(target_size(100, 50, 8.0).unwrap(), (800, 400));
+        assert!(target_size(100, 50, 0.5).is_err());
+        assert!(target_size(20_000, 10, 4.0).is_err());
+        assert_eq!(plan(&[4], 1.5), (4, 1));
+        assert_eq!(plan(&[4], 3.0), (4, 1));
+        assert_eq!(plan(&[4], 8.0), (4, 2));
+        assert_eq!(plan(&[2, 3, 4], 2.0), (2, 1));
+        assert_eq!(plan(&[2, 3, 4], 2.5), (3, 1));
     }
 
     #[test]

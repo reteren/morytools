@@ -1,6 +1,6 @@
 <!--
   Upscale (docs/tools/upscale.md): Real-ESRGAN on the graphics card, the
-  Upscayl way, with exact 2× / 3× / 4× / width / height done after the model.
+  Upscayl way, with the exact 1.5×–8× scale done after the model.
 
     file list (left) · zoomable before/after (center) · model + scale (right)
 
@@ -20,9 +20,8 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
-  import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, MoryError, StagedResult, UpscaleModel, UpscaleParams, UpscaleTarget } from '../../lib/types'
+  import type { FileInfo, MoryError, StagedResult, UpscaleModel, UpscaleParams } from '../../lib/types'
 
   interface Item {
     info: FileInfo
@@ -35,21 +34,17 @@
     progress: number
   }
 
-  type Mode = 'factor' | 'width' | 'height'
-  const FACTORS = [2, 3, 4]
+  const SCALE_MIN = 1.5
+  const SCALE_MAX = 8
+  const SCALE_STEP = 0.5
 
   let items = $state<Item[]>([])
   let selected = $state(0)
   let models = $state<UpscaleModel[]>([])
   let packReady = $state<boolean | null>(null)
   let model = $state('realesrgan-x4plus')
-  let mode = $state<Mode>('factor')
-  let factor = $state(4)
-  let side = $state(2048)
-  let double = $state(false)
+  let scale = $state(4)
   let tta = $state(false)
-  let tile = $state(app.settings?.performance.upscaleTile ?? 0)
-  let gpu = $state<number | null>(app.settings?.performance.gpuIndex ?? null)
   let batchCancelled = false
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   const cancelledJobIds = new Set<string>()
@@ -57,14 +52,11 @@
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
   const busy = $derived(activeJob !== undefined)
-  const target = $derived<UpscaleTarget>(mode === 'factor' ? { kind: 'factor', value: factor } : { kind: mode, value: side })
   const resultSize = $derived.by(() => {
     const w = current?.info.width
     const h = current?.info.height
     if (!w || !h) return null
-    if (target.kind === 'factor') return { w: w * target.value, h: h * target.value }
-    if (target.kind === 'width') return { w: target.value, h: Math.round((h * target.value) / w) }
-    return { w: Math.round((w * target.value) / h), h: target.value }
+    return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) }
   })
 
   // ---- intake -----------------------------------------------------------------
@@ -127,7 +119,7 @@
   // ---- running ----------------------------------------------------------------
 
   function params(): UpscaleParams {
-    return { model, target, double, tta, tile: Math.max(0, Math.round(tile) || 0), gpu }
+    return { model, scale, tta }
   }
 
   async function run(item: Item): Promise<void> {
@@ -381,88 +373,25 @@
         </label>
       {/if}
 
-      <span class="label">{t('upscale.scale')}</span>
-      <div class="segments">
-        {#each FACTORS as f (f)}
-          <button
-            class="btn"
-            class:primary={mode === 'factor' && factor === f}
-            disabled={busy}
-            onclick={() => {
-              mode = 'factor'
-              factor = f
-              changed()
-            }}>{f}×</button
-          >
-        {/each}
-        {#each ['width', 'height'] as const as m (m)}
-          <button
-            class="btn"
-            class:primary={mode === m}
-            disabled={busy}
-            onclick={() => {
-              mode = m
-              changed()
-            }}>{t(`upscale.target.${m}`)}</button
-          >
-        {/each}
-      </div>
-      {#if mode !== 'factor'}
-        <input
-          class="field"
-          type="text" inputmode="decimal" use:numeric
-          min="1"
-          max="32768"
-          disabled={busy}
-          value={side}
-          onchange={(e) => {
-            const v = evalNumber(e.currentTarget.value)
-            if (Number.isFinite(v) && v >= 1) side = Math.min(32768, Math.round(v))
-            e.currentTarget.value = String(side)
+      <label>
+        <span class="label row-label">
+          {t('upscale.scale')}
+          <span class="value">{scale}×</span>
+        </span>
+        <input type="range" min={SCALE_MIN} max={SCALE_MAX} step={SCALE_STEP} value={scale} disabled={busy}
+          oninput={(e) => {
+            scale = e.currentTarget.valueAsNumber
             changed()
-          }}
-        />
-      {/if}
+          }} />
+      </label>
       {#if resultSize}
         <p class="small">{t('upscale.result', { w: resultSize.w, h: resultSize.h })}</p>
       {/if}
 
       <label class="check">
-        <input type="checkbox" bind:checked={double} disabled={busy} onchange={changed} />
-        {t('upscale.double')}
-      </label>
-      <label class="check">
         <input type="checkbox" bind:checked={tta} disabled={busy} onchange={changed} />
         {t('upscale.tta')}
       </label>
-      <div class="row">
-        <label>
-          <span class="label">{t('upscale.tile')}</span>
-          <input class="field" type="text" inputmode="decimal" use:numeric min="0" step="32" value={tile}
-            disabled={busy}
-            onchange={(e) => {
-              const v = evalNumber(e.currentTarget.value)
-              if (Number.isFinite(v) && v >= 0) tile = Math.round(v)
-              e.currentTarget.value = String(tile)
-              changed()
-            }} />
-        </label>
-        <label>
-          <span class="label">{t('upscale.gpu')}</span>
-          <input
-            class="field"
-            type="text" inputmode="decimal" use:numeric
-            min="0"
-            disabled={busy}
-            value={gpu ?? ''}
-            onchange={(e) => {
-              const v = evalNumber(e.currentTarget.value)
-              gpu = Number.isFinite(v) && v >= 0 ? Math.round(v) : null
-              changed()
-            }}
-          />
-        </label>
-      </div>
 
       <button class="btn primary" title={t('upscale.runTip')} disabled={busy || models.length === 0} onclick={() => run(current)}>
         {t('upscale.run')}
@@ -622,20 +551,13 @@
     gap: 8px;
   }
 
-  .segments {
+  .row-label {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    justify-content: space-between;
   }
 
-  .row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-
-  .row .field {
-    width: 100%;
+  .value {
+    font-variant-numeric: tabular-nums;
   }
 
   .small {

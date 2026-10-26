@@ -6,7 +6,7 @@
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
-//! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 2|3|4 | --width N | --height N] [--double] [-o <output>]
+//! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--model birefnet|birefnet-lite|isnet] [--edge 0-100] [--cpu] [--no-clean] [--trim] [--color RRGGBB | --mask] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
 //! morytools-cli compress <input> [--strength 0-100] [-o <output>]
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         Some("pack") => cmd_pack(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N|--width N|--height N] [--double] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -233,25 +233,19 @@ fn cmd_nobg(args: &[String]) -> Result<(), MoryError> {
 }
 
 fn cmd_upscale(args: &[String]) -> Result<(), MoryError> {
-    use mory_tools::upscale::{self, Target, UpscaleParams};
+    use mory_tools::upscale::{self, UpscaleParams};
     let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
     let packs = packs();
     let exe = packs.realesrgan()?;
     let models = upscale::list_models(&[(packs.dir(mory_sidecar::packs::REALESRGAN).join("models"), true)]);
-    let target = if let Some(w) = parse_u32(args, "--width")? {
-        Target::Width(w)
-    } else if let Some(h) = parse_u32(args, "--height")? {
-        Target::Height(h)
-    } else {
-        Target::Factor(parse_u32(args, "--scale")?.unwrap_or(4))
+    let scale = match flag_value(args, "--scale") {
+        Some(s) => s.parse::<f64>().map_err(|_| MoryError::InvalidParams(format!("bad --scale {s}")))?,
+        None => 4.0,
     };
     let params = UpscaleParams {
         model: flag_value(args, "--model").unwrap_or("realesrgan-x4plus").to_string(),
-        target,
-        double: args.iter().any(|a| a == "--double"),
+        scale,
         tta: args.iter().any(|a| a == "--tta"),
-        tile: parse_u32(args, "--tile")?.unwrap_or(0),
-        gpu: parse_u32(args, "--gpu")?,
     };
     let output =
         flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Upscale));
