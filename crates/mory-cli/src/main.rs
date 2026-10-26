@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -336,13 +336,36 @@ fn cmd_compress(args: &[String]) -> Result<(), MoryError> {
         u8::try_from(strength).map_err(|_| MoryError::InvalidParams("--strength is 0-100".into()))?;
     let output =
         flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| default_output(&input, ToolId::Compress));
+    let mut params = compress::CompressParams::with_strength(strength);
+    if let Some(mb) = flag_value(args, "--size-mb") {
+        params.av.target_mb =
+            Some(mb.parse().map_err(|_| MoryError::InvalidParams(format!("bad --size-mb {mb}")))?);
+    }
+    params.av.cpu_only = args.iter().any(|a| a == "--cpu");
     let started = std::time::Instant::now();
-    let out = compress::run(
-        &input,
-        &output,
-        &compress::CompressParams::with_strength(strength),
-        &JobContext::detached(),
-    )?;
+    let ctx = JobContext::new(Default::default(), |p| {
+        eprint!(
+            "
+{:5.1}%",
+            p * 100.0
+        )
+    });
+    let out = match MediaKind::from_extension(&mory_core::media::extension(&input)) {
+        MediaKind::Video | MediaKind::Audio => {
+            let packs = packs();
+            mory_tools::av::compress::run(
+                &packs.ffmpeg()?,
+                &packs.ffprobe()?,
+                &input,
+                &output,
+                strength,
+                &params.av,
+                &ctx,
+            )?
+        }
+        _ => compress::run(&input, &output, &params, &ctx)?,
+    };
+    eprintln!();
     println!(
         "{} -> {} ({}x{}, {} -> {} bytes, {:+.1}%, {} ms)",
         input.display(),

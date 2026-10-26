@@ -138,6 +138,14 @@ export interface CompressParams {
   jpeg: JpegOptions | null
   webp: WebpOptions | null
   gif: GifOptions | null
+  /** Video and audio; mirrors `av::AvOptions`. */
+  av: AvOptions
+}
+
+export interface AvOptions {
+  /** Fit the whole file into this many MB (MiB); null = by strength. */
+  targetMb: number | null
+  cpuOnly: boolean
 }
 
 export interface CompressDefaults {

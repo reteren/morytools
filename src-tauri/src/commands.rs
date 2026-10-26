@@ -215,6 +215,24 @@ pub async fn crop_stretch(
     })
 }
 
+/// Compress one file: images in process, video and audio through the
+/// FFmpeg pack. `noGain` when it would not shrink.
+pub(crate) fn compress_file(
+    input: &Path,
+    output: &Path,
+    params: &CompressParams,
+    ctx: &JobContext,
+) -> MoryResult<compress::CompressOutcome> {
+    match MediaKind::from_extension(&media::extension(input)) {
+        MediaKind::Video | MediaKind::Audio => {
+            let packs = packs();
+            let (ffmpeg, ffprobe) = (packs.ffmpeg()?, packs.ffprobe()?);
+            av::compress::run(&ffmpeg, &ffprobe, input, output, params.strength, &params.av, ctx)
+        }
+        _ => compress::run(input, output, params, ctx),
+    }
+}
+
 /// Compress: smaller file, same format. `noGain` when it would not shrink.
 #[tauri::command]
 pub async fn compress_image(
@@ -228,12 +246,13 @@ pub async fn compress_image(
     let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
     let out = output.clone();
     let outcome =
-        run_job(&app, &state, &job_id, move |ctx| compress::run(&input, &out, &params, ctx)).await?;
+        run_job(&app, &state, &job_id, move |ctx| compress_file(&input, &out, &params, ctx)).await?;
+    let size = |n: u32| (n > 0).then_some(n);
     Ok(StagedResult {
         path: output.to_string_lossy().into_owned(),
         bytes: outcome.bytes,
-        width: Some(outcome.width),
-        height: Some(outcome.height),
+        width: size(outcome.width),
+        height: size(outcome.height),
     })
 }
 
@@ -641,9 +660,16 @@ pub async fn copy_image_to_clipboard(
         .map_err(|e| MoryError::Other(format!("main window handle: {e}")))?
         .0 as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        let (png, dib_v5) = mory_tools::clipboard_image::formats_from_path(&path)?;
+        // Video and audio go as a file only; images also as pixels.
+        let pixels = MediaKind::from_extension(&media::extension(&path))
+            .is_raster()
+            .then(|| mory_tools::clipboard_image::formats_from_path(&path))
+            .transpose()?;
         let durable = crate::clipboard::durable_copy(&path)?;
-        let result = crate::clipboard::write_image_and_file(owner, &durable, &png, &dib_v5);
+        let result = match &pixels {
+            Some((png, dib_v5)) => crate::clipboard::write_image_and_file(owner, &durable, png, dib_v5),
+            None => crate::clipboard::write_file(owner, &durable),
+        };
         if result.is_err() {
             let _ = fs::remove_file(&durable);
         }

@@ -24,6 +24,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 use mory_core::{media, JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 
+use crate::av::AvOptions;
 use crate::imageio;
 
 pub use self::gif::GifOptions;
@@ -50,11 +51,14 @@ pub struct CompressParams {
     pub webp: Option<WebpOptions>,
     #[serde(default)]
     pub gif: Option<GifOptions>,
+    /// Video and audio (`av::compress`).
+    #[serde(default)]
+    pub av: AvOptions,
 }
 
 impl CompressParams {
     pub fn with_strength(strength: u8) -> Self {
-        Self { strength, png: None, jpeg: None, webp: None, gif: None }
+        Self { strength, png: None, jpeg: None, webp: None, gif: None, av: AvOptions::default() }
     }
 }
 

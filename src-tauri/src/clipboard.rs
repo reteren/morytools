@@ -162,6 +162,15 @@ pub fn write_image_and_file(owner: usize, path: &Path, png: &[u8], dib_v5: &[u8]
     Ok(())
 }
 
+/// Publishes a staged video or audio result as a file only (Explorer, chat
+/// apps and editors paste files).
+pub fn write_file(owner: usize, path: &Path) -> MoryResult<()> {
+    let hdrop = build_cf_hdrop(&[path.to_path_buf()])?;
+    let _guard = ClipboardGuard::open(Some(HWND(owner as *mut _)))?;
+    unsafe { EmptyClipboard() }.map_err(|e| clipboard_error("clear", e))?;
+    set_clipboard_hdrop(&hdrop)
+}
+
 fn set_clipboard_hdrop(bytes: &[u8]) -> MoryResult<()> {
     set_clipboard_raw(CF_HDROP, bytes)
 }

@@ -37,12 +37,8 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
     let ctx = JobContext::detached();
     match tool {
         ToolId::Compress => {
-            let out = compress::run(
-                input,
-                staged,
-                &CompressParams::with_strength(compress::DEFAULT_STRENGTH),
-                &ctx,
-            )?;
+            let params = CompressParams::with_strength(compress::DEFAULT_STRENGTH);
+            let out = crate::commands::compress_file(input, staged, &params, &ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::CropStretch => {

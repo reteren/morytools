@@ -1,11 +1,12 @@
 <!--
-  Compress for images (docs/tools/compress.md).
+  Compress for images, video and audio (docs/tools/compress.md).
 
-    file list with "before → after" (left) · before/after slider (center) · strength + advanced (right)
+    file list with "before → after" (left) · before/after slider or player (center) · strength + advanced (right)
 
   A batch tool from day one: one set of settings for every file. Moving the
   strength slider throws away stale results and re-estimates the selected
-  file 300 ms after the slider stops; "Compress all" (Enter) runs the rest.
+  image 300 ms after the slider stops; video and audio take longer and run
+  only on "Compress" / "Compress all" (Enter), through the FFmpeg pack.
   No undo (Q16): the tool does not edit, it produces files.
 -->
 <script lang="ts">
@@ -17,10 +18,11 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import CompareSlider from '../../lib/components/CompareSlider.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import PackCard from '../../lib/components/PackCard.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
-  import { formatBytes, formatDelta } from '../../lib/format'
+  import { formatBytes, formatDelta, formatDuration } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
@@ -28,6 +30,7 @@
     CompressParams,
     FileInfo,
     JpegSubsampling,
+    MediaInfo,
     MoryError,
     StagedResult,
   } from '../../lib/types'
@@ -36,6 +39,8 @@
 
   interface Item {
     info: FileInfo
+    /** Video and audio: what ffprobe saw; null until probed or without FFmpeg. */
+    media: MediaInfo | null
     result: StagedResult | null
     savedPath: string | null
     error: MoryError | null
@@ -57,6 +62,12 @@
   let options = $state<CompressDefaults | null>(null)
   // Formats whose advanced fields the user touched; only those override.
   let custom = $state<Format[]>([])
+  // Video and audio.
+  let fitOn = $state(false)
+  let fitMb = $state(10)
+  let cpuOnly = $state(false)
+  let ffmpegReady = $state<boolean | null>(null)
+  let showAfter = $state(true)
   let batchCancelled = false
   let estimateTimer: ReturnType<typeof setTimeout> | undefined
   // Bumped on every settings change; a job started under an older version
@@ -68,6 +79,7 @@
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
   const busy = $derived(activeJob !== undefined)
+  const hasAv = $derived(items.some(isAv))
   const formats = $derived([...new Set(items.map((item) => FORMAT_OF[item.info.ext.toLowerCase()]).filter((f) => f !== undefined))])
   const totals = $derived.by(() => {
     const done = items.filter((item) => item.result)
@@ -80,14 +92,19 @@
 
   // ---- intake -----------------------------------------------------------------
 
+  function isAv(item: Item): boolean {
+    return item.info.kind === 'video' || item.info.kind === 'audio'
+  }
+
   function add(files: FileInfo[]): void {
     for (const info of files) {
-      if (info.kind !== 'image' && info.kind !== 'animated') {
+      if (!['image', 'animated', 'video', 'audio'].includes(info.kind)) {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
         continue
       }
       items.push({
         info,
+        media: null,
         result: null,
         savedPath: null,
         error: null,
@@ -98,7 +115,34 @@
       })
     }
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
+    if (items.some(isAv)) void probeAll()
     scheduleEstimate(0)
+  }
+
+  /** Checks the FFmpeg pack and reads duration and streams of new video/audio. */
+  async function probeAll(): Promise<void> {
+    try {
+      ffmpegReady = !!(await ipc.listPacks()).find((p) => p.id === 'ffmpeg')?.installed
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+      return
+    }
+    if (!ffmpegReady) return
+    for (const item of items) {
+      if (!isAv(item) || item.media) continue
+      try {
+        item.media = await ipc.probeMedia(item.info.path)
+      } catch (e) {
+        item.error = ipc.asMoryError(e)
+      }
+    }
+  }
+
+  function mediaLine(m: MediaInfo): string {
+    const parts = [formatDuration(m.durationMs)]
+    if (m.video) parts.push(`${m.video.width}×${m.video.height}`, m.video.codec)
+    if (m.audio) parts.push(m.audio.codec)
+    return parts.join(' · ')
   }
 
   onMount(() => {
@@ -121,7 +165,14 @@
 
   function params(): CompressParams {
     const pick = <F extends Format>(f: F) => (advanced && options && custom.includes(f) ? options[f] : null)
-    return { strength, png: pick('png'), jpeg: pick('jpeg'), webp: pick('webp'), gif: pick('gif') }
+    return {
+      strength,
+      png: pick('png'),
+      jpeg: pick('jpeg'),
+      webp: pick('webp'),
+      gif: pick('gif'),
+      av: { targetMb: fitOn && fitMb > 0 ? fitMb : null, cpuOnly },
+    }
   }
 
   /** Any settings change: results are stale, estimate the selected file again. */
@@ -168,7 +219,8 @@
     clearTimeout(estimateTimer)
     estimateTimer = setTimeout(() => {
       const item = items[selected]
-      if (item && !item.result && !item.error && !busy) void run(item)
+      // Video and audio are too slow for a live estimate.
+      if (item && !isAv(item) && !item.result && !item.error && !busy) void run(item)
     }, delay)
   }
 
@@ -418,7 +470,11 @@
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => select(i)}>
-          <img src={ipc.fileUrl(item.result?.path ?? item.info.path)} alt="" />
+          {#if isAv(item)}
+            <span class="thumb">{item.info.ext.toUpperCase()}</span>
+          {:else}
+            <img src={ipc.fileUrl(item.result?.path ?? item.info.path)} alt="" />
+          {/if}
           <span class="meta">
             <span class="fname">{item.info.name}</span>
             <span class="status small">
@@ -443,6 +499,22 @@
   <main class="preview">
     {#if !current}
       <div class="empty"><EmptyIntake /></div>
+    {:else if isAv(current)}
+      {@const src = ipc.fileUrl(showAfter && current.result ? current.result.path : current.info.path)}
+      <div class="player">
+        {#if current.result}
+          <div class="segments">
+            <button class="btn" class:primary={!showAfter} onclick={() => (showAfter = false)}>{t('compare.before')}</button>
+            <button class="btn" class:primary={showAfter} onclick={() => (showAfter = true)}>{t('compare.after')}</button>
+          </div>
+        {/if}
+        {#if current.info.kind === 'video'}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video {src} controls></video>
+        {:else}
+          <audio {src} controls></audio>
+        {/if}
+      </div>
     {:else if current.info.width && current.info.height}
       <CompareCanvas
         before={current.info.path}
@@ -544,6 +616,65 @@
             </div>
           </fieldset>
         {/if}
+      {/if}
+
+      {#if hasAv}
+        <fieldset>
+          <legend>{t('compress.av.title')}</legend>
+          {#if ffmpegReady === false}
+            <p class="small">{t('compress.av.needsPack')}</p>
+            <PackCard id="ffmpeg" onChange={() => void probeAll()} />
+          {:else}
+            {#if isAv(current) && current.media}
+              <p class="small muted">{mediaLine(current.media)}</p>
+            {/if}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={fitOn}
+                disabled={busy}
+                onchange={(e) => {
+                  fitOn = e.currentTarget.checked
+                  settingsChanged()
+                }}
+              />
+              {t('compress.av.fit')}
+            </label>
+            {#if fitOn}
+              <label>
+                <span class="label">{t('compress.av.mb')}</span>
+                <input
+                  class="field"
+                  type="text"
+                  inputmode="decimal"
+                  use:numeric
+                  min="0.1"
+                  step="1"
+                  disabled={busy}
+                  value={fitMb}
+                  onchange={(e) => {
+                    const v = evalNumber(e.currentTarget.value)
+                    if (Number.isFinite(v) && v > 0) fitMb = Math.round(v * 100) / 100
+                    e.currentTarget.value = String(fitMb)
+                    settingsChanged()
+                  }}
+                />
+              </label>
+            {/if}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={cpuOnly}
+                disabled={busy}
+                onchange={(e) => {
+                  cpuOnly = e.currentTarget.checked
+                  settingsChanged()
+                }}
+              />
+              {t('compress.av.cpu')}
+            </label>
+          {/if}
+        </fieldset>
       {/if}
 
       <button class="btn primary" title={t('compress.runAllTip')} disabled={busy} onclick={runAll}>
@@ -687,6 +818,44 @@
       linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%);
     background-size: 16px 16px;
     background-position: 0 0, 8px 8px;
+  }
+
+  .thumb {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+    font-size: var(--fs-xs);
+  }
+
+  .player {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 16px;
+  }
+
+  .player video {
+    flex: 1;
+    min-height: 0;
+    max-width: 100%;
+  }
+
+  .player audio {
+    width: min(480px, 100%);
+    margin: auto 0;
+  }
+
+  .segments {
+    display: flex;
+    gap: 6px;
   }
 
   .single {

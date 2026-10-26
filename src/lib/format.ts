@@ -11,6 +11,15 @@ export function formatBytes(n: number): string {
 }
 
 /** "−73%" / "+5%" relative to the original size. */
+/** 83500 → "1:23", 3725000 → "1:02:05". */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = String(total % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
 export function formatDelta(before: number, after: number): string {
   if (before <= 0) return ''
   const pct = Math.round(((after - before) / before) * 100)
