@@ -54,7 +54,9 @@
   // Holding the button this long before moving draws a rectangle; a quicker
   // press is a click, even if the mouse slips while it is released.
   const HOLD_MS = 250
-  const MIN_RECT_PX = 40 // screen px, the shorter side of a drawn rectangle
+  const MIN_RECT_PX = 25 // screen px, the shorter side of a drawn rectangle
+  // A dragged corner follows the mouse at a third of its speed, for precise placement.
+  const CORNER_GAIN = 1 / 3
   const PREVIEW_W = 236 // px: column 300 − padding − piece frame
 
   let items = $state<Item[]>([])
@@ -218,7 +220,9 @@
       draft = { quads: new Map([[g.region, moveQuad(g.from, p.x - g.origin.x, p.y - g.origin.y)]]), fresh: null }
     } else if (typeof g.kind === 'number' && g.region !== null) {
       // Corners riding along must not attract the corner they follow.
-      const point = snapped(current, p, g.region, g.linked)
+      const start = at(g.from, g.kind)
+      const slow = { x: start.x + (p.x - g.origin.x) * CORNER_GAIN, y: start.y + (p.y - g.origin.y) * CORNER_GAIN }
+      const point = snapped(current, slow, g.region, g.linked)
       const own = withCorner(g.from, g.kind, point)
       const moved = at(own, g.kind)
       const map = new Map<number, Quad>([[g.region, own]])
