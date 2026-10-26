@@ -35,7 +35,7 @@
 
 | Пакет | Что | Лицензия |
 |---|---|---|
-| `ffmpeg` | FFmpeg + ffprobe (сборка с NVENC) | LGPL-2.1+ / GPL (зависит от сборки) |
+| `ffmpeg` | FFmpeg 8.0.1 + ffprobe — «essentials»-сборка gyan.dev (GitHub-релиз `GyanD/codexffmpeg` 8.0.1): NVENC, libx264, libx265, libvpx, libaom, LAME, Opus, Vorbis | **GPL-3.0** (`--enable-gpl --enable-version3`), совместимо с D-002; отдельный процесс (D-003). В пакете `LICENSE-FFmpeg.txt` и `README-FFmpeg-build.txt` со списком библиотек |
 | `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
 | `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |

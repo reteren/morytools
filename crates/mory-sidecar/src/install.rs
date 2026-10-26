@@ -22,7 +22,7 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, BIREFNET, BIREFNET_LITE, ISNET, ONNXRUNTIME, REALESRGAN};
+use crate::packs::{Packs, BIREFNET, BIREFNET_LITE, FFMPEG, ISNET, ONNXRUNTIME, REALESRGAN};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -73,6 +73,18 @@ fn realesrgan_map(entry: &str) -> Option<String> {
     }
 }
 
+/// gyan.dev's essentials build: ffmpeg and ffprobe (no ffplay), with its
+/// license and the README that lists the libraries inside.
+fn ffmpeg_map(entry: &str) -> Option<String> {
+    let (_, name) = entry.split_once('/')?;
+    match name {
+        "bin/ffmpeg.exe" | "bin/ffprobe.exe" => Some(name.to_string()),
+        "LICENSE" => Some("LICENSE-FFmpeg.txt".into()),
+        "README.txt" => Some("README-FFmpeg-build.txt".into()),
+        _ => None,
+    }
+}
+
 /// The onnxruntime-directml wheel: the runtime, DirectML and their notices.
 fn onnxruntime_map(entry: &str) -> Option<String> {
     let name = entry.strip_prefix("onnxruntime/")?;
@@ -87,6 +99,18 @@ fn onnxruntime_map(entry: &str) -> Option<String> {
 }
 
 pub const SOURCES: &[Source] = &[
+    // gyan.dev's GPL "essentials" build, mirrored as a pinned GitHub release.
+    // 8.0.x on purpose: 8.1+ needs NVENC API 13.1, i.e. an NVIDIA driver ≥ 610
+    // (D-029); 8.0 runs NVENC on drivers from 570.
+    Source {
+        id: FFMPEG,
+        version: "8.0.1",
+        url: "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip",
+        sha256: "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673",
+        size: 106_259_850,
+        layout: Layout::Zip(ffmpeg_map),
+        licenses: &[],
+    },
     Source {
         id: REALESRGAN,
         version: "20220424",

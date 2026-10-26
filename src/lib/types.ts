@@ -266,6 +266,34 @@ export interface AnimationInfo {
   height: number
 }
 
+/** Mirrors `av::MediaInfo` (ffprobe). */
+export interface MediaInfo {
+  container: string
+  durationMs: number
+  bytes: number
+  bitRate: number | null
+  video: VideoStream | null
+  audio: AudioStream | null
+}
+
+export interface VideoStream {
+  codec: string
+  /** As shown, after `rotation`. */
+  width: number
+  height: number
+  rotation: number
+  fps: number
+  pixFmt: string
+  bitRate: number | null
+}
+
+export interface AudioStream {
+  codec: string
+  sampleRate: number
+  channels: number
+  bitRate: number | null
+}
+
 export interface JobProgress {
   jobId: string
   fraction: number

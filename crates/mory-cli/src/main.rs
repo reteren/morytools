@@ -45,9 +45,10 @@ fn main() -> ExitCode {
         Some("upscale") => cmd_upscale(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
+        Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -229,6 +230,13 @@ fn cmd_nobg(args: &[String]) -> Result<(), MoryError> {
         out.bytes,
         started.elapsed().as_millis()
     );
+    Ok(())
+}
+
+fn cmd_probe(args: &[String]) -> Result<(), MoryError> {
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let info = mory_tools::av::probe(&packs().ffprobe()?, &input, &JobContext::detached())?;
+    println!("{}", serde_json::to_string_pretty(&info).map_err(|e| MoryError::Other(e.to_string()))?);
     Ok(())
 }
 

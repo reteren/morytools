@@ -148,6 +148,7 @@
       <section>
         <h3>{t('settings.packs')}</h3>
         <p class="muted small">{t('settings.packs.note')}</p>
+        <PackCard id="ffmpeg" />
         <PackCard id="realesrgan" />
         <span class="label">{t('settings.upscale.models')}</span>
         <div class="inline">

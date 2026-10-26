@@ -109,6 +109,7 @@ pub fn run() {
             commands::remove_bg_mask,
             commands::remove_bg_render,
             commands::probe_animation,
+            commands::probe_media,
             commands::save_result,
             commands::save_result_to,
             commands::copy_image_to_clipboard,

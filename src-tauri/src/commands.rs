@@ -15,6 +15,7 @@ use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_sidecar::install::{self, Manifest};
 use mory_sidecar::packs::{Packs, ONNXRUNTIME, REALESRGAN};
+use mory_tools::av::{self, MediaInfo};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
@@ -505,6 +506,17 @@ pub async fn probe_animation(path: String) -> Result<Option<AnimationInfo>, Mory
     tauri::async_runtime::spawn_blocking(move || crop_stretch::probe_animation(Path::new(&path)))
         .await
         .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Duration, container and streams of a video or audio file (needs the FFmpeg pack).
+#[tauri::command]
+pub async fn probe_media(path: String) -> Result<MediaInfo, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ffprobe = packs().ffprobe()?;
+        av::probe(&ffprobe, Path::new(&path), &JobContext::detached())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 #[derive(Debug, Serialize)]

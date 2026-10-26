@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   EVENTS,
   type AnimationInfo,
+  type MediaInfo,
   type CompressDefaults,
   type CompressParams,
   type PackInfo,
@@ -97,6 +98,7 @@ export const removeBgRender = (jobId: string, input: string, mask: string, param
   invoke<NobgResult>('remove_bg_render', { jobId, input, mask, params })
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
+export const probeMedia = (path: string) => invoke<MediaInfo>('probe_media', { path })
 
 /** Bounding box of non-transparent pixels; null if fully transparent or opaque. */
 // ---- saving -----------------------------------------------------------------
