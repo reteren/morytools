@@ -19,6 +19,11 @@ use crate::imageio;
 pub const PADDING: u32 = 2;
 /// Largest output side, like Crop & Stretch.
 pub const MAX_SIDE: u32 = 16_384;
+/// Plausible focal lengths, in image diagonals (ultra-wide … long tele), and
+/// the guess when the quad cannot tell (≈ a 30 mm full-frame lens).
+const FOCAL_MIN: f64 = 0.3;
+const FOCAL_MAX: f64 = 4.0;
+const FOCAL_GUESS: f64 = 0.7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
@@ -61,11 +66,58 @@ fn distance(a: Point, b: Point) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-/// Automatic output size: the mean length of each pair of opposite edges.
-pub fn auto_size(c: &[Point; 4]) -> (u32, u32) {
-    let w = (distance(c[0], c[1]) + distance(c[3], c[2])) / 2.0;
-    let h = (distance(c[0], c[3]) + distance(c[1], c[2])) / 2.0;
-    (w.round().max(1.0) as u32, h.round().max(1.0) as u32)
+/// Automatic output size. The quad is a rectangle seen in perspective, and
+/// its edge lengths understate the side turned away from the camera, so the
+/// real width : height comes from the perspective itself (Zhang & He,
+/// "Whiteboard scanning and image enhancement", 2007), taking the image
+/// centre as the point the camera looked at. The mean length of each pair of
+/// opposite edges sets the resolution: neither side ends up below it.
+pub fn auto_size(c: &[Point; 4], image_w: u32, image_h: u32) -> (u32, u32) {
+    let mut w = ((distance(c[0], c[1]) + distance(c[3], c[2])) / 2.0).max(1.0);
+    let mut h = ((distance(c[0], c[3]) + distance(c[1], c[2])) / 2.0).max(1.0);
+    if let Some(ratio) = true_aspect(c, f64::from(image_w), f64::from(image_h)) {
+        // A nearly degenerate quad gives wild estimates: trust at most 4×.
+        let ratio = ratio.clamp(w / h / 4.0, w / h * 4.0);
+        if w / h < ratio {
+            w = h * ratio;
+        } else {
+            h = w / ratio;
+        }
+    }
+    let fit = (f64::from(MAX_SIDE) / w.max(h)).min(1.0);
+    ((w * fit).round().max(1.0) as u32, (h * fit).round().max(1.0) as u32)
+}
+
+/// Width : height of the rectangle behind the quad; `None` for a degenerate
+/// quad. The focal length is measured from the two vanishing points. With
+/// only one (an axis without perspective, e.g. a level camera) or with an
+/// implausible estimate (hand-placed corners are noisy), it assumes a phone-
+/// like wide lens: a longer guess would over-correct a wide shot more than a
+/// shorter one under-corrects a long one.
+fn true_aspect(c: &[Point; 4], image_w: f64, image_h: f64) -> Option<f64> {
+    let (cx, cy) = (image_w / 2.0, image_h / 2.0);
+    let m = |p: Point| [p.x - cx, p.y - cy, 1.0];
+    let (m1, m2, m3, m4) = (m(c[0]), m(c[1]), m(c[3]), m(c[2]));
+    let k2 = dot(cross(m1, m4), m3) / dot(cross(m2, m4), m3);
+    let k3 = dot(cross(m1, m4), m2) / dot(cross(m3, m4), m2);
+    let n2 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 - 1.0];
+    let n3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 - 1.0];
+    let diag2 = image_w * image_w + image_h * image_h;
+    let mut f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2]);
+    if !(f2 >= FOCAL_MIN * FOCAL_MIN * diag2 && f2 <= FOCAL_MAX * FOCAL_MAX * diag2) {
+        f2 = FOCAL_GUESS * FOCAL_GUESS * diag2;
+    }
+    let len = |n: [f64; 3]| ((n[0] * n[0] + n[1] * n[1]) / f2 + n[2] * n[2]).sqrt();
+    let ratio = len(n2) / len(n3);
+    (ratio.is_finite() && ratio > 0.0).then_some(ratio)
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// Projective map of the unit square onto a quad (Heckbert's closed form):
@@ -204,7 +256,7 @@ pub fn run(input: &Path, output: &Path, p: &RipParams, ctx: &JobContext) -> Mory
     let mut pieces = Vec::with_capacity(p.regions.len());
     for (i, region) in p.regions.iter().enumerate() {
         ctx.check()?;
-        let (auto_w, auto_h) = auto_size(&region.corners);
+        let (auto_w, auto_h) = auto_size(&region.corners, img.width(), img.height());
         let piece =
             rectify(&img, &region.corners, region.width.unwrap_or(auto_w), region.height.unwrap_or(auto_h))?;
         pieces.push(orient(piece, region.rotate, region.flip));
@@ -252,7 +304,7 @@ mod tests {
     fn axis_aligned_region_is_a_plain_crop() {
         let img = checker(32, 32);
         let corners = [pt(4.0, 8.0), pt(20.0, 8.0), pt(20.0, 24.0), pt(4.0, 24.0)];
-        assert_eq!(auto_size(&corners), (16, 16));
+        assert_eq!(auto_size(&corners, 32, 32), (16, 16));
         let out = rectify(&img, &corners, 16, 16).unwrap();
         assert_eq!(out, imageops::crop_imm(&img, 4, 8, 16, 16).to_image());
     }
@@ -275,6 +327,36 @@ mod tests {
         let out = rectify(&img, &quad, 41, 41).unwrap();
         let mid = out.get_pixel(20, 20);
         assert!(mid[0] > 40, "centre of the flat result comes from the quad centre: {mid:?}");
+    }
+
+    /// A 2 : 1 rectangle turned away from a camera with focal length `f`,
+    /// projected onto a 2000 × 2000 image.
+    fn seen(f: f64, yaw: f64, pitch: f64) -> [Point; 4] {
+        let p = |x: f64, y: f64| {
+            let (x, z) = (x * yaw.cos(), x * yaw.sin());
+            let (y, z) = (y * pitch.cos() - z * pitch.sin(), y * pitch.sin() + z * pitch.cos());
+            pt(1000.0 + f * x / (5.0 + z), 1000.0 + f * y / (5.0 + z))
+        };
+        [p(-1.0, -0.5), p(1.0, -0.5), p(1.0, 0.5), p(-1.0, 0.5)]
+    }
+
+    #[test]
+    fn auto_size_undoes_perspective() {
+        // Two vanishing points: the true 2 : 1 for any lens, though the edges
+        // alone say about 1.3 : 1.
+        for f in [1000.0, 2000.0, 5000.0] {
+            let (w, h) = auto_size(&seen(f, 1.05, 0.4), 2000, 2000);
+            let ratio = f64::from(w) / f64::from(h);
+            assert!((ratio - 2.0).abs() < 0.02, "f {f}: {w}x{h}");
+        }
+        // One vanishing point, a lens like the guess: close as well.
+        let (w, h) = auto_size(&seen(0.7 * 2000f64.hypot(2000.0), 1.05, 0.0), 2000, 2000);
+        assert!((f64::from(w) / f64::from(h) - 2.0).abs() < 0.05, "{w}x{h}");
+        // Never below the edge lengths on either side.
+        let q = seen(2000.0, 1.05, 0.4);
+        let (w, h) = auto_size(&q, 2000, 2000);
+        assert!(f64::from(w) >= distance(q[0], q[1]).min(distance(q[3], q[2])));
+        assert!(f64::from(h) >= distance(q[0], q[3]).min(distance(q[1], q[2])));
     }
 
     #[test]

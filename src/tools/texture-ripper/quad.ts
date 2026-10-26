@@ -13,12 +13,48 @@ export function at(q: Quad, i: number): RipPoint {
   return q[(i & 3) as 0 | 1 | 2 | 3]
 }
 
-/** Mirrors `texture_ripper::auto_size`: mean length of opposite edges. */
-export function autoSize(q: Quad): { width: number; height: number } {
-  return {
-    width: Math.max(1, Math.round((dist(q[0], q[1]) + dist(q[3], q[2])) / 2)),
-    height: Math.max(1, Math.round((dist(q[0], q[3]) + dist(q[1], q[2])) / 2)),
+// Plausible focal lengths in image diagonals and the guess when the quad
+// cannot tell: mirrors FOCAL_* in texture_ripper.rs.
+const FOCAL_MIN = 0.3
+const FOCAL_MAX = 4
+const FOCAL_GUESS = 0.7
+const MAX_SIDE = 16384
+
+type Vec3 = [number, number, number]
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+/** Mirrors `texture_ripper::true_aspect`: width : height of the rectangle behind the quad. */
+function trueAspect(q: Quad, imageW: number, imageH: number): number | null {
+  const m = (p: RipPoint): Vec3 => [p.x - imageW / 2, p.y - imageH / 2, 1]
+  const [m1, m2, m3, m4] = [m(q[0]), m(q[1]), m(q[3]), m(q[2])]
+  const k2 = dot(cross(m1, m4), m3) / dot(cross(m2, m4), m3)
+  const k3 = dot(cross(m1, m4), m2) / dot(cross(m3, m4), m2)
+  const n2: Vec3 = [k2 * m2[0] - m1[0], k2 * m2[1] - m1[1], k2 - 1]
+  const n3: Vec3 = [k3 * m3[0] - m1[0], k3 * m3[1] - m1[1], k3 - 1]
+  const diag2 = imageW * imageW + imageH * imageH
+  let f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2])
+  if (!(f2 >= FOCAL_MIN * FOCAL_MIN * diag2 && f2 <= FOCAL_MAX * FOCAL_MAX * diag2)) f2 = FOCAL_GUESS * FOCAL_GUESS * diag2
+  const len = (n: Vec3) => Math.sqrt((n[0] * n[0] + n[1] * n[1]) / f2 + n[2] * n[2])
+  const ratio = len(n2) / len(n3)
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : null
+}
+
+/**
+ * Mirrors `texture_ripper::auto_size`: the real width : height from the
+ * perspective, at no less than the mean length of opposite edges per side.
+ */
+export function autoSize(q: Quad, imageW: number, imageH: number): { width: number; height: number } {
+  let w = Math.max(1, (dist(q[0], q[1]) + dist(q[3], q[2])) / 2)
+  let h = Math.max(1, (dist(q[0], q[3]) + dist(q[1], q[2])) / 2)
+  const found = trueAspect(q, imageW, imageH)
+  if (found !== null) {
+    const ratio = Math.min(Math.max(found, w / h / 4), (w / h) * 4)
+    if (w / h < ratio) w = h * ratio
+    else h = w / ratio
   }
+  const fit = Math.min(1, MAX_SIDE / Math.max(w, h))
+  return { width: Math.max(1, Math.round(w * fit)), height: Math.max(1, Math.round(h * fit)) }
 }
 
 export function rectQuad(a: RipPoint, b: RipPoint): Quad {

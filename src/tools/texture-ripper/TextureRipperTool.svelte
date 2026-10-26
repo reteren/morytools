@@ -147,8 +147,13 @@
     setRegions(item, item.regions.map((r, i) => (i === index ? { ...r, ...patch } : r)), index)
   }
 
+  /** Automatic size of a region of this item's image (the image size sets the perspective centre). */
+  function flatSize(item: Item, q: Quad): { width: number; height: number } {
+    return autoSize(q, item.info.width ?? 0, item.info.height ?? 0)
+  }
+
   function addRegion(item: Item, corners: Quad): void {
-    const { width, height } = autoSize(corners)
+    const { width, height } = flatSize(item, corners)
     if (width < 2 || height < 2) return
     setRegions(item, [...item.regions, { corners, width: null, height: null, rotate: 0, flip: false }], item.regions.length)
   }
@@ -164,8 +169,8 @@
   }
 
   /** Size of the flat result, after its quarter turns. */
-  function outSize(r: RipRegion): { width: number; height: number } {
-    const auto = autoSize(r.corners)
+  function outSize(item: Item, r: RipRegion): { width: number; height: number } {
+    const auto = flatSize(item, r.corners)
     const s = { width: r.width ?? auto.width, height: r.height ?? auto.height }
     return r.rotate % 2 === 1 ? { width: s.height, height: s.width } : s
   }
@@ -354,7 +359,7 @@
   function preview(item: Item, i: number) {
     const r = item.regions[i]!
     const q = shown(item, i)
-    const flat = autoSize(q)
+    const flat = flatSize(item, q)
     const w = r.width ?? flat.width
     const h = r.height ?? flat.height
     const turned = r.rotate % 2 === 1
@@ -589,7 +594,7 @@
       {#if current && current.regions.length > 0}
         {#each current.regions as r, i (i)}
           {@const v = preview(current, i)}
-          {@const size = outSize(r)}
+          {@const size = outSize(current, r)}
           <button class="piece" class:selected={i === selected} onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
             <span class="box" style:width="{v.boxW}px" style:height="{v.boxH}px">
               <span class="turn" style:width="{v.w}px" style:height="{v.h}px" style:transform={v.turn}>
