@@ -15,7 +15,7 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
     // Upscale, Remove background and video/audio need packs; the menu is rewritten when packs change.
     let packs = mory_sidecar::packs::Packs::new(crate::packs_dir());
     let upscale_ready = packs.is_installed(mory_sidecar::packs::REALESRGAN);
-    let nobg_ready = crate::commands::remove_bg_best_model().is_some();
+    let nobg_ready = crate::commands::remove_bg_ready();
     let ffmpeg_ready = packs.is_installed(mory_sidecar::packs::FFMPEG);
     mory_shell::registry::register(&exe.to_string_lossy(), &shell.tools, &|tool, ext| {
         mory_tools::opens(tool, ext)

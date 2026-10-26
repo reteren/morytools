@@ -33,15 +33,9 @@ pub struct ModelSpec {
 const IMAGENET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const IMAGENET_STD: [f32; 3] = [0.229, 0.224, 0.225];
 
-pub const MODELS: &[ModelSpec] = &[
-    ModelSpec { id: "birefnet", mean: IMAGENET_MEAN, std: IMAGENET_STD, sigmoid: true, min_max: false },
-    ModelSpec { id: "birefnet-lite", mean: IMAGENET_MEAN, std: IMAGENET_STD, sigmoid: true, min_max: false },
-    ModelSpec { id: "isnet", mean: [0.5; 3], std: [1.0; 3], sigmoid: false, min_max: true },
-];
-
-pub fn spec(id: &str) -> MoryResult<&'static ModelSpec> {
-    MODELS.iter().find(|m| m.id == id).ok_or_else(|| MoryError::InvalidParams(format!("unknown model {id}")))
-}
+/// BiRefNet, the one model the tool uses (D-030).
+pub const MODEL: ModelSpec =
+    ModelSpec { id: "birefnet", mean: IMAGENET_MEAN, std: IMAGENET_STD, sigmoid: true, min_max: false };
 
 /// Where inference ran, shown in the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

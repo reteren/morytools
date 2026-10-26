@@ -78,9 +78,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             Ok((out.width, out.height))
         }
         ToolId::RemoveBackground => {
-            let id = crate::commands::remove_bg_best_model()
-                .ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::ONNXRUNTIME.into()))?;
-            let model = crate::commands::remove_bg_model(&id)?;
+            let model = crate::commands::remove_bg_model()?;
             let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
             Ok((out.width, out.height))
         }

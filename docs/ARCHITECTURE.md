@@ -92,7 +92,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
   ffmpeg\            pack.json  bin\ffmpeg.exe  bin\ffprobe.exe  LICENSE.txt
   realesrgan\        pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin  LICENSE*
   onnxruntime\       pack.json  bin\onnxruntime.dll  bin\DirectML.dll  LICENSE*
-  birefnet\          pack.json  models\birefnet.onnx  LICENSE-BiRefNet.txt   (и birefnet-lite\, isnet\)
+  birefnet\          pack.json  models\birefnet.onnx  LICENSE-BiRefNet.txt
   libreoffice\  calibre\  inkscape\  ghostscript\  tesseract\  qpdf\  gifsicle\  exiftool\
 ```
 

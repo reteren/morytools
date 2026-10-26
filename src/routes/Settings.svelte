@@ -168,8 +168,6 @@
         <p class="muted small">{t('settings.upscale.modelsNote')}</p>
         <PackCard id="onnxruntime" />
         <PackCard id="birefnet" />
-        <PackCard id="birefnet-lite" />
-        <PackCard id="isnet" />
       </section>
 
       <section>

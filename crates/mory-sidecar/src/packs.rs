@@ -25,8 +25,6 @@ pub const GIFSICLE: &str = "gifsicle";
 pub const ONNXRUNTIME: &str = "onnxruntime";
 /// Remove-background models, one pack each (they are hundreds of MB).
 pub const BIREFNET: &str = "birefnet";
-pub const BIREFNET_LITE: &str = "birefnet-lite";
-pub const ISNET: &str = "isnet";
 
 #[derive(Debug, Clone)]
 pub struct Packs {

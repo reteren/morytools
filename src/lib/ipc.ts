@@ -17,7 +17,6 @@ import {
   type UpscaleParams,
   type NobgMask,
   type NobgParams,
-  type NobgResult,
   type RipParams,
   type CropStretchParams,
   type FileInfo,
@@ -91,11 +90,11 @@ export const upscaleModels = () => invoke<UpscaleModel[]>('upscale_models')
 export const upscaleImage = (jobId: string, input: string, params: UpscaleParams) =>
   invoke<StagedResult>('upscale_image', { jobId, input, params })
 
-export const removeBgMask = (jobId: string, input: string, model: string) =>
-  invoke<NobgMask>('remove_bg_mask', { jobId, input, model })
+export const removeBgMask = (jobId: string, input: string) =>
+  invoke<NobgMask>('remove_bg_mask', { jobId, input })
 
 export const removeBgRender = (jobId: string, input: string, mask: string, params: NobgParams) =>
-  invoke<NobgResult>('remove_bg_render', { jobId, input, mask, params })
+  invoke<StagedResult>('remove_bg_render', { jobId, input, mask, params })
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 export const probeMedia = (path: string) => invoke<MediaInfo>('probe_media', { path })

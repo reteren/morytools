@@ -22,7 +22,7 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, BIREFNET, BIREFNET_LITE, FFMPEG, ISNET, ONNXRUNTIME, REALESRGAN};
+use crate::packs::{Packs, BIREFNET, FFMPEG, ONNXRUNTIME, REALESRGAN};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -143,25 +143,6 @@ pub const SOURCES: &[Source] = &[
         size: 489_666_272,
         layout: Layout::File("models/birefnet.onnx"),
         licenses: &[("LICENSE-BiRefNet.txt", include_str!("../licenses/BiRefNet-MIT.txt"))],
-    },
-    Source {
-        id: BIREFNET_LITE,
-        version: "fp32-de15b22",
-        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
-        sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
-        size: 224_005_088,
-        layout: Layout::File("models/birefnet-lite.onnx"),
-        licenses: &[("LICENSE-BiRefNet.txt", include_str!("../licenses/BiRefNet-MIT.txt"))],
-    },
-    // IS-Net "general use" (Apache-2.0), the export rembg publishes.
-    Source {
-        id: ISNET,
-        version: "general-use",
-        url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
-        sha256: "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
-        size: 178_648_008,
-        layout: Layout::File("models/isnet.onnx"),
-        licenses: &[("LICENSE-IS-Net.txt", include_str!("../licenses/IS-Net-Apache-2.0.txt"))],
     },
 ];
 

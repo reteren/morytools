@@ -7,7 +7,7 @@
 //!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
-//! morytools-cli nobg <input> [--model birefnet|birefnet-lite|isnet] [--edge 0-100] [--cpu] [--no-clean] [--trim] [--color RRGGBB | --mask] [-o <output.png>]
+//! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
 //! morytools-cli compress <input> [--strength 0-100] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--model M] [--edge N] [--cpu] [--no-clean] [--trim] [--color RRGGBB|--mask] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -191,28 +191,17 @@ fn cmd_pack(args: &[String]) -> Result<(), MoryError> {
 }
 
 fn cmd_nobg(args: &[String]) -> Result<(), MoryError> {
-    use mory_tools::remove_bg::{self, Background, RemoveBgParams};
+    use mory_tools::remove_bg::{self, RemoveBgParams};
     let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
     let packs = packs();
-    let id = flag_value(args, "--model").unwrap_or(remove_bg::DEFAULT_MODEL).to_string();
-    let file = packs.dir(&id).join("models").join(format!("{id}.onnx"));
+    let id = mory_sidecar::packs::BIREFNET;
+    let file = packs.dir(id).join("models").join(format!("{id}.onnx"));
     let model =
-        remove_bg::Model { id, runtime: packs.onnxruntime()?, file, gpu: !args.iter().any(|a| a == "--cpu") };
-    let background = if args.iter().any(|a| a == "--mask") {
-        Background::Mask
-    } else if let Some(hex) = flag_value(args, "--color") {
-        let v = u32::from_str_radix(hex.trim_start_matches('#'), 16)
-            .map_err(|_| MoryError::InvalidParams("--color expects RRGGBB".into()))?;
-        Background::Color { color: [(v >> 16) as u8, (v >> 8) as u8, v as u8] }
-    } else {
-        Background::Transparent
-    };
+        remove_bg::Model { runtime: packs.onnxruntime()?, file, gpu: !args.iter().any(|a| a == "--cpu") };
     let params = RemoveBgParams {
-        edge: parse_u32(args, "--edge")?.map_or(remove_bg::DEFAULT_EDGE, |e| e.min(100) as u8),
         decontaminate: !args.iter().any(|a| a == "--no-clean"),
+        hard_edges: args.iter().any(|a| a == "--hard"),
         strokes: Vec::new(),
-        background,
-        trim: args.iter().any(|a| a == "--trim"),
     };
     let output = flag_value(args, "-o")
         .map(PathBuf::from)

@@ -4,14 +4,16 @@
 
     file list (left) · zoomable before/after with the brush (center) · options (right)
 
-  Per file: the mask is computed once per model (seconds; the first run also
-  loads the model), every other change (edges, brush, background, trim) only
-  re-renders over that mask. Brush strokes show as a tint until the render
-  that includes them arrives. Needs the onnxruntime pack and one model pack.
+  One model, BiRefNet; the result is always a transparent PNG. Per file the
+  mask is computed once (seconds; the first run also loads the model), every
+  other change only re-renders over that mask. A new brush stroke runs the
+  model once more on a crop around it (the brush works up to the edges the
+  model finds, D-030); it shows as a tint until the render that includes it
+  arrives. Needs the onnxruntime and birefnet packs.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { ask, open, save } from '@tauri-apps/plugin-dialog'
+  import { ask, save } from '@tauri-apps/plugin-dialog'
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
@@ -23,13 +25,12 @@
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, MoryError, NobgBackground, NobgMask, NobgParams, NobgResult, NobgStroke } from '../../lib/types'
+  import type { FileInfo, MoryError, NobgMask, NobgParams, NobgStroke, StagedResult } from '../../lib/types'
 
   interface Item {
     info: FileInfo
     mask: NobgMask | null
-    maskModel: string | null
-    result: NobgResult | null
+    result: StagedResult | null
     /** The strokes `result` was rendered with (same objects as in `strokes`). */
     rendered: NobgStroke[]
     strokes: NobgStroke[]
@@ -45,28 +46,19 @@
   }
 
   type Brush = 'pan' | 'keep' | 'remove'
-  type BgKind = NobgBackground['kind']
 
-  const MODELS = ['birefnet', 'birefnet-lite', 'isnet'] as const
-  const BG_KINDS: BgKind[] = ['transparent', 'color', 'image', 'mask']
+  const PACKS = ['onnxruntime', 'birefnet'] as const
   /** Longest side of the brush preview layer; strokes are kept in source pixels. */
   const PAINT_MAX = 2048
 
   let items = $state<Item[]>([])
   let selected = $state(0)
-  let runtimeReady = $state<boolean | null>(null)
-  let installed = $state<string[]>([])
-  let model = $state<string>('birefnet')
-  let edge = $state(0)
+  let ready = $state<boolean | null>(null)
   let decontaminate = $state(true)
-  let bgKind = $state<BgKind>('transparent')
-  let bgColor = $state('#ffffff')
-  let bgImage = $state<string | null>(null)
-  let trim = $state(false)
+  let hardEdges = $state(false)
   let brush = $state<Brush>('pan')
   /** Screen pixels; turned into source pixels when a stroke starts. */
   let brushSize = $state(40)
-  let hardness = $state(50)
   let scale = $state(1)
   let compare: CompareCanvas | undefined = $state()
   let paint: HTMLCanvasElement | undefined = $state()
@@ -77,15 +69,9 @@
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
 
   const current = $derived(items[selected])
-  const ready = $derived(runtimeReady === true && installed.length > 0)
   const activeJob = $derived(items.find((item) => item.stage !== null))
   const busy = $derived(activeJob !== undefined)
   const paintScale = $derived(current ? Math.min(1, PAINT_MAX / Math.max(current.info.width ?? 1, current.info.height ?? 1)) : 1)
-  const afterRect = $derived(
-    current?.result && (current.result.x !== 0 || current.result.y !== 0 || current.result.width !== current.info.width || current.result.height !== current.info.height)
-      ? { x: current.result.x, y: current.result.y, width: current.result.width ?? 0, height: current.result.height ?? 0 }
-      : null,
-  )
 
   // ---- intake -----------------------------------------------------------------
 
@@ -98,7 +84,6 @@
       items.push({
         info,
         mask: null,
-        maskModel: null,
         result: null,
         rendered: [],
         strokes: [],
@@ -118,9 +103,7 @@
   async function loadPacks(): Promise<void> {
     try {
       const packs = await ipc.listPacks()
-      runtimeReady = !!packs.find((p) => p.id === 'onnxruntime')?.installed
-      installed = MODELS.filter((id) => packs.find((p) => p.id === id)?.installed)
-      if (installed.length > 0 && !installed.includes(model)) model = installed[0]!
+      ready = PACKS.every((id) => packs.find((p) => p.id === id)?.installed)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -146,41 +129,27 @@
   // The selected file gets its mask as soon as it can.
   $effect(() => {
     const item = current
-    if (item && ready && item.stage === null && !item.error && (item.maskModel !== model || !item.result)) void process(item)
+    if (item && ready && item.stage === null && !item.error && !item.result) void process(item)
   })
 
   // ---- running ----------------------------------------------------------------
 
-  function hexToRgb(hex: string): [number, number, number] {
-    const v = parseInt(hex.slice(1), 16)
-    return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
-  }
-
-  function background(): NobgBackground {
-    if (bgKind === 'color') return { kind: 'color', color: hexToRgb(bgColor) }
-    if (bgKind === 'image' && bgImage) return { kind: 'image', path: bgImage }
-    if (bgKind === 'mask') return { kind: 'mask' }
-    return { kind: 'transparent' }
-  }
-
   function params(strokes: NobgStroke[]): NobgParams {
-    return { edge, decontaminate, strokes, background: background(), trim }
+    return { decontaminate, hardEdges, strokes }
   }
 
-  /** Mask (when missing for the chosen model) and then a render. */
+  /** Mask (when missing) and then a render. */
   async function process(item: Item): Promise<void> {
     if (item.stage !== null || !ready) return
-    if (item.maskModel !== model || !item.mask) {
+    if (!item.mask) {
       item.stage = 'mask'
       item.cancelling = false
       item.error = null
       item.progress = 0
       const jobId = ipc.newJobId('remove-background')
       item.jobId = jobId
-      const wanted = model
       try {
-        item.mask = await ipc.removeBgMask(jobId, item.info.path, wanted)
-        item.maskModel = wanted
+        item.mask = await ipc.removeBgMask(jobId, item.info.path)
         item.result = null
       } catch (e) {
         item.error = item.cancelling ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
@@ -242,11 +211,6 @@
     scheduleRender(current)
   }
 
-  function modelChanged(): void {
-    // Masks of other files are recomputed when they are opened.
-    for (const item of items) if (item.stage === null) item.error = null
-  }
-
   function cancelJobs(): void {
     batchCancelled = true
     for (const item of items) {
@@ -256,21 +220,13 @@
     }
   }
 
-  async function pickBackgroundImage(): Promise<void> {
-    const path = await open({ filters: [{ name: t('nobg.bg.imageFilter'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'gif'] }] })
-    if (typeof path !== 'string') return
-    bgImage = path
-    bgKind = 'image'
-    optionsChanged()
-  }
-
   // ---- brush ------------------------------------------------------------------
 
   function cssColor(name: string): string {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888'
   }
 
-  /** Same dab spacing and profile as `refine::apply_strokes`. */
+  /** Dabs a quarter radius apart along the stroke, for the pending tint. */
   function strokeDabs(stroke: NobgStroke, from: number): [number, number][] {
     const r = Math.max(0.5, stroke.size / 2)
     const pts = stroke.points
@@ -286,17 +242,10 @@
 
   function drawDabs(ctx: CanvasRenderingContext2D, stroke: NobgStroke, dabs: [number, number][], color: string): void {
     const r = Math.max(0.5, stroke.size / 2) * paintScale
-    const inner = Math.min(0.999, Math.max(0, stroke.hardness))
+    ctx.fillStyle = color
     for (const [x, y] of dabs) {
-      const cx = x * paintScale
-      const cy = y * paintScale
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
-      g.addColorStop(0, color)
-      g.addColorStop(inner, color)
-      g.addColorStop(1, 'transparent')
-      ctx.fillStyle = g
       ctx.beginPath()
-      ctx.arc(cx, cy, r, 0, Math.PI * 2)
+      ctx.arc(x * paintScale, y * paintScale, r, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -330,7 +279,7 @@
     const keep = (brush === 'keep') !== e.altKey
     active = {
       pointerId: e.pointerId,
-      stroke: { keep, size: brushSize / scale, hardness: hardness / 100, points: [[p.x, p.y]] },
+      stroke: { keep, size: brushSize / scale, points: [[p.x, p.y]] },
     }
     ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
     const ctx = paint?.getContext('2d')
@@ -381,7 +330,7 @@
 
   // ---- saving (same flow as the other tools) -------------------------------------
 
-  function isCurrentResult(item: Item, result: NobgResult): boolean {
+  function isCurrentResult(item: Item, result: StagedResult): boolean {
     return items.includes(item) && item.stage === null && item.result === result
   }
 
@@ -436,7 +385,7 @@
     let last: string | null = null
     for (const item of [...items]) {
       if (batchCancelled) break
-      if (!item.result || item.maskModel !== model) await process(item)
+      if (!item.result) await process(item)
       last = (await saveItem(item, true)) ?? last
     }
     if (last) {
@@ -577,7 +526,6 @@
     {#if cursor && brush !== 'pan'}
       <svg class="cursor" viewBox="0 0 {current.info.width} {current.info.height}" preserveAspectRatio="none">
         <circle cx={cursor.x} cy={cursor.y} r={brushSize / 2 / scale} stroke-width={1.5 / scale} />
-        <circle class="inner" cx={cursor.x} cy={cursor.y} r={(brushSize / 2 / scale) * (hardness / 100)} stroke-width={1 / scale} />
       </svg>
     {/if}
   {/if}
@@ -621,7 +569,6 @@
         after={current.result?.path ?? null}
         width={current.info.width ?? 1}
         height={current.info.height ?? 1}
-        {afterRect}
         checker
         leftPans={brush === 'pan'}
         children={brushLayer}
@@ -631,23 +578,13 @@
 
   <!-- settings -->
   <aside class="panel">
-    {#if runtimeReady === false || (runtimeReady && installed.length === 0)}
+    {#if ready === false}
       <p class="small">{t('nobg.needsPacks')}</p>
-      <PackCard id="onnxruntime" onChange={() => void loadPacks()} />
-      <p class="small muted">{t('nobg.pickModel')}</p>
-      {#each MODELS as id (id)}
+      {#each PACKS as id (id)}
         <PackCard {id} onChange={() => void loadPacks()} />
       {/each}
     {:else if ready && current}
-      <label>
-        <span class="label">{t('nobg.model')}</span>
-        <select class="field" bind:value={model} onchange={modelChanged}>
-          {#each installed as id (id)}
-            <option value={id}>{t(`pack.${id}.name`)}</option>
-          {/each}
-        </select>
-      </label>
-      {#if current.mask && current.maskModel === model}
+      {#if current.mask}
         <p class="small muted">
           {t('nobg.ranOn', { provider: t(`nobg.provider.${current.mask.provider}`), seconds: (current.mask.millis / 1000).toFixed(1) })}
         </p>
@@ -666,48 +603,16 @@
           <span class="label">{t('nobg.brushSize', { size: brushSize })}</span>
           <input type="range" min="2" max="400" bind:value={brushSize} />
         </label>
-        <label>
-          <span class="label">{t('nobg.hardness', { value: hardness })}</span>
-          <input type="range" min="0" max="100" bind:value={hardness} />
-        </label>
         <p class="small muted">{t('nobg.brushHint')}</p>
       {/if}
 
-      <label>
-        <span class="label">{t('nobg.edge', { value: edge })}</span>
-        <input type="range" min="0" max="100" step="5" bind:value={edge} onchange={optionsChanged} />
+      <label class="check">
+        <input type="checkbox" bind:checked={hardEdges} onchange={optionsChanged} />
+        {t('nobg.hardEdges')}
       </label>
-      <p class="small muted">{t('nobg.edgeHint')}</p>
       <label class="check">
         <input type="checkbox" bind:checked={decontaminate} onchange={optionsChanged} />
         {t('nobg.decontaminate')}
-      </label>
-
-      <span class="label">{t('nobg.background')}</span>
-      <div class="segments">
-        {#each BG_KINDS as kind (kind)}
-          <button
-            class="btn"
-            class:primary={bgKind === kind}
-            onclick={() => {
-              if (kind === 'image' && !bgImage) {
-                void pickBackgroundImage()
-                return
-              }
-              bgKind = kind
-              optionsChanged()
-            }}>{t(`nobg.bg.${kind}`)}</button
-          >
-        {/each}
-      </div>
-      {#if bgKind === 'color'}
-        <input class="color" type="color" bind:value={bgColor} onchange={optionsChanged} aria-label={t('nobg.bg.color')} />
-      {:else if bgKind === 'image' && bgImage}
-        <button class="btn" onclick={pickBackgroundImage} title={bgImage}>{t('nobg.bg.change')}</button>
-      {/if}
-      <label class="check">
-        <input type="checkbox" bind:checked={trim} onchange={optionsChanged} />
-        {t('nobg.trim')}
       </label>
 
       {#if activeJob}
@@ -876,10 +781,6 @@
     stroke: var(--text-bright);
   }
 
-  .cursor circle.inner {
-    stroke: var(--text-3);
-  }
-
   .panel {
     display: flex;
     flex-direction: column;
@@ -911,15 +812,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .color {
-    width: 100%;
-    height: 32px;
-    padding: 0;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
-    background: none;
   }
 
   .small {

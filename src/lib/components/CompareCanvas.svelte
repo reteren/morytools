@@ -9,8 +9,7 @@
   Without `after` it is just the zoomable image, so the view keeps its zoom
   when a result arrives.
 
-  Remove background: `afterRect` places a trimmed result inside the source,
-  `checker` lays the transparency checkerboard under "after" so the source
+  Remove background: `checker` lays the transparency checkerboard under "after" so the source
   does not show through its transparent parts, and `children` adds a layer
   in image units on top (the brush). With `leftPans` off, a plain left drag
   goes to that layer.
@@ -27,7 +26,6 @@
     after,
     width,
     height,
-    afterRect = null,
     checker = false,
     leftPans = true,
     children,
@@ -38,8 +36,6 @@
     after: string | null
     width: number
     height: number
-    /** Where "after" sits in "before" (image pixels); null: it covers it. */
-    afterRect?: { x: number; y: number; width: number; height: number } | null
     /** Checkerboard under "after", for results with transparency. */
     checker?: boolean
     leftPans?: boolean
@@ -123,10 +119,6 @@
           src={fileUrl(after)}
           alt=""
           draggable="false"
-          style:left="{afterRect?.x ?? 0}px"
-          style:top="{afterRect?.y ?? 0}px"
-          style:width={afterRect ? `${afterRect.width}px` : '100%'}
-          style:height={afterRect ? `${afterRect.height}px` : '100%'}
         />
       </div>
     {/if}

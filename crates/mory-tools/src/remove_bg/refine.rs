@@ -1,11 +1,10 @@
-//! Mask work at full resolution: scaling the model's mask up, snapping its
-//! edges to the photo (guided filter), brush strokes and cleaning the colour
-//! of half-transparent edges (foreground estimation).
+//! Mask work at full resolution: scaling the model's mask up, snapping a
+//! mask to the photo's edges (guided filter, used by the brush), cleaning the
+//! colour of half-transparent edges (foreground estimation) and hard edges.
 //!
 //! Masks are `f32` planes, 0 = background, 1 = subject.
 
 use image::RgbImage;
-use serde::{Deserialize, Serialize};
 
 /// A plane of `f32`, row-major.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,130 +157,6 @@ pub fn guided_filter(guide: &Plane, mask: &Plane, radius: u32, eps: f32) -> Plan
     Plane::new(w, h, data)
 }
 
-/// Edge refinement for a slider value 0–100 (0 = the model's mask as is).
-pub fn refine_edges(rgb: &RgbImage, mask: &Plane, strength: u8) -> Plane {
-    if strength == 0 {
-        return mask.clone();
-    }
-    let side = rgb.width().max(rgb.height()) as f32;
-    // 100 → a window about 0.5% of the image side (≈ 20 px on a 4K photo).
-    let radius = (side * 0.00005 * strength as f32).round().max(2.0) as u32;
-    let refined = guided_filter(&luma(rgb), mask, radius, 1e-4);
-    // Where the model was sure, it stays sure: the filter only moves edges.
-    let data = mask
-        .data
-        .iter()
-        .zip(&refined.data)
-        .map(|(m, r)| if *m <= 0.05 || *m >= 0.95 { blend_sure(*m, *r) } else { *r })
-        .collect();
-    Plane::new(mask.width, mask.height, data)
-}
-
-/// A pixel the model was certain about only changes if the filter strongly
-/// disagrees (a real edge the model missed by a few pixels).
-fn blend_sure(model: f32, filtered: f32) -> f32 {
-    if (model - filtered).abs() > 0.5 {
-        filtered
-    } else {
-        model
-    }
-}
-
-/// One brush stroke, in source-image pixels.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Stroke {
-    /// `true` paints the subject back in, `false` erases it.
-    pub keep: bool,
-    /// Brush diameter in source pixels.
-    pub size: f32,
-    /// 0 = soft edge all the way to the centre, 1 = hard disc.
-    pub hardness: f32,
-    pub points: Vec<[f32; 2]>,
-}
-
-/// Brush profile at distance `d` from the centre of a dab of radius `r`.
-/// The frontend's preview paints the same profile.
-pub fn dab_alpha(d: f32, r: f32, hardness: f32) -> f32 {
-    let inner = r * hardness.clamp(0.0, 1.0);
-    if d <= inner {
-        1.0
-    } else if d >= r {
-        0.0
-    } else {
-        let t = (d - inner) / (r - inner).max(1e-6);
-        // Smoothstep falloff.
-        1.0 - t * t * (3.0 - 2.0 * t)
-    }
-}
-
-/// Paints `strokes` over `mask` in order. Inside one stroke the coverage of
-/// overlapping dabs is the maximum (not a sum), so a slow stroke is no
-/// darker than a fast one; then it is blended like a paint layer.
-pub fn apply_strokes(mask: &mut Plane, strokes: &[Stroke]) {
-    let (w, h) = (mask.width as i64, mask.height as i64);
-    for stroke in strokes {
-        let r = (stroke.size / 2.0).max(0.5);
-        let Some(first) = stroke.points.first() else { continue };
-        // Bounding box of the stroke; coverage lives only there.
-        let (mut x0, mut y0, mut x1, mut y1) = (first[0], first[1], first[0], first[1]);
-        for p in &stroke.points {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
-        }
-        let bx0 = ((x0 - r).floor() as i64).clamp(0, w);
-        let by0 = ((y0 - r).floor() as i64).clamp(0, h);
-        let bx1 = ((x1 + r).ceil() as i64 + 1).clamp(0, w);
-        let by1 = ((y1 + r).ceil() as i64 + 1).clamp(0, h);
-        if bx0 >= bx1 || by0 >= by1 {
-            continue;
-        }
-        let bw = (bx1 - bx0) as usize;
-        let mut cover = vec![0f32; bw * (by1 - by0) as usize];
-        // Dabs every quarter radius along each segment.
-        let mut dabs = vec![*first];
-        for pair in stroke.points.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-            let n = (len / (r * 0.25).max(0.5)).ceil().max(1.0) as usize;
-            for k in 1..=n {
-                let t = k as f32 / n as f32;
-                dabs.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
-        }
-        for [cx, cy] in dabs {
-            let dx0 = ((cx - r).floor() as i64).max(bx0);
-            let dy0 = ((cy - r).floor() as i64).max(by0);
-            let dx1 = ((cx + r).ceil() as i64 + 1).min(bx1);
-            let dy1 = ((cy + r).ceil() as i64 + 1).min(by1);
-            for y in dy0..dy1 {
-                let row = (y - by0) as usize * bw;
-                let fy = y as f32 + 0.5 - cy;
-                for x in dx0..dx1 {
-                    let fx = x as f32 + 0.5 - cx;
-                    let a = dab_alpha((fx * fx + fy * fy).sqrt(), r, stroke.hardness);
-                    let c = &mut cover[row + (x - bx0) as usize];
-                    *c = c.max(a);
-                }
-            }
-        }
-        for y in by0..by1 {
-            let crow = (y - by0) as usize * bw;
-            let mrow = (y * w) as usize;
-            for x in bx0..bx1 {
-                let a = cover[crow + (x - bx0) as usize];
-                if a <= 0.0 {
-                    continue;
-                }
-                let m = &mut mask.data[mrow + x as usize];
-                *m = if stroke.keep { a + *m * (1.0 - a) } else { *m * (1.0 - a) };
-            }
-        }
-    }
-}
-
 /// One blur-fusion step of Forte & Pitié, "Approximate Fast Foreground
 /// Colour Estimation" (2021), on one colour channel.
 fn blur_fusion(f: &Plane, b: &Plane, image: &Plane, alpha: &Plane, r: usize) -> (Plane, Plane) {
@@ -336,25 +211,9 @@ pub fn decontaminate(rgb: &RgbImage, alpha: &Plane) -> RgbImage {
     out
 }
 
-/// Smallest rectangle holding every pixel with any opacity, or `None`.
-pub fn bounds(alpha: &Plane) -> Option<(u32, u32, u32, u32)> {
-    let w = alpha.width as usize;
-    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-    for (y, row) in alpha.data.chunks_exact(w).enumerate() {
-        let mut any = false;
-        for (x, a) in row.iter().enumerate() {
-            if *a >= 0.5 / 255.0 {
-                x0 = x0.min(x);
-                x1 = x1.max(x);
-                any = true;
-            }
-        }
-        if any {
-            y0 = y0.min(y);
-            y1 = y;
-        }
-    }
-    (x0 != usize::MAX).then(|| (x0 as u32, y0 as u32, (x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32))
+/// Hard edges: half-transparent pixels become opaque or vanish.
+pub fn harden(alpha: &mut Plane) {
+    alpha.data.iter_mut().for_each(|a| *a = if *a >= 0.5 { 1.0 } else { 0.0 });
 }
 
 #[cfg(test)]
@@ -418,26 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn strokes_keep_and_erase() {
-        let mut m = Plane::filled(40, 40, 0.0);
-        let keep = Stroke { keep: true, size: 10.0, hardness: 1.0, points: vec![[10.0, 20.0], [30.0, 20.0]] };
-        apply_strokes(&mut m, &[keep]);
-        assert_eq!(m.data[20 * 40 + 20], 1.0);
-        assert_eq!(m.data[5 * 40 + 20], 0.0);
-        let erase = Stroke { keep: false, size: 4.0, hardness: 1.0, points: vec![[20.0, 20.0]] };
-        apply_strokes(&mut m, &[erase]);
-        assert_eq!(m.data[20 * 40 + 20], 0.0);
-        assert_eq!(m.data[20 * 40 + 12], 1.0);
-        // A soft brush falls off towards its edge, and dabs do not add up.
-        let mut s = Plane::filled(40, 40, 0.0);
-        let soft = Stroke { keep: true, size: 20.0, hardness: 0.0, points: vec![[20.0, 20.0]; 30] };
-        apply_strokes(&mut s, &[soft]);
-        let centre = s.data[20 * 40 + 20];
-        let edge = s.data[20 * 40 + 28];
-        assert!(centre > 0.95 && edge > 0.0 && edge < 0.3, "{centre} {edge}");
-    }
-
-    #[test]
     fn decontaminate_removes_the_background_tint_from_edges() {
         // A red subject on a white wall; the edge column is half transparent
         // and its colour is the 50/50 mix the camera saw.
@@ -458,9 +297,9 @@ mod tests {
     }
 
     #[test]
-    fn bounds_find_the_subject() {
-        let a = plane(10, 8, |x, y| if (3..6).contains(&x) && (2..4).contains(&y) { 1.0 } else { 0.0 });
-        assert_eq!(bounds(&a), Some((3, 2, 3, 2)));
-        assert_eq!(bounds(&Plane::filled(4, 4, 0.0)), None);
+    fn harden_drops_the_half_transparent() {
+        let mut a = Plane::new(4, 1, vec![0.0, 0.49, 0.5, 0.9]);
+        harden(&mut a);
+        assert_eq!(a.data, vec![0.0, 0.0, 1.0, 1.0]);
     }
 }
