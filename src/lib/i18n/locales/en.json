@@ -68,6 +68,7 @@
   "crop.pixelArtHint": "This image looks like pixel art.",
   "crop.useNearest": "Use Nearest",
   "crop.original": "Original: {w} × {h}",
+  "crop.evenHint": "Video sides are rounded down to even numbers.",
   "canvas.label": "Image canvas. Wheel to zoom, Space+drag or middle button to pan, Ctrl+0 to fit, Ctrl+1 for 100%.",
   "crop.scale.x": "Scale W",
   "crop.scale.y": "Scale H",

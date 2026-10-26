@@ -110,7 +110,7 @@ pub struct AnimationInfo {
     pub height: u32,
 }
 
-fn validate_params(p: &CropStretchParams) -> MoryResult<()> {
+pub(crate) fn validate_params(p: &CropStretchParams) -> MoryResult<()> {
     if !p.speed.is_finite() || !(0.25..=4.0).contains(&p.speed) {
         return Err(MoryError::InvalidParams("speed must be between 0.25 and 4".into()));
     }
@@ -159,7 +159,7 @@ impl Geometry {
     }
 }
 
-fn validate_rect(crop: Option<CropRect>, width: u32, height: u32) -> MoryResult<CropRect> {
+pub(crate) fn validate_rect(crop: Option<CropRect>, width: u32, height: u32) -> MoryResult<CropRect> {
     let rect = crop.unwrap_or(CropRect { x: 0, y: 0, width, height });
     if rect.width == 0 || rect.height == 0 {
         return Err(MoryError::CropEmpty);

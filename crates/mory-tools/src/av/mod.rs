@@ -3,7 +3,10 @@
 //! lines and read its answers.
 
 pub mod compress;
+pub mod crop_stretch;
+mod frame;
 pub mod probe;
 
 pub use compress::AvOptions;
+pub use frame::frame;
 pub use probe::{probe, AudioStream, MediaInfo, VideoStream};

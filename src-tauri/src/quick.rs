@@ -47,9 +47,16 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 Some("quarter") => 4,
                 _ => return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}"))),
             };
-            let (width, height) = match crop_stretch::probe_animation(input)? {
-                Some(info) => (info.width, info.height),
-                None => mory_tools::imageio::dimensions(input)?,
+            let (width, height) = if mory_tools::needs_ffmpeg(&mory_core::media::extension(input)) {
+                let ffprobe = mory_sidecar::packs::Packs::new(crate::packs_dir()).ffprobe()?;
+                let info = mory_tools::av::probe(&ffprobe, input, &ctx)?;
+                let v = info.video.ok_or_else(|| MoryError::Unsupported("no video stream".into()))?;
+                (v.width, v.height)
+            } else {
+                match crop_stretch::probe_animation(input)? {
+                    Some(info) => (info.width, info.height),
+                    None => mory_tools::imageio::dimensions(input)?,
+                }
             };
             let params = CropStretchParams {
                 crop: None,
@@ -59,7 +66,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 end_ms: None,
                 speed: 1.0,
             };
-            let out = crop_stretch::run(input, staged, &params, &ctx)?;
+            let out = crate::commands::crop_stretch_file(input, staged, &params, &ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::Upscale => {

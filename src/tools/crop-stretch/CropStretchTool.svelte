@@ -1,5 +1,5 @@
 <!--
-  Crop & Stretch for images, GIF and animated WebP (docs/tools/crop-stretch.md).
+  Crop & Stretch for images, GIF, animated WebP and video (docs/tools/crop-stretch.md).
 
     file queue (left) · canvas with the crop frame + timeline (center) · fields + actions (right)
 
@@ -33,6 +33,7 @@
     AnimationInfo,
     CropRect,
     FileInfo,
+    MediaInfo,
     MoryError,
     OutputSize,
     ResampleFilter,
@@ -91,10 +92,18 @@
     }
   }
 
+  /** 4:2:0 video needs even sides; mirrors av::crop_stretch::even. */
+  function evenSide(side: number): number {
+    return Math.max(2, side - (side % 2))
+  }
+
   interface Item extends Edit {
     info: FileInfo
     size: Size
     animation: AnimationInfo | null
+    /** Video only: streams, and a still of it the canvas shows. */
+    media: MediaInfo | null
+    poster: string | null
     result: StagedResult | null
     savedPath: string | null
     error: MoryError | null
@@ -156,6 +165,10 @@
 
   async function add(files: FileInfo[]): Promise<void> {
     for (const info of files) {
+      if (info.kind === 'video') {
+        await addVideo(info)
+        continue
+      }
       if ((info.kind !== 'image' && info.kind !== 'animated') || info.width === null || info.height === null) {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
         continue
@@ -168,25 +181,53 @@
         continue
       }
       const size = { width: animation?.width ?? info.width, height: animation?.height ?? info.height }
-      items.push({
-        info,
-        size,
-        animation,
-        rect: fullRect(size),
-        stretch: ONE,
-        startMs: null,
-        endMs: null,
-        speed: 1,
-        result: null,
-        savedPath: null,
-        error: null,
-        busy: false,
-        cancelling: false,
-        jobId: null,
-        progress: 0,
-      })
+      push(info, size, animation, null, null)
     }
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
+  }
+
+  /** Video goes through the FFmpeg pack: its size from ffprobe, a still for the canvas. */
+  async function addVideo(info: FileInfo): Promise<void> {
+    try {
+      const media = await ipc.probeMedia(info.path)
+      if (!media.video) {
+        toast(t('files.unsupported', { name: info.name, ext: info.ext }))
+        return
+      }
+      // A tenth in: the first frame is often black.
+      const poster = await ipc.videoFrame(info.path, Math.floor(media.durationMs / 10))
+      push(info, { width: media.video.width, height: media.video.height }, null, media, poster)
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  function push(
+    info: FileInfo,
+    size: Size,
+    animation: AnimationInfo | null,
+    media: MediaInfo | null,
+    poster: string | null,
+  ): void {
+    items.push({
+      info,
+      size,
+      animation,
+      media,
+      poster,
+      rect: fullRect(size),
+      stretch: ONE,
+      startMs: null,
+      endMs: null,
+      speed: 1,
+      result: null,
+      savedPath: null,
+      error: null,
+      busy: false,
+      cancelling: false,
+      jobId: null,
+      progress: 0,
+    })
   }
 
   onMount(() => {
@@ -271,12 +312,13 @@
     return Math.round(value * 1000) / 1000
   }
 
-  /** The X / Y / W / H fields show result pixels: the crop times the stretch. */
-  function fieldValue(rect: CropRect, s: Stretch, field: keyof CropRect): number {
+  /** The X / Y / W / H fields show result pixels: the crop times the stretch
+   *  (for video rounded down to even sides, as it will come out). */
+  function fieldValue(item: Item, rect: CropRect, s: Stretch, field: keyof CropRect): number {
     const factor = field === 'x' || field === 'width' ? s.x : s.y
-    return field === 'width' || field === 'height'
-      ? Math.max(1, Math.round(rect[field] * factor))
-      : Math.round(rect[field] * factor)
+    if (field === 'x' || field === 'y') return Math.round(rect[field] * factor)
+    const side = Math.max(1, Math.round(rect[field] * factor))
+    return item.media ? evenSide(side) : side
   }
 
   function chooseFilter(next: ResampleFilter): void {
@@ -736,7 +778,7 @@
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" disabled={busy} onclick={() => (selected = i)}>
-          <img src={ipc.fileUrl(item.result?.path ?? item.info.path)} alt="" />
+          <img src={ipc.fileUrl(item.poster ?? item.result?.path ?? item.info.path)} alt="" />
           <span class="fname">{item.info.name}</span>
           {#if item.busy}<span class="bar" style="--p: {item.progress * 100}%"></span>{/if}
         </button>
@@ -756,7 +798,7 @@
             bind:this={canvas}
             bind:scale
             padding={24}
-            path={current.info.path}
+            path={current.poster ?? current.info.path}
             fitKey={current.info.path}
             pixelated={filter === 'nearest'}
             width={current.size.width * shownStretch.x}
@@ -847,15 +889,18 @@
               type="text" inputmode="decimal" use:numeric
               min={field === 'width' || field === 'height' ? 1 : 0}
               disabled={busy}
-              value={fieldValue(shownRect!, shownStretch, field)}
+              value={fieldValue(current, shownRect!, shownStretch, field)}
               onchange={(e) => {
                 setField(current, field, evalNumber(e.currentTarget.value))
-                e.currentTarget.value = String(fieldValue(current.rect, current.stretch, field))
+                e.currentTarget.value = String(fieldValue(current, current.rect, current.stretch, field))
               }}
             />
           </label>
         {/each}
       </div>
+      {#if current.media}
+        <p class="muted small">{t('crop.evenHint')}</p>
+      {/if}
 
       <button
         class="btn"
@@ -909,7 +954,12 @@
 
       {#if current.result}
         <div class="result">
-          <img class="thumb" src={ipc.fileUrl(current.result.path)} alt="" />
+          {#if current.media}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video class="thumb" src={ipc.fileUrl(current.result.path)} controls></video>
+          {:else}
+            <img class="thumb" src={ipc.fileUrl(current.result.path)} alt="" />
+          {/if}
           <span>
             {t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}
             <span class="muted">{formatDelta(current.info.bytes, current.result.bytes)}</span>

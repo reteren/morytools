@@ -36,7 +36,7 @@ pub struct AvOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VideoCodec {
+pub(super) enum VideoCodec {
     H264,
     Hevc,
     Av1,
@@ -48,7 +48,7 @@ impl VideoCodec {
     /// What we write for a source codec in a container. A codec FFmpeg cannot
     /// encode here (MPEG-4 Part 2, ProRes, …) becomes the container's usual
     /// one: the file keeps its format, which is what the user sees (Q1).
-    fn pick(source: &str, ext: &str) -> Option<Self> {
+    pub(super) fn pick(source: &str, ext: &str) -> Option<Self> {
         Some(match source {
             "h264" => Self::H264,
             "hevc" => Self::Hevc,
@@ -61,7 +61,7 @@ impl VideoCodec {
         })
     }
 
-    fn gpu_encoder(self) -> Option<&'static str> {
+    pub(super) fn gpu_encoder(self) -> Option<&'static str> {
         match self {
             Self::H264 => Some("h264_nvenc"),
             Self::Hevc => Some("hevc_nvenc"),
@@ -149,7 +149,7 @@ fn pix_fmt(codec: VideoCodec, source: &str, gpu: bool) -> &'static str {
 }
 
 /// The FFmpeg arguments for one attempt (all but input / output / progress).
-fn video_args(
+pub(super) fn video_args(
     info: &MediaInfo,
     codec: VideoCodec,
     gpu: bool,
@@ -248,7 +248,7 @@ fn budget_kbps(target_mb: f64, duration_ms: u64, audio_bps: u64) -> MoryResult<u
     Ok(video_kbps.floor() as u64)
 }
 
-fn ffmpeg_run(
+pub(super) fn ffmpeg_run(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
@@ -353,21 +353,7 @@ fn compress_video(
         }
         ffmpeg_run(ffmpeg, input, output, &args, info, ctx)
     };
-    let mut gpu = !opts.cpu_only && codec.gpu_encoder().is_some();
-    if gpu {
-        match attempt(true, kbps) {
-            Ok(()) => {}
-            Err(MoryError::Cancelled) => return Err(MoryError::Cancelled),
-            Err(e) => {
-                tracing::warn!("NVENC failed, falling back to the CPU: {e}");
-                gpu = false;
-                ctx.progress(0.02);
-                attempt(false, kbps)?;
-            }
-        }
-    } else {
-        attempt(false, kbps)?;
-    }
+    let gpu = encode(codec, opts.cpu_only, ctx, |gpu| attempt(gpu, kbps))?;
     // A size limit is a promise: encoders overshoot a little, more on short
     // clips, so a file that did not fit is encoded again with less.
     if let (Some(mb), Some(mut k)) = (opts.target_mb, kbps) {
@@ -386,6 +372,30 @@ fn compress_video(
         }
     }
     Ok(())
+}
+
+/// Runs `attempt` on NVENC when the codec has it, and again on the CPU when
+/// NVENC does not open. Returns whether the GPU did the work.
+pub(super) fn encode(
+    codec: VideoCodec,
+    cpu_only: bool,
+    ctx: &JobContext,
+    attempt: impl Fn(bool) -> MoryResult<()>,
+) -> MoryResult<bool> {
+    if cpu_only || codec.gpu_encoder().is_none() {
+        attempt(false)?;
+        return Ok(false);
+    }
+    match attempt(true) {
+        Ok(()) => Ok(true),
+        Err(MoryError::Cancelled) => Err(MoryError::Cancelled),
+        Err(e) => {
+            tracing::warn!("NVENC failed, falling back to the CPU: {e}");
+            ctx.progress(0.02);
+            attempt(false)?;
+            Ok(false)
+        }
+    }
 }
 
 /// Re-encodes allowed after the first try when the file is over the limit.

@@ -193,7 +193,8 @@ fn stem_of(path: &Path) -> String {
 // ---------------------------------------------------------------------------
 
 /// Crop & Stretch: crop and stretch (resample to any size) for images, plus
-/// time trim and speed for GIF / animated WebP. The output keeps the input format.
+/// time trim and speed for GIF / animated WebP, crop and stretch for video.
+/// The output keeps the input format.
 #[tauri::command]
 pub async fn crop_stretch(
     app: AppHandle,
@@ -206,13 +207,29 @@ pub async fn crop_stretch(
     let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
     let out = output.clone();
     let outcome =
-        run_job(&app, &state, &job_id, move |ctx| crop_stretch::run(&input, &out, &params, ctx)).await?;
+        run_job(&app, &state, &job_id, move |ctx| crop_stretch_file(&input, &out, &params, ctx)).await?;
     Ok(StagedResult {
         path: output.to_string_lossy().into_owned(),
         bytes: outcome.bytes,
         width: Some(outcome.width),
         height: Some(outcome.height),
     })
+}
+
+/// Crop & Stretch one file: images in process, video through the FFmpeg pack.
+pub(crate) fn crop_stretch_file(
+    input: &Path,
+    output: &Path,
+    params: &CropStretchParams,
+    ctx: &JobContext,
+) -> MoryResult<crop_stretch::CropStretchOutcome> {
+    if mory_tools::needs_ffmpeg(&media::extension(input)) {
+        let packs = packs();
+        let (ffmpeg, ffprobe) = (packs.ffmpeg()?, packs.ffprobe()?);
+        av::crop_stretch::run(&ffmpeg, &ffprobe, input, output, params, false, ctx)
+    } else {
+        crop_stretch::run(input, output, params, ctx)
+    }
 }
 
 /// Compress one file: images in process, video and audio through the
@@ -512,6 +529,19 @@ pub async fn probe_media(path: String) -> Result<MediaInfo, MoryError> {
     tauri::async_runtime::spawn_blocking(move || {
         let ffprobe = packs().ffprobe()?;
         av::probe(&ffprobe, Path::new(&path), &JobContext::detached())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// A still of a video at `at_ms` as a staged PNG, for the canvas.
+#[tauri::command]
+pub async fn video_frame(state: State<'_, AppState>, path: String, at_ms: u64) -> Result<String, MoryError> {
+    let input = PathBuf::from(path);
+    let output = state.staging.new_file(&format!("{}_frame", stem_of(&input)), "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        av::frame(&packs().ffmpeg()?, &input, at_ms, &output, &JobContext::detached())?;
+        Ok(output.to_string_lossy().into_owned())
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?

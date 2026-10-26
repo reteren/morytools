@@ -4,7 +4,8 @@
 //! morytools-cli tools
 //! morytools-cli crop <input> [--rect x,y,w,h] [--half|--quarter|--scale 1.5|--size 800x600]
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
-//!                    [--start ms] [--end ms] [--speed 2] [-o <output>]
+//!                    [--start ms] [--end ms] [--speed 2] [--cpu] [-o <output>]
+//!                    (video: crop and stretch through the FFmpeg pack)
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
@@ -48,7 +49,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -100,8 +101,14 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         .map(|v| v.parse::<f64>().map_err(|_| MoryError::InvalidParams("--speed expects a number".into())))
         .transpose()?
         .unwrap_or(1.0);
+    let video = mory_tools::needs_ffmpeg(&mory_core::media::extension(&input));
     let (crop_w, crop_h) = match crop {
         Some(rect) => (rect.width, rect.height),
+        None if video => {
+            let info = mory_tools::av::probe(&packs().ffprobe()?, &input, &JobContext::detached())?;
+            let v = info.video.ok_or_else(|| MoryError::Unsupported("no video stream".into()))?;
+            (v.width, v.height)
+        }
         None => crop_stretch::probe_animation(&input)?
             .map(|info| (info.width, info.height))
             .map_or_else(|| mory_tools::imageio::dimensions(&input), Ok)?,
@@ -123,7 +130,29 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
     let output = flag_value(args, "-o")
         .map(PathBuf::from)
         .unwrap_or_else(|| default_output(&input, ToolId::CropStretch));
-    let out = crop_stretch::run(&input, &output, &params, &JobContext::detached())?;
+    let out = if video {
+        let packs = packs();
+        let ctx = JobContext::new(Default::default(), |p| {
+            eprint!(
+                "
+{:5.1}%",
+                p * 100.0
+            )
+        });
+        let out = mory_tools::av::crop_stretch::run(
+            &packs.ffmpeg()?,
+            &packs.ffprobe()?,
+            &input,
+            &output,
+            &params,
+            args.iter().any(|a| a == "--cpu"),
+            &ctx,
+        )?;
+        eprintln!();
+        out
+    } else {
+        crop_stretch::run(&input, &output, &params, &JobContext::detached())?
+    };
     println!(
         "{} -> {} ({}x{}, {} bytes)",
         input.display(),
@@ -132,7 +161,7 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
         out.height,
         out.bytes
     );
-    if let Some(info) = crop_stretch::probe_animation(&output)? {
+    if let Some(info) = if video { None } else { crop_stretch::probe_animation(&output)? } {
         println!("{} frames, {} ms", info.frame_count, info.duration_ms);
     }
     Ok(())

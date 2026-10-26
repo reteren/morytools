@@ -50,14 +50,15 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     match tool {
         ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
-        ToolId::CropStretch | ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => {
-            RASTER.contains(&ext.as_str())
+        ToolId::CropStretch => {
+            RASTER.contains(&ext.as_str()) || av::compress::VIDEO_EXTENSIONS.contains(&ext.as_str())
         }
+        ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => RASTER.contains(&ext.as_str()),
         _ => false,
     }
 }
 
-/// Video and audio that Compress takes through the FFmpeg pack; the caller
+/// Video and audio that Compress and Crop & Stretch take through the FFmpeg pack; the caller
 /// checks the pack is installed.
 pub fn needs_ffmpeg(ext: &str) -> bool {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
@@ -71,7 +72,8 @@ mod tests {
     fn opens_only_what_is_implemented() {
         use mory_core::ToolId::*;
         assert!(super::opens(Compress, "PNG"));
-        assert!(super::opens(CropStretch, ".gif"));
+        assert!(super::opens(CropStretch, ".gif") && super::opens(CropStretch, "mkv"));
+        assert!(!super::opens(CropStretch, "mp3"));
         assert!(super::opens(Compress, "mp4") && super::needs_ffmpeg("MP4"));
         assert!(!super::opens(Compress, "wmv"));
         assert!(!super::opens(Compress, "avif"));

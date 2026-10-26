@@ -98,6 +98,7 @@ export const removeBgRender = (jobId: string, input: string, mask: string, param
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 export const probeMedia = (path: string) => invoke<MediaInfo>('probe_media', { path })
+export const videoFrame = (path: string, atMs: number) => invoke<string>('video_frame', { path, atMs })
 
 /** Bounding box of non-transparent pixels; null if fully transparent or opaque. */
 // ---- saving -----------------------------------------------------------------
