@@ -26,7 +26,9 @@
   import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
+    AudioMode,
     CompressDefaults,
+    EncoderPreset,
     CompressParams,
     FileInfo,
     JpegSubsampling,
@@ -66,6 +68,17 @@
   let fitOn = $state(false)
   let fitMb = $state(10)
   let cpuOnly = $state(false)
+  // Advanced video / audio (null = automatic).
+  let preset = $state<EncoderPreset>('balanced')
+  let maxKbps = $state<number | null>(null)
+  let fpsLimit = $state<number | null>(null)
+  let audioMode = $state<AudioMode>('auto')
+  let audioKbps = $state<number | null>(null)
+  let sampleRate = $state<number | null>(null)
+  let channels = $state<number | null>(null)
+  const PRESETS: EncoderPreset[] = ['fast', 'balanced', 'slow']
+  const AUDIO_MODES: AudioMode[] = ['auto', 'copy', 'encode', 'remove']
+  const SAMPLE_RATES = [48000, 44100, 32000, 22050]
   let ffmpegReady = $state<boolean | null>(null)
   let showAfter = $state(true)
   let batchCancelled = false
@@ -171,7 +184,13 @@
       jpeg: pick('jpeg'),
       webp: pick('webp'),
       gif: pick('gif'),
-      av: { targetMb: fitOn && fitMb > 0 ? fitMb : null, cpuOnly },
+      av: {
+        targetMb: fitOn && fitMb > 0 ? fitMb : null,
+        cpuOnly,
+        ...(advanced
+          ? { preset, maxKbps, fps: fpsLimit, audio: audioMode, audioKbps: audioMode === 'encode' ? audioKbps : null, sampleRate, channels }
+          : {}),
+      },
     }
   }
 
@@ -428,6 +447,30 @@
 
 <svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
 
+{#snippet optional(label: string, value: number | null, min: number, set: (v: number | null) => void)}
+  <label>
+    <span class="label">{label}</span>
+    <input
+      class="field"
+      type="text"
+      inputmode="decimal"
+      use:numeric
+      {min}
+      placeholder={t('compress.av.auto')}
+      disabled={busy}
+      value={value ?? ''}
+      onchange={(e) => {
+        const raw = e.currentTarget.value.trim()
+        const v = raw === '' ? null : evalNumber(raw)
+        if (v === null) set(null)
+        else if (Number.isFinite(v) && v >= min) set(v)
+        else e.currentTarget.value = value === null ? '' : String(value)
+        settingsChanged()
+      }}
+    />
+  </label>
+{/snippet}
+
 {#snippet number(format: Format, label: string, value: number, min: number, max: number, step: number, apply: (v: number) => void)}
   <label>
     <span class="label">{label}</span>
@@ -673,6 +716,89 @@
               />
               {t('compress.av.cpu')}
             </label>
+            {#if advanced}
+              {@const hasVideo = items.some((i) => i.info.kind === 'video')}
+              {#if hasVideo}
+                <label>
+                  <span class="label">{t('compress.av.preset')}</span>
+                  <select
+                    class="field"
+                    value={preset}
+                    disabled={busy}
+                    onchange={(e) => {
+                      preset = e.currentTarget.value as EncoderPreset
+                      settingsChanged()
+                    }}
+                  >
+                    {#each PRESETS as p (p)}
+                      <option value={p}>{t(`compress.av.preset.${p}`)}</option>
+                    {/each}
+                  </select>
+                </label>
+                <div class="row">
+                  {@render optional(t('compress.av.maxKbps'), maxKbps, 100, (v) => (maxKbps = v === null ? null : Math.round(v)))}
+                  {@render optional(t('compress.av.fps'), fpsLimit, 1, (v) => (fpsLimit = v))}
+                </div>
+              {/if}
+              <label>
+                <span class="label">{t('compress.av.audio')}</span>
+                <select
+                  class="field"
+                  value={audioMode}
+                  disabled={busy}
+                  onchange={(e) => {
+                    audioMode = e.currentTarget.value as AudioMode
+                    settingsChanged()
+                  }}
+                >
+                  {#each AUDIO_MODES as m (m)}
+                    {#if m !== 'remove' || hasVideo}
+                      <option value={m}>{t(`compress.av.audio.${m}`)}</option>
+                    {/if}
+                  {/each}
+                </select>
+              </label>
+              {#if audioMode === 'encode'}
+                {@render optional(t('compress.av.audioKbps'), audioKbps, 8, (v) => (audioKbps = v === null ? null : Math.round(v)))}
+              {/if}
+              {#if audioMode === 'auto' || audioMode === 'encode'}
+                <div class="row">
+                  <label>
+                    <span class="label">{t('compress.av.sampleRate')}</span>
+                    <select
+                      class="field"
+                      value={sampleRate === null ? '' : String(sampleRate)}
+                      disabled={busy}
+                      onchange={(e) => {
+                        sampleRate = e.currentTarget.value ? Number(e.currentTarget.value) : null
+                        settingsChanged()
+                      }}
+                    >
+                      <option value="">{t('compress.av.keep')}</option>
+                      {#each SAMPLE_RATES as r (r)}
+                        <option value={String(r)}>{t('compress.av.hz', { khz: r / 1000 })}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <label>
+                    <span class="label">{t('compress.av.channels')}</span>
+                    <select
+                      class="field"
+                      value={channels === null ? '' : String(channels)}
+                      disabled={busy}
+                      onchange={(e) => {
+                        channels = e.currentTarget.value ? Number(e.currentTarget.value) : null
+                        settingsChanged()
+                      }}
+                    >
+                      <option value="">{t('compress.av.keep')}</option>
+                      <option value="2">{t('compress.av.stereo')}</option>
+                      <option value="1">{t('compress.av.mono')}</option>
+                    </select>
+                  </label>
+                </div>
+              {/if}
+            {/if}
           {/if}
         </fieldset>
       {/if}

@@ -2578,7 +2578,7 @@ dependencies = [
 
 [[package]]
 name = "mory-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "mory-core",
  "mory-shell",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "mory-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "mory-shell"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "mory-core",
  "serde",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "mory-sidecar"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "mory-core",
  "serde",
@@ -2622,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "mory-tools"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "gif",
  "half",
@@ -2646,7 +2646,7 @@ dependencies = [
 
 [[package]]
 name = "morytools"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "arboard",
  "mory-core",

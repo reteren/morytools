@@ -12,7 +12,9 @@
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
-//! morytools-cli compress <input> [--strength 0-100] [-o <output>]
+//! morytools-cli compress <input> [--strength 0-100] [--size-mb N] [--cpu] [--preset fast|balanced|slow]
+//!                        [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N]
+//!                        [--rate HZ] [--channels 1|2] [-o <output>]
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
 //! ```
 //!
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -395,14 +397,30 @@ fn cmd_compress(args: &[String]) -> Result<(), MoryError> {
             Some(mb.parse().map_err(|_| MoryError::InvalidParams(format!("bad --size-mb {mb}")))?);
     }
     params.av.cpu_only = args.iter().any(|a| a == "--cpu");
+    // Advanced video / audio.
+    use mory_tools::av::compress::{AudioMode, EncoderPreset};
+    params.av.preset = match flag_value(args, "--preset") {
+        None | Some("balanced") => EncoderPreset::Balanced,
+        Some("fast") => EncoderPreset::Fast,
+        Some("slow") => EncoderPreset::Slow,
+        Some(other) => return Err(MoryError::InvalidParams(format!("unknown --preset '{other}'"))),
+    };
+    params.av.audio = match flag_value(args, "--audio") {
+        None | Some("auto") => AudioMode::Auto,
+        Some("copy") => AudioMode::Copy,
+        Some("encode") => AudioMode::Encode,
+        Some("remove") => AudioMode::Remove,
+        Some(other) => return Err(MoryError::InvalidParams(format!("unknown --audio '{other}'"))),
+    };
+    params.av.max_kbps = parse_u32(args, "--max-kbps")?;
+    params.av.audio_kbps = parse_u32(args, "--audio-kbps")?;
+    params.av.sample_rate = parse_u32(args, "--rate")?;
+    params.av.channels = parse_u32(args, "--channels")?.map(|c| c.min(2) as u8);
+    params.av.fps = flag_value(args, "--fps")
+        .map(|v| v.parse::<f64>().map_err(|_| MoryError::InvalidParams("--fps expects a number".into())))
+        .transpose()?;
     let started = std::time::Instant::now();
-    let ctx = JobContext::new(Default::default(), |p| {
-        eprint!(
-            "
-{:5.1}%",
-            p * 100.0
-        )
-    });
+    let ctx = JobContext::new(Default::default(), |p| eprint!("\r{:5.1}%", p * 100.0));
     let out = match MediaKind::from_extension(&mory_core::media::extension(&input)) {
         MediaKind::Video | MediaKind::Audio => {
             let packs = packs();
