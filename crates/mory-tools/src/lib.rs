@@ -14,6 +14,7 @@ pub mod compress;
 pub mod crop_stretch;
 pub mod ico_generator;
 pub mod imageio;
+pub mod metadata;
 pub mod pixel_art;
 pub mod remove_bg;
 pub mod texture_ripper;
@@ -32,7 +33,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Upscale, ToolStatus::Preview, 6),
         entry(RemoveBackground, ToolStatus::Preview, 7),
         entry(IcoGenerator, ToolStatus::Preview, 9),
-        entry(Metadata, ToolStatus::Planned, 9),
+        entry(Metadata, ToolStatus::Preview, 9),
         entry(ColorPicker, ToolStatus::Planned, 9),
         entry(SpriteSheet, ToolStatus::Planned, 9),
         entry(Converter, ToolStatus::Planned, 10),
@@ -55,6 +56,7 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
         ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => RASTER.contains(&ext.as_str()),
         // Cursors are read back by the tool itself; SVG is drawn at each size.
         ToolId::IcoGenerator => RASTER.contains(&ext.as_str()) || matches!(ext.as_str(), "cur" | "svg"),
+        ToolId::Metadata => metadata::IMAGE_EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         _ => false,
     }
 }
@@ -79,7 +81,8 @@ mod tests {
         assert!(!super::opens(Compress, "wmv"));
         assert!(!super::opens(Compress, "avif"));
         assert!(super::opens(Upscale, "png"));
-        assert!(!super::opens(Metadata, "png"));
+        assert!(super::opens(Metadata, "png") && super::opens(Metadata, "mov"));
+        assert!(!super::opens(Metadata, "gif") && !super::opens(Metadata, "pdf"));
         assert!(super::opens(IcoGenerator, "svg") && super::opens(IcoGenerator, "CUR"));
         assert!(!super::opens(IcoGenerator, "mp4"));
     }

@@ -19,6 +19,7 @@ use mory_tools::av::{self, MediaInfo};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
+use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
@@ -388,6 +389,78 @@ pub async fn ico_entries(state: State<'_, AppState>, path: String) -> Result<Vec
             })
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// metadata
+// ---------------------------------------------------------------------------
+
+/// Everything a file says about itself: images here, video and audio
+/// through ffprobe (needs the FFmpeg pack).
+pub(crate) fn metadata_report(path: &Path) -> MoryResult<MetadataReport> {
+    if metadata::is_image(path) {
+        metadata::read_image(path)
+    } else if mory_tools::needs_ffmpeg(&media::extension(path)) {
+        metadata::av::read(&packs().ffprobe()?, path, &JobContext::detached())
+    } else {
+        Err(MoryError::Unsupported(media::extension(path)))
+    }
+}
+
+#[tauri::command]
+pub async fn metadata_read(path: String) -> Result<MetadataReport, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || metadata_report(Path::new(&path)))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Strip one file into `output`, same format, nothing re-encoded.
+pub(crate) fn metadata_strip_file(
+    input: &Path,
+    output: &Path,
+    params: &StripParams,
+    ctx: &JobContext,
+) -> MoryResult<metadata::StripOutcome> {
+    if metadata::is_image(input) {
+        metadata::strip_image(input, output, params, ctx)
+    } else {
+        metadata::av::strip(&packs().ffmpeg()?, input, output, ctx)
+    }
+}
+
+#[tauri::command]
+pub async fn metadata_strip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: StripParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &media::extension(&input));
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| metadata_strip_file(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: outcome.width,
+        height: outcome.height,
+    })
+}
+
+/// "Export JSON": the report of `path` written to `dest` (picked in Save As).
+#[tauri::command]
+pub async fn metadata_export(path: String, dest: String) -> Result<(), MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = metadata_report(Path::new(&path))?;
+        let json = serde_json::to_string_pretty(&serde_json::json!({ "file": path, "metadata": report }))
+            .map_err(|e| MoryError::Other(e.to_string()))?;
+        fs::write(&dest, json)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 // ---------------------------------------------------------------------------

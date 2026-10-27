@@ -91,6 +91,13 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
             Ok((out.width, out.height))
         }
+        ToolId::Metadata => {
+            if action != Some("strip") {
+                return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}")));
+            }
+            let out = crate::commands::metadata_strip_file(input, staged, &Default::default(), &ctx)?;
+            Ok((out.width.unwrap_or(0), out.height.unwrap_or(0)))
+        }
         ToolId::IcoGenerator => {
             let out = ico_generator::run(input, staged, &IcoParams::windows(), &ctx)?;
             Ok((out.size, out.size))
@@ -116,7 +123,9 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
             ConflictPolicy::Ask => ConflictPolicy::AddNumber,
             other => other,
         };
-        let target = OutputTarget { source: Some(input), tool, width: Some(width), height: Some(height) };
+        // Audio has no size; the name template then leaves {w} / {h} out.
+        let size = |n: u32| (n > 0).then_some(n);
+        let target = OutputTarget { source: Some(input), tool, width: size(width), height: size(height) };
         match output_path(app, &state, &settings, &staged, &target, policy)? {
             Resolved::Write(dest) => {
                 std::fs::copy(&staged, &dest)?;
@@ -148,6 +157,7 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
         Some("quarter") => format!("{label} 1/4"),
         Some("x2") => format!("{label} \u{d7}2"),
         Some("x4") => format!("{label} \u{d7}4"),
+        Some("strip") => format!("{label}: strip all"),
         _ => label,
     };
     let (mut saved, mut before, mut after, mut no_gain, mut failed) = (0, 0u64, 0u64, 0, 0);

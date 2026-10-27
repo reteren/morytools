@@ -21,7 +21,9 @@
 | `imageproc` | гомография (Texture Ripper) | MIT | 5 |
 | `ort` / ONNX Runtime | нейросети | MIT / Apache-2.0 | 7 |
 | `ico` 0.6 | ICO/CUR | MIT | 9 |
-| `kamadak-exif`, `img-parts`, `little_exif` | метаданные | BSD-2, MIT/Apache | 9 |
+| `kamadak-exif` 0.6 | EXIF: чтение и пересборка (Metadata) | BSD-2 | 9 |
+| `roxmltree` 0.21 | XMP (Metadata) | MIT / Apache-2.0 | 9 |
+| `miniz_oxide` 0.8 | сжатые PNG-тексты и iCCP (Metadata) | MIT / Apache-2.0 / Zlib | 9 |
 | `palette` | цветовые пространства | MIT / Apache-2.0 | 9 |
 | `rectangle-pack` или `crunch` | упаковка | MIT / Apache-2.0 | 5, 9 |
 | `resvg` 0.49 (+ `usvg`, `tiny-skia`, `fontdb`) | SVG → растр (ICO Generator) | Apache-2.0 / MIT | 9 |

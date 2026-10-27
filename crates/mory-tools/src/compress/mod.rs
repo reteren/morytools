@@ -110,7 +110,7 @@ pub(crate) fn load_source(data: &[u8]) -> MoryResult<Source> {
 
 /// sRGB profiles name themselves in the description tag, as ASCII (`desc`,
 /// ICC v2) or UTF-16BE (`mluc`, ICC v4).
-fn is_srgb(icc: &[u8]) -> bool {
+pub(crate) fn is_srgb(icc: &[u8]) -> bool {
     let ascii = icc.windows(4).any(|w| w == b"sRGB");
     let utf16 = icc.windows(8).any(|w| w == b"\0s\0R\0G\0B");
     ascii || utf16

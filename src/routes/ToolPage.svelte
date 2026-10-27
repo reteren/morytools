@@ -12,6 +12,7 @@
   import CompressTool from '../tools/compress/CompressTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
+  import MetadataTool from '../tools/metadata/MetadataTool.svelte'
   import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
   import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
@@ -43,6 +44,8 @@
       <RemoveBackgroundTool />
     {:else if tool === 'ico-generator'}
       <IcoGeneratorTool />
+    {:else if tool === 'metadata'}
+      <MetadataTool />
     {:else}
       <Planned {tool} />
     {/if}

@@ -221,6 +221,35 @@ export interface IcoEntry {
   bytes: number
 }
 
+// ---- Metadata (mirrors `mory_tools::metadata`) ----------------------------------
+
+export type StripMode = 'all' | 'gps' | 'camera' | 'keep-copyright'
+
+export interface StripParams {
+  mode: StripMode
+}
+
+export interface MetaField {
+  name: string
+  value: string
+  private: boolean
+}
+
+export interface MetaGroup {
+  /** file, exif, gps, xmp, iptc, icc, text, comment, other, tags */
+  id: string
+  fields: MetaField[]
+}
+
+export interface MetadataReport {
+  groups: MetaGroup[]
+  position: { lat: number; lon: number } | null
+  /** Modes this file supports; video and audio only 'all'. */
+  modes: StripMode[]
+  width: number | null
+  height: number | null
+}
+
 /** Mirrors `mory_sidecar::install::Manifest`. */
 export interface PackManifest {
   id: string

@@ -12,6 +12,8 @@
 //! morytools-cli ico <input> [--sizes 16,32,48,256|--windows|--favicon|--all] [--cur x,y] [--png]
 //!                   [--filter lanczos|nearest] [-o <output.ico|.cur|.zip>]
 //!                   (an .ico / .cur input without -o lists its images)
+//! morytools-cli meta <input> [--json] | meta <input> --strip [all|gps|camera|copyright] [-o <output>]
+//!                    (video and audio go through the FFmpeg pack)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -52,12 +54,13 @@ fn main() -> ExitCode {
         Some("rip") => cmd_rip(&args[1..]),
         Some("upscale") => cmd_upscale(&args[1..]),
         Some("ico") => cmd_ico(&args[1..]),
+        Some("meta") => cmd_meta(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -397,6 +400,58 @@ fn cmd_ico(args: &[String]) -> Result<(), MoryError> {
         .unwrap_or_else(|| default_output(&input, ToolId::IcoGenerator).with_extension(output.extension()));
     let out = ico_generator::run(&input, &out_path, &params, &JobContext::detached())?;
     println!("{} -> {} ({} bytes)", input.display(), out_path.display(), out.bytes);
+    Ok(())
+}
+
+fn cmd_meta(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::metadata::{self, StripMode, StripParams};
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let image = metadata::is_image(&input);
+    if args.iter().any(|a| a == "--strip") {
+        let mode = match flag_value(args, "--strip").filter(|v| !v.starts_with('-')) {
+            None | Some("all") => StripMode::All,
+            Some("gps") => StripMode::Gps,
+            Some("camera") => StripMode::Camera,
+            Some("copyright") => StripMode::KeepCopyright,
+            Some(other) => {
+                return Err(MoryError::InvalidParams(format!("--strip {other}: all|gps|camera|copyright")))
+            }
+        };
+        let output = flag_value(args, "-o")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_output(&input, ToolId::Metadata));
+        let ctx = JobContext::detached();
+        let out = if image {
+            metadata::strip_image(&input, &output, &StripParams { mode }, &ctx)?
+        } else {
+            if mode != StripMode::All {
+                return Err(MoryError::InvalidParams("video and audio: only --strip all".into()));
+            }
+            metadata::av::strip(&packs().ffmpeg()?, &input, &output, &ctx)?
+        };
+        println!("{} -> {} ({} bytes)", input.display(), output.display(), out.bytes);
+        return Ok(());
+    }
+    let report = if image {
+        metadata::read_image(&input)?
+    } else {
+        metadata::av::read(&packs().ffprobe()?, &input, &JobContext::detached())?
+    };
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| MoryError::Other(e.to_string()))?);
+        return Ok(());
+    }
+    for group in &report.groups {
+        println!("[{}]", group.id);
+        for f in &group.fields {
+            let mark = if f.private { " (private)" } else { "" };
+            let value: String = f.value.chars().take(200).collect();
+            println!("  {}: {value}{mark}", f.name);
+        }
+    }
+    if let Some(p) = report.position {
+        println!("position: {:.6}, {:.6}", p.lat, p.lon);
+    }
     Ok(())
 }
 

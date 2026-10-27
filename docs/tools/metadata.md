@@ -38,3 +38,17 @@
 | `little_exif` | запись EXIF (правка полей) | MIT / Apache-2.0 |
 | ExifTool — https://exiftool.org | эталон, читает всё; опциональный пакет для полного покрытия | Perl Artistic / GPL |
 | `ffprobe` / `ffmpeg` | видео и аудио | пакет FFmpeg |
+
+## Как сделано (Фаза 9, 0.3.7)
+
+- Форматы: JPEG, PNG (и APNG), WebP — в процессе; видео и аудио — через пакет FFmpeg. GIF, TIFF, HEIC, AVIF и PDF пока не открываются (D-032).
+- `mory-tools/src/metadata/blocks.rs`: свой разбор сегментов JPEG, чанков PNG и RIFF WebP. Файл режется на блоки как есть; запись — оставленные блоки подряд, поэтому сжатые пиксели не меняются ни на байт (тест и проверка на фото Canon 5184×3456: данные скана совпадают во всех режимах). У WebP пересчитываются размер RIFF и флаги VP8X. Не используются `img-parts` и `little_exif` — разбор свой (D-032).
+- Чтение: EXIF — `kamadak-exif` (поля с единицами, GPS → десятичные градусы), XMP — `roxmltree` (свойства `prefix:Name`, списки через «; »), IPTC-IIM из ресурса Photoshop 0x0404, имя ICC-профиля (`desc` v2 / `mluc` v4), PNG `tEXt` / `zTXt` / `iTXt` (включая `parameters`, `prompt`, `workflow`), JPEG `COM`, прочие блоки (APPn, `tIME`, MPF) — по имени и размеру. Видео и аудио — теги формата и потоков из `ffprobe`; GPS телефона (`location`, ISO 6709) разбирается в координаты.
+- Приватные поля (оранжевые, с пометкой): весь GPS, серийные номера камеры и объектива, имя владельца, `ImageUniqueID`; в XMP — поля с GPS / SerialNumber / OwnerName; в IPTC — город, место, область, страна; в видео — теги с location / GPS.
+- «Copy map link» — ссылка OpenStreetMap в буфер; приложение в сеть не ходит.
+- Режимы (картинки): **Everything** — всё, кроме ориентации (остаётся EXIF из одного поля Orientation) и не-sRGB ICC; **Only location** — GPS из EXIF и весь XMP, если в нём есть GPS; **Only camera and lens info** — Make/Model, серийники, объектив, параметры съёмки из EXIF и XMP с `tiff:Make` / `aux:` и т. п.; **Everything except copyright** — остаются EXIF Copyright / Artist (и ориентация), PNG-тексты `Copyright` / `Author`, не-sRGB ICC. При любой пересборке EXIF выпадают MakerNote и миниатюра (D-032).
+- Видео и аудио: только «Everything» — `ffmpeg -map 0 -dn -map_metadata -1 -map_chapters -1 -c copy` с `bitexact` (без тега «encoder»). Потоки копируются, data-потоки (дорожка геометок iPhone) удаляются, обложка MP3 остаётся.
+- После Strip в центре можно переключить «Original / After strip». «Export JSON…» пишет отчёт оригинала в выбранный файл. Пакетно — «Strip all files».
+- Меню Проводника: «Metadata ▸ Strip all» (быстрое действие, `<name>_clean.<ext>`) · «View…» — на JPEG / PNG / WebP и (с пакетом FFmpeg) видео и аудио.
+- CLI: `morytools-cli meta <input> [--json]`, `meta <input> --strip [all|gps|camera|copyright] [-o out]`.
+- Правка полей («Позже» в спеке) не сделана.

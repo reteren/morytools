@@ -19,6 +19,8 @@ import {
   type NobgParams,
   type RipParams,
   type IcoEntry,
+  type MetadataReport,
+  type StripParams,
   type IcoParams,
   type IcoResult,
   type CropStretchParams,
@@ -84,6 +86,14 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
+
+export const metadataRead = (path: string) => invoke<MetadataReport>('metadata_read', { path })
+
+export const metadataStrip = (jobId: string, input: string, params: StripParams) =>
+  invoke<StagedResult>('metadata_strip', { jobId, input, params })
+
+/** Writes the report of `path` as JSON to `dest` (picked in a Save dialog). */
+export const metadataExport = (path: string, dest: string) => invoke<void>('metadata_export', { path, dest })
 
 export const listPacks = () => invoke<PackInfo[]>('list_packs')
 
