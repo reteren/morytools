@@ -8,6 +8,8 @@
 //!   realesrgan\    pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin
 //!   onnxruntime\   pack.json  bin\onnxruntime.dll  bin\DirectML.dll
 //!   birefnet\      pack.json  models\birefnet.onnx      (one pack per model)
+//!   libreoffice\   pack.json  program\soffice.com  share\…  (LibreOffice as installed)
+//!   mupdf\         pack.json  bin\mutool.exe
 //!   ...
 //! ```
 //!
@@ -25,6 +27,10 @@ pub const GIFSICLE: &str = "gifsicle";
 pub const ONNXRUNTIME: &str = "onnxruntime";
 /// Remove-background models, one pack each (they are hundreds of MB).
 pub const BIREFNET: &str = "birefnet";
+/// Documents: LibreOffice headless (Converter 10c).
+pub const LIBREOFFICE: &str = "libreoffice";
+/// PDF / XPS rendering and pictures → PDF: MuPDF's mutool (Converter 10c).
+pub const MUPDF: &str = "mupdf";
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -69,6 +75,21 @@ impl Packs {
 
     pub fn realesrgan(&self) -> MoryResult<PathBuf> {
         self.exe(REALESRGAN, "realesrgan-ncnn-vulkan")
+    }
+
+    /// `packs\libreoffice\program\soffice.com` (the console front end, which
+    /// waits for the conversion), or `PackMissing`.
+    pub fn soffice(&self) -> MoryResult<PathBuf> {
+        let path = self.dir(LIBREOFFICE).join("program").join("soffice.com");
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(MoryError::PackMissing(LIBREOFFICE.to_string()))
+        }
+    }
+
+    pub fn mutool(&self) -> MoryResult<PathBuf> {
+        self.exe(MUPDF, "mutool")
     }
 
     /// `packs\onnxruntime\bin\onnxruntime.dll`, or `PackMissing`.

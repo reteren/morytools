@@ -226,15 +226,15 @@ export interface IcoEntry {
 export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
 export type GifDither = 'sierra' | 'bayer' | 'floyd-steinberg' | 'none'
 
-/** A format a file converts into; `pack` it needs (`ffmpeg`) or null. */
+/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`). */
 export interface ConvertTarget {
   format: string
-  pack: string | null
+  packs: string[]
 }
 
 export interface FormatGroup {
   format: string
-  group: 'image' | 'video' | 'audio' | 'frames'
+  group: 'image' | 'document' | 'sheet' | 'slides' | 'video' | 'audio' | 'frames'
 }
 
 export interface ConvertParams {
@@ -266,6 +266,8 @@ export interface ConvertParams {
   /** A zip of frames plays at this rate. */
   framesFps: number
   cpuOnly: boolean
+  /** PDF / XPS pages as pictures. */
+  pdfDpi: number
 }
 
 // ---- Sprite Sheet (mirrors `mory_tools::sprite_sheet`) ---------------------------

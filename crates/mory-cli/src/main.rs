@@ -22,7 +22,9 @@
 //! morytools-cli convert <input> <format> [--quality N] [--lossless] [--speed 1-10] [--dds bc1|bc3|bc7|rgba]
 //!                       [--no-mips] [--svg-scale N] [--video-quality 0-100] [--audio-kbps N] [--fps N]
 //!                       [--width N] [--every N] [--start ms] [--end ms] [--reencode] [--once] [--cpu] [-o <output>]
-//!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack)
+//!                       [--dpi N]
+//!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack;
+//!                       documents through LibreOffice, PDF / XPS pages through MuPDF)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -252,7 +254,8 @@ fn cmd_pack(args: &[String]) -> Result<(), MoryError> {
             let source =
                 install::source(id).ok_or_else(|| MoryError::InvalidParams(format!("unknown pack {id}")))?;
             std::fs::create_dir_all(packs.root())?;
-            let zip = packs.root().join(format!(".download-{id}.zip"));
+            let ext = source.url.rsplit('.').next().unwrap_or("zip");
+            let zip = packs.root().join(format!(".download-{id}.{ext}"));
             let result = install::download(source, &zip, &ctx, 0.8)
                 .and_then(|()| install::install_zip(&packs, &zip, &ctx, 0.8));
             let _ = std::fs::remove_file(&zip);
@@ -479,20 +482,27 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
     p.remux = !args.iter().any(|a| a == "--reencode");
     p.loop_forever = !args.iter().any(|a| a == "--once");
     p.cpu_only = args.iter().any(|a| a == "--cpu");
-    let media = {
+    if let Some(d) = parse_u32(args, "--dpi")? {
+        p.pdf_dpi = d;
+    }
+    let tools = {
         let packs = packs();
-        packs
-            .ffmpeg()
-            .ok()
-            .zip(packs.ffprobe().ok())
-            .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe })
+        converter::Tools {
+            media: packs
+                .ffmpeg()
+                .ok()
+                .zip(packs.ffprobe().ok())
+                .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe }),
+            soffice: packs.soffice().ok(),
+            mutool: packs.mutool().ok(),
+        }
     };
     let work = std::env::temp_dir().join("morytools").join(format!("convert-cli-{}", std::process::id()));
-    let out = converter::run(&input, &output, &p, media.as_ref(), &work, &JobContext::detached())?;
+    let out = converter::run(&input, &output, &p, &tools, &work, &JobContext::detached())?;
     println!(
         "{} -> {} ({}x{}, {} bytes)",
         input.display(),
-        output.display(),
+        out.path.display(),
         out.width,
         out.height,
         out.bytes

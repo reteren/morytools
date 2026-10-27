@@ -62,6 +62,7 @@ pub fn run(
     let mut output = RunOutput::default();
     let status = loop {
         if ctx.cancel_token().is_cancelled() {
+            kill_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return Err(MoryError::Cancelled);
@@ -131,6 +132,19 @@ fn spawn_reader(
         }
     })
 }
+
+/// Programs that start their own worker (LibreOffice's soffice.com runs
+/// soffice.bin) leave it behind on a plain kill: take the whole tree.
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+    hide_console(&mut cmd);
+    let _ = cmd.status();
+}
+
+#[cfg(not(windows))]
+fn kill_tree(_pid: u32) {}
 
 /// No black console window flashing up for every FFmpeg call.
 #[cfg(windows)]

@@ -1,6 +1,7 @@
 <!--
   Converter (docs/tools/converter.md): 10a pictures (built in), 10b video,
-  audio and animations (FFmpeg pack; GIF ↔ WebP and frames built in).
+  audio and animations (FFmpeg pack; GIF ↔ WebP and frames built in), 10c
+  documents (LibreOffice pack) and PDF / XPS pages (MuPDF pack).
 
     file list (left) · the original or the result (center) · target format and its options (right)
 
@@ -50,13 +51,16 @@
   const PICTURES = ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'avif', 'gif', 'bmp', 'ico', 'svg']
   const VIDEOS = ['mp4', 'm4v', 'webm', 'mov']
   const SOUNDS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'wav']
+  /** Shown by WebView2's own viewer. */
+  const PAGES = ['pdf', 'html', 'htm', 'txt']
   /** Audio formats without a bit rate. */
   const LOSSLESS_AUDIO = ['flac', 'wav', 'aiff']
   const KBPS = ['96', '128', '160', '192', '256', '320'] as const
 
   let items = $state<Item[]>([])
   let order = $state<FormatGroup[]>([])
-  let ffmpegReady = $state<boolean | null>(null)
+  /** Installed packs; null until known. */
+  let installed = $state<Set<string> | null>(null)
   let selected = $state(0)
   let target = $state('png')
   let showResult = $state(true)
@@ -84,6 +88,7 @@
     endMs: null,
     framesFps: 12,
     cpuOnly: false,
+    pdfDpi: 150,
   })
   let batchCancelled = false
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
@@ -104,8 +109,11 @@
   })
   const groupOf = (format: string) => order.find((f) => f.format === format)?.group ?? 'image'
   const kind = $derived(groupOf(target))
-  const needsPack = $derived(current?.targets.find((x) => x.format === target)?.pack ?? null)
-  const blocked = $derived(needsPack === 'ffmpeg' && ffmpegReady === false)
+  const chosen = $derived(current?.targets.find((x) => x.format === target) ?? null)
+  const missing = $derived(installed ? (chosen?.packs ?? []).filter((p) => !installed!.has(p)) : [])
+  const blocked = $derived(missing.length > 0)
+  /** Pages rendered by MuPDF: the DPI applies. */
+  const pages = $derived(!!chosen?.packs.includes('mupdf') && (target === 'png' || target === 'jpg'))
   const fromMedia = $derived(current ? current.info.kind === 'video' || current.info.kind === 'audio' : false)
   const fromMoving = $derived(current ? fromMedia || current.info.kind === 'animated' || current.info.ext === 'webp' : false)
   const fromZip = $derived(current?.info.ext === 'zip')
@@ -113,7 +121,8 @@
   const backgroundHex = $derived('#' + params.background.map((v) => v.toString(16).padStart(2, '0')).join(''))
   const shown = $derived.by(() => {
     if (!current) return null
-    if (showResult && current.result) return { path: current.result.path, ext: target }
+    // Many pages come back as a zip: the result's own extension decides.
+    if (showResult && current.result) return { path: current.result.path, ext: current.result.path.split('.').pop()!.toLowerCase() }
     return { path: current.info.path, ext: current.info.ext }
   })
 
@@ -135,9 +144,9 @@
 
   async function loadPacks(): Promise<void> {
     try {
-      ffmpegReady = !!(await ipc.listPacks()).find((p) => p.id === 'ffmpeg')?.installed
+      installed = new Set((await ipc.listPacks()).filter((p) => p.installed).map((p) => p.id))
     } catch {
-      ffmpegReady = null
+      installed = null
     }
   }
 
@@ -226,7 +235,7 @@
       }
     } catch (e) {
       const error = ipc.asMoryError(e)
-      if (error.code === 'packMissing') ffmpegReady = false
+      if (error.code === 'packMissing') void loadPacks()
       item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : error
     } finally {
       cancelledJobIds.delete(jobId)
@@ -464,6 +473,8 @@
         {:else if VIDEOS.includes(shown.ext)}
           <!-- svelte-ignore a11y_media_has_caption -->
           <video class="picture" src={ipc.fileUrl(shown.path)} controls></video>
+        {:else if PAGES.includes(shown.ext)}
+          <iframe class="picture page" src={ipc.fileUrl(shown.path)} title={current.info.name}></iframe>
         {:else if SOUNDS.includes(shown.ext)}
           <div class="card">
             <span class="big">{shown.ext.toUpperCase()}</span>
@@ -496,8 +507,14 @@
       <p class="small muted">{t(`convert.about.${target}`)}</p>
 
       {#if blocked}
-        <p class="small">{t('convert.needsFfmpeg')}</p>
-        <PackCard id="ffmpeg" onChange={(ok) => (ffmpegReady = ok)} />
+        <p class="small">{t('convert.needsPacks')}</p>
+        {#each missing as id (id)}
+          <PackCard {id} onChange={() => void loadPacks()} />
+        {/each}
+      {/if}
+      {#if pages}
+        <p class="small muted">{t('convert.pagesTip')}</p>
+        {@render number(t('convert.dpi'), params.pdfDpi, 36, 600, (v) => (params.pdfDpi = Math.round(v)))}
       {/if}
 
       <!-- pictures (10a) -->
@@ -751,6 +768,13 @@
     min-height: 0;
     max-width: 100%;
     object-fit: contain;
+  }
+
+  .picture.page {
+    width: 100%;
+    border: 1px solid var(--border-1);
+    border-radius: var(--r-sm);
+    background: var(--bg-0);
   }
 
   .card {

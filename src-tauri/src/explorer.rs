@@ -22,10 +22,10 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
             && match tool {
                 mory_core::ToolId::Upscale => upscale_ready,
                 mory_core::ToolId::RemoveBackground => nobg_ready,
-                // Pictures convert built in; video and audio need FFmpeg.
-                mory_core::ToolId::Converter => {
-                    !mory_tools::converter::input_needs_ffmpeg(ext) || ffmpeg_ready
-                }
+                // Something this file converts into with the packs at hand.
+                mory_core::ToolId::Converter => mory_tools::converter::targets(ext)
+                    .iter()
+                    .any(|t| t.packs.iter().all(|p| packs.is_installed(p))),
                 // Video and audio go through the FFmpeg pack.
                 _ if mory_tools::needs_ffmpeg(ext) => ffmpeg_ready,
                 _ => true,

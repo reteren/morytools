@@ -94,8 +94,18 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
         }
         ToolId::Converter => {
             let work = crate::commands::converter_work(&format!("quick-{}", stem_hash(input)));
-            let media = crate::commands::converter_media();
-            let out = converter::run(input, staged, &ConvertParams::default(), media.as_ref(), &work, &ctx)?;
+            let out = converter::run(
+                input,
+                staged,
+                &ConvertParams::default(),
+                &crate::commands::converter_tools(),
+                &work,
+                &ctx,
+            )?;
+            if out.path != staged {
+                // Pages as a zip: the quick action saves what was made.
+                std::fs::rename(&out.path, staged)?;
+            }
             Ok((out.width, out.height))
         }
         ToolId::Metadata => {

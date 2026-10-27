@@ -22,7 +22,7 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, BIREFNET, FFMPEG, ONNXRUNTIME, REALESRGAN};
+use crate::packs::{Packs, BIREFNET, FFMPEG, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -49,6 +49,10 @@ pub enum Layout {
     Zip(fn(&str) -> Option<String>),
     /// One file copied to this path inside the pack.
     File(&'static str),
+    /// A Windows Installer package, unpacked with an administrative install
+    /// (`msiexec /a`: no admin rights, nothing registered), then mapped like
+    /// a zip.
+    Msi(fn(&str) -> Option<String>),
 }
 
 /// An upstream file we know how to install.
@@ -61,6 +65,36 @@ pub struct Source {
     pub layout: Layout,
     /// License texts we add, since the upstream file carries none.
     pub licenses: &'static [(&'static str, &'static str)],
+}
+
+/// LibreOffice's administrative image: the program and its data, the fonts
+/// it brings (into its own font folder, where it looks for them) and the
+/// VC runtime next to soffice.bin; not the help, readmes or the MSI copy.
+fn libreoffice_map(entry: &str) -> Option<String> {
+    if entry.starts_with("program/") || entry.starts_with("share/") || entry.starts_with("presets/") {
+        return Some(entry.to_string());
+    }
+    if let Some(font) = entry.strip_prefix("Fonts/") {
+        return Some(format!("share/fonts/truetype/{font}"));
+    }
+    if let Some(dll) = entry.strip_prefix("System64/") {
+        return (!dll.contains('/')).then(|| format!("program/{dll}"));
+    }
+    match entry {
+        "license.txt" => Some("LICENSE-LibreOffice.txt".into()),
+        "NOTICE" => Some("NOTICE-LibreOffice.txt".into()),
+        _ => None,
+    }
+}
+
+/// Artifex's Windows build: only mutool (no viewers) and the AGPL text.
+fn mupdf_map(entry: &str) -> Option<String> {
+    let (_, name) = entry.split_once('/')?;
+    match name {
+        "mutool.exe" => Some("bin/mutool.exe".into()),
+        "COPYING.txt" => Some("LICENSE-MuPDF.txt".into()),
+        _ => None,
+    }
 }
 
 fn realesrgan_map(entry: &str) -> Option<String> {
@@ -109,6 +143,26 @@ pub const SOURCES: &[Source] = &[
         sha256: "e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673",
         size: 106_259_850,
         layout: Layout::Zip(ffmpeg_map),
+        licenses: &[],
+    },
+    // The Document Foundation's archive keeps every release at a fixed URL;
+    // the "stable" folder moves on. 26.2 is the mature branch (D-037).
+    Source {
+        id: LIBREOFFICE,
+        version: "26.2.6",
+        url: "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/win/x86_64/LibreOffice_26.2.6.3_Win_x86-64.msi",
+        sha256: "f9877032fd908beb9c0ddf06df4af5c2e85f419c42e14876c4cce5aae5fb2660",
+        size: 373_252_096,
+        layout: Layout::Msi(libreoffice_map),
+        licenses: &[],
+    },
+    Source {
+        id: MUPDF,
+        version: "1.28.5",
+        url: "https://casper.mupdf.com/downloads/archive/mupdf-1.28.5-windows.zip",
+        sha256: "13476a53e84f5527983158acb6442c7853b3cdc022f3b24880780dcfba1fcc99",
+        size: 94_292_330,
+        layout: Layout::Zip(mupdf_map),
         licenses: &[],
     },
     Source {
@@ -196,6 +250,9 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
     let known = SOURCES.iter().find(|s| s.sha256 == digest);
     if let Some(source @ Source { layout: Layout::File(dest), .. }) = known {
         return install_single(packs, source, dest, archive, &digest, ctx);
+    }
+    if let Some(source @ Source { layout: Layout::Msi(map), .. }) = known {
+        return install_msi(packs, source, *map, archive, ctx, from);
     }
     let map = match known {
         Some(Source { layout: Layout::Zip(map), .. }) => Some(*map),
@@ -296,6 +353,115 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
         Ok(manifest)
     })();
     commit(packs, &id, &staging, result, ctx)
+}
+
+/// Every file under `dir`, as forward-slash paths relative to it.
+fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            walk(&path, base, out)?;
+        } else if let Ok(rel) = path.strip_prefix(base) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
+/// A known MSI (already verified by hash): unpacked by `msiexec /a` into a
+/// scratch folder, then the mapped files are moved into the pack.
+fn install_msi(
+    packs: &Packs,
+    source: &Source,
+    map: fn(&str) -> Option<String>,
+    msi: &Path,
+    ctx: &JobContext,
+    from: f32,
+) -> MoryResult<Manifest> {
+    fs::create_dir_all(packs.root())?;
+    let pid = std::process::id();
+    let extract = packs.root().join(format!(".extract-{}-{pid}", source.id));
+    let staging = packs.root().join(format!(".install-{}-{pid}", source.id));
+    for dir in [&extract, &staging] {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir)?;
+    }
+    let result = (|| -> MoryResult<Manifest> {
+        msiexec_admin(msi, &extract, ctx)?;
+        ctx.progress(from + (1.0 - from) * 0.4);
+        let mut entries = Vec::new();
+        walk(&extract, &extract, &mut entries)?;
+        let mut files = Vec::new();
+        let count = entries.len().max(1);
+        for (i, name) in entries.iter().enumerate() {
+            ctx.check()?;
+            let Some(dest) = map(name) else { continue };
+            let rel = safe_relative(&dest)?;
+            let path = staging.join(&rel);
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::rename(extract.join(name), &path)?;
+            files.push(PackFile { sha256: sha256_file(&path, ctx)?, path: dest });
+            ctx.progress(from + (1.0 - from) * (0.4 + 0.55 * (i + 1) as f32 / count as f32));
+        }
+        if files.is_empty() {
+            return Err(pack_err("the installer holds no pack files"));
+        }
+        let licenses: Vec<String> = files
+            .iter()
+            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .map(|f| f.path.clone())
+            .collect();
+        let size =
+            files.iter().map(|f| fs::metadata(staging.join(&f.path)).map(|m| m.len()).unwrap_or(0)).sum();
+        let manifest = Manifest {
+            id: source.id.to_string(),
+            version: source.version.to_string(),
+            files,
+            licenses,
+            size,
+        };
+        fs::write(
+            staging.join(MANIFEST),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| pack_err(e.to_string()))?,
+        )?;
+        Ok(manifest)
+    })();
+    let _ = fs::remove_dir_all(&extract);
+    commit(packs, source.id, &staging, result, ctx)
+}
+
+/// `msiexec /a <msi> /qn TARGETDIR=<dir>`: an administrative install only
+/// unpacks the files; it needs no elevation for a folder the user owns.
+#[cfg(windows)]
+fn msiexec_admin(msi: &Path, target: &Path, ctx: &JobContext) -> MoryResult<()> {
+    use std::os::windows::process::CommandExt;
+    // msiexec wants backslashes: "C:/x.msi" is "cannot open the package".
+    let (msi, target) = (std::path::absolute(msi)?, std::path::absolute(target)?);
+    let mut cmd = std::process::Command::new("msiexec");
+    cmd.arg("/a").arg(&msi).arg("/qn").raw_arg(format!("TARGETDIR=\"{}\"", target.display()));
+    cmd.creation_flags(0x0800_0000); // no console window
+    let mut child = cmd.spawn().map_err(|e| pack_err(format!("msiexec: {e}")))?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(pack_err(format!("msiexec failed with {status}")))
+            };
+        }
+        if ctx.check().is_err() {
+            let _ = child.kill();
+            return Err(MoryError::Cancelled);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+#[cfg(not(windows))]
+fn msiexec_admin(_msi: &Path, _target: &Path, _ctx: &JobContext) -> MoryResult<()> {
+    Err(pack_err("MSI packs install on Windows only"))
 }
 
 /// Swaps a fully checked staging folder in for the pack, or throws it away.
@@ -507,6 +673,22 @@ mod tests {
         assert_eq!(onnxruntime_map("onnxruntime/LICENSE").as_deref(), Some("LICENSE-onnxruntime.txt"));
         assert_eq!(onnxruntime_map("onnxruntime/capi/onnxruntime_pybind11_state.pyd"), None);
         assert_eq!(onnxruntime_map("onnxruntime/datasets/mul_1.onnx"), None);
+    }
+
+    #[test]
+    fn libreoffice_and_mupdf_maps() {
+        assert_eq!(libreoffice_map("program/soffice.com").as_deref(), Some("program/soffice.com"));
+        assert_eq!(libreoffice_map("share/registry/main.xcd").as_deref(), Some("share/registry/main.xcd"));
+        assert_eq!(
+            libreoffice_map("Fonts/Amiri-Bold.ttf").as_deref(),
+            Some("share/fonts/truetype/Amiri-Bold.ttf")
+        );
+        assert_eq!(libreoffice_map("System64/msvcp140.dll").as_deref(), Some("program/msvcp140.dll"));
+        assert_eq!(libreoffice_map("license.txt").as_deref(), Some("LICENSE-LibreOffice.txt"));
+        assert_eq!(libreoffice_map("help/en-US/text.xhp"), None);
+        assert_eq!(libreoffice_map("lo.msi"), None);
+        assert_eq!(mupdf_map("mupdf-1.28.5-windows/mutool.exe").as_deref(), Some("bin/mutool.exe"));
+        assert_eq!(mupdf_map("mupdf-1.28.5-windows/mupdf-gl.exe"), None);
     }
 
     #[test]

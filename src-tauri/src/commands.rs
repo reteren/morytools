@@ -418,10 +418,18 @@ pub fn convert_targets(ext: String) -> Vec<Target> {
     converter::targets(&ext)
 }
 
-/// The FFmpeg pack's programs when it is installed.
-pub(crate) fn converter_media() -> Option<converter::Media> {
+/// The programs of the installed packs the converter can use.
+pub(crate) fn converter_tools() -> converter::Tools {
     let packs = packs();
-    Some(converter::Media { ffmpeg: packs.ffmpeg().ok()?, ffprobe: packs.ffprobe().ok()? })
+    converter::Tools {
+        media: packs
+            .ffmpeg()
+            .ok()
+            .zip(packs.ffprobe().ok())
+            .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe }),
+        soffice: packs.soffice().ok(),
+        mutool: packs.mutool().ok(),
+    }
 }
 
 /// Scratch folder for frames, one per job.
@@ -444,12 +452,13 @@ pub async fn convert_file(
     let out = output.clone();
     let work = converter_work(&job_id);
     let outcome = run_job(&app, &state, &job_id, move |ctx| {
-        converter::run(&input, &out, &params, converter_media().as_ref(), &work, ctx)
+        converter::run(&input, &out, &params, &converter_tools(), &work, ctx)
     })
     .await?;
     let size = |n: u32| (n > 0).then_some(n);
+    // Many pages as pictures come back as a zip next to `output`.
     Ok(StagedResult {
-        path: output.to_string_lossy().into_owned(),
+        path: outcome.path.to_string_lossy().into_owned(),
         bytes: outcome.bytes,
         width: size(outcome.width),
         height: size(outcome.height),
@@ -732,7 +741,9 @@ pub async fn install_pack(
     let manifest = run_job(&app, &state, &job_id, move |ctx| {
         let packs = packs();
         std::fs::create_dir_all(packs.root())?;
-        let zip = packs.root().join(format!(".download-{}-{}.zip", source.id, std::process::id()));
+        // Keep the upstream extension: msiexec wants an .msi.
+        let ext = source.url.rsplit('.').next().unwrap_or("zip");
+        let zip = packs.root().join(format!(".download-{}-{}.{ext}", source.id, std::process::id()));
         let result = install::download(source, &zip, ctx, 0.8)
             .and_then(|()| install::install_zip(&packs, &zip, ctx, 0.8));
         let _ = std::fs::remove_file(&zip);

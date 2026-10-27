@@ -5,7 +5,12 @@
 //!
 //! * `animation` — GIF ↔ animated WebP and frames, in Rust;
 //! * `ffmpeg` (10b) — video and audio through the FFmpeg pack;
+//! * `mupdf` (10c) — PDF / XPS pages as pictures, pictures → PDF;
+//! * `office` (10c) — documents, spreadsheets, slides: LibreOffice;
 //! * `Images` (10a) — pictures, below.
+//!
+//! When no engine makes a pair, a chain of two through PDF or PNG may
+//! (`CHAINS`): DOCX → PDF → JPG pages, WebP → PNG → PDF.
 //!
 //! 10a, pictures, all built in: every format below is decoded into pixels
 //! (EXIF orientation applied) and encoded into the target. Metadata does not
@@ -19,6 +24,8 @@
 
 pub mod animation;
 pub mod ffmpeg;
+pub mod mupdf;
+pub mod office;
 #[cfg(windows)]
 mod wic;
 
@@ -131,24 +138,101 @@ impl Engine for FfmpegEngine {
     }
 }
 
-/// In order of preference for a pair more than one engine makes.
-pub static ENGINES: &[&dyn Engine] = &[&Animation, &FfmpegEngine, &Images];
+/// 10c: PDF and XPS pages, pictures → PDF (the MuPDF pack).
+struct MupdfEngine;
 
-/// A format a file converts into, and the pack that needs.
+impl Engine for MupdfEngine {
+    fn id(&self) -> &'static str {
+        "mupdf"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("mupdf")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        mupdf::targets(ext)
+    }
+}
+
+/// 10c: documents (the LibreOffice pack).
+struct OfficeEngine;
+
+impl Engine for OfficeEngine {
+    fn id(&self) -> &'static str {
+        "libreoffice"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("libreoffice")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        office::targets(ext)
+    }
+}
+
+/// In order of preference for a pair more than one engine makes.
+pub static ENGINES: &[&dyn Engine] = &[&Animation, &FfmpegEngine, &MupdfEngine, &OfficeEngine, &Images];
+
+/// Two-step routes: through this format, only to these targets.
+const CHAINS: &[(&str, &[&str])] = &[("pdf", &["png", "jpg"]), ("png", &["pdf"])];
+
+/// A format a file converts into, and the packs that takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Target {
     pub format: &'static str,
-    pub pack: Option<&'static str>,
+    pub packs: Vec<&'static str>,
 }
 
 /// Every format the converter writes, with its group for the UI
-/// (`image`, `video`, `audio`, `frames`), in display order.
+/// (`image`, `video`, `audio`, `frames`, `document`, `sheet`, `slides`),
+/// in display order.
 pub fn formats() -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = WRITE.iter().map(|f| (*f, "image")).collect();
+    out.extend(["pdf", "docx", "odt", "rtf", "doc", "txt", "html"].map(|f| (f, "document")));
+    out.extend(["xlsx", "ods", "xls", "csv"].map(|f| (f, "sheet")));
+    out.extend(["pptx", "odp", "ppt"].map(|f| (f, "slides")));
     out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
     out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
     out.push(("zip", "frames"));
     out
+}
+
+/// How a pair is made.
+enum Route {
+    Direct(&'static dyn Engine),
+    /// First engine to `mid`, second from `mid` to the target.
+    Chain(&'static dyn Engine, &'static str, &'static dyn Engine),
+}
+
+fn first_engine(ext: &str, target: &str) -> Option<&'static dyn Engine> {
+    ENGINES.iter().copied().find(|e| e.targets(ext).contains(&target))
+}
+
+fn chain(ext: &str, target: &str) -> Option<Route> {
+    CHAINS.iter().find_map(|(mid, to)| {
+        if !to.contains(&target) || ext == *mid || canonical(ext) == target {
+            return None;
+        }
+        let a = first_engine(ext, mid)?;
+        let b = first_engine(mid, target)?;
+        // Only through a picture of the whole file, or a PDF: not through
+        // a video's first frame or the like.
+        (a.id() != "ffmpeg").then_some(Route::Chain(a, mid, b))
+    })
+}
+
+fn packs_of(route: &Route) -> Vec<&'static str> {
+    let mut packs = Vec::new();
+    let engines: Vec<&dyn Engine> = match route {
+        Route::Direct(e) => vec![*e],
+        Route::Chain(a, _, b) => vec![*a, *b],
+    };
+    for e in engines {
+        if let Some(p) = e.pack() {
+            if !packs.contains(&p) {
+                packs.push(p);
+            }
+        }
+    }
+    packs
 }
 
 fn normalized(ext: &str) -> String {
@@ -163,7 +247,17 @@ pub fn targets(ext: &str) -> Vec<Target> {
     for engine in ENGINES {
         for format in engine.targets(&ext) {
             if !found.iter().any(|t| t.format == format) {
-                found.push(Target { format, pack: engine.pack() });
+                found.push(Target { format, packs: engine.pack().into_iter().collect() });
+            }
+        }
+    }
+    for (_, to) in CHAINS {
+        for format in to.iter().copied() {
+            if found.iter().any(|t| t.format == format) {
+                continue;
+            }
+            if let Some(route) = chain(&ext, format) {
+                found.push(Target { format, packs: packs_of(&route) });
             }
         }
     }
@@ -246,6 +340,8 @@ pub struct ConvertParams {
     pub frames_fps: f64,
     /// Never use the graphics card for video.
     pub cpu_only: bool,
+    /// PDF / XPS pages as pictures: dots per inch.
+    pub pdf_dpi: u32,
 }
 
 impl Default for ConvertParams {
@@ -272,6 +368,7 @@ impl Default for ConvertParams {
             end_ms: None,
             frames_fps: 12.0,
             cpu_only: false,
+            pdf_dpi: 150,
         }
     }
 }
@@ -282,9 +379,21 @@ pub struct Media {
     pub ffprobe: PathBuf,
 }
 
+/// The programs of every pack that is installed.
+#[derive(Default)]
+pub struct Tools {
+    pub media: Option<Media>,
+    pub soffice: Option<PathBuf>,
+    pub mutool: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConvertOutcome {
+    /// Where the result is: the output path, or a zip next to it when a
+    /// document of many pages became pictures.
+    #[serde(skip)]
+    pub path: PathBuf,
     pub bytes: u64,
     pub width: u32,
     pub height: u32,
@@ -488,45 +597,93 @@ fn encode(
     }
 }
 
+/// The route for a pair: the first engine that makes it (the animation one
+/// only when the file really moves, or for frames), else a chain.
+fn route(input: &Path, ext: &str, target: &str) -> Option<Route> {
+    for engine in ENGINES.iter().copied() {
+        if !engine.targets(ext).contains(&target) {
+            continue;
+        }
+        if engine.id() == "builtin-animation" && target != "zip" && !animation::is_animated(input) {
+            continue;
+        }
+        return Some(Route::Direct(engine));
+    }
+    chain(ext, target)
+}
+
 /// Converts `input` into `output`; the target format is `output`'s
-/// extension. `media` is the FFmpeg pack (needed for video and audio);
-/// `work` is a scratch folder for frames.
+/// extension. `tools` are the installed packs; `work` is a scratch folder.
 pub fn run(
     input: &Path,
     output: &Path,
     p: &ConvertParams,
-    media: Option<&Media>,
+    tools: &Tools,
     work: &Path,
     ctx: &JobContext,
 ) -> MoryResult<ConvertOutcome> {
     let ext = media::extension(input);
     let target = canonical(&media::extension(output)).to_string();
-    let offered = |engine: &dyn Engine| engine.targets(&ext).contains(&target.as_str());
     // A picture into its own format is a plain re-encode: the UI does not
     // offer it, the CLI and tests may ask for it.
     let same_picture =
         canonical(&ext) == target && READ.contains(&ext.as_str()) && WRITE.contains(&target.as_str());
-    if !same_picture && !targets(&ext).iter().any(|t| t.format == target) {
-        return Err(MoryError::Unsupported(format!("{ext} → {target}")));
-    }
+    let route = if same_picture { Some(Route::Direct(&Images)) } else { route(input, &ext, &target) };
+    let route = route.ok_or_else(|| MoryError::Unsupported(format!("{ext} → {target}")))?;
     ctx.check()?;
-    let result = if offered(&Animation) && (target == "zip" || animation::is_animated(input)) {
-        run_animation(input, output, p, ctx)
-    } else if offered(&FfmpegEngine) {
-        let m = media.ok_or_else(|| MoryError::PackMissing("ffmpeg".into()))?;
-        ffmpeg::convert(m, input, output, p, work, ctx)
-    } else {
-        return run_image(input, output, &target, p, ctx);
+    let result = match route {
+        Route::Direct(engine) => with_engine(engine, input, output, p, tools, &work.join("a"), ctx),
+        Route::Chain(a, mid, b) => {
+            fs::create_dir_all(work)?;
+            // Named like the source: page pictures inside a zip are named after it.
+            let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("document");
+            let step = work.join(format!("{stem}.{mid}"));
+            let first = with_engine(a, input, &step, p, tools, &work.join("a"), ctx);
+            let second =
+                first.and_then(|(made, _, _)| with_engine(b, &made, output, p, tools, &work.join("b"), ctx));
+            let _ = fs::remove_file(&step);
+            second
+        }
     };
-    let (width, height) = match result {
-        Ok(size) => size,
+    let _ = fs::remove_dir_all(work);
+    let (path, width, height) = match result {
+        Ok(made) => made,
         Err(e) => {
             let _ = fs::remove_file(output);
             return Err(e);
         }
     };
     ctx.progress(1.0);
-    Ok(ConvertOutcome { bytes: fs::metadata(output)?.len(), width, height })
+    Ok(ConvertOutcome { bytes: fs::metadata(&path)?.len(), path, width, height })
+}
+
+/// One engine, one step; where the result went and its size.
+fn with_engine(
+    engine: &dyn Engine,
+    input: &Path,
+    output: &Path,
+    p: &ConvertParams,
+    tools: &Tools,
+    work: &Path,
+    ctx: &JobContext,
+) -> MoryResult<(PathBuf, u32, u32)> {
+    let missing = || MoryError::PackMissing(engine.pack().unwrap_or_default().to_string());
+    let at = |(w, h): (u32, u32)| (output.to_path_buf(), w, h);
+    match engine.id() {
+        "builtin-animation" => run_animation(input, output, p, ctx).map(at),
+        "ffmpeg" => {
+            ffmpeg::convert(tools.media.as_ref().ok_or_else(missing)?, input, output, p, work, ctx).map(at)
+        }
+        "mupdf" => mupdf::convert(tools.mutool.as_deref().ok_or_else(missing)?, input, output, p, work, ctx),
+        "libreoffice" => {
+            office::convert(tools.soffice.as_deref().ok_or_else(missing)?, input, output, work, ctx)
+                .map(|()| (output.to_path_buf(), 0, 0))
+        }
+        _ => {
+            let target = canonical(&media::extension(output)).to_string();
+            run_image(input, output, &target, p, ctx).map(at)
+        }
+    }
 }
 
 fn run_animation(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<(u32, u32)> {
@@ -548,17 +705,12 @@ fn run_image(
     target: &str,
     p: &ConvertParams,
     ctx: &JobContext,
-) -> MoryResult<ConvertOutcome> {
+) -> MoryResult<(u32, u32)> {
     let decoded = decode(input, p)?;
     ctx.progress(0.4);
     ctx.check()?;
-    let result = encode(&decoded, target, output, p, ctx);
-    if result.is_err() {
-        let _ = fs::remove_file(output);
-    }
-    result?;
-    ctx.progress(1.0);
-    let (width, height) = match target {
+    encode(&decoded, target, output, p, ctx)?;
+    Ok(match target {
         // The largest icon size, not the source.
         "ico" | "cur" => ico_generator::entries(output)?
             .iter()
@@ -566,8 +718,7 @@ fn run_image(
             .max()
             .unwrap_or((0, 0)),
         _ => (decoded.image.width(), decoded.image.height()),
-    };
-    Ok(ConvertOutcome { bytes: fs::metadata(output)?.len(), width, height })
+    })
 }
 
 /// Quick checks a converted file decodes: used by tests and the CLI.
@@ -582,7 +733,7 @@ mod tests {
 
     /// `run` without FFmpeg, as the picture tests need.
     fn run_t(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<ConvertOutcome> {
-        run(input, output, p, None, &std::env::temp_dir().join("morytools-convert-test"), ctx)
+        run(input, output, p, &Tools::default(), &std::env::temp_dir().join("morytools-convert-test"), ctx)
     }
 
     fn fmts(ext: &str) -> Vec<&'static str> {
@@ -602,22 +753,35 @@ mod tests {
     fn targets_leave_out_the_own_format() {
         assert!(!fmts("JPEG").contains(&"jpg") && fmts("jpeg").contains(&"png"));
         assert!(!fmts("tif").contains(&"tiff"));
-        assert_eq!(fmts("svg").len(), WRITE.len());
+        assert_eq!(fmts("svg").len(), WRITE.len() + 1); // + PDF through PNG
         assert!(fmts("eps").is_empty());
         // Video: other containers, GIF, frames and sound, all through FFmpeg.
         let mp4 = targets("mp4");
-        assert!(mp4.iter().all(|t| t.pack == Some("ffmpeg")));
+        assert!(mp4.iter().all(|t| t.packs == ["ffmpeg"]));
         let mp4: Vec<_> = mp4.iter().map(|t| t.format).collect();
         assert!(
             mp4.contains(&"mkv") && mp4.contains(&"gif") && mp4.contains(&"mp3") && !mp4.contains(&"mp4")
         );
         // GIF: WebP and frames built in, video with the pack, in display order.
         let gif = targets("gif");
-        assert!(gif.contains(&Target { format: "webp", pack: None }));
-        assert!(gif.contains(&Target { format: "mp4", pack: Some("ffmpeg") }));
+        assert!(gif.contains(&Target { format: "webp", packs: vec![] }));
+        assert!(gif.contains(&Target { format: "mp4", packs: vec!["ffmpeg"] }));
         let order: Vec<_> = gif.iter().map(|t| t.format).collect();
         assert!(order.iter().position(|f| *f == "png") < order.iter().position(|f| *f == "mp4"));
         assert_eq!(fmts("flac"), ["mp3", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wma"]);
+        // Documents: LibreOffice directly, pictures of the pages through a PDF.
+        let docx = targets("docx");
+        assert!(docx.contains(&Target { format: "pdf", packs: vec!["libreoffice"] }));
+        assert!(docx.contains(&Target { format: "jpg", packs: vec!["libreoffice", "mupdf"] }));
+        let pdf = fmts("pdf");
+        assert!(
+            pdf.contains(&"png") && pdf.contains(&"docx") && pdf.contains(&"pptx") && !pdf.contains(&"xlsx")
+        );
+        // A picture MuPDF cannot open goes to PDF through PNG.
+        assert!(targets("webp").contains(&Target { format: "pdf", packs: vec!["mupdf"] }));
+        assert!(targets("png").contains(&Target { format: "pdf", packs: vec!["mupdf"] }));
+        // ...but a video does not become a PDF of its first frame.
+        assert!(!fmts("mp4").contains(&"pdf"));
     }
 
     #[test]
@@ -697,7 +861,7 @@ mod tests {
         let input = source(dir.path());
         let ctx = JobContext::detached();
         assert!(matches!(
-            run_t(&input, &dir.path().join("o.pdf"), &ConvertParams::default(), &ctx),
+            run_t(&input, &dir.path().join("o.xlsx"), &ConvertParams::default(), &ctx),
             Err(MoryError::Unsupported(_))
         ));
         // An animated GIF to video without the pack says which pack.

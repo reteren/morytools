@@ -212,6 +212,21 @@ pub fn write_zip(frames: &[Timed], stem: &str, output: &Path, ctx: &JobContext) 
     Ok(())
 }
 
+/// Files as they are, by name, into one zip (pages rendered by MuPDF).
+pub fn zip_files(files: &[PathBuf], output: &Path, ctx: &JobContext) -> MoryResult<()> {
+    let zip_err = |e: zip::result::ZipError| MoryError::Other(format!("zip: {e}"));
+    let mut zip = zip::ZipWriter::new(BufWriter::new(File::create(output)?));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for f in files {
+        ctx.check()?;
+        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("page");
+        zip.start_file(name, options).map_err(zip_err)?;
+        zip.write_all(&fs::read(f)?)?;
+    }
+    zip.finish().map_err(zip_err)?.flush()?;
+    Ok(())
+}
+
 /// PNGs of `frames` in `dir` and an FFmpeg concat list with their
 /// durations; the frames share one canvas and even sides for video.
 pub fn write_concat(frames: &[Timed], dir: &Path, ctx: &JobContext) -> MoryResult<PathBuf> {
