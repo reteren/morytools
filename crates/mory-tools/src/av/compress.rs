@@ -78,7 +78,7 @@ pub enum AudioMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum VideoCodec {
+pub(crate) enum VideoCodec {
     H264,
     Hevc,
     Av1,
@@ -90,7 +90,7 @@ impl VideoCodec {
     /// What we write for a source codec in a container. A codec FFmpeg cannot
     /// encode here (MPEG-4 Part 2, ProRes, …) becomes the container's usual
     /// one: the file keeps its format, which is what the user sees (Q1).
-    pub(super) fn pick(source: &str, ext: &str) -> Option<Self> {
+    pub(crate) fn pick(source: &str, ext: &str) -> Option<Self> {
         Some(match source {
             "h264" => Self::H264,
             "hevc" => Self::Hevc,
@@ -103,7 +103,7 @@ impl VideoCodec {
         })
     }
 
-    pub(super) fn gpu_encoder(self) -> Option<&'static str> {
+    pub(crate) fn gpu_encoder(self) -> Option<&'static str> {
         match self {
             Self::H264 => Some("h264_nvenc"),
             Self::Hevc => Some("hevc_nvenc"),
@@ -261,7 +261,7 @@ pub(super) fn source_maps(ext: &str, audio: bool) -> Vec<String> {
 
 /// The video encoder arguments for one attempt. `video_kbps` is a target
 /// bit rate ("fit into N MB"); without it the quality follows `strength`.
-pub(super) fn video_args(
+pub(crate) fn video_args(
     info: &MediaInfo,
     codec: VideoCodec,
     gpu: bool,
@@ -398,7 +398,7 @@ pub(super) fn ffmpeg_run(
 
 /// `before_input` goes in front of `-i` (input seeking); `duration_ms` is
 /// the length of the result, for the progress bar.
-pub(super) fn ffmpeg_run_with(
+pub(crate) fn ffmpeg_run_with(
     ffmpeg: &Path,
     before_input: &[String],
     input: &Path,
@@ -536,7 +536,7 @@ fn compress_video(
 
 /// Runs `attempt` on NVENC when the codec has it, and again on the CPU when
 /// NVENC does not open. Returns whether the GPU did the work.
-pub(super) fn encode(
+pub(crate) fn encode(
     codec: VideoCodec,
     cpu_only: bool,
     ctx: &JobContext,

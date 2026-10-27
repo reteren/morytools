@@ -93,7 +93,9 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             Ok((out.width, out.height))
         }
         ToolId::Converter => {
-            let out = converter::run(input, staged, &ConvertParams::default(), &ctx)?;
+            let work = crate::commands::converter_work(&format!("quick-{}", stem_hash(input)));
+            let media = crate::commands::converter_media();
+            let out = converter::run(input, staged, &ConvertParams::default(), media.as_ref(), &work, &ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::Metadata => {
@@ -109,6 +111,14 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
         }
         other => Err(MoryError::NotImplemented(other)),
     }
+}
+
+/// Quick actions run files in parallel: each gets its own scratch folder.
+fn stem_hash(input: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    input.hash(&mut h);
+    h.finish()
 }
 
 fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path) -> Outcome {

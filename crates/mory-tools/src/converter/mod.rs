@@ -1,5 +1,12 @@
 //! Converter — from format to format. Spec: docs/tools/converter.md.
 //!
+//! Engines (`ENGINES`, in order of preference) say what they make out of
+//! which extension; `run` hands a pair to the first engine that takes it:
+//!
+//! * `animation` — GIF ↔ animated WebP and frames, in Rust;
+//! * `ffmpeg` (10b) — video and audio through the FFmpeg pack;
+//! * `Images` (10a) — pictures, below.
+//!
 //! 10a, pictures, all built in: every format below is decoded into pixels
 //! (EXIF orientation applied) and encoded into the target. Metadata does not
 //! survive (Q2); a non-sRGB colour profile does where the target can carry
@@ -10,12 +17,14 @@
 //! `psd` for the flattened PSD, `resvg` for SVG, `ico` for ICO / CUR, and
 //! Windows Imaging Component for HEIC / HEIF and AVIF.
 
+pub mod animation;
+pub mod ffmpeg;
 #[cfg(windows)]
 mod wic;
 
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::codecs::avif::AvifEncoder;
 use image::codecs::jpeg::JpegEncoder;
@@ -28,13 +37,13 @@ use crate::compress::{self, WebpOptions};
 use crate::ico_generator::{self, IcoOutput, IcoParams};
 use crate::imageio;
 
-/// What the converter reads (lower case, no dot).
+/// What the picture engine reads (lower case, no dot).
 pub const READ: &[&str] = &[
     "png", "jpg", "jpeg", "jfif", "webp", "avif", "gif", "bmp", "tif", "tiff", "tga", "ico", "cur", "dds",
     "hdr", "qoi", "heic", "heif", "psd", "svg",
 ];
 
-/// What it writes, in the order the UI offers them.
+/// What the picture engine writes, in the order the UI offers them.
 pub const WRITE: &[&str] =
     &["png", "jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi"];
 
@@ -48,18 +57,129 @@ fn canonical(ext: &str) -> &str {
     }
 }
 
-pub fn reads(ext: &str) -> bool {
-    READ.contains(&ext.trim_start_matches('.').to_ascii_lowercase().as_str())
+/// A way to turn files of some formats into others (spec, "Архитектура").
+pub trait Engine: Sync {
+    fn id(&self) -> &'static str;
+    /// The pack it needs, if any.
+    fn pack(&self) -> Option<&'static str>;
+    /// Formats it makes out of a file with extension `ext` (lower case).
+    fn targets(&self, ext: &str) -> Vec<&'static str>;
 }
 
-/// Formats a file with extension `ext` converts into: every writer but its
-/// own format. Empty when the converter cannot read it.
-pub fn targets(ext: &str) -> Vec<&'static str> {
-    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
-    if !reads(&ext) {
-        return Vec::new();
+/// 10a: pictures, built in.
+struct Images;
+
+impl Engine for Images {
+    fn id(&self) -> &'static str {
+        "builtin-image"
     }
-    WRITE.iter().copied().filter(|t| *t != canonical(&ext)).collect()
+    fn pack(&self) -> Option<&'static str> {
+        None
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        if !READ.contains(&ext) {
+            return Vec::new();
+        }
+        WRITE.iter().copied().filter(|t| *t != canonical(ext)).collect()
+    }
+}
+
+/// Animations frame by frame, built in.
+struct Animation;
+
+impl Engine for Animation {
+    fn id(&self) -> &'static str {
+        "builtin-animation"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        None
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        match ext {
+            "gif" => vec!["webp", "zip"],
+            "webp" => vec!["gif", "zip"],
+            "zip" => vec!["gif", "webp"],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// 10b: the FFmpeg pack.
+struct FfmpegEngine;
+
+impl Engine for FfmpegEngine {
+    fn id(&self) -> &'static str {
+        "ffmpeg"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("ffmpeg")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        let others = |list: &[&'static str]| list.iter().copied().filter(|t| *t != ext).collect::<Vec<_>>();
+        if ffmpeg::is_video(ext) {
+            let mut t = others(ffmpeg::VIDEO_OUT);
+            t.extend(["gif", "webp", "zip"]);
+            t.extend(ffmpeg::AUDIO_OUT);
+            t
+        } else if ffmpeg::is_audio(ext) {
+            others(ffmpeg::AUDIO_OUT)
+        } else if matches!(ext, "gif" | "webp" | "zip") {
+            ffmpeg::VIDEO_OUT.to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// In order of preference for a pair more than one engine makes.
+pub static ENGINES: &[&dyn Engine] = &[&Animation, &FfmpegEngine, &Images];
+
+/// A format a file converts into, and the pack that needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Target {
+    pub format: &'static str,
+    pub pack: Option<&'static str>,
+}
+
+/// Every format the converter writes, with its group for the UI
+/// (`image`, `video`, `audio`, `frames`), in display order.
+pub fn formats() -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = WRITE.iter().map(|f| (*f, "image")).collect();
+    out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
+    out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
+    out.push(("zip", "frames"));
+    out
+}
+
+fn normalized(ext: &str) -> String {
+    ext.trim_start_matches('.').to_ascii_lowercase()
+}
+
+/// What a file with extension `ext` converts into, in `formats()` order;
+/// empty when no engine reads it.
+pub fn targets(ext: &str) -> Vec<Target> {
+    let ext = normalized(ext);
+    let mut found: Vec<Target> = Vec::new();
+    for engine in ENGINES {
+        for format in engine.targets(&ext) {
+            if !found.iter().any(|t| t.format == format) {
+                found.push(Target { format, pack: engine.pack() });
+            }
+        }
+    }
+    let order = formats();
+    found.sort_by_key(|t| order.iter().position(|(f, _)| *f == t.format).unwrap_or(usize::MAX));
+    found
+}
+
+pub fn reads(ext: &str) -> bool {
+    !targets(ext).is_empty()
+}
+
+/// Reading this file at all takes the FFmpeg pack.
+pub fn input_needs_ffmpeg(ext: &str) -> bool {
+    let ext = normalized(ext);
+    ffmpeg::is_video(&ext) || ffmpeg::is_audio(&ext)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +194,18 @@ pub enum DdsFormat {
     Bc7,
     /// Uncompressed RGBA8.
     Rgba,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GifDither {
+    /// FFmpeg's default: fine noise, smallest banding.
+    #[default]
+    Sierra,
+    /// Ordered pattern: compresses best.
+    Bayer,
+    FloydSteinberg,
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +225,27 @@ pub struct ConvertParams {
     pub dds_mipmaps: bool,
     /// SVG input: drawn at its own size times this.
     pub svg_scale: f32,
+    /// Video quality 0–100 (100 best) when it has to be encoded.
+    pub video_quality: u8,
+    /// Copy streams the target container can hold instead of encoding them.
+    pub remux: bool,
+    /// Audio bit rate when it is encoded, kbit/s.
+    pub audio_kbps: u32,
+    /// Video → GIF / WebP: frames per second and width (0 = the source's).
+    pub anim_fps: f64,
+    pub anim_width: u32,
+    pub gif_dither: GifDither,
+    /// GIF / WebP repeat forever (otherwise play once).
+    pub loop_forever: bool,
+    /// Frames: keep every N-th.
+    pub every_nth: u32,
+    /// Part of a video or animation, ms.
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    /// A zip of frames plays at this rate.
+    pub frames_fps: f64,
+    /// Never use the graphics card for video.
+    pub cpu_only: bool,
 }
 
 impl Default for ConvertParams {
@@ -107,8 +260,26 @@ impl Default for ConvertParams {
             dds_format: DdsFormat::Bc7,
             dds_mipmaps: true,
             svg_scale: 1.0,
+            video_quality: 80,
+            remux: true,
+            audio_kbps: 192,
+            anim_fps: 15.0,
+            anim_width: 480,
+            gif_dither: GifDither::Sierra,
+            loop_forever: true,
+            every_nth: 1,
+            start_ms: None,
+            end_ms: None,
+            frames_fps: 12.0,
+            cpu_only: false,
         }
     }
+}
+
+/// The FFmpeg pack's programs, when it is installed.
+pub struct Media {
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -317,26 +488,77 @@ fn encode(
     }
 }
 
-/// Converts `input` into `output`; the target format is `output`'s extension.
-pub fn run(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<ConvertOutcome> {
+/// Converts `input` into `output`; the target format is `output`'s
+/// extension. `media` is the FFmpeg pack (needed for video and audio);
+/// `work` is a scratch folder for frames.
+pub fn run(
+    input: &Path,
+    output: &Path,
+    p: &ConvertParams,
+    media: Option<&Media>,
+    work: &Path,
+    ctx: &JobContext,
+) -> MoryResult<ConvertOutcome> {
+    let ext = media::extension(input);
     let target = canonical(&media::extension(output)).to_string();
-    if !WRITE.contains(&target.as_str()) {
-        return Err(MoryError::Unsupported(target));
-    }
-    if !reads(&media::extension(input)) {
-        return Err(MoryError::Unsupported(media::extension(input)));
+    let offered = |engine: &dyn Engine| engine.targets(&ext).contains(&target.as_str());
+    // A picture into its own format is a plain re-encode: the UI does not
+    // offer it, the CLI and tests may ask for it.
+    let same_picture =
+        canonical(&ext) == target && READ.contains(&ext.as_str()) && WRITE.contains(&target.as_str());
+    if !same_picture && !targets(&ext).iter().any(|t| t.format == target) {
+        return Err(MoryError::Unsupported(format!("{ext} → {target}")));
     }
     ctx.check()?;
+    let result = if offered(&Animation) && (target == "zip" || animation::is_animated(input)) {
+        run_animation(input, output, p, ctx)
+    } else if offered(&FfmpegEngine) {
+        let m = media.ok_or_else(|| MoryError::PackMissing("ffmpeg".into()))?;
+        ffmpeg::convert(m, input, output, p, work, ctx)
+    } else {
+        return run_image(input, output, &target, p, ctx);
+    };
+    let (width, height) = match result {
+        Ok(size) => size,
+        Err(e) => {
+            let _ = fs::remove_file(output);
+            return Err(e);
+        }
+    };
+    ctx.progress(1.0);
+    Ok(ConvertOutcome { bytes: fs::metadata(output)?.len(), width, height })
+}
+
+fn run_animation(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<(u32, u32)> {
+    let frames = animation::load(input, p)?;
+    ctx.progress(0.3);
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("frame");
+    match media::extension(output).as_str() {
+        "gif" => animation::write_gif(&frames, output, p.loop_forever, ctx)?,
+        "webp" => animation::write_webp(&frames, output, p, ctx)?,
+        "zip" => animation::write_zip(&frames, stem, output, ctx)?,
+        other => return Err(MoryError::Unsupported(other.to_string())),
+    }
+    Ok(frames[0].image.dimensions())
+}
+
+fn run_image(
+    input: &Path,
+    output: &Path,
+    target: &str,
+    p: &ConvertParams,
+    ctx: &JobContext,
+) -> MoryResult<ConvertOutcome> {
     let decoded = decode(input, p)?;
     ctx.progress(0.4);
     ctx.check()?;
-    let result = encode(&decoded, &target, output, p, ctx);
+    let result = encode(&decoded, target, output, p, ctx);
     if result.is_err() {
         let _ = fs::remove_file(output);
     }
     result?;
     ctx.progress(1.0);
-    let (width, height) = match target.as_str() {
+    let (width, height) = match target {
         // The largest icon size, not the source.
         "ico" | "cur" => ico_generator::entries(output)?
             .iter()
@@ -358,6 +580,15 @@ pub fn probe(path: &Path) -> MoryResult<(u32, u32)> {
 mod tests {
     use super::*;
 
+    /// `run` without FFmpeg, as the picture tests need.
+    fn run_t(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<ConvertOutcome> {
+        run(input, output, p, None, &std::env::temp_dir().join("morytools-convert-test"), ctx)
+    }
+
+    fn fmts(ext: &str) -> Vec<&'static str> {
+        targets(ext).into_iter().map(|t| t.format).collect()
+    }
+
     /// 40 × 30: left half opaque red, right half transparent.
     fn source(dir: &Path) -> std::path::PathBuf {
         let path = dir.join("src.png");
@@ -369,10 +600,24 @@ mod tests {
 
     #[test]
     fn targets_leave_out_the_own_format() {
-        assert!(!targets("JPEG").contains(&"jpg") && targets("jpeg").contains(&"png"));
-        assert!(!targets("tif").contains(&"tiff"));
-        assert_eq!(targets("svg").len(), WRITE.len());
-        assert!(targets("mp4").is_empty() && targets("eps").is_empty());
+        assert!(!fmts("JPEG").contains(&"jpg") && fmts("jpeg").contains(&"png"));
+        assert!(!fmts("tif").contains(&"tiff"));
+        assert_eq!(fmts("svg").len(), WRITE.len());
+        assert!(fmts("eps").is_empty());
+        // Video: other containers, GIF, frames and sound, all through FFmpeg.
+        let mp4 = targets("mp4");
+        assert!(mp4.iter().all(|t| t.pack == Some("ffmpeg")));
+        let mp4: Vec<_> = mp4.iter().map(|t| t.format).collect();
+        assert!(
+            mp4.contains(&"mkv") && mp4.contains(&"gif") && mp4.contains(&"mp3") && !mp4.contains(&"mp4")
+        );
+        // GIF: WebP and frames built in, video with the pack, in display order.
+        let gif = targets("gif");
+        assert!(gif.contains(&Target { format: "webp", pack: None }));
+        assert!(gif.contains(&Target { format: "mp4", pack: Some("ffmpeg") }));
+        let order: Vec<_> = gif.iter().map(|t| t.format).collect();
+        assert!(order.iter().position(|f| *f == "png") < order.iter().position(|f| *f == "mp4"));
+        assert_eq!(fmts("flac"), ["mp3", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wma"]);
     }
 
     #[test]
@@ -382,7 +627,7 @@ mod tests {
         let ctx = JobContext::detached();
         for target in WRITE {
             let output = dir.path().join(format!("out.{target}"));
-            let out = run(&input, &output, &ConvertParams::default(), &ctx)
+            let out = run_t(&input, &output, &ConvertParams::default(), &ctx)
                 .unwrap_or_else(|e| panic!("{target}: {e}"));
             assert!(out.bytes > 0, "{target}");
             // AVIF is read back through Windows only; the rest here.
@@ -401,7 +646,7 @@ mod tests {
         let input = source(dir.path());
         let output = dir.path().join("out.jpg");
         let p = ConvertParams { background: [0, 255, 0], jpeg_quality: 100, ..Default::default() };
-        run(&input, &output, &p, &JobContext::detached()).unwrap();
+        run_t(&input, &output, &p, &JobContext::detached()).unwrap();
         let img = image::open(&output).unwrap().to_rgb8();
         let px = img.get_pixel(35, 15).0;
         assert!(px[1] > 230 && px[0] < 30, "{px:?}");
@@ -414,13 +659,17 @@ mod tests {
         let svg = dir.path().join("a.svg");
         fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="5"><rect width="10" height="5" fill="#ff0000"/></svg>"##).unwrap();
         let png = dir.path().join("a.png");
-        let out =
-            run(&svg, &png, &ConvertParams { svg_scale: 3.0, ..Default::default() }, &JobContext::detached())
-                .unwrap();
+        let out = run_t(
+            &svg,
+            &png,
+            &ConvertParams { svg_scale: 3.0, ..Default::default() },
+            &JobContext::detached(),
+        )
+        .unwrap();
         assert_eq!((out.width, out.height), (30, 15));
         let dds = dir.path().join("a.dds");
         let p = ConvertParams { dds_format: DdsFormat::Rgba, dds_mipmaps: false, ..Default::default() };
-        run(&png, &dds, &p, &JobContext::detached()).unwrap();
+        run_t(&png, &dds, &p, &JobContext::detached()).unwrap();
         let back = decode(&dds, &ConvertParams::default()).unwrap().image.to_rgba8();
         assert_eq!(back.get_pixel(4, 4).0, [255, 0, 0, 255]);
     }
@@ -437,7 +686,7 @@ mod tests {
         }
         fs::write(&input, &bytes).unwrap();
         let output = dir.path().join("out.png");
-        run(&input, &output, &ConvertParams::default(), &JobContext::detached()).unwrap();
+        run_t(&input, &output, &ConvertParams::default(), &JobContext::detached()).unwrap();
         let mut decoder = ImageReader::open(&output).unwrap().into_decoder().unwrap();
         assert!(decoder.icc_profile().unwrap().is_some_and(|icc| icc.ends_with(b"Display P3")));
     }
@@ -448,8 +697,25 @@ mod tests {
         let input = source(dir.path());
         let ctx = JobContext::detached();
         assert!(matches!(
-            run(&input, &dir.path().join("o.pdf"), &ConvertParams::default(), &ctx),
+            run_t(&input, &dir.path().join("o.pdf"), &ConvertParams::default(), &ctx),
             Err(MoryError::Unsupported(_))
         ));
+        // An animated GIF to video without the pack says which pack.
+        let gif = dir.path().join("a.gif");
+        let frames: Vec<animation::Timed> = (0..3)
+            .map(|i| animation::Timed {
+                image: RgbaImage::from_pixel(4, 4, Rgba([i * 80, 0, 0, 255])),
+                delay_ms: 100,
+            })
+            .collect();
+        animation::write_gif(&frames, &gif, true, &ctx).unwrap();
+        assert!(matches!(
+            run_t(&gif, &dir.path().join("o.mp4"), &ConvertParams::default(), &ctx),
+            Err(MoryError::PackMissing(_))
+        ));
+        // ...while GIF → WebP stays animated without it.
+        let webp = dir.path().join("o.webp");
+        run_t(&gif, &webp, &ConvertParams::default(), &ctx).unwrap();
+        assert!(animation::is_animated(&webp));
     }
 }

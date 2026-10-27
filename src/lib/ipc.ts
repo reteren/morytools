@@ -23,6 +23,8 @@ import {
   type PaletteColor,
   type Atlas,
   type ConvertParams,
+  type ConvertTarget,
+  type FormatGroup,
   type JsonFormat,
   type PackParams,
   type PackResult,
@@ -98,10 +100,10 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
 
 /** Every format the converter writes, in display order. */
-export const convertFormats = () => invoke<string[]>('convert_formats')
+export const convertFormats = () => invoke<FormatGroup[]>('convert_formats')
 
 /** Formats a file with this extension converts into; empty = not supported yet. */
-export const convertTargets = (ext: string) => invoke<string[]>('convert_targets', { ext })
+export const convertTargets = (ext: string) => invoke<ConvertTarget[]>('convert_targets', { ext })
 
 export const convertFile = (jobId: string, input: string, target: string, params: ConvertParams) =>
   invoke<StagedResult>('convert_file', { jobId, input, target, params })

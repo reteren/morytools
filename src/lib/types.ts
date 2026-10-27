@@ -224,6 +224,18 @@ export interface IcoEntry {
 // ---- Converter (mirrors `mory_tools::converter`) ---------------------------------
 
 export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
+export type GifDither = 'sierra' | 'bayer' | 'floyd-steinberg' | 'none'
+
+/** A format a file converts into; `pack` it needs (`ffmpeg`) or null. */
+export interface ConvertTarget {
+  format: string
+  pack: string | null
+}
+
+export interface FormatGroup {
+  format: string
+  group: 'image' | 'video' | 'audio' | 'frames'
+}
 
 export interface ConvertParams {
   jpegQuality: number
@@ -237,6 +249,23 @@ export interface ConvertParams {
   ddsMipmaps: boolean
   /** SVG input: its own size times this. */
   svgScale: number
+  /** 0–100, 100 best, when video has to be encoded. */
+  videoQuality: number
+  /** Copy streams the target container can hold. */
+  remux: boolean
+  audioKbps: number
+  /** Video → GIF / WebP. */
+  animFps: number
+  /** 0 = the source's width. */
+  animWidth: number
+  gifDither: GifDither
+  loopForever: boolean
+  everyNth: number
+  startMs: number | null
+  endMs: number | null
+  /** A zip of frames plays at this rate. */
+  framesFps: number
+  cpuOnly: boolean
 }
 
 // ---- Sprite Sheet (mirrors `mory_tools::sprite_sheet`) ---------------------------

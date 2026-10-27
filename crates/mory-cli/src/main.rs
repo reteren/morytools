@@ -19,8 +19,10 @@
 //!                          [--gif|--webp] [--fps N] [-o <out.zip|gif|webp>]
 //! morytools-cli sheet pack <inputs...> [--grid [--columns N]] [--trim] [--padding N] [--extrude N] [--pot]
 //!                         [--max N] [--every N] [--simple-json] [-o <out.png>]   (+ out.json next to it)
-//! morytools-cli convert <input> <png|jpg|webp|avif|gif|bmp|tiff|tga|ico|cur|dds|hdr|qoi> [--quality N]
-//!                       [--lossless] [--speed 1-10] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o <output>]
+//! morytools-cli convert <input> <format> [--quality N] [--lossless] [--speed 1-10] [--dds bc1|bc3|bc7|rgba]
+//!                       [--no-mips] [--svg-scale N] [--video-quality 0-100] [--audio-kbps N] [--fps N]
+//!                       [--width N] [--every N] [--start ms] [--end ms] [--reencode] [--once] [--cpu] [-o <output>]
+//!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -426,10 +428,10 @@ fn pair(args: &[String], name: &str, seps: &[char]) -> Result<Option<(u32, u32)>
 fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
     use mory_tools::converter::{self, ConvertParams, DdsFormat};
     let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
-    let target = args
-        .get(1)
-        .filter(|a| !a.starts_with('-'))
-        .ok_or_else(|| MoryError::InvalidParams(format!("missing format: {}", converter::WRITE.join("|"))))?;
+    let target = args.get(1).filter(|a| !a.starts_with('-')).ok_or_else(|| {
+        let all: Vec<&str> = converter::formats().into_iter().map(|(f, _)| f).collect();
+        MoryError::InvalidParams(format!("missing format: {}", all.join("|")))
+    })?;
     let mut p = ConvertParams::default();
     if let Some(q) = parse_u32(args, "--quality")? {
         let q = q.min(100) as u8;
@@ -456,7 +458,37 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
     let output = flag_value(args, "-o")
         .map(PathBuf::from)
         .unwrap_or_else(|| default_output(&input, ToolId::Converter).with_extension(target));
-    let out = converter::run(&input, &output, &p, &JobContext::detached())?;
+    if let Some(v) = parse_u32(args, "--video-quality")? {
+        p.video_quality = v.min(100) as u8;
+    }
+    if let Some(k) = parse_u32(args, "--audio-kbps")? {
+        p.audio_kbps = k;
+    }
+    if let Some(f) = flag_value(args, "--fps") {
+        p.anim_fps = f.parse().map_err(|_| MoryError::InvalidParams("--fps expects a number".into()))?;
+        p.frames_fps = p.anim_fps;
+    }
+    if let Some(w) = parse_u32(args, "--width")? {
+        p.anim_width = w;
+    }
+    if let Some(n) = parse_u32(args, "--every")? {
+        p.every_nth = n;
+    }
+    p.start_ms = parse_u32(args, "--start")?.map(u64::from);
+    p.end_ms = parse_u32(args, "--end")?.map(u64::from);
+    p.remux = !args.iter().any(|a| a == "--reencode");
+    p.loop_forever = !args.iter().any(|a| a == "--once");
+    p.cpu_only = args.iter().any(|a| a == "--cpu");
+    let media = {
+        let packs = packs();
+        packs
+            .ffmpeg()
+            .ok()
+            .zip(packs.ffprobe().ok())
+            .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe })
+    };
+    let work = std::env::temp_dir().join("morytools").join(format!("convert-cli-{}", std::process::id()));
+    let out = converter::run(&input, &output, &p, media.as_ref(), &work, &JobContext::detached())?;
     println!(
         "{} -> {} ({}x{}, {} bytes)",
         input.display(),

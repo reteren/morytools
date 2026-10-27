@@ -259,7 +259,7 @@
 Спека с полным списком форматов, движками и уровнями: `docs/tools/converter.md`. Устаревшие форматы не вырезаны, а вынесены в последний уровень, как ты и хотел.
 
 - [x] **10a. Картинки** (встроено): PNG, JPG, WEBP, AVIF, GIF, BMP, TIFF, TGA, ICO, CUR, DDS, HDR, QOI, HEIC (чтение), PSD (чтение), SVG → растр; HEIC и чтение AVIF — через кодеки Windows (WIC), DDS — BC1/BC3/BC7/RGBA с мипмапами; быстрые действия «Convert to ▸ PNG · JPG · WEBP · AVIF · ICO», CLI `convert` (D-035)
-- [ ] **10b. Медиа** (FFmpeg): видео ↔ видео, аудио ↔ аудио, **GIF ↔ видео** (палитра, fps, зацикливание), видео/GIF → кадры (PNG, zip) и кадры → GIF/видео, видео → аудио
+- [x] **10b. Медиа** (FFmpeg): видео ↔ видео, аудио ↔ аудио, **GIF ↔ видео** (палитра, fps, зацикливание), видео/GIF → кадры (PNG, zip) и кадры → GIF/видео, видео → аудио; плюс анимированный WebP ↔ GIF и кадры без FFmpeg, remux без перекодирования, диапазон, движки и маршрутизатор (`Engine`), CLI `convert` (D-036)
 - [ ] **10c. Документы** (пакет LibreOffice): DOC, DOCX, DOCM, DOT, DOTX, ODT, RTF, XPS → PDF и между собой; **PDF ↔ Word / Excel / PowerPoint / JPG / HTML** (перенесено из PDF-редактора)
 - [ ] **10d. Электронные книги** (пакет Calibre): EPUB, MOBI, AZW3, FB2, PDB, PDF, DOCX
 - [ ] **10e. Вектор** (пакет Inkscape + Ghostscript): SVG, AI, EPS, PS, PDF, WMF, EMF, PLT

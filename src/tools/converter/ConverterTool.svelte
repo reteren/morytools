@@ -1,12 +1,12 @@
 <!--
-  Converter (docs/tools/converter.md), level 10a: pictures from format to
-  format, built in.
+  Converter (docs/tools/converter.md): 10a pictures (built in), 10b video,
+  audio and animations (FFmpeg pack; GIF ↔ WebP and frames built in).
 
-    file list (left) · the picture, original or result (center) · target format and its options (right)
+    file list (left) · the original or the result (center) · target format and its options (right)
 
-  The formats a file converts into come from Rust (`convert_targets`), so the
-  panel only offers real pairs. Many files → one format: "Convert all"; a file
-  already in the target format is left as it is.
+  The formats a file converts into, and the pack each needs, come from Rust
+  (`convert_targets`), so the panel only offers real pairs. Many files → one
+  format: "Convert all"; a file that cannot become it is left as it is.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -16,17 +16,27 @@
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import PackCard from '../../lib/components/PackCard.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { ConvertParams, DdsFormat, FileInfo, MoryError, StagedResult } from '../../lib/types'
+  import type {
+    ConvertParams,
+    ConvertTarget,
+    DdsFormat,
+    FileInfo,
+    FormatGroup,
+    GifDither,
+    MoryError,
+    StagedResult,
+  } from '../../lib/types'
 
   interface Item {
     info: FileInfo
-    targets: string[]
+    targets: ConvertTarget[]
     result: StagedResult | null
     savedPath: string | null
     error: MoryError | null
@@ -36,14 +46,22 @@
     progress: number
   }
 
-  /** What the WebView can show; the rest gets a card instead of a picture. */
-  const SHOWABLE = ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'avif', 'gif', 'bmp', 'ico', 'svg']
+  /** What the WebView can show or play; the rest gets a card. */
+  const PICTURES = ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'avif', 'gif', 'bmp', 'ico', 'svg']
+  const VIDEOS = ['mp4', 'm4v', 'webm', 'mov']
+  const SOUNDS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'wav']
+  /** Audio formats without a bit rate. */
+  const LOSSLESS_AUDIO = ['flac', 'wav', 'aiff']
+  const KBPS = ['96', '128', '160', '192', '256', '320'] as const
 
   let items = $state<Item[]>([])
-  let order = $state<string[]>([])
+  let order = $state<FormatGroup[]>([])
+  let ffmpegReady = $state<boolean | null>(null)
   let selected = $state(0)
   let target = $state('png')
   let showResult = $state(true)
+  let fromText = $state('')
+  let toText = $state('')
   let params = $state<ConvertParams>({
     jpegQuality: 90,
     background: [255, 255, 255],
@@ -54,6 +72,18 @@
     ddsFormat: 'bc7',
     ddsMipmaps: true,
     svgScale: 1,
+    videoQuality: 80,
+    remux: true,
+    audioKbps: 192,
+    animFps: 15,
+    animWidth: 480,
+    gifDither: 'sierra',
+    loopForever: true,
+    everyNth: 1,
+    startMs: null,
+    endMs: null,
+    framesFps: 12,
+    cpuOnly: false,
   })
   let batchCancelled = false
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
@@ -62,8 +92,23 @@
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
   const busy = $derived(activeJob !== undefined)
-  /** Every format any file in the list converts into, in Rust's order. */
-  const formats = $derived(order.filter((f) => items.some((i) => i.targets.includes(f))))
+  /** Groups of formats any file in the list converts into, in Rust's order. */
+  const groups = $derived.by(() => {
+    const out: { group: string; formats: string[] }[] = []
+    for (const { format, group } of order) {
+      if (!items.some((i) => i.targets.some((x) => x.format === format))) continue
+      const g = out.find((x) => x.group === group) ?? out[out.push({ group, formats: [] }) - 1]!
+      g.formats.push(format)
+    }
+    return out
+  })
+  const groupOf = (format: string) => order.find((f) => f.format === format)?.group ?? 'image'
+  const kind = $derived(groupOf(target))
+  const needsPack = $derived(current?.targets.find((x) => x.format === target)?.pack ?? null)
+  const blocked = $derived(needsPack === 'ffmpeg' && ffmpegReady === false)
+  const fromMedia = $derived(current ? current.info.kind === 'video' || current.info.kind === 'audio' : false)
+  const fromMoving = $derived(current ? fromMedia || current.info.kind === 'animated' || current.info.ext === 'webp' : false)
+  const fromZip = $derived(current?.info.ext === 'zip')
   const hasSvg = $derived(items.some((i) => i.info.ext === 'svg'))
   const backgroundHex = $derived('#' + params.background.map((v) => v.toString(16).padStart(2, '0')).join(''))
   const shown = $derived.by(() => {
@@ -84,13 +129,24 @@
       items.push({ info, targets, result: null, savedPath: null, error: null, busy: false, cancelling: false, jobId: null, progress: 0 })
     }
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
-    const first = order.find((f) => items.some((i) => i.targets.includes(f)))
-    if (first && !items.some((i) => i.targets.includes(target))) target = first
+    const first = order.find((f) => items.some((i) => i.targets.some((x) => x.format === f.format)))
+    if (first && !items.some((i) => i.targets.some((x) => x.format === target))) target = first.format
+  }
+
+  async function loadPacks(): Promise<void> {
+    try {
+      ffmpegReady = !!(await ipc.listPacks()).find((p) => p.id === 'ffmpeg')?.installed
+    } catch {
+      ffmpegReady = null
+    }
   }
 
   onMount(() => {
-    void ipc.convertFormats().then((list) => (order = list))
-    void add(takePending())
+    void ipc.convertFormats().then(async (list) => {
+      order = list
+      await add(takePending())
+    })
+    void loadPacks()
     const offFiles = onFiles((files) => void add(files))
     const progress = ipc.onJobProgress((p) => {
       const item = items.find((i) => i.jobId === p.jobId)
@@ -131,11 +187,26 @@
     changed()
   }
 
+  /** "1:30", "90", "12.5" → ms; empty → whole file. */
+  function parseTime(text: string): number | null {
+    const s = text.trim()
+    if (!s) return null
+    const parts = s.split(':').map((p) => Number(p.replace(',', '.')))
+    if (parts.some((p) => !Number.isFinite(p) || p < 0)) return null
+    return Math.round(parts.reduce((acc, p) => acc * 60 + p, 0) * 1000)
+  }
+
+  function setRange(): void {
+    params.startMs = parseTime(fromText)
+    params.endMs = parseTime(toText)
+    changed()
+  }
+
   // ---- running ----------------------------------------------------------------
 
   async function run(item: Item): Promise<void> {
-    if (busy) return
-    if (!item.targets.includes(target)) {
+    if (busy || blocked) return
+    if (!item.targets.some((x) => x.format === target)) {
       item.error = { code: 'unsupported', message: target }
       return
     }
@@ -154,7 +225,9 @@
         showResult = true
       }
     } catch (e) {
-      item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
+      const error = ipc.asMoryError(e)
+      if (error.code === 'packMissing') ffmpegReady = false
+      item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : error
     } finally {
       cancelledJobIds.delete(jobId)
       item.busy = false
@@ -168,8 +241,8 @@
     batchCancelled = false
     for (const item of [...items]) {
       if (batchCancelled) break
-      // A file already in the target format stays as it is.
-      if (!item.result && item.targets.includes(target)) await run(item)
+      // A file that cannot become the target stays as it is.
+      if (!item.result && item.targets.some((x) => x.format === target)) await run(item)
     }
   }
 
@@ -334,13 +407,21 @@
   </label>
 {/snippet}
 
+{#snippet number(label: string, value: number, min: number, max: number, apply: (v: number) => void)}
+  <label class="field-row">
+    <span class="small">{label}</span>
+    <input class="field" type="text" inputmode="decimal" use:numeric {min} {max} {value} disabled={busy}
+      onchange={(e) => setNumber(e, min, max, apply)} />
+  </label>
+{/snippet}
+
 <div class="tool">
   <!-- files -->
   <aside class="files">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
-          {#if SHOWABLE.includes(item.info.ext)}
+          {#if PICTURES.includes(item.info.ext)}
             <img src={ipc.fileUrl(item.info.path)} alt="" />
           {:else}
             <span class="thumb">{item.info.ext.toUpperCase()}</span>
@@ -352,8 +433,8 @@
                 <span class="error-text">{errorText(item.error)}</span>
               {:else if item.result}
                 → {target.toUpperCase()} · {formatBytes(item.result.bytes)}
-              {:else if !item.targets.includes(target)}
-                <span class="muted">{t('convert.alreadyIn', { format: target.toUpperCase() })}</span>
+              {:else if !item.targets.some((x) => x.format === target)}
+                <span class="muted">{t('convert.notTo', { format: target.toUpperCase() })}</span>
               {:else}
                 <span class="muted">{item.info.ext.toUpperCase()} · {formatBytes(item.info.bytes)}</span>
               {/if}
@@ -366,7 +447,7 @@
     {/each}
   </aside>
 
-  <!-- picture -->
+  <!-- original or result -->
   <main class="preview">
     {#if !current || !shown}
       <div class="empty"><EmptyIntake /></div>
@@ -377,16 +458,24 @@
           <button class="btn" class:primary={showResult} onclick={() => (showResult = true)}>{t('convert.result')}</button>
         </div>
       {/if}
-      {#if SHOWABLE.includes(shown.ext)}
-        {#key shown.path}
+      {#key shown.path}
+        {#if PICTURES.includes(shown.ext)}
           <img class="picture" src={ipc.fileUrl(shown.path)} alt="" />
-        {/key}
-      {:else}
-        <div class="card">
-          <span class="big">{shown.ext.toUpperCase()}</span>
-          <span class="muted small">{t('convert.noPreview')}</span>
-        </div>
-      {/if}
+        {:else if VIDEOS.includes(shown.ext)}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video class="picture" src={ipc.fileUrl(shown.path)} controls></video>
+        {:else if SOUNDS.includes(shown.ext)}
+          <div class="card">
+            <span class="big">{shown.ext.toUpperCase()}</span>
+            <audio src={ipc.fileUrl(shown.path)} controls></audio>
+          </div>
+        {:else}
+          <div class="card">
+            <span class="big">{shown.ext.toUpperCase()}</span>
+            <span class="muted small">{t('convert.noPreview')}</span>
+          </div>
+        {/if}
+      {/key}
     {/if}
   </main>
 
@@ -394,13 +483,24 @@
   <aside class="panel">
     {#if current}
       <span class="label">{t('convert.to')}</span>
-      <div class="formats">
-        {#each formats as f (f)}
-          <button class="btn chip" class:primary={f === target} disabled={busy} onclick={() => setTarget(f)}>{f.toUpperCase()}</button>
-        {/each}
-      </div>
+      {#each groups as g (g.group)}
+        <div class="group">
+          <span class="small muted">{t(`convert.group.${g.group}`)}</span>
+          <div class="formats">
+            {#each g.formats as f (f)}
+              <button class="btn chip" class:primary={f === target} disabled={busy} onclick={() => setTarget(f)}>{f === 'zip' ? t('convert.framesChip') : f.toUpperCase()}</button>
+            {/each}
+          </div>
+        </div>
+      {/each}
       <p class="small muted">{t(`convert.about.${target}`)}</p>
 
+      {#if blocked}
+        <p class="small">{t('convert.needsFfmpeg')}</p>
+        <PackCard id="ffmpeg" onChange={(ok) => (ffmpegReady = ok)} />
+      {/if}
+
+      <!-- pictures (10a) -->
       {#if target === 'jpg'}
         {@render slider(t('convert.quality'), params.jpegQuality, 1, 100, (v) => (params.jpegQuality = v))}
       {:else if target === 'webp'}
@@ -427,19 +527,78 @@
           {t('convert.background')}
         </label>
       {/if}
-      {#if hasSvg}
-        <label class="field-row">
-          <span class="small">{t('convert.svgScale')}</span>
-          <input class="field" type="text" inputmode="decimal" use:numeric min="0.01" max="64" step="0.5" value={params.svgScale}
-            disabled={busy} onchange={(e) => setNumber(e, 0.01, 64, (v) => (params.svgScale = v))} />
-        </label>
+      {#if hasSvg && kind === 'image'}
+        {@render number(t('convert.svgScale'), params.svgScale, 0.01, 64, (v) => (params.svgScale = v))}
       {/if}
 
-      <button class="btn primary" title={t('convert.runTip')} disabled={busy || !current.targets.includes(target)} onclick={() => run(current)}>
-        {t('convert.run', { format: target.toUpperCase() })}
+      <!-- moving pictures out of video: GIF / WebP -->
+      {#if fromMedia && (target === 'gif' || target === 'webp')}
+        <div class="row">
+          {@render number(t('convert.fps'), params.animFps, 1, 50, (v) => (params.animFps = v))}
+          {@render number(t('convert.width'), params.animWidth, 0, 4096, (v) => (params.animWidth = Math.round(v)))}
+        </div>
+      {/if}
+      {#if fromMedia && target === 'gif'}
+        <Dropdown
+          label={t('convert.dither')}
+          value={params.gifDither}
+          disabled={busy}
+          options={(['sierra', 'bayer', 'floyd-steinberg', 'none'] as GifDither[]).map((d) => ({ value: d, label: t(`convert.dither.${d}`) }))}
+          onChange={(v) => { params.gifDither = v; changed() }}
+        />
+      {/if}
+      {#if (target === 'gif' || target === 'webp') && fromMoving}
+        <label class="check"><input type="checkbox" bind:checked={params.loopForever} disabled={busy} onchange={changed} /> {t('convert.loop')}</label>
+      {/if}
+      {#if target === 'zip'}
+        {@render number(t('convert.everyNth'), params.everyNth, 1, 1000, (v) => (params.everyNth = Math.round(v)))}
+      {/if}
+      {#if fromZip}
+        {@render number(t('convert.framesFps'), params.framesFps, 0.5, 120, (v) => (params.framesFps = v))}
+      {/if}
+
+      <!-- video and audio -->
+      {#if kind === 'video'}
+        {@render slider(t('convert.videoQuality'), params.videoQuality, 0, 100, (v) => (params.videoQuality = v))}
+      {/if}
+      {#if kind === 'video' || kind === 'audio'}
+        {#if !(kind === 'audio' && LOSSLESS_AUDIO.includes(target))}
+          <div class="field-row">
+            <span class="small">{t('convert.audioKbps')}</span>
+            <Dropdown
+              label={t('convert.audioKbps')}
+              value={String(params.audioKbps) as (typeof KBPS)[number]}
+              disabled={busy}
+              options={KBPS.map((k) => ({ value: k, label: `${k} kbit/s` }))}
+              onChange={(v) => { params.audioKbps = Number(v); changed() }}
+            />
+          </div>
+        {/if}
+        {#if fromMedia}
+          <label class="check"><input type="checkbox" bind:checked={params.remux} disabled={busy} onchange={changed} /> {t('convert.remux')}</label>
+        {/if}
+        {#if kind === 'video'}
+          <label class="check"><input type="checkbox" bind:checked={params.cpuOnly} disabled={busy} onchange={changed} /> {t('convert.cpuOnly')}</label>
+        {/if}
+      {/if}
+      {#if fromMoving && (kind !== 'image' || target === 'gif' || target === 'webp')}
+        <div class="row">
+          <label class="field-row">
+            <span class="small">{t('convert.from')}</span>
+            <input class="field" type="text" placeholder="0:00" bind:value={fromText} disabled={busy} onchange={setRange} />
+          </label>
+          <label class="field-row">
+            <span class="small">{t('convert.until')}</span>
+            <input class="field" type="text" placeholder={t('convert.end')} bind:value={toText} disabled={busy} onchange={setRange} />
+          </label>
+        </div>
+      {/if}
+
+      <button class="btn primary run" title={t('convert.runTip')} disabled={busy || blocked || !current.targets.some((x) => x.format === target)} onclick={() => run(current)}>
+        {t('convert.run', { format: target === 'zip' ? t('convert.framesChip') : target.toUpperCase() })}
       </button>
       {#if items.length > 1}
-        <button class="btn" disabled={busy} onclick={runAll}>{t('convert.runAll')}</button>
+        <button class="btn" disabled={busy || blocked} onclick={runAll}>{t('convert.runAll')}</button>
       {/if}
 
       {#if activeJob}
@@ -451,7 +610,13 @@
 
       {#if current.result}
         <div class="result">
-          <span>{t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}</span>
+          <span>
+            {#if current.result.width}
+              {t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}
+            {:else}
+              {formatBytes(current.result.bytes)}
+            {/if}
+          </span>
           <div class="actions">
             <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
             <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
@@ -592,7 +757,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
     margin: auto;
     padding: 32px 40px;
     border: 1px solid var(--border-1);
@@ -619,6 +784,12 @@
     flex-shrink: 0;
   }
 
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
   .formats {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -630,10 +801,22 @@
     font-size: var(--fs-sm);
   }
 
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
   .field-row {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
+  }
+
+  .field-row .field {
+    width: 100%;
+    min-width: 0;
   }
 
   .row-head {
