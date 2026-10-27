@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
 
+  import Dropdown from './Dropdown.svelte'
+
   import { t } from '../i18n/index.svelte'
   import { isEditable, shortcutKey } from '../keys'
   import { evalNumber, numeric } from '../numeric'
@@ -112,8 +114,7 @@
     event.stopPropagation()
   }
 
-  function chooseSpeed(event: Event): void {
-    const value = (event.currentTarget as HTMLSelectElement).value
+  function chooseSpeed(value: string): void {
     customSelected = value === 'custom'
     if (!customSelected) onSpeed(Number(value))
   }
@@ -136,12 +137,15 @@
     <span>{t('timeline.frame', { current: frameIndex, total: info.frameCount })}</span>
     <label class="speed">
       <span>{t('timeline.speed')}</span>
-      <select class="field" value={selectedSpeed} onchange={chooseSpeed}>
-        {#each speeds as choice}
-          <option value={String(choice)}>{t('timeline.speedValue', { speed: choice })}</option>
-        {/each}
-        <option value="custom">{t('timeline.customSpeed')}</option>
-      </select>
+      <Dropdown
+        label={t('timeline.speed')}
+        value={selectedSpeed}
+        options={[
+          ...speeds.map((s) => ({ value: String(s), label: t('timeline.speedValue', { speed: s }) })),
+          { value: 'custom', label: t('timeline.customSpeed') },
+        ]}
+        onChange={chooseSpeed}
+      />
     </label>
     {#if selectedSpeed === 'custom'}
       <input class="field custom" type="text" inputmode="decimal" use:numeric min="0.25" max="4" step="0.05" value={speed} aria-label={t('timeline.customSpeed')} onchange={commitCustomSpeed} />
