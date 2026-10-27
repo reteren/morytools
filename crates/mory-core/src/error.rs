@@ -44,6 +44,10 @@ pub enum MoryError {
     #[error("the '{0}' pack is not installed")]
     PackMissing(String),
 
+    /// Windows has no codec for the format (HEIC, AVIF are Store extensions).
+    #[error("no Windows codec for .{0}")]
+    CodecMissing(String),
+
     #[error("{0:?} is not implemented yet")]
     NotImplemented(ToolId),
 
@@ -66,6 +70,7 @@ impl MoryError {
             MoryError::Cancelled => "cancelled",
             MoryError::Sidecar { .. } => "sidecar",
             MoryError::PackMissing(_) => "packMissing",
+            MoryError::CodecMissing(_) => "codecMissing",
             MoryError::NotImplemented(_) => "notImplemented",
             MoryError::Other(_) => "other",
         }

@@ -86,7 +86,7 @@ extern "C" fn memory_write(
     unsafe { webp::WebPMemoryWrite(data, size, picture) }
 }
 
-fn encode_still(rgba: &image::RgbaImage, opts: &WebpOptions) -> MoryResult<Vec<u8>> {
+pub(crate) fn encode_still(rgba: &image::RgbaImage, opts: &WebpOptions) -> MoryResult<Vec<u8>> {
     let (width, height) = rgba.dimensions();
     let fail = |what: &str| MoryError::Image(format!("WebP: {what}"));
     // SAFETY: plain libwebp encode sequence. Every struct is initialised by

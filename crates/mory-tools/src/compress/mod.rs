@@ -12,9 +12,9 @@
 
 mod gif;
 mod jpeg;
-mod other;
+pub(crate) mod other;
 mod png;
-mod webp;
+pub(crate) mod webp;
 
 use std::fs;
 use std::io::Cursor;

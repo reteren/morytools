@@ -18,6 +18,7 @@ use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN};
 use mory_tools::av::{self, MediaInfo};
 use mory_tools::color_picker::{self, PaletteColor, PaletteParams};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
+use mory_tools::converter::{self, ConvertParams};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
@@ -391,6 +392,45 @@ pub async fn ico_entries(state: State<'_, AppState>, path: String) -> Result<Vec
             })
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// converter
+// ---------------------------------------------------------------------------
+
+/// Every format the converter writes, in the order the UI offers them.
+#[tauri::command]
+pub fn convert_formats() -> Vec<String> {
+    converter::WRITE.iter().map(|s| s.to_string()).collect()
+}
+
+/// Formats a file with this extension converts into (empty: not yet).
+#[tauri::command]
+pub fn convert_targets(ext: String) -> Vec<String> {
+    converter::targets(&ext).into_iter().map(str::to_string).collect()
+}
+
+/// Converter: `input` as `target` (an extension from `convert_targets`).
+#[tauri::command]
+pub async fn convert_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    target: String,
+    params: ConvertParams,
+) -> Result<StagedResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), &target);
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| converter::run(&input, &out, &params, ctx)).await?;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        width: Some(outcome.width),
+        height: Some(outcome.height),
+    })
 }
 
 // ---------------------------------------------------------------------------

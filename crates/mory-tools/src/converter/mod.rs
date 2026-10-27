@@ -1,0 +1,455 @@
+//! Converter — from format to format. Spec: docs/tools/converter.md.
+//!
+//! 10a, pictures, all built in: every format below is decoded into pixels
+//! (EXIF orientation applied) and encoded into the target. Metadata does not
+//! survive (Q2); a non-sRGB colour profile does where the target can carry
+//! it (PNG, JPEG, TIFF). Animations become their first frame here; animated
+//! GIF ↔ WebP and video belong to 10b (FFmpeg).
+//!
+//! Readers: `image` for the common formats, `image_dds` for DDS (BCn too),
+//! `psd` for the flattened PSD, `resvg` for SVG, `ico` for ICO / CUR, and
+//! Windows Imaging Component for HEIC / HEIF and AVIF.
+
+#[cfg(windows)]
+mod wic;
+
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter};
+use std::path::Path;
+
+use image::codecs::avif::AvifEncoder;
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Rgba, RgbaImage};
+use mory_core::{media, JobContext, MoryError, MoryResult};
+use serde::{Deserialize, Serialize};
+
+use crate::compress::{self, WebpOptions};
+use crate::ico_generator::{self, IcoOutput, IcoParams};
+use crate::imageio;
+
+/// What the converter reads (lower case, no dot).
+pub const READ: &[&str] = &[
+    "png", "jpg", "jpeg", "jfif", "webp", "avif", "gif", "bmp", "tif", "tiff", "tga", "ico", "cur", "dds",
+    "hdr", "qoi", "heic", "heif", "psd", "svg",
+];
+
+/// What it writes, in the order the UI offers them.
+pub const WRITE: &[&str] =
+    &["png", "jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi"];
+
+/// One name per format: `jpeg` is `jpg`, `tif` is `tiff`.
+fn canonical(ext: &str) -> &str {
+    match ext {
+        "jpeg" | "jfif" => "jpg",
+        "tif" => "tiff",
+        "heif" => "heic",
+        other => other,
+    }
+}
+
+pub fn reads(ext: &str) -> bool {
+    READ.contains(&ext.trim_start_matches('.').to_ascii_lowercase().as_str())
+}
+
+/// Formats a file with extension `ext` converts into: every writer but its
+/// own format. Empty when the converter cannot read it.
+pub fn targets(ext: &str) -> Vec<&'static str> {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if !reads(&ext) {
+        return Vec::new();
+    }
+    WRITE.iter().copied().filter(|t| *t != canonical(&ext)).collect()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DdsFormat {
+    /// DXT1: RGB with 1-bit alpha, smallest.
+    Bc1,
+    /// DXT5: RGBA.
+    Bc3,
+    /// Best quality RGBA (DirectX 11+).
+    #[default]
+    Bc7,
+    /// Uncompressed RGBA8.
+    Rgba,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConvertParams {
+    /// JPEG quality, 1–100.
+    pub jpeg_quality: u8,
+    /// Under transparent pixels for targets without alpha (JPEG, HDR).
+    pub background: [u8; 3],
+    pub webp_lossless: bool,
+    /// Lossy WebP quality, 0–100.
+    pub webp_quality: u8,
+    /// AVIF quality 1–100 and encoder speed 1 (slow, small) – 10 (fast).
+    pub avif_quality: u8,
+    pub avif_speed: u8,
+    pub dds_format: DdsFormat,
+    pub dds_mipmaps: bool,
+    /// SVG input: drawn at its own size times this.
+    pub svg_scale: f32,
+}
+
+impl Default for ConvertParams {
+    fn default() -> Self {
+        Self {
+            jpeg_quality: 90,
+            background: [255, 255, 255],
+            webp_lossless: false,
+            webp_quality: 85,
+            avif_quality: 70,
+            avif_speed: 6,
+            dds_format: DdsFormat::Bc7,
+            dds_mipmaps: true,
+            svg_scale: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertOutcome {
+    pub bytes: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+// ---- reading ---------------------------------------------------------------------------
+
+/// Pixels plus the colour profile worth keeping (not sRGB: that is assumed).
+pub struct Decoded {
+    pub image: DynamicImage,
+    pub icc: Option<Vec<u8>>,
+}
+
+fn plain(image: DynamicImage) -> Decoded {
+    Decoded { image, icc: None }
+}
+
+fn decode_svg(path: &Path, scale: f32) -> MoryResult<Decoded> {
+    use resvg::tiny_skia;
+    if !(0.01..=64.0).contains(&scale) {
+        return Err(MoryError::InvalidParams("SVG scale must be 0.01–64".into()));
+    }
+    let tree = ico_generator::svg_tree(path)?;
+    let size = tree.size();
+    let w = (size.width() * scale).round().max(1.0) as u32;
+    let h = (size.height() * scale).round().max(1.0) as u32;
+    if w > 16_384 || h > 16_384 {
+        return Err(MoryError::InvalidParams("the SVG would be larger than 16384 px".into()));
+    }
+    let mut pixmap =
+        tiny_skia::Pixmap::new(w, h).ok_or_else(|| MoryError::Image("svg: empty size".into()))?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let rgba = RgbaImage::from_raw(w, h, pixmap.take_demultiplied())
+        .ok_or_else(|| MoryError::Image("svg: bad pixel buffer".into()))?;
+    Ok(plain(DynamicImage::ImageRgba8(rgba)))
+}
+
+fn decode_dds(path: &Path) -> MoryResult<Decoded> {
+    let dds = image_dds::ddsfile::Dds::read(BufReader::new(File::open(path)?))
+        .map_err(|e| MoryError::Image(format!("DDS: {e}")))?;
+    let rgba = image_dds::image_from_dds(&dds, 0).map_err(|e| MoryError::Image(format!("DDS: {e}")))?;
+    Ok(plain(DynamicImage::ImageRgba8(rgba)))
+}
+
+fn decode_psd(path: &Path) -> MoryResult<Decoded> {
+    let psd = psd::Psd::from_bytes(&fs::read(path)?).map_err(|e| MoryError::Image(format!("PSD: {e}")))?;
+    let rgba = RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
+        .ok_or_else(|| MoryError::Image("PSD: bad pixel buffer".into()))?;
+    Ok(plain(DynamicImage::ImageRgba8(rgba)))
+}
+
+#[cfg(windows)]
+fn decode_wic(path: &Path) -> MoryResult<Decoded> {
+    Ok(plain(DynamicImage::ImageRgba8(wic::decode(path)?)))
+}
+
+#[cfg(not(windows))]
+fn decode_wic(path: &Path) -> MoryResult<Decoded> {
+    Err(MoryError::CodecMissing(media::extension(path)))
+}
+
+/// The first image of any readable file, upright.
+pub fn decode(path: &Path, params: &ConvertParams) -> MoryResult<Decoded> {
+    match canonical(&media::extension(path)) {
+        "svg" => decode_svg(path, params.svg_scale),
+        "dds" => decode_dds(path),
+        "psd" => decode_psd(path),
+        "heic" | "avif" => decode_wic(path),
+        "ico" | "cur" => {
+            let largest = ico_generator::entries(path)?
+                .into_iter()
+                .max_by_key(|e| e.image.width() * e.image.height())
+                .ok_or_else(|| MoryError::Image("the icon has no images".into()))?;
+            Ok(plain(DynamicImage::ImageRgba8(largest.image)))
+        }
+        _ => {
+            let reader = ImageReader::open(path)?.with_guessed_format()?;
+            let mut decoder = reader.into_decoder().map_err(imageio::img_err)?;
+            let orientation = decoder.orientation().map_err(imageio::img_err)?;
+            let icc = decoder.icc_profile().ok().flatten().filter(|icc| !compress::is_srgb(icc));
+            let mut image = DynamicImage::from_decoder(decoder).map_err(imageio::img_err)?;
+            image.apply_orientation(orientation);
+            Ok(Decoded { image, icc })
+        }
+    }
+}
+
+// ---- writing ---------------------------------------------------------------------------
+
+/// RGBA blended over `bg`, for targets without alpha.
+fn flatten(image: &DynamicImage, bg: [u8; 3]) -> image::RgbImage {
+    let rgba = image.to_rgba8();
+    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let Rgba([r, g, b, a]) = *rgba.get_pixel(x, y);
+        let mix = |c: u8, under: u8| {
+            ((u16::from(c) * u16::from(a) + u16::from(under) * (255 - u16::from(a)) + 127) / 255) as u8
+        };
+        image::Rgb([mix(r, bg[0]), mix(g, bg[1]), mix(b, bg[2])])
+    })
+}
+
+/// Writes `image` with `encoder`, embedding `icc` when the encoder can.
+fn with_icc<E: ImageEncoder>(mut encoder: E, image: &DynamicImage, icc: Option<&[u8]>) -> MoryResult<()> {
+    if let Some(icc) = icc {
+        // Unsupported by an encoder is not an error: the colours just stay unmanaged.
+        let _ = encoder.set_icc_profile(icc.to_vec());
+    }
+    encoder
+        .write_image(image.as_bytes(), image.width(), image.height(), image.color().into())
+        .map_err(imageio::img_err)
+}
+
+fn encode(
+    decoded: &Decoded,
+    target: &str,
+    output: &Path,
+    p: &ConvertParams,
+    ctx: &JobContext,
+) -> MoryResult<()> {
+    let image = &decoded.image;
+    let icc = decoded.icc.as_deref();
+    let file = || -> MoryResult<BufWriter<File>> { Ok(BufWriter::new(File::create(output)?)) };
+    let simple = |img: DynamicImage, format: ImageFormat| {
+        img.save_with_format(output, format).map_err(imageio::img_err)
+    };
+    match target {
+        "png" => {
+            // PNG takes 8 and 16 bits; float goes down to 16.
+            let image = match image {
+                DynamicImage::ImageRgb32F(_) | DynamicImage::ImageRgba32F(_) => {
+                    &DynamicImage::ImageRgba16(image.to_rgba16())
+                }
+                other => other,
+            };
+            with_icc(PngEncoder::new(file()?), image, icc)
+        }
+        "jpg" => {
+            let rgb = DynamicImage::ImageRgb8(flatten(image, p.background));
+            with_icc(JpegEncoder::new_with_quality(file()?, p.jpeg_quality.clamp(1, 100)), &rgb, icc)
+        }
+        "webp" => {
+            let opts = if p.webp_lossless {
+                WebpOptions { quality: 100.0, method: 6, lossless: true, near_lossless: 100, exact: false }
+            } else {
+                WebpOptions {
+                    quality: f32::from(p.webp_quality.min(100)),
+                    method: 5,
+                    lossless: false,
+                    near_lossless: 100,
+                    exact: false,
+                }
+            };
+            fs::write(output, compress::webp::encode_still(&image.to_rgba8(), &opts)?)?;
+            Ok(())
+        }
+        "avif" => {
+            let rgba = DynamicImage::ImageRgba8(image.to_rgba8());
+            let encoder = AvifEncoder::new_with_speed_quality(
+                file()?,
+                p.avif_speed.clamp(1, 10),
+                p.avif_quality.clamp(1, 100),
+            );
+            with_icc(encoder, &rgba, None)
+        }
+        "gif" => imageio::save_gif_frames(vec![image::Frame::new(image.to_rgba8())], output),
+        "bmp" => simple(DynamicImage::ImageRgba8(image.to_rgba8()), ImageFormat::Bmp),
+        "tga" => simple(DynamicImage::ImageRgba8(image.to_rgba8()), ImageFormat::Tga),
+        "qoi" => simple(DynamicImage::ImageRgba8(image.to_rgba8()), ImageFormat::Qoi),
+        "hdr" => {
+            let rgb = DynamicImage::ImageRgb8(flatten(image, p.background));
+            simple(DynamicImage::ImageRgb32F(rgb.to_rgb32f()), ImageFormat::Hdr)
+        }
+        "tiff" => {
+            fs::write(output, compress::other::encode_tiff(image)?)?;
+            Ok(())
+        }
+        "ico" | "cur" => {
+            let mut params = IcoParams::windows();
+            if target == "cur" {
+                params.output = IcoOutput::Cur;
+                params.sizes.retain(|s| s.size <= 128);
+            }
+            let rendered = ico_generator::render_image(image.to_rgba8(), &params, ctx)?;
+            ico_generator::write(&rendered, output, &params)?;
+            Ok(())
+        }
+        "dds" => {
+            use image_dds::{ImageFormat as Bc, Mipmaps, Quality};
+            let format = match p.dds_format {
+                DdsFormat::Bc1 => Bc::BC1RgbaUnormSrgb,
+                DdsFormat::Bc3 => Bc::BC3RgbaUnormSrgb,
+                DdsFormat::Bc7 => Bc::BC7RgbaUnormSrgb,
+                DdsFormat::Rgba => Bc::Rgba8UnormSrgb,
+            };
+            let mipmaps = if p.dds_mipmaps { Mipmaps::GeneratedAutomatic } else { Mipmaps::Disabled };
+            let dds = image_dds::dds_from_image(&image.to_rgba8(), format, Quality::Normal, mipmaps)
+                .map_err(|e| MoryError::Image(format!("DDS: {e}")))?;
+            dds.write(&mut file()?).map_err(|e| MoryError::Image(format!("DDS: {e}")))
+        }
+        other => Err(MoryError::Unsupported(other.to_string())),
+    }
+}
+
+/// Converts `input` into `output`; the target format is `output`'s extension.
+pub fn run(input: &Path, output: &Path, p: &ConvertParams, ctx: &JobContext) -> MoryResult<ConvertOutcome> {
+    let target = canonical(&media::extension(output)).to_string();
+    if !WRITE.contains(&target.as_str()) {
+        return Err(MoryError::Unsupported(target));
+    }
+    if !reads(&media::extension(input)) {
+        return Err(MoryError::Unsupported(media::extension(input)));
+    }
+    ctx.check()?;
+    let decoded = decode(input, p)?;
+    ctx.progress(0.4);
+    ctx.check()?;
+    let result = encode(&decoded, &target, output, p, ctx);
+    if result.is_err() {
+        let _ = fs::remove_file(output);
+    }
+    result?;
+    ctx.progress(1.0);
+    let (width, height) = match target.as_str() {
+        // The largest icon size, not the source.
+        "ico" | "cur" => ico_generator::entries(output)?
+            .iter()
+            .map(|e| (e.info.width, e.info.height))
+            .max()
+            .unwrap_or((0, 0)),
+        _ => (decoded.image.width(), decoded.image.height()),
+    };
+    Ok(ConvertOutcome { bytes: fs::metadata(output)?.len(), width, height })
+}
+
+/// Quick checks a converted file decodes: used by tests and the CLI.
+pub fn probe(path: &Path) -> MoryResult<(u32, u32)> {
+    let d = decode(path, &ConvertParams::default())?;
+    Ok((d.image.width(), d.image.height()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 40 × 30: left half opaque red, right half transparent.
+    fn source(dir: &Path) -> std::path::PathBuf {
+        let path = dir.join("src.png");
+        RgbaImage::from_fn(40, 30, |x, _| if x < 20 { Rgba([255, 0, 0, 255]) } else { Rgba([0, 0, 255, 0]) })
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    #[test]
+    fn targets_leave_out_the_own_format() {
+        assert!(!targets("JPEG").contains(&"jpg") && targets("jpeg").contains(&"png"));
+        assert!(!targets("tif").contains(&"tiff"));
+        assert_eq!(targets("svg").len(), WRITE.len());
+        assert!(targets("mp4").is_empty() && targets("eps").is_empty());
+    }
+
+    #[test]
+    fn every_writer_round_trips_through_its_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = source(dir.path());
+        let ctx = JobContext::detached();
+        for target in WRITE {
+            let output = dir.path().join(format!("out.{target}"));
+            let out = run(&input, &output, &ConvertParams::default(), &ctx)
+                .unwrap_or_else(|e| panic!("{target}: {e}"));
+            assert!(out.bytes > 0, "{target}");
+            // AVIF is read back through Windows only; the rest here.
+            if *target != "avif" {
+                let (w, h) = probe(&output).unwrap_or_else(|e| panic!("{target} read back: {e}"));
+                if !matches!(*target, "ico" | "cur") {
+                    assert_eq!((w, h), (40, 30), "{target}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn jpeg_flattens_onto_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = source(dir.path());
+        let output = dir.path().join("out.jpg");
+        let p = ConvertParams { background: [0, 255, 0], jpeg_quality: 100, ..Default::default() };
+        run(&input, &output, &p, &JobContext::detached()).unwrap();
+        let img = image::open(&output).unwrap().to_rgb8();
+        let px = img.get_pixel(35, 15).0;
+        assert!(px[1] > 230 && px[0] < 30, "{px:?}");
+        assert!(img.get_pixel(5, 15).0[0] > 230);
+    }
+
+    #[test]
+    fn svg_is_drawn_at_scale_and_dds_keeps_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = dir.path().join("a.svg");
+        fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="5"><rect width="10" height="5" fill="#ff0000"/></svg>"##).unwrap();
+        let png = dir.path().join("a.png");
+        let out =
+            run(&svg, &png, &ConvertParams { svg_scale: 3.0, ..Default::default() }, &JobContext::detached())
+                .unwrap();
+        assert_eq!((out.width, out.height), (30, 15));
+        let dds = dir.path().join("a.dds");
+        let p = ConvertParams { dds_format: DdsFormat::Rgba, dds_mipmaps: false, ..Default::default() };
+        run(&png, &dds, &p, &JobContext::detached()).unwrap();
+        let back = decode(&dds, &ConvertParams::default()).unwrap().image.to_rgba8();
+        assert_eq!(back.get_pixel(4, 4).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn non_srgb_profile_survives_into_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("p3.png");
+        let mut bytes = Vec::new();
+        {
+            let mut enc = PngEncoder::new(&mut bytes);
+            enc.set_icc_profile(b"fake profile: Display P3".to_vec()).unwrap();
+            enc.write_image(&[1, 2, 3, 4, 5, 6], 2, 1, image::ExtendedColorType::Rgb8).unwrap();
+        }
+        fs::write(&input, &bytes).unwrap();
+        let output = dir.path().join("out.png");
+        run(&input, &output, &ConvertParams::default(), &JobContext::detached()).unwrap();
+        let mut decoder = ImageReader::open(&output).unwrap().into_decoder().unwrap();
+        assert!(decoder.icc_profile().unwrap().is_some_and(|icc| icc.ends_with(b"Display P3")));
+    }
+
+    #[test]
+    fn unsupported_pairs_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = source(dir.path());
+        let ctx = JobContext::detached();
+        assert!(matches!(
+            run(&input, &dir.path().join("o.pdf"), &ConvertParams::default(), &ctx),
+            Err(MoryError::Unsupported(_))
+        ));
+    }
+}

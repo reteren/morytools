@@ -165,14 +165,17 @@ fn is_svg(path: &Path) -> bool {
     matches!(media::extension(path).as_str(), "svg" | "svgz")
 }
 
+/// An SVG file parsed for drawing, with system fonts for `<text>`.
+pub(crate) fn svg_tree(path: &Path) -> MoryResult<usvg::Tree> {
+    let mut options =
+        usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+    options.fontdb_mut().load_system_fonts();
+    usvg::Tree::from_data(&fs::read(path)?, &options).map_err(|e| MoryError::Image(format!("svg: {e}")))
+}
+
 fn load_source(path: &Path) -> MoryResult<Source> {
     if is_svg(path) {
-        let mut options =
-            usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
-        options.fontdb_mut().load_system_fonts();
-        let tree = usvg::Tree::from_data(&fs::read(path)?, &options)
-            .map_err(|e| MoryError::Image(format!("svg: {e}")))?;
-        return Ok(Source::Svg(Box::new(tree)));
+        return Ok(Source::Svg(Box::new(svg_tree(path)?)));
     }
     if matches!(media::extension(path).as_str(), "ico" | "cur") {
         // The image crate reads only ICO, and only one entry: take the largest.
@@ -221,8 +224,42 @@ fn draw(source: &Source, size: u32, filter: ResampleFilter) -> MoryResult<RgbaIm
 
 /// Draws every size of `params` from `input` (or the size's own picture).
 pub fn render(input: &Path, params: &IcoParams, ctx: &JobContext) -> MoryResult<Vec<Rendered>> {
+    render_from(input, None, params, ctx)
+}
+
+/// `render` with the main source already decoded (the converter reads
+/// HEIC, PSD, DDS… which `load_source` does not).
+pub fn render_image(image: RgbaImage, params: &IcoParams, ctx: &JobContext) -> MoryResult<Vec<Rendered>> {
+    render_from(Path::new(""), Some(Source::Raster(image)), params, ctx)
+}
+
+/// A photo is many times larger than any icon: Lanczos from 18 Mpx down to
+/// each size took seconds per size. Shrinking once to 4× the largest size
+/// (bilinear, still far more pixels than the filters need) makes it instant.
+/// Small sources (pixel art) are never touched, so Nearest stays exact.
+fn shrunk(source: Source, largest: u32) -> Source {
+    let limit = largest.saturating_mul(4);
+    match source {
+        Source::Raster(img) if img.width().max(img.height()) > limit => {
+            let scale = f64::from(limit) / f64::from(img.width().max(img.height()));
+            let w = ((f64::from(img.width()) * scale).round() as u32).max(1);
+            let h = ((f64::from(img.height()) * scale).round() as u32).max(1);
+            Source::Raster(imageops::resize(&img, w, h, imageops::FilterType::Triangle))
+        }
+        other => other,
+    }
+}
+
+fn render_from(
+    input: &Path,
+    main: Option<Source>,
+    params: &IcoParams,
+    ctx: &JobContext,
+) -> MoryResult<Vec<Rendered>> {
     let plan = params.plan()?;
-    let mut sources: Vec<(PathBuf, Source)> = Vec::new();
+    let largest = plan.iter().map(|s| s.size).max().unwrap_or(256);
+    let mut sources: Vec<(PathBuf, Source)> =
+        main.map(|s| (input.to_path_buf(), shrunk(s, largest))).into_iter().collect();
     let mut out = Vec::with_capacity(plan.len());
     for (i, spec) in plan.iter().enumerate() {
         ctx.check()?;
@@ -230,7 +267,7 @@ pub fn render(input: &Path, params: &IcoParams, ctx: &JobContext) -> MoryResult<
         let index = match sources.iter().position(|(p, _)| *p == path) {
             Some(index) => index,
             None => {
-                sources.push((path.clone(), load_source(&path)?));
+                sources.push((path.clone(), shrunk(load_source(&path)?, largest)));
                 sources.len() - 1
             }
         };

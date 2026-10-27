@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.9"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -25,7 +25,7 @@ mory-shell = { path = "crates/mory-shell" }
 
 # Versions match the ones Rebuffer already builds with, so the lockfile resolves
 # to code that is known to compile on the same machine.
-image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "tga", "ico", "hdr", "dds", "rayon"] }
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "tga", "ico", "hdr", "dds", "qoi", "avif", "rayon"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.20"

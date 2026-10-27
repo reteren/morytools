@@ -11,6 +11,7 @@
   import type { ToolId } from '../lib/types'
   import ColorPickerTool from '../tools/color-picker/ColorPickerTool.svelte'
   import CompressTool from '../tools/compress/CompressTool.svelte'
+  import ConverterTool from '../tools/converter/ConverterTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
@@ -52,6 +53,8 @@
       <ColorPickerTool />
     {:else if tool === 'sprite-sheet'}
       <SpriteSheetTool />
+    {:else if tool === 'converter'}
+      <ConverterTool />
     {:else}
       <Planned {tool} />
     {/if}

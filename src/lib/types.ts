@@ -221,6 +221,24 @@ export interface IcoEntry {
   bytes: number
 }
 
+// ---- Converter (mirrors `mory_tools::converter`) ---------------------------------
+
+export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
+
+export interface ConvertParams {
+  jpegQuality: number
+  /** Under transparency for targets without alpha (JPEG, HDR). */
+  background: [number, number, number]
+  webpLossless: boolean
+  webpQuality: number
+  avifQuality: number
+  avifSpeed: number
+  ddsFormat: DdsFormat
+  ddsMipmaps: boolean
+  /** SVG input: its own size times this. */
+  svgScale: number
+}
+
 // ---- Sprite Sheet (mirrors `mory_tools::sprite_sheet`) ---------------------------
 
 export interface SpriteRect {

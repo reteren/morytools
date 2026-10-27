@@ -31,6 +31,14 @@ pub(crate) fn compress_tiff(data: &[u8], ctx: &JobContext) -> MoryResult<Encoded
     let (width, height) = (source.image.width(), source.image.height());
     ctx.progress(0.3);
     ctx.check()?;
+    let bytes = encode_tiff(&source.image)?;
+    Ok(Encoded { bytes, width, height })
+}
+
+/// Deflate + horizontal predictor; 8 or 16 bits, grey, RGB or RGBA as the
+/// picture has.
+pub(crate) fn encode_tiff(image: &DynamicImage) -> MoryResult<Vec<u8>> {
+    let (width, height) = (image.width(), image.height());
     let tiff_err = |e: tiff::TiffError| MoryError::Image(format!("TIFF: {e}"));
     let mut bytes = Vec::new();
     {
@@ -38,7 +46,6 @@ pub(crate) fn compress_tiff(data: &[u8], ctx: &JobContext) -> MoryResult<Encoded
             .map_err(tiff_err)?
             .with_compression(Compression::Deflate(DeflateLevel::Best))
             .with_predictor(Predictor::Horizontal);
-        let image = &source.image;
         let sixteen = matches!(
             image,
             DynamicImage::ImageLuma16(_)
@@ -65,7 +72,7 @@ pub(crate) fn compress_tiff(data: &[u8], ctx: &JobContext) -> MoryResult<Encoded
         }
         .map_err(tiff_err)?;
     }
-    Ok(Encoded { bytes, width, height })
+    Ok(bytes)
 }
 
 // ---- BMP --------------------------------------------------------------------

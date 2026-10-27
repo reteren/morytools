@@ -114,3 +114,16 @@ trait Engine {
 ```
 
 Маршрутизатор выбирает движок для пары (вход, выход); если прямой пары нет, ищет цепочку через промежуточный формат (например, DJVU → PDF → DOCX). Цепочки больше двух шагов не строим.
+
+## Как сделано: 10a (0.4.0)
+
+- `mory-tools/src/converter/`: `READ` / `WRITE` и `targets(ext)` — всё, что пишется, кроме своего формата (JPEG = JPG, TIF = TIFF). Окно берёт список целей из Rust (`convert_targets`, `convert_formats`), поэтому показывает только реальные пары. Движков пока один (встроенный), поэтому трейта `Engine` и маршрутизатора ещё нет — они появятся с 10b, когда движков станет два (D-035).
+- **Чтение:** `image` (PNG, JPEG, GIF, BMP, TIFF, TGA, WebP, HDR, QOI; EXIF-ориентация применяется), `image_dds` (DDS, включая BC1–BC7), `psd` (сведённая картинка), `resvg` (SVG, «размер × N», до 16384 px), `ico` (самый большой размер ICO / CUR), **WIC** — HEIC / HEIF и AVIF кодеками Windows («HEIF Image Extensions», «AV1 Video Extension» из Microsoft Store). Нет кодека → ошибка `codecMissing` с подсказкой, что поставить.
+- **Запись:** PNG (8/16 бит, float → 16), JPEG (качество, фон под прозрачностью), WebP (lossy с качеством или lossless — libwebp, как в Compress), AVIF (`ravif`, качество и скорость; без NASM), GIF (один кадр), BMP, TIFF (Deflate, как в Compress), TGA, QOI, HDR (фон под прозрачностью), ICO (набор Windows 16–256 через ICO Generator), CUR (16–128, hotspot слева сверху), DDS (`image_dds`: BC7 / BC3 / BC1 / RGBA, мипмапы).
+- Метаданные не переносятся (Q2), а не-sRGB ICC-профиль сохраняется там, где кодировщик его принимает (PNG, JPEG).
+- Анимации (GIF, анимированный WebP) превращаются в первый кадр; анимация ↔ анимация и видео — в 10b.
+- Окно: список файлов, кнопки форматов, параметры только для выбранной цели, «Convert all» пропускает файлы, уже записанные в целевом формате. Переключатель «Original / Result» показывает картинку, если WebView умеет её показать (PNG, JPEG, WebP, AVIF, GIF, BMP, ICO, SVG); для остальных — карточка формата.
+- ICO из большого фото: исходник сначала один раз уменьшается до 4× самого большого размера (было 42 с на 18 Мп в debug, стало 4,7 с) — это ускорило и ICO Generator.
+- Меню Проводника: «Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · Other…» на картинках, «PNG · JPG» на GIF, «PNG» на SVG. Быстрое действие пишет `<name>_converted.<ext>` с параметрами по умолчанию.
+- CLI: `morytools-cli convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out]`.
+- Не сделано в 10a: запись SVG (встроить растр / `vtracer`) и PDF как картинка (PDFium) — PDFium приходит с 10c / Фазой 11, SVG-запись — в 10e вместе с вектором.

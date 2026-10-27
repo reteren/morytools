@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
 use mory_tools::compress::{self, CompressParams};
+use mory_tools::converter::{self, ConvertParams};
 use mory_tools::crop_stretch::{self, CropStretchParams};
 use mory_tools::ico_generator::{self, IcoParams};
 use mory_tools::remove_bg::{self, RemoveBgParams};
@@ -91,6 +92,10 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
             Ok((out.width, out.height))
         }
+        ToolId::Converter => {
+            let out = converter::run(input, staged, &ConvertParams::default(), &ctx)?;
+            Ok((out.width, out.height))
+        }
         ToolId::Metadata => {
             if action != Some("strip") {
                 return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}")));
@@ -114,6 +119,10 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
         // Transparency needs PNG whatever the source was.
         ToolId::RemoveBackground => "png".into(),
         ToolId::IcoGenerator => "ico".into(),
+        // "to:png" → png
+        ToolId::Converter => {
+            req.action.as_deref().and_then(|a| a.strip_prefix("to:")).unwrap_or("png").to_string()
+        }
         _ => media::extension(input),
     };
     let staged = state.staging.new_file(stem, &ext);
@@ -158,6 +167,7 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
         Some("x2") => format!("{label} \u{d7}2"),
         Some("x4") => format!("{label} \u{d7}4"),
         Some("strip") => format!("{label}: strip all"),
+        Some(a) if a.starts_with("to:") => format!("{label} {}", a[3..].to_uppercase()),
         _ => label,
     };
     let (mut saved, mut before, mut after, mut no_gain, mut failed) = (0, 0u64, 0u64, 0, 0);

@@ -17,7 +17,7 @@
 | `mozjpeg` / mozjpeg | JPEG | IJG / BSD-3 | 3 |
 | `webp` / libwebp | WebP | BSD-3 | 3 |
 | `webp-animation` 0.9 / `libwebp-sys2` 0.1 / libwebp | анимированный WebP | MIT / Apache-2.0; BSD-3 | 1 |
-| `ravif` | AVIF | BSD-3 | 3 |
+| `ravif` 0.13 / `rav1e` (через `image`) | запись AVIF (Converter) | BSD-3 / BSD-2 | 10 |
 | `imageproc` | гомография (Texture Ripper) | MIT | 5 |
 | `ort` / ONNX Runtime | нейросети | MIT / Apache-2.0 | 7 |
 | `ico` 0.6 | ICO/CUR | MIT | 9 |
@@ -27,8 +27,9 @@
 | `resvg` 0.49 (+ `usvg`, `tiny-skia`, `fontdb`) | SVG → растр (ICO Generator) | Apache-2.0 / MIT | 9 |
 | `zip` 9 | favicon-набор, установка пакетов | MIT | 6, 9 |
 | `vtracer` | растр → SVG | MIT | 10 |
-| `image_dds` | DDS с BCn | MIT | 10 |
-| `psd` | чтение PSD | MIT | 10 |
+| `image_dds` 0.7 (+ `intel_tex_2`, ISPC Texture Compressor) | DDS с BCn | MIT | 10 |
+| `psd` 0.3 | чтение PSD (сведённая картинка) | MIT | 10 |
+| Windows Imaging Component | чтение HEIC / AVIF кодеками Windows | часть Windows | 10 |
 | `pdfium-render` + PDFium | PDF | Apache-2.0 / MIT + BSD-3 | 10–11 |
 | `lopdf` | структура PDF | MIT | 11 |
 

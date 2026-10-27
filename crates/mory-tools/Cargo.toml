@@ -44,6 +44,15 @@ zip = { version = "9.1.0", default-features = false, features = ["deflate"] }
 kamadak-exif = "0.6.1"
 roxmltree = "0.21.2"
 miniz_oxide = "0.8.9"
+# Converter 10a (docs/tools/converter.md): DDS with BCn compression, a
+# flattened PSD. AVIF is written by `image` (ravif, pure Rust: no NASM here).
+image_dds = "0.7.2"
+psd = "0.3.5"
+
+# HEIC and AVIF are read through Windows Imaging Component, with the codecs
+# Windows already has (HEIF / AV1 Video Extensions).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com"] }
 
 [dev-dependencies]
 tempfile.workspace = true

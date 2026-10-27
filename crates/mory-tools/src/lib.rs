@@ -12,6 +12,7 @@ pub mod av;
 pub mod clipboard_image;
 pub mod color_picker;
 pub mod compress;
+pub mod converter;
 pub mod crop_stretch;
 pub mod ico_generator;
 pub mod imageio;
@@ -38,7 +39,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Metadata, ToolStatus::Preview, 9),
         entry(ColorPicker, ToolStatus::Preview, 9),
         entry(SpriteSheet, ToolStatus::Preview, 9),
-        entry(Converter, ToolStatus::Planned, 10),
+        entry(Converter, ToolStatus::Preview, 10),
         entry(PdfEditor, ToolStatus::Planned, 11),
         entry(Editor, ToolStatus::Planned, 14),
     ]
@@ -59,6 +60,8 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
         // Cursors are read back by the tool itself; SVG is drawn at each size.
         ToolId::IcoGenerator => RASTER.contains(&ext.as_str()) || matches!(ext.as_str(), "cur" | "svg"),
         ToolId::ColorPicker => RASTER.contains(&ext.as_str()),
+        // 10a: pictures only; media, documents and books come with 10b–10f.
+        ToolId::Converter => converter::reads(&ext),
         // Video goes in through the FFmpeg pack, frame by frame.
         ToolId::SpriteSheet => {
             RASTER.contains(&ext.as_str()) || av::compress::VIDEO_EXTENSIONS.contains(&ext.as_str())

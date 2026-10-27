@@ -22,6 +22,7 @@ import {
   type MetadataReport,
   type PaletteColor,
   type Atlas,
+  type ConvertParams,
   type JsonFormat,
   type PackParams,
   type PackResult,
@@ -95,6 +96,15 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
+
+/** Every format the converter writes, in display order. */
+export const convertFormats = () => invoke<string[]>('convert_formats')
+
+/** Formats a file with this extension converts into; empty = not supported yet. */
+export const convertTargets = (ext: string) => invoke<string[]>('convert_targets', { ext })
+
+export const convertFile = (jobId: string, input: string, target: string, params: ConvertParams) =>
+  invoke<StagedResult>('convert_file', { jobId, input, target, params })
 
 export const spriteSliceRects = (path: string, params: SliceParams) =>
   invoke<SpriteRect[]>('sprite_slice_rects', { path, params })

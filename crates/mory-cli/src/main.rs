@@ -19,6 +19,8 @@
 //!                          [--gif|--webp] [--fps N] [-o <out.zip|gif|webp>]
 //! morytools-cli sheet pack <inputs...> [--grid [--columns N]] [--trim] [--padding N] [--extrude N] [--pot]
 //!                         [--max N] [--every N] [--simple-json] [-o <out.png>]   (+ out.json next to it)
+//! morytools-cli convert <input> <png|jpg|webp|avif|gif|bmp|tiff|tga|ico|cur|dds|hdr|qoi> [--quality N]
+//!                       [--lossless] [--speed 1-10] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o <output>]
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -62,12 +64,13 @@ fn main() -> ExitCode {
         Some("meta") => cmd_meta(&args[1..]),
         Some("palette") => cmd_palette(&args[1..]),
         Some("sheet") => cmd_sheet(&args[1..]),
+        Some("convert") => cmd_convert(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -418,6 +421,51 @@ fn pair(args: &[String], name: &str, seps: &[char]) -> Result<Option<(u32, u32)>
                 .ok_or_else(|| MoryError::InvalidParams(format!("{name} expects two numbers")))
         })
         .transpose()
+}
+
+fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::converter::{self, ConvertParams, DdsFormat};
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let target = args
+        .get(1)
+        .filter(|a| !a.starts_with('-'))
+        .ok_or_else(|| MoryError::InvalidParams(format!("missing format: {}", converter::WRITE.join("|"))))?;
+    let mut p = ConvertParams::default();
+    if let Some(q) = parse_u32(args, "--quality")? {
+        let q = q.min(100) as u8;
+        (p.jpeg_quality, p.webp_quality, p.avif_quality) = (q, q, q);
+    }
+    p.webp_lossless = args.iter().any(|a| a == "--lossless");
+    if let Some(s) = parse_u32(args, "--speed")? {
+        p.avif_speed = s.min(10) as u8;
+    }
+    if let Some(f) = flag_value(args, "--dds") {
+        p.dds_format = match f {
+            "bc1" => DdsFormat::Bc1,
+            "bc3" => DdsFormat::Bc3,
+            "bc7" => DdsFormat::Bc7,
+            "rgba" => DdsFormat::Rgba,
+            _ => return Err(MoryError::InvalidParams("--dds bc1|bc3|bc7|rgba".into())),
+        };
+    }
+    p.dds_mipmaps = !args.iter().any(|a| a == "--no-mips");
+    if let Some(s) = flag_value(args, "--svg-scale") {
+        p.svg_scale =
+            s.parse().map_err(|_| MoryError::InvalidParams("--svg-scale expects a number".into()))?;
+    }
+    let output = flag_value(args, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_output(&input, ToolId::Converter).with_extension(target));
+    let out = converter::run(&input, &output, &p, &JobContext::detached())?;
+    println!(
+        "{} -> {} ({}x{}, {} bytes)",
+        input.display(),
+        output.display(),
+        out.width,
+        out.height,
+        out.bytes
+    );
+    Ok(())
 }
 
 fn cmd_sheet(args: &[String]) -> Result<(), MoryError> {

@@ -10,7 +10,7 @@
 //! ```text
 //! photo.png ▸ morytools ▸ Compress
 //!                         Crop & Stretch ▸ 1/2 · 1/4 · Open in morytools…
-//!                         Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · PDF · Other…
+//!                         Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · Other…
 //!                         Upscale ▸ x2 · x4 · Open in morytools…
 //!                         Remove background
 //!                         Create ICO ▸ Default sizes · Open in morytools…
@@ -93,11 +93,12 @@ pub fn tool_label(tool: ToolId) -> &'static str {
 /// Target formats offered under "Convert to" for a kind (docs/tools/converter.md).
 pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
     match kind {
-        MediaKind::Image => &["png", "jpg", "webp", "avif", "ico", "pdf"],
-        MediaKind::Animated => &["mp4", "webm", "webp", "png"],
+        // 10a: pictures. PDF, animations as video, vector formats: later levels.
+        MediaKind::Image => &["png", "jpg", "webp", "avif", "ico"],
+        MediaKind::Animated => &["png", "jpg"],
         MediaKind::Video => &["mp4", "webm", "gif", "mp3"],
         MediaKind::Audio => &["mp3", "wav", "flac", "ogg"],
-        MediaKind::Vector => &["png", "svg", "pdf"],
+        MediaKind::Vector => &["png"],
         MediaKind::Pdf => &["docx", "xlsx", "jpg", "png"],
         MediaKind::Document => &["pdf", "docx", "odt"],
         MediaKind::Ebook => &["epub", "pdf", "mobi", "azw3"],
