@@ -1,7 +1,7 @@
 //! Still frames of a video as PNG: the canvas of Crop & Stretch and the
 //! thumbnails along its timeline.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mory_core::{JobContext, MoryError, MoryResult};
 use mory_sidecar::runner;
@@ -45,4 +45,49 @@ pub fn frame(
         return Err(MoryError::Other(format!("no frame at {at_ms} ms")));
     }
     Ok(())
+}
+
+/// Every `every`-th frame of a video as numbered PNGs in `dir` (created),
+/// at most `max`, in order. Rotated as players show it.
+pub fn frames(
+    ffmpeg: &Path,
+    input: &Path,
+    every: u32,
+    max: usize,
+    dir: &Path,
+    ctx: &JobContext,
+) -> MoryResult<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let args: Vec<String> = [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        &input.to_string_lossy(),
+        "-map",
+        "0:v:0",
+        "-vf",
+        // `\,` keeps the comma inside the expression, not between filters.
+        &format!(r"select=not(mod(n\,{}))", every.max(1)),
+        "-fps_mode",
+        "vfr",
+        "-frames:v",
+        &max.to_string(),
+        &dir.join("%05d.png").to_string_lossy(),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    runner::run(ffmpeg, &args, ctx, |_, _| None)?;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "png"))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(MoryError::Other("the video gave no frames".into()));
+    }
+    Ok(files)
 }

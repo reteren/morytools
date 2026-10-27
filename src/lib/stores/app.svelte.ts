@@ -94,6 +94,13 @@ export async function openFilesDialog(): Promise<void> {
 
 /** Opens a tool. Files given here are delivered once the tool registered its handler. */
 export function openTool(tool: ToolId, files: FileInfo[] = []): void {
+  // Already open (Explorer's "Open in morytools" again): the tool does not
+  // mount anew and would never take `pending`, so hand the files over now.
+  const top = handlers[handlers.length - 1]
+  if (app.route.name === 'tool' && app.route.tool === tool && top) {
+    if (files.length > 0) top(files)
+    return
+  }
   app.pending = files
   navigate({ name: 'tool', tool })
 }

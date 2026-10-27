@@ -4,7 +4,7 @@
 
 pub mod compress;
 pub mod crop_stretch;
-mod frame;
+pub mod frame;
 pub mod probe;
 
 pub use compress::AvOptions;

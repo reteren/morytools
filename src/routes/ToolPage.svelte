@@ -15,6 +15,7 @@
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
   import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
+  import SpriteSheetTool from '../tools/sprite-sheet/SpriteSheetTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
   import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
   import Planned from './Planned.svelte'
@@ -49,6 +50,8 @@
       <MetadataTool />
     {:else if tool === 'color-picker'}
       <ColorPickerTool />
+    {:else if tool === 'sprite-sheet'}
+      <SpriteSheetTool />
     {:else}
       <Planned {tool} />
     {/if}

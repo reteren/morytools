@@ -221,6 +221,68 @@ export interface IcoEntry {
   bytes: number
 }
 
+// ---- Sprite Sheet (mirrors `mory_tools::sprite_sheet`) ---------------------------
+
+export interface SpriteRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type SliceOutput = 'frames' | 'gif' | 'webp'
+
+export interface SliceParams {
+  method: 'grid' | 'auto'
+  cellW: number
+  cellH: number
+  marginX: number
+  marginY: number
+  spacingX: number
+  spacingY: number
+  skipEmpty: boolean
+  output: SliceOutput
+  fps: number
+}
+
+export interface SliceResult extends StagedResult {
+  frames: number
+}
+
+export type PackLayout = 'grid' | 'maxrects'
+export type JsonFormat = 'texture-packer' | 'simple'
+
+export interface PackParams {
+  layout: PackLayout
+  /** Grid only; null makes it roughly square. */
+  columns: number | null
+  trim: boolean
+  padding: number
+  extrude: number
+  powerOfTwo: boolean
+  maxSize: number
+  everyNth: number
+}
+
+export interface AtlasFrame {
+  name: string
+  frame: SpriteRect
+  trimmed: boolean
+  spriteSource: SpriteRect
+  sourceW: number
+  sourceH: number
+}
+
+export interface Atlas {
+  width: number
+  height: number
+  frames: AtlasFrame[]
+}
+
+export interface PackResult extends StagedResult {
+  atlas: Atlas
+}
+
 // ---- Color Picker (mirrors `mory_tools::color_picker`) ----------------------------
 
 export type PaletteMethod = 'kmeans' | 'median-cut'

@@ -22,6 +22,7 @@ use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
+use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
@@ -390,6 +391,99 @@ pub async fn ico_entries(state: State<'_, AppState>, path: String) -> Result<Vec
             })
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// sprite sheet
+// ---------------------------------------------------------------------------
+
+/// The frames a slice would cut, for the overlay.
+#[tauri::command]
+pub async fn sprite_slice_rects(path: String, params: SliceParams) -> Result<Vec<Rect>, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sprite_sheet::slice_rects(Path::new(&path), &params, &JobContext::detached())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SliceResult {
+    #[serde(flatten)]
+    pub staged: StagedResult,
+    pub frames: usize,
+}
+
+/// Slice: frames as a zip, or a GIF / WebP animation.
+#[tauri::command]
+pub async fn sprite_slice(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: SliceParams,
+) -> Result<SliceResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&stem_of(&input), params.output.extension());
+    let out = output.clone();
+    let outcome =
+        run_job(&app, &state, &job_id, move |ctx| sprite_sheet::slice(&input, &out, &params, ctx)).await?;
+    Ok(SliceResult {
+        staged: StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes: outcome.bytes,
+            width: Some(outcome.width),
+            height: Some(outcome.height),
+        },
+        frames: outcome.frames,
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackResult {
+    #[serde(flatten)]
+    pub staged: StagedResult,
+    pub atlas: Atlas,
+}
+
+/// Pack: pictures, animation frames and video frames into one PNG sheet.
+#[tauri::command]
+pub async fn sprite_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    inputs: Vec<String>,
+    params: PackParams,
+) -> Result<PackResult, MoryError> {
+    let inputs: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    let stem = inputs.first().map(|p| stem_of(p)).unwrap_or_else(|| "sheet".into());
+    let output = state.staging.new_file(&format!("{stem}_sheet"), "png");
+    let out = output.clone();
+    let work = std::env::temp_dir().join("morytools").join(format!("sprite-work-{}", std::process::id()));
+    let atlas = run_job(&app, &state, &job_id, move |ctx| {
+        let video = inputs.iter().any(|p| mory_tools::needs_ffmpeg(&media::extension(p)));
+        let ffmpeg = if video { Some(packs().ffmpeg()?) } else { None };
+        sprite_sheet::pack(&inputs, &out, &params, ffmpeg.as_deref(), &work, ctx)
+    })
+    .await?;
+    Ok(PackResult {
+        staged: StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes: fs::metadata(&output)?.len(),
+            width: Some(atlas.width),
+            height: Some(atlas.height),
+        },
+        atlas,
+    })
+}
+
+/// After a sheet is saved: its atlas next to it (`sheet.png` -> `sheet.json`).
+#[tauri::command]
+pub fn sprite_write_json(png: String, atlas: Atlas, format: JsonFormat) -> Result<String, MoryError> {
+    let json = sprite_sheet::write_atlas(Path::new(&png), &atlas, format)?;
+    Ok(json.to_string_lossy().into_owned())
 }
 
 // ---------------------------------------------------------------------------

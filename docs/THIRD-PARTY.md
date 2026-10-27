@@ -24,7 +24,6 @@
 | `kamadak-exif` 0.6 | EXIF: чтение и пересборка (Metadata) | BSD-2 | 9 |
 | `roxmltree` 0.21 | XMP (Metadata) | MIT / Apache-2.0 | 9 |
 | `miniz_oxide` 0.8 | сжатые PNG-тексты и iCCP (Metadata) | MIT / Apache-2.0 / Zlib | 9 |
-| `rectangle-pack` или `crunch` | упаковка | MIT / Apache-2.0 | 5, 9 |
 | `resvg` 0.49 (+ `usvg`, `tiny-skia`, `fontdb`) | SVG → растр (ICO Generator) | Apache-2.0 / MIT | 9 |
 | `zip` 9 | favicon-набор, установка пакетов | MIT | 6, 9 |
 | `vtracer` | растр → SVG | MIT | 10 |

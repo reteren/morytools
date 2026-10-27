@@ -15,6 +15,10 @@
 //! morytools-cli meta <input> [--json] | meta <input> --strip [all|gps|camera|copyright] [-o <output>]
 //!                    (video and audio go through the FFmpeg pack)
 //! morytools-cli palette <input> [--colors 2-32] [--median] [--no-extremes] [-o <out.png|gpl|ase|hex|css|json>]
+//! morytools-cli sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty]
+//!                          [--gif|--webp] [--fps N] [-o <out.zip|gif|webp>]
+//! morytools-cli sheet pack <inputs...> [--grid [--columns N]] [--trim] [--padding N] [--extrude N] [--pot]
+//!                         [--max N] [--every N] [--simple-json] [-o <out.png>]   (+ out.json next to it)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -57,12 +61,13 @@ fn main() -> ExitCode {
         Some("ico") => cmd_ico(&args[1..]),
         Some("meta") => cmd_meta(&args[1..]),
         Some("palette") => cmd_palette(&args[1..]),
+        Some("sheet") => cmd_sheet(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -403,6 +408,107 @@ fn cmd_ico(args: &[String]) -> Result<(), MoryError> {
     let out = ico_generator::run(&input, &out_path, &params, &JobContext::detached())?;
     println!("{} -> {} ({} bytes)", input.display(), out_path.display(), out.bytes);
     Ok(())
+}
+
+fn pair(args: &[String], name: &str, seps: &[char]) -> Result<Option<(u32, u32)>, MoryError> {
+    flag_value(args, name)
+        .map(|v| {
+            v.split_once(seps)
+                .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)))
+                .ok_or_else(|| MoryError::InvalidParams(format!("{name} expects two numbers")))
+        })
+        .transpose()
+}
+
+fn cmd_sheet(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::sprite_sheet::{
+        self, JsonFormat, PackLayout, PackParams, SliceMethod, SliceOutput, SliceParams,
+    };
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let ctx = JobContext::detached();
+    match args.first().map(String::as_str) {
+        Some("slice") => {
+            let input =
+                PathBuf::from(args.get(1).ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+            let (cell_w, cell_h) = pair(args, "--cell", &['x', 'X'])?.unwrap_or((32, 32));
+            let (margin_x, margin_y) = pair(args, "--margin", &[','])?.unwrap_or((0, 0));
+            let (spacing_x, spacing_y) = pair(args, "--spacing", &[','])?.unwrap_or((0, 0));
+            let output = if has("--gif") {
+                SliceOutput::Gif
+            } else if has("--webp") {
+                SliceOutput::Webp
+            } else {
+                SliceOutput::Frames
+            };
+            let params = SliceParams {
+                method: if has("--auto") { SliceMethod::Auto } else { SliceMethod::Grid },
+                cell_w,
+                cell_h,
+                margin_x,
+                margin_y,
+                spacing_x,
+                spacing_y,
+                skip_empty: has("--skip-empty"),
+                output,
+                fps: flag_value(args, "--fps").and_then(|v| v.parse().ok()).unwrap_or(12.0),
+            };
+            let out = flag_value(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| input.with_extension(output.extension()));
+            let r = sprite_sheet::slice(&input, &out, &params, &ctx)?;
+            println!("{} -> {} ({} frames, {} bytes)", input.display(), out.display(), r.frames, r.bytes);
+            Ok(())
+        }
+        Some("pack") => {
+            let mut inputs = Vec::new();
+            let mut i = 1;
+            while let Some(a) = args.get(i) {
+                if a.starts_with('-') {
+                    // Flags with a value skip it.
+                    let valued = matches!(
+                        a.as_str(),
+                        "--columns" | "--padding" | "--extrude" | "--max" | "--every" | "-o"
+                    );
+                    i += if valued { 2 } else { 1 };
+                    continue;
+                }
+                inputs.push(PathBuf::from(a));
+                i += 1;
+            }
+            let params = PackParams {
+                layout: if has("--grid") { PackLayout::Grid } else { PackLayout::Maxrects },
+                columns: parse_u32(args, "--columns")?,
+                trim: has("--trim"),
+                padding: parse_u32(args, "--padding")?.unwrap_or(2),
+                extrude: parse_u32(args, "--extrude")?.unwrap_or(0),
+                power_of_two: has("--pot"),
+                max_size: parse_u32(args, "--max")?.unwrap_or(4096),
+                every_nth: parse_u32(args, "--every")?.unwrap_or(1),
+            };
+            let first = inputs.first().ok_or_else(|| MoryError::InvalidParams("missing inputs".into()))?;
+            let out = flag_value(args, "-o").map(PathBuf::from).unwrap_or_else(|| {
+                let stem = first.file_stem().and_then(|s| s.to_str()).unwrap_or("sheet");
+                first.with_file_name(format!("{stem}_sheet.png"))
+            });
+            let video = inputs.iter().any(|p| mory_tools::needs_ffmpeg(&mory_core::media::extension(p)));
+            let ffmpeg = if video { Some(packs().ffmpeg()?) } else { None };
+            let work =
+                std::env::temp_dir().join("morytools").join(format!("sprite-cli-{}", std::process::id()));
+            let atlas = sprite_sheet::pack(&inputs, &out, &params, ffmpeg.as_deref(), &work, &ctx)?;
+            let format = if has("--simple-json") { JsonFormat::Simple } else { JsonFormat::TexturePacker };
+            let json = sprite_sheet::write_atlas(&out, &atlas, format)?;
+            println!(
+                "{} frames -> {} ({}x{}) + {}",
+                atlas.frames.len(),
+                out.display(),
+                atlas.width,
+                atlas.height,
+                json.display()
+            );
+            Ok(())
+        }
+        _ => Err(MoryError::InvalidParams("sheet slice <input> ... | sheet pack <inputs...> ...".into())),
+    }
 }
 
 fn cmd_palette(args: &[String]) -> Result<(), MoryError> {

@@ -21,6 +21,13 @@ import {
   type IcoEntry,
   type MetadataReport,
   type PaletteColor,
+  type Atlas,
+  type JsonFormat,
+  type PackParams,
+  type PackResult,
+  type SliceParams,
+  type SliceResult,
+  type SpriteRect,
   type PaletteParams,
   type StripParams,
   type IcoParams,
@@ -88,6 +95,19 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
+
+export const spriteSliceRects = (path: string, params: SliceParams) =>
+  invoke<SpriteRect[]>('sprite_slice_rects', { path, params })
+
+export const spriteSlice = (jobId: string, input: string, params: SliceParams) =>
+  invoke<SliceResult>('sprite_slice', { jobId, input, params })
+
+export const spritePack = (jobId: string, inputs: string[], params: PackParams) =>
+  invoke<PackResult>('sprite_pack', { jobId, inputs, params })
+
+/** Writes the atlas next to a saved sheet; returns the JSON's path. */
+export const spriteWriteJson = (png: string, atlas: Atlas, format: JsonFormat) =>
+  invoke<string>('sprite_write_json', { png, atlas, format })
 
 export const colorPalette = (jobId: string, input: string, params: PaletteParams) =>
   invoke<PaletteColor[]>('color_palette', { jobId, input, params })

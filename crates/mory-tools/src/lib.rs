@@ -18,6 +18,7 @@ pub mod imageio;
 pub mod metadata;
 pub mod pixel_art;
 pub mod remove_bg;
+pub mod sprite_sheet;
 pub mod texture_ripper;
 pub mod upscale;
 
@@ -36,7 +37,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(IcoGenerator, ToolStatus::Preview, 9),
         entry(Metadata, ToolStatus::Preview, 9),
         entry(ColorPicker, ToolStatus::Preview, 9),
-        entry(SpriteSheet, ToolStatus::Planned, 9),
+        entry(SpriteSheet, ToolStatus::Preview, 9),
         entry(Converter, ToolStatus::Planned, 10),
         entry(PdfEditor, ToolStatus::Planned, 11),
         entry(Editor, ToolStatus::Planned, 14),
@@ -58,6 +59,10 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
         // Cursors are read back by the tool itself; SVG is drawn at each size.
         ToolId::IcoGenerator => RASTER.contains(&ext.as_str()) || matches!(ext.as_str(), "cur" | "svg"),
         ToolId::ColorPicker => RASTER.contains(&ext.as_str()),
+        // Video goes in through the FFmpeg pack, frame by frame.
+        ToolId::SpriteSheet => {
+            RASTER.contains(&ext.as_str()) || av::compress::VIDEO_EXTENSIONS.contains(&ext.as_str())
+        }
         ToolId::Metadata => metadata::IMAGE_EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         _ => false,
     }
