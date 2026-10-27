@@ -34,6 +34,17 @@ pub fn run(
     program: &Path,
     args: &[String],
     ctx: &JobContext,
+    on_line: impl FnMut(Stream, &str) -> Option<f32>,
+) -> MoryResult<RunOutput> {
+    run_env(program, args, &[], ctx, on_line)
+}
+
+/// `run` with extra environment variables for the program.
+pub fn run_env(
+    program: &Path,
+    args: &[String],
+    env: &[(&str, &Path)],
+    ctx: &JobContext,
     mut on_line: impl FnMut(Stream, &str) -> Option<f32>,
 ) -> MoryResult<RunOutput> {
     let name = program.file_stem().and_then(|s| s.to_str()).unwrap_or("sidecar").to_string();
@@ -43,6 +54,7 @@ pub fn run(
 
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.envs(env.iter().map(|(k, v)| (*k, *v)));
     hide_console(&mut cmd);
 
     tracing::info!(program = %program.display(), ?args, "sidecar start");

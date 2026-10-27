@@ -151,3 +151,11 @@ trait Engine {
 - Окно: группы «Documents / Spreadsheets / Presentations», карточка установки на каждый недостающий пакет цели, DPI для страниц, PDF / HTML / TXT показываются встроенным просмотрщиком WebView2 (в CSP добавлен `frame-src` для asset-протокола). Меню Проводника: на PDF «Convert to ▸ DOCX · PPTX · JPG · PNG», на документах «PDF · DOCX · ODT»; пункт есть, только если для этого файла установлены нужные пакеты.
 - Отмена убивает всё дерево процессов (`taskkill /T`): `soffice.com` запускает `soffice.bin`, который иначе остался бы и держал профиль.
 - CLI: `morytools-cli convert <input> <format> [--dpi N] …`; `morytools-cli pack download|install libreoffice|mupdf`.
+
+## Как сделано: 10d (0.4.3)
+
+- **Пакет `calibre`** — Calibre 9.17.0 (GPL-3), официальный 64-битный MSI из GitHub-релиза Kovid Goyal (240 МБ), ставится так же, как LibreOffice: `msiexec /a`, без прав администратора. В пакет — вся папка программы (`ebook-convert.exe`, маленькие запускалки, которые он зовёт как рабочие процессы, и `app\`), `LICENSE-Calibre.txt`. На диске ≈ 670 МБ, 1 357 файлов, установка ≈ 8 с.
+- **Движок** `converter/calibre.rs`: `ebook-convert вход.ext выход.ext`. EPUB, MOBI, AZW3 (и AZW), FB2, PDB → друг в друга и в PDF, DOCX, RTF, TXT; DOCX, RTF, TXT, PDF, ODT, HTML → EPUB, MOBI, AZW3, FB2, PDB. Документ в документ (DOCX → PDF) по-прежнему делает LibreOffice: Calibre стоит после него в `ENGINES`. Страницы книги картинками — цепочкой через PDF (Calibre + MuPDF).
+- Свои настройки Calibre (`CALIBRE_CONFIG_DIRECTORY` во временной папке): установленный у пользователя Calibre не трогается. Прогресс — по строкам `34% …` из вывода. Файл копируется в рабочую папку под простым именем. В `runner` добавлен `run_env` (переменные окружения для программы).
+- Окно: группа «E-books», карточка пакета Calibre. Меню Проводника на книгах: «Convert to ▸ EPUB · PDF · MOBI · AZW3» (когда пакет стоит).
+- LRF, TCR, RB, SNB Calibre тоже читает — они по плану в 10f.

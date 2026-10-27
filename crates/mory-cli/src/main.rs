@@ -24,7 +24,7 @@
 //!                       [--width N] [--every N] [--start ms] [--end ms] [--reencode] [--once] [--cpu] [-o <output>]
 //!                       [--dpi N]
 //!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack;
-//!                       documents through LibreOffice, PDF / XPS pages through MuPDF)
+//!                       documents through LibreOffice, PDF / XPS pages through MuPDF, e-books through Calibre)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -495,6 +495,7 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
                 .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe }),
             soffice: packs.soffice().ok(),
             mutool: packs.mutool().ok(),
+            ebook_convert: packs.ebook_convert().ok(),
         }
     };
     let work = std::env::temp_dir().join("morytools").join(format!("convert-cli-{}", std::process::id()));

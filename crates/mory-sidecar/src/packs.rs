@@ -10,6 +10,7 @@
 //!   birefnet\      pack.json  models\birefnet.onnx      (one pack per model)
 //!   libreoffice\   pack.json  program\soffice.com  share\…  (LibreOffice as installed)
 //!   mupdf\         pack.json  bin\mutool.exe
+//!   calibre\       pack.json  ebook-convert.exe  app\…   (Calibre as installed)
 //!   ...
 //! ```
 //!
@@ -31,6 +32,8 @@ pub const BIREFNET: &str = "birefnet";
 pub const LIBREOFFICE: &str = "libreoffice";
 /// PDF / XPS rendering and pictures → PDF: MuPDF's mutool (Converter 10c).
 pub const MUPDF: &str = "mupdf";
+/// E-books: Calibre's ebook-convert (Converter 10d).
+pub const CALIBRE: &str = "calibre";
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -90,6 +93,17 @@ impl Packs {
 
     pub fn mutool(&self) -> MoryResult<PathBuf> {
         self.exe(MUPDF, "mutool")
+    }
+
+    /// `packs\calibre\ebook-convert.exe` (it finds its `app` folder next to
+    /// itself), or `PackMissing`.
+    pub fn ebook_convert(&self) -> MoryResult<PathBuf> {
+        let path = self.dir(CALIBRE).join("ebook-convert.exe");
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(MoryError::PackMissing(CALIBRE.to_string()))
+        }
     }
 
     /// `packs\onnxruntime\bin\onnxruntime.dll`, or `PackMissing`.

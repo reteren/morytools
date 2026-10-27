@@ -40,6 +40,7 @@
 | `ffmpeg` | FFmpeg 8.0.1 + ffprobe — «essentials»-сборка gyan.dev (GitHub-релиз `GyanD/codexffmpeg` 8.0.1): NVENC, libx264, libx265, libvpx, libaom, LAME, Opus, Vorbis | **GPL-3.0** (`--enable-gpl --enable-version3`), совместимо с D-002; отдельный процесс (D-003). В пакете `LICENSE-FFmpeg.txt` и `README-FFmpeg-build.txt` со списком библиотек |
 | `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
 | `libreoffice` | LibreOffice 26.2.6 — официальный MSI The Document Foundation (https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/), административная распаковка; документы, таблицы, презентации | **MPL-2.0** (часть компонентов LGPL-3 / Apache-2.0 и др.); `LICENSE-LibreOffice.txt`, `NOTICE-LibreOffice.txt` в пакете; отдельный процесс (D-003) |
+| `calibre` | Calibre 9.17.0 — официальный MSI Kovid Goyal (https://github.com/kovidgoyal/calibre/releases/tag/v9.17.0), административная распаковка; электронные книги | **GPL-3.0**; `LICENSE-Calibre.txt` в пакете; отдельный процесс (D-003) |
 | `mupdf` | MuPDF 1.28.5 `mutool.exe` — Artifex (https://mupdf.com) | **AGPL-3.0**; `LICENSE-MuPDF.txt` в пакете; отдельный процесс (D-003), с GPL-3 приложения совместимо |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
 | `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |

@@ -7,6 +7,7 @@
 //! * `ffmpeg` (10b) — video and audio through the FFmpeg pack;
 //! * `mupdf` (10c) — PDF / XPS pages as pictures, pictures → PDF;
 //! * `office` (10c) — documents, spreadsheets, slides: LibreOffice;
+//! * `calibre` (10d) — e-books: Calibre's ebook-convert;
 //! * `Images` (10a) — pictures, below.
 //!
 //! When no engine makes a pair, a chain of two through PDF or PNG may
@@ -23,6 +24,7 @@
 //! Windows Imaging Component for HEIC / HEIF and AVIF.
 
 pub mod animation;
+pub mod calibre;
 pub mod ffmpeg;
 pub mod mupdf;
 pub mod office;
@@ -169,7 +171,24 @@ impl Engine for OfficeEngine {
 }
 
 /// In order of preference for a pair more than one engine makes.
-pub static ENGINES: &[&dyn Engine] = &[&Animation, &FfmpegEngine, &MupdfEngine, &OfficeEngine, &Images];
+/// 10d: e-books (the Calibre pack).
+struct CalibreEngine;
+
+impl Engine for CalibreEngine {
+    fn id(&self) -> &'static str {
+        "calibre"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("calibre")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        calibre::targets(ext)
+    }
+}
+
+/// In order of preference for a pair more than one engine makes.
+pub static ENGINES: &[&dyn Engine] =
+    &[&Animation, &FfmpegEngine, &MupdfEngine, &OfficeEngine, &CalibreEngine, &Images];
 
 /// Two-step routes: through this format, only to these targets.
 const CHAINS: &[(&str, &[&str])] = &[("pdf", &["png", "jpg"]), ("png", &["pdf"])];
@@ -182,13 +201,14 @@ pub struct Target {
 }
 
 /// Every format the converter writes, with its group for the UI
-/// (`image`, `video`, `audio`, `frames`, `document`, `sheet`, `slides`),
+/// (`image`, `video`, `audio`, `frames`, `document`, `sheet`, `slides`, `ebook`),
 /// in display order.
 pub fn formats() -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = WRITE.iter().map(|f| (*f, "image")).collect();
     out.extend(["pdf", "docx", "odt", "rtf", "doc", "txt", "html"].map(|f| (f, "document")));
     out.extend(["xlsx", "ods", "xls", "csv"].map(|f| (f, "sheet")));
     out.extend(["pptx", "odp", "ppt"].map(|f| (f, "slides")));
+    out.extend(calibre::BOOKS.iter().map(|f| (*f, "ebook")));
     out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
     out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
     out.push(("zip", "frames"));
@@ -385,6 +405,7 @@ pub struct Tools {
     pub media: Option<Media>,
     pub soffice: Option<PathBuf>,
     pub mutool: Option<PathBuf>,
+    pub ebook_convert: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -675,6 +696,10 @@ fn with_engine(
             ffmpeg::convert(tools.media.as_ref().ok_or_else(missing)?, input, output, p, work, ctx).map(at)
         }
         "mupdf" => mupdf::convert(tools.mutool.as_deref().ok_or_else(missing)?, input, output, p, work, ctx),
+        "calibre" => {
+            calibre::convert(tools.ebook_convert.as_deref().ok_or_else(missing)?, input, output, work, ctx)
+                .map(|()| (output.to_path_buf(), 0, 0))
+        }
         "libreoffice" => {
             office::convert(tools.soffice.as_deref().ok_or_else(missing)?, input, output, work, ctx)
                 .map(|()| (output.to_path_buf(), 0, 0))
@@ -782,6 +807,12 @@ mod tests {
         assert!(targets("png").contains(&Target { format: "pdf", packs: vec!["mupdf"] }));
         // ...but a video does not become a PDF of its first frame.
         assert!(!fmts("mp4").contains(&"pdf"));
+        // E-books: Calibre; a DOCX goes to PDF through LibreOffice still, to EPUB through Calibre.
+        assert!(targets("epub").contains(&Target { format: "mobi", packs: vec!["calibre"] }));
+        assert!(targets("docx").contains(&Target { format: "pdf", packs: vec!["libreoffice"] }));
+        assert!(targets("docx").contains(&Target { format: "epub", packs: vec!["calibre"] }));
+        // ...and a book's pages as pictures go through its PDF.
+        assert!(targets("epub").contains(&Target { format: "jpg", packs: vec!["calibre", "mupdf"] }));
     }
 
     #[test]

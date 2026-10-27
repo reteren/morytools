@@ -226,7 +226,7 @@ export interface IcoEntry {
 export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
 export type GifDither = 'sierra' | 'bayer' | 'floyd-steinberg' | 'none'
 
-/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`). */
+/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`, `calibre`). */
 export interface ConvertTarget {
   format: string
   packs: string[]
@@ -234,7 +234,7 @@ export interface ConvertTarget {
 
 export interface FormatGroup {
   format: string
-  group: 'image' | 'document' | 'sheet' | 'slides' | 'video' | 'audio' | 'frames'
+  group: 'image' | 'document' | 'sheet' | 'slides' | 'ebook' | 'video' | 'audio' | 'frames'
 }
 
 export interface ConvertParams {

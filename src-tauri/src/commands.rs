@@ -429,6 +429,7 @@ pub(crate) fn converter_tools() -> converter::Tools {
             .map(|(ffmpeg, ffprobe)| converter::Media { ffmpeg, ffprobe }),
         soffice: packs.soffice().ok(),
         mutool: packs.mutool().ok(),
+        ebook_convert: packs.ebook_convert().ok(),
     }
 }
 

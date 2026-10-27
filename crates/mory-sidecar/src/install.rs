@@ -22,7 +22,7 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, BIREFNET, FFMPEG, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN};
+use crate::packs::{Packs, BIREFNET, CALIBRE, FFMPEG, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -84,6 +84,16 @@ fn libreoffice_map(entry: &str) -> Option<String> {
         "license.txt" => Some("LICENSE-LibreOffice.txt".into()),
         "NOTICE" => Some("NOTICE-LibreOffice.txt".into()),
         _ => None,
+    }
+}
+
+/// Calibre's administrative image: everything of the program folder (the
+/// small launchers ebook-convert starts as workers, and `app`), its license.
+fn calibre_map(entry: &str) -> Option<String> {
+    let rest = entry.strip_prefix("PFiles64/Calibre2/")?;
+    match rest {
+        "LICENSE" => Some("LICENSE-Calibre.txt".into()),
+        _ => Some(rest.to_string()),
     }
 }
 
@@ -154,6 +164,16 @@ pub const SOURCES: &[Source] = &[
         sha256: "f9877032fd908beb9c0ddf06df4af5c2e85f419c42e14876c4cce5aae5fb2660",
         size: 373_252_096,
         layout: Layout::Msi(libreoffice_map),
+        licenses: &[],
+    },
+    // Kovid Goyal's official 64-bit MSI from the GitHub release (GPL-3).
+    Source {
+        id: CALIBRE,
+        version: "9.17.0",
+        url: "https://github.com/kovidgoyal/calibre/releases/download/v9.17.0/calibre-64bit-9.17.0.msi",
+        sha256: "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5",
+        size: 240_201_728,
+        layout: Layout::Msi(calibre_map),
         licenses: &[],
     },
     Source {
@@ -689,6 +709,13 @@ mod tests {
         assert_eq!(libreoffice_map("lo.msi"), None);
         assert_eq!(mupdf_map("mupdf-1.28.5-windows/mutool.exe").as_deref(), Some("bin/mutool.exe"));
         assert_eq!(mupdf_map("mupdf-1.28.5-windows/mupdf-gl.exe"), None);
+        assert_eq!(calibre_map("PFiles64/Calibre2/ebook-convert.exe").as_deref(), Some("ebook-convert.exe"));
+        assert_eq!(
+            calibre_map("PFiles64/Calibre2/app/bin/calibre-parallel.exe").as_deref(),
+            Some("app/bin/calibre-parallel.exe")
+        );
+        assert_eq!(calibre_map("PFiles64/Calibre2/LICENSE").as_deref(), Some("LICENSE-Calibre.txt"));
+        assert_eq!(calibre_map("calibre.msi"), None);
     }
 
     #[test]
