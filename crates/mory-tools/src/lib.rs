@@ -10,6 +10,7 @@
 
 pub mod av;
 pub mod clipboard_image;
+pub mod color_picker;
 pub mod compress;
 pub mod crop_stretch;
 pub mod ico_generator;
@@ -34,7 +35,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(RemoveBackground, ToolStatus::Preview, 7),
         entry(IcoGenerator, ToolStatus::Preview, 9),
         entry(Metadata, ToolStatus::Preview, 9),
-        entry(ColorPicker, ToolStatus::Planned, 9),
+        entry(ColorPicker, ToolStatus::Preview, 9),
         entry(SpriteSheet, ToolStatus::Planned, 9),
         entry(Converter, ToolStatus::Planned, 10),
         entry(PdfEditor, ToolStatus::Planned, 11),
@@ -56,6 +57,7 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
         ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => RASTER.contains(&ext.as_str()),
         // Cursors are read back by the tool itself; SVG is drawn at each size.
         ToolId::IcoGenerator => RASTER.contains(&ext.as_str()) || matches!(ext.as_str(), "cur" | "svg"),
+        ToolId::ColorPicker => RASTER.contains(&ext.as_str()),
         ToolId::Metadata => metadata::IMAGE_EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         _ => false,
     }

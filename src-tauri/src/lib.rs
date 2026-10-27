@@ -8,6 +8,7 @@ mod explorer;
 mod launches;
 mod logging;
 mod quick;
+mod screen;
 mod shell;
 mod staging;
 mod state;
@@ -103,6 +104,9 @@ pub fn run() {
             commands::ico_generate,
             commands::ico_entries,
             commands::metadata_read,
+            commands::color_palette,
+            commands::palette_export,
+            commands::capture_screen,
             commands::metadata_strip,
             commands::metadata_export,
             commands::list_packs,

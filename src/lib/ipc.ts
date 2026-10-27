@@ -20,6 +20,8 @@ import {
   type RipParams,
   type IcoEntry,
   type MetadataReport,
+  type PaletteColor,
+  type PaletteParams,
   type StripParams,
   type IcoParams,
   type IcoResult,
@@ -86,6 +88,16 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
+
+export const colorPalette = (jobId: string, input: string, params: PaletteParams) =>
+  invoke<PaletteColor[]>('color_palette', { jobId, input, params })
+
+/** The palette as a staged file in `format` (png, gpl, ase, hex, css, json). */
+export const paletteExport = (colors: PaletteColor[], name: string, format: string) =>
+  invoke<StagedResult>('palette_export', { colors, name, format })
+
+/** Hides the window, snapshots every monitor, returns the staged PNG. */
+export const captureScreen = () => invoke<string>('capture_screen')
 
 export const metadataRead = (path: string) => invoke<MetadataReport>('metadata_read', { path })
 

@@ -26,6 +26,15 @@ pub fn save_rgba(path: &Path, width: u32, height: u32, bytes: Vec<u8>) -> MoryRe
     image.save_with_format(path, ImageFormat::Png).map_err(imageio::img_err)
 }
 
+/// Saves a GDI screen grab (top-down BGRA, alpha undefined) as an opaque PNG.
+pub fn save_bgra_screen(path: &Path, width: u32, height: u32, mut bytes: Vec<u8>) -> MoryResult<()> {
+    for px in bytes.chunks_exact_mut(4) {
+        px.swap(0, 2);
+        px[3] = 255;
+    }
+    save_rgba(path, width, height, bytes)
+}
+
 /// Converts PNG bytes into BITMAPV5HEADER followed by bottom-up BGRA pixels.
 pub fn png_to_dib_v5(png: &[u8]) -> MoryResult<Vec<u8>> {
     let rgba =

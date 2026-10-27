@@ -247,7 +247,7 @@
 
 - [x] **ICO Generator** (`docs/tools/ico-generator.md`): размеры 16–256, своя картинка на каждый размер, CUR с hotspot, разбор ICO обратно в PNG, набор favicon (zip, D-031); быстрое действие «Create ICO ▸ Default sizes», CLI `ico`
 - [x] **Metadata** (`docs/tools/metadata.md`): просмотр EXIF / GPS / XMP / IPTC / ICC / PNG-текстов (включая параметры генерации SD), удаление всего или выборочно **без перекодирования**, видео и аудио через ffprobe/ffmpeg, экспорт в JSON; JPEG / PNG / WebP + видео и аудио, PDF — в Фазе 11 (D-032); быстрое действие «Metadata ▸ Strip all», CLI `meta`
-- [ ] **Color Picker** (`docs/tools/color-picker.md`): пипетка с лупой, HEX/RGB/HSL/OKLCH, история цветов, пипетка по всему экрану, извлечение палитры (k-means в OKLab), экспорт .gpl/.ase/.hex/CSS/PNG
+- [x] **Color Picker** (`docs/tools/color-picker.md`): пипетка с лупой, HEX/RGB/HSL/OKLCH, история цветов, пипетка по всему экрану, извлечение палитры (k-means в OKLab), экспорт .gpl/.ase/.hex/CSS/PNG; плюс HSV/CMYK, усреднение 3×3/5×5, контраст WCAG, median cut, JSON; CLI `palette` (D-033)
 - [ ] **Sprite Sheet** (`docs/tools/sprite-sheet.md`): нарезка листа на кадры (сетка или автопоиск), сборка кадров в лист (сетка или плотная упаковка) + JSON для движков, GIF/видео ↔ лист
 
 ---

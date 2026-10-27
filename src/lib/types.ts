@@ -221,6 +221,22 @@ export interface IcoEntry {
   bytes: number
 }
 
+// ---- Color Picker (mirrors `mory_tools::color_picker`) ----------------------------
+
+export type PaletteMethod = 'kmeans' | 'median-cut'
+
+export interface PaletteParams {
+  count: number
+  method: PaletteMethod
+  ignoreExtremes: boolean
+}
+
+export interface PaletteColor {
+  rgb: [number, number, number]
+  /** Fraction of the counted pixels, 0–1. */
+  share: number
+}
+
 // ---- Metadata (mirrors `mory_tools::metadata`) ----------------------------------
 
 export type StripMode = 'all' | 'gps' | 'camera' | 'keep-copyright'

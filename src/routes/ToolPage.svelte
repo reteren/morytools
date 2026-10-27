@@ -9,6 +9,7 @@
   import { navigate, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
+  import ColorPickerTool from '../tools/color-picker/ColorPickerTool.svelte'
   import CompressTool from '../tools/compress/CompressTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
@@ -46,6 +47,8 @@
       <IcoGeneratorTool />
     {:else if tool === 'metadata'}
       <MetadataTool />
+    {:else if tool === 'color-picker'}
+      <ColorPickerTool />
     {:else}
       <Planned {tool} />
     {/if}

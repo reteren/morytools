@@ -16,6 +16,7 @@ use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResu
 use mory_sidecar::install::{self, Manifest};
 use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN};
 use mory_tools::av::{self, MediaInfo};
+use mory_tools::color_picker::{self, PaletteColor, PaletteParams};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
@@ -389,6 +390,61 @@ pub async fn ico_entries(state: State<'_, AppState>, path: String) -> Result<Vec
             })
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// color picker
+// ---------------------------------------------------------------------------
+
+/// The main colours of a picture, biggest share first.
+#[tauri::command]
+pub async fn color_palette(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: PaletteParams,
+) -> Result<Vec<PaletteColor>, MoryError> {
+    run_job(&app, &state, &job_id, move |ctx| color_picker::palette(Path::new(&input), &params, ctx)).await
+}
+
+/// A palette as a staged file: `format` is one of `color_picker::EXPORT_FORMATS`.
+#[tauri::command]
+pub fn palette_export(
+    state: State<'_, AppState>,
+    colors: Vec<PaletteColor>,
+    name: String,
+    format: String,
+) -> Result<StagedResult, MoryError> {
+    if !color_picker::EXPORT_FORMATS.contains(&format.as_str()) {
+        return Err(MoryError::Unsupported(format));
+    }
+    let output = state.staging.new_file(&name, &format);
+    let bytes = color_picker::export(&colors, &name, &output)?;
+    Ok(StagedResult { path: output.to_string_lossy().into_owned(), bytes, width: None, height: None })
+}
+
+/// "Pick from screen": hides the window, snapshots every monitor into a
+/// staged PNG and brings the window back.
+#[tauri::command]
+pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Result<String, MoryError> {
+    let output = state.staging.new_file("screen", "png");
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| MoryError::Other("main window is unavailable".into()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = window.hide();
+        // Long enough for the window's fade-out animation to finish.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let shot = crate::screen::capture();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let (width, height, bgra) = shot?;
+        mory_tools::clipboard_image::save_bgra_screen(&output, width, height, bgra)?;
+        Ok(output.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 // ---------------------------------------------------------------------------
