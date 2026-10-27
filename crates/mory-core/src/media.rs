@@ -34,8 +34,8 @@ const VIDEO: &[&str] = &["mp4", "mkv", "mov", "webm", "avi", "wmv", "flv", "m4v"
 const AUDIO: &[&str] = &["mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "wma", "aiff", "aif"];
 const VECTOR: &[&str] = &["svg", "ai", "eps", "ps", "wmf", "emf", "plt", "cgm", "fig", "sk", "sk1"];
 const DOCUMENT: &[&str] = &[
-    "doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "xps", "sxw", "djvu", "kwd", "dbk", "aw", "abw",
-    "txt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "html", "htm",
+    "doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "xps", "sxw", "djvu", "djv", "kwd", "dbk", "aw",
+    "abw", "zabw", "txt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "html", "htm",
 ];
 const EBOOK: &[&str] = &["epub", "mobi", "pdb", "azw3", "fb2", "lrf", "tcr", "rb", "snb"];
 

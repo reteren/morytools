@@ -501,6 +501,8 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
             ebook_convert: packs.ebook_convert().ok(),
             inkscape: packs.inkscape().ok(),
             ghostscript: packs.ghostscript().ok(),
+            uniconvertor: packs.uniconvertor().ok(),
+            pandoc: packs.pandoc().ok(),
         }
     };
     let work = std::env::temp_dir().join("morytools").join(format!("convert-cli-{}", std::process::id()));

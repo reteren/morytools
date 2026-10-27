@@ -28,6 +28,7 @@
 | `zip` 9 | favicon-набор, установка пакетов | MIT | 6, 9 |
 | `vtracer` 0.6 | растр → SVG (трассировка) | MIT / Apache-2.0 | 10 |
 | `ruzstd` 0.8, `tar` 0.4 | распаковка пакета conda-forge (Ghostscript) | MIT / Apache-2.0 | 10 |
+| `djvu-rs` 0.43 (+ подкрейты `djvu-*`) | DjVu → страницы, PDF, текст | MIT | 10 |
 | `image_dds` 0.7 (+ `intel_tex_2`, ISPC Texture Compressor) | DDS с BCn | MIT | 10 |
 | `psd` 0.3 | чтение PSD (сведённая картинка) | MIT | 10 |
 | Windows Imaging Component | чтение HEIC / AVIF кодеками Windows | часть Windows | 10 |
@@ -43,6 +44,8 @@
 | `libreoffice` | LibreOffice 26.2.6 — официальный MSI The Document Foundation (https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/), административная распаковка; документы, таблицы, презентации | **MPL-2.0** (часть компонентов LGPL-3 / Apache-2.0 и др.); `LICENSE-LibreOffice.txt`, `NOTICE-LibreOffice.txt` в пакете; отдельный процесс (D-003) |
 | `inkscape` | Inkscape 1.4.4 — официальный x64 MSI (https://inkscape.org/release/inkscape-1.4.4/), административная распаковка; векторные форматы | **GPL-2.0-or-later**; `LICENSE-Inkscape.txt` в пакете; отдельный процесс (D-003) |
 | `ghostscript` | Ghostscript 10.08.0 — сборка conda-forge (https://anaconda.org/conda-forge/ghostscript), распаковка `.conda`; PostScript и EPS | **AGPL-3.0**; `LICENSE-Ghostscript.txt` в пакете; отдельный процесс (D-003) |
+| `uniconvertor` | UniConvertor 2.0rc5 — официальный MSI «win64 headless» sK1 project (https://sk1project.net/uc2/), административная распаковка; SK, SK1, FIG, CGM | **AGPL-3.0**; `LICENSE-UniConvertor.rtf` в пакете; отдельный процесс (D-003) |
+| `pandoc` | pandoc 3.12.1 — официальный zip (https://github.com/jgm/pandoc/releases/tag/3.12.1); DocBook | **GPL-2.0-or-later**; `LICENSE-pandoc.rtf`, `COPYRIGHT-pandoc.txt` в пакете; отдельный процесс (D-003) |
 | `calibre` | Calibre 9.17.0 — официальный MSI Kovid Goyal (https://github.com/kovidgoyal/calibre/releases/tag/v9.17.0), административная распаковка; электронные книги | **GPL-3.0**; `LICENSE-Calibre.txt` в пакете; отдельный процесс (D-003) |
 | `mupdf` | MuPDF 1.28.5 `mutool.exe` — Artifex (https://mupdf.com) | **AGPL-3.0**; `LICENSE-MuPDF.txt` в пакете; отдельный процесс (D-003), с GPL-3 приложения совместимо |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
@@ -57,11 +60,8 @@
 | `inkscape` | вектор | GPL-2.0+ |
 | `ghostscript` | PS/EPS, PDF/A | AGPL-3.0 |
 | `mupdf` (`mutool`) | XPS → PDF | AGPL-3.0 |
-| `uniconvertor` | SK, SK1, CGM | GPL-3.0 (проверить) |
-| `fig2dev` | FIG | xfig license (свободная) |
-| `djvulibre` | DJVU | GPL-2.0 |
-| `pandoc` | DocBook | GPL-2.0 |
-| `abiword` | KWD, AW, ABW | GPL-2.0 |
+| `uniconvertor` | SK, SK1, FIG, CGM | AGPL-3.0 |
+| `pandoc` | DocBook | GPL-2.0+ |
 | `qpdf` | шифрование, repair | Apache-2.0 |
 | `tesseract` + языки | OCR | Apache-2.0 |
 | `exiftool` | полный доступ к метаданным | Artistic / GPL |
@@ -85,6 +85,7 @@
 - **RMBG-2.0** (BRIA): некоммерческая лицензия.
 - **upscayl-bin / upscayl-ncnn**: AGPL; оригинал под MIT делает то же (D-004).
 - Сторонние модели апскейла (UltraSharp, Remacri…) в пакете: у многих CC BY-NC-SA. Их можно подключить через «свою папку моделей».
+- **fig2dev, djvulibre, AbiWord** (были в плане 10f): для Windows нет сборок, которые ставятся без запуска установщика с правами администратора (или нет вовсе). FIG — через UniConvertor, DjVu — встроенный `djvu-rs`, AW / KWD — свои разборщики, ABW — LibreOffice (D-040).
 
 Крейты Фазы 6: `zip` (MIT), `sha2` (MIT / Apache-2.0), `ureq` с `rustls` и `webpki-roots` (MIT / Apache-2.0 / ISC / MPL-2.0 для корней сертификатов) — всё совместимо с GPL-3.0. Пакет `realesrgan` ставится из оригинального архива `realesrgan-ncnn-vulkan-20220424-windows.zip` (релиз v0.2.5.0 репозитория xinntao/Real-ESRGAN); тексты лицензий MIT и BSD-3 кладутся в папку пакета при установке (`crates/mory-sidecar/licenses/`).
 

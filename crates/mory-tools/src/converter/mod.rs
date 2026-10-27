@@ -9,6 +9,9 @@
 //! * `office` (10c) — documents, spreadsheets, slides: LibreOffice;
 //! * `calibre` (10d) — e-books: Calibre's ebook-convert;
 //! * `ghostscript`, `inkscape` (10e) — PostScript, EPS, vector formats;
+//! * `djvu` (10f, built in), `uniconvertor` and `pandoc` (10f) — DjVu, old
+//!   vector formats, DocBook; old word processors and readers go through
+//!   the LibreOffice and Calibre engines;
 //! * `Images` (10a) — pictures, below.
 //!
 //! When no engine makes a pair, a chain of two through PDF or PNG may
@@ -26,13 +29,17 @@
 
 pub mod animation;
 pub mod calibre;
+pub mod djvu;
 pub mod ffmpeg;
 pub mod hpgl;
 pub mod mupdf;
 pub mod office;
+pub mod pandoc;
+pub mod uniconv;
 pub mod vector;
 #[cfg(windows)]
 mod wic;
+pub mod wordproc;
 
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
@@ -180,7 +187,6 @@ impl Engine for OfficeEngine {
     }
 }
 
-/// In order of preference for a pair more than one engine makes.
 /// 10d: e-books (the Calibre pack).
 struct CalibreEngine;
 
@@ -226,6 +232,51 @@ impl Engine for InkscapeEngine {
     }
 }
 
+/// 10f: DjVu, in process.
+struct DjvuEngine;
+
+impl Engine for DjvuEngine {
+    fn id(&self) -> &'static str {
+        "builtin-djvu"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        None
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        djvu::targets(ext)
+    }
+}
+
+/// 10f: SK, SK1, FIG, CGM (the UniConvertor pack).
+struct UniconvEngine;
+
+impl Engine for UniconvEngine {
+    fn id(&self) -> &'static str {
+        "uniconvertor"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("uniconvertor")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        uniconv::targets(ext)
+    }
+}
+
+/// 10f: DocBook (the pandoc pack).
+struct PandocEngine;
+
+impl Engine for PandocEngine {
+    fn id(&self) -> &'static str {
+        "pandoc"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("pandoc")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        pandoc::targets(ext)
+    }
+}
+
 /// In order of preference for a pair more than one engine makes. Pictures
 /// before Inkscape: SVG → PNG is instant in process.
 pub static ENGINES: &[&dyn Engine] = &[
@@ -237,6 +288,9 @@ pub static ENGINES: &[&dyn Engine] = &[
     &Images,
     &GhostscriptEngine,
     &InkscapeEngine,
+    &DjvuEngine,
+    &UniconvEngine,
+    &PandocEngine,
 ];
 
 /// Two-step routes: through this format, only to these targets.
@@ -245,6 +299,8 @@ const CHAINS: &[(&str, &[&str])] = &[
     ("png", &["pdf"]),
     // EPS / PS (and documents) into vector formats: a PDF first.
     ("pdf", &["svg", "emf", "wmf", "eps", "ps", "plt"]),
+    // DocBook into PDF: pandoc's DOCX, then LibreOffice.
+    ("docx", &["pdf"]),
 ];
 
 /// A format a file converts into, and the packs that takes.
@@ -259,11 +315,11 @@ pub struct Target {
 /// in display order.
 pub fn formats() -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = WRITE.iter().map(|f| (*f, "image")).collect();
-    out.extend(["pdf", "docx", "odt", "rtf", "doc", "txt", "html"].map(|f| (f, "document")));
+    out.extend(["pdf", "docx", "odt", "rtf", "doc", "txt", "html", "dbk"].map(|f| (f, "document")));
     out.extend(["xlsx", "ods", "xls", "csv"].map(|f| (f, "sheet")));
     out.extend(["pptx", "odp", "ppt"].map(|f| (f, "slides")));
     out.extend(calibre::BOOKS.iter().map(|f| (*f, "ebook")));
-    out.extend(["svg", "eps", "ps", "emf", "wmf", "plt"].map(|f| (f, "vector")));
+    out.extend(["svg", "eps", "ps", "emf", "wmf", "plt", "cgm", "sk", "sk1", "fig"].map(|f| (f, "vector")));
     out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
     out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
     out.push(("zip", "frames"));
@@ -289,8 +345,8 @@ fn chain(ext: &str, target: &str) -> Option<Route> {
         let a = first_engine(ext, mid)?;
         let b = first_engine(mid, target)?;
         // Only through a picture of the whole file, or a PDF: not through
-        // a video's first frame or the like.
-        (a.id() != "ffmpeg").then_some(Route::Chain(a, mid, b))
+        // a video's first frame or the like, nor a scanned DjVu into vector.
+        (!matches!(a.id(), "ffmpeg" | "builtin-djvu")).then_some(Route::Chain(a, mid, b))
     })
 }
 
@@ -476,6 +532,8 @@ pub struct Tools {
     pub ebook_convert: Option<PathBuf>,
     pub inkscape: Option<PathBuf>,
     pub ghostscript: Option<PathBuf>,
+    pub uniconvertor: Option<PathBuf>,
+    pub pandoc: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -835,6 +893,16 @@ fn with_engine(
             let (w, h) = imageio::dimensions(output).unwrap_or((0, 0));
             (output.to_path_buf(), w, h)
         }),
+        "builtin-djvu" => djvu::convert(input, output, p, work, ctx),
+        "uniconvertor" => {
+            uniconv::convert(tools.uniconvertor.as_deref().ok_or_else(missing)?, input, output, p, work, ctx)
+                .map(|()| {
+                    let (w, h) = imageio::dimensions(output).unwrap_or((0, 0));
+                    (output.to_path_buf(), w, h)
+                })
+        }
+        "pandoc" => pandoc::convert(tools.pandoc.as_deref().ok_or_else(missing)?, input, output, work, ctx)
+            .map(|()| (output.to_path_buf(), 0, 0)),
         "calibre" => {
             calibre::convert(tools.ebook_convert.as_deref().ok_or_else(missing)?, input, output, work, ctx)
                 .map(|()| (output.to_path_buf(), 0, 0))
@@ -926,8 +994,20 @@ mod tests {
         assert!(targets("eps").contains(&Target { format: "svg", packs: vec!["ghostscript", "inkscape"] }));
         // Pictures into SVG need nothing.
         assert!(targets("png").contains(&Target { format: "svg", packs: vec![] }));
-        assert!(fmts("sk1").is_empty()); // 10f
-                                         // Video: other containers, GIF, frames and sound, all through FFmpeg.
+        // 10f: old vector files with UniConvertor; FIG into SVG through a PDF.
+        assert!(targets("sk1").contains(&Target { format: "svg", packs: vec!["uniconvertor"] }));
+        assert!(targets("fig").contains(&Target { format: "svg", packs: vec!["uniconvertor", "inkscape"] }));
+        assert!(!fmts("cgm").contains(&"fig") && fmts("svg").contains(&"cgm"));
+        // DjVu built in; DocBook into PDF through pandoc's DOCX and LibreOffice.
+        assert_eq!(fmts("djvu"), ["png", "jpg", "pdf", "txt"]);
+        assert!(targets("djvu").iter().all(|t| t.packs.is_empty()));
+        assert!(targets("dbk").contains(&Target { format: "pdf", packs: vec!["pandoc", "libreoffice"] }));
+        assert!(targets("docx").contains(&Target { format: "dbk", packs: vec!["pandoc"] }));
+        // Old word processors through LibreOffice, old readers through Calibre.
+        assert!(targets("kwd").contains(&Target { format: "docx", packs: vec!["libreoffice"] }));
+        assert!(fmts("aw").contains(&"html") && fmts("abw").contains(&"pdf"));
+        assert!(targets("lrf").contains(&Target { format: "epub", packs: vec!["calibre"] }));
+        // Video: other containers, GIF, frames and sound, all through FFmpeg.
         let mp4 = targets("mp4");
         assert!(mp4.iter().all(|t| t.packs == ["ffmpeg"]));
         let mp4: Vec<_> = mp4.iter().map(|t| t.format).collect();

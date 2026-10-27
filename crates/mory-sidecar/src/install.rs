@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::packs::{
-    Packs, BIREFNET, CALIBRE, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN,
+    Packs, BIREFNET, CALIBRE, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, PANDOC,
+    REALESRGAN, UNICONVERTOR,
 };
 
 pub const MANIFEST: &str = "pack.json";
@@ -119,6 +120,27 @@ fn ghostscript_map(entry: &str) -> Option<String> {
         return (!rest.starts_with("lib/") && !rest.starts_with("include/")).then(|| rest.to_string());
     }
     (entry == "info/licenses/LICENSE").then(|| "LICENSE-Ghostscript.txt".into())
+}
+
+/// UniConvertor's headless MSI: the program folder (its own Python 2.7,
+/// ImageMagick and Cairo DLLs) as installed.
+fn uniconvertor_map(entry: &str) -> Option<String> {
+    let rest = entry.strip_prefix("PFiles/UniConvertor-2.0rc5/")?;
+    match rest {
+        "agpl-3.0.rtf" => Some("LICENSE-UniConvertor.rtf".into()),
+        _ => Some(rest.to_string()),
+    }
+}
+
+/// The pandoc zip: the program and its license texts, not the manual.
+fn pandoc_map(entry: &str) -> Option<String> {
+    let (_, name) = entry.split_once('/')?;
+    match name {
+        "pandoc.exe" => Some("bin/pandoc.exe".into()),
+        "COPYING.rtf" => Some("LICENSE-pandoc.rtf".into()),
+        "COPYRIGHT.txt" => Some("COPYRIGHT-pandoc.txt".into()),
+        _ => None,
+    }
 }
 
 /// Artifex's Windows build: only mutool (no viewers) and the AGPL text.
@@ -220,6 +242,25 @@ pub const SOURCES: &[Source] = &[
         sha256: "512be9413c58b0ad3a2cd95a63eaea73cbe32d9a6b9170c848bf825694a4adb0",
         size: 19_295_904,
         layout: Layout::Conda(ghostscript_map),
+        licenses: &[],
+    },
+    // The sK1 project's own Windows build (AGPL-3), headless: no GUI.
+    Source {
+        id: UNICONVERTOR,
+        version: "2.0rc5",
+        url: "https://downloads.sk1project.net/uc2/MS_Windows/uniconvertor-2.0rc5-win64_headless.msi",
+        sha256: "935ead2951f1cf85e220bd9bca498865366fb26e098e39f7ddea9206e8406829",
+        size: 29_499_392,
+        layout: Layout::Msi(uniconvertor_map),
+        licenses: &[],
+    },
+    Source {
+        id: PANDOC,
+        version: "3.12.1",
+        url: "https://github.com/jgm/pandoc/releases/download/3.12.1/pandoc-3.12.1-windows-x86_64.zip",
+        sha256: "6ef431cb20b2c24a0371fc19200dc49d452be54b1b5c9239f3462841ef53e587",
+        size: 42_154_914,
+        layout: Layout::Zip(pandoc_map),
         licenses: &[],
     },
     Source {
@@ -390,7 +431,7 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
         }
         let mut licenses: Vec<String> = files
             .iter()
-            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .filter(|f| !f.path.contains('/') && (f.path.ends_with(".txt") || f.path.ends_with(".rtf")))
             .map(|f| f.path.clone())
             .collect();
         if let Some(s) = known {
@@ -479,7 +520,7 @@ fn install_msi(
         }
         let licenses: Vec<String> = files
             .iter()
-            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .filter(|f| !f.path.contains('/') && (f.path.ends_with(".txt") || f.path.ends_with(".rtf")))
             .map(|f| f.path.clone())
             .collect();
         let size =
@@ -562,7 +603,7 @@ fn install_conda(
         }
         let licenses: Vec<String> = files
             .iter()
-            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .filter(|f| !f.path.contains('/') && (f.path.ends_with(".txt") || f.path.ends_with(".rtf")))
             .map(|f| f.path.clone())
             .collect();
         let size =
@@ -853,6 +894,16 @@ mod tests {
         assert_eq!(ghostscript_map("Library/lib/gsdll64.lib"), None);
         assert_eq!(ghostscript_map("info/licenses/LICENSE").as_deref(), Some("LICENSE-Ghostscript.txt"));
         assert_eq!(ghostscript_map("info/about.json"), None);
+        assert_eq!(
+            uniconvertor_map("PFiles/UniConvertor-2.0rc5/uniconvertor.exe").as_deref(),
+            Some("uniconvertor.exe")
+        );
+        assert_eq!(
+            uniconvertor_map("PFiles/UniConvertor-2.0rc5/agpl-3.0.rtf").as_deref(),
+            Some("LICENSE-UniConvertor.rtf")
+        );
+        assert_eq!(pandoc_map("pandoc-3.12.1/pandoc.exe").as_deref(), Some("bin/pandoc.exe"));
+        assert_eq!(pandoc_map("pandoc-3.12.1/MANUAL.html"), None);
     }
 
     #[test]

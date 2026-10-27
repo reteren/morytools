@@ -227,7 +227,7 @@ export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
 export type GifDither = 'sierra' | 'bayer' | 'floyd-steinberg' | 'none'
 export type SvgMode = 'embed' | 'trace'
 
-/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`, `calibre`, `inkscape`, `ghostscript`). */
+/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`, `calibre`, `inkscape`, `ghostscript`, `uniconvertor`, `pandoc`). */
 export interface ConvertTarget {
   format: string
   packs: string[]

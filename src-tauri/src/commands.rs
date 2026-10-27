@@ -432,6 +432,8 @@ pub(crate) fn converter_tools() -> converter::Tools {
         ebook_convert: packs.ebook_convert().ok(),
         inkscape: packs.inkscape().ok(),
         ghostscript: packs.ghostscript().ok(),
+        uniconvertor: packs.uniconvertor().ok(),
+        pandoc: packs.pandoc().ok(),
     }
 }
 

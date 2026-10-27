@@ -1,6 +1,8 @@
 //! 10d, e-books through the Calibre pack: `ebook-convert in.ext out.ext`.
 //!
 //! EPUB, MOBI, AZW3, FB2, PDB into each other and into PDF, DOCX, RTF, TXT;
+//! 10f adds the old reader formats LRF (Sony), TCR (Psion), RB (Rocket
+//! eBook) and SNB (Shanda Bambook), both ways;
 //! DOCX, RTF, TXT, PDF, ODT and HTML into the e-book formats (into each
 //! other they go through LibreOffice, which keeps the layout better).
 //!
@@ -13,10 +15,11 @@ use std::path::Path;
 use mory_core::{media, JobContext, MoryError, MoryResult};
 use mory_sidecar::runner::{self, Stream};
 
-pub const BOOKS: &[&str] = &["epub", "mobi", "azw3", "fb2", "pdb"];
+pub const BOOKS: &[&str] = &["epub", "mobi", "azw3", "fb2", "pdb", "lrf", "tcr", "rb", "snb"];
 /// Documents Calibre turns into books.
 pub const DOCUMENTS_IN: &[&str] = &["docx", "rtf", "txt", "pdf", "odt", "html", "htm"];
-pub const BOOK_OUT: &[&str] = &["epub", "mobi", "azw3", "fb2", "pdb", "pdf", "docx", "rtf", "txt"];
+pub const BOOK_OUT: &[&str] =
+    &["epub", "mobi", "azw3", "fb2", "pdb", "lrf", "tcr", "rb", "snb", "pdf", "docx", "rtf", "txt"];
 
 /// Inputs Calibre reads besides the five book formats.
 const BOOK_ALIASES: &[&str] = &["azw"];
@@ -80,7 +83,11 @@ mod tests {
 
     #[test]
     fn books_and_documents() {
-        assert_eq!(targets("epub"), ["mobi", "azw3", "fb2", "pdb", "pdf", "docx", "rtf", "txt"]);
+        assert_eq!(
+            targets("epub"),
+            ["mobi", "azw3", "fb2", "pdb", "lrf", "tcr", "rb", "snb", "pdf", "docx", "rtf", "txt"]
+        );
+        assert!(targets("snb").contains(&"epub") && !targets("snb").contains(&"snb"));
         assert!(targets("azw").contains(&"epub") && !targets("azw").contains(&"azw3"));
         assert_eq!(targets("docx"), BOOKS);
         assert!(targets("png").is_empty());

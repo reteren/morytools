@@ -13,6 +13,8 @@
 //!   calibre\       pack.json  ebook-convert.exe  app\…   (Calibre as installed)
 //!   inkscape\      pack.json  bin\inkscape.com  lib\…  share\…
 //!   ghostscript\   pack.json  bin\gswin64c.exe  bin\gsdll64.dll  Init\  Font\ …
+//!   uniconvertor\  pack.json  uniconvertor.exe  python27.dll  libs\  dlls\ …
+//!   pandoc\        pack.json  bin\pandoc.exe
 //!   ...
 //! ```
 //!
@@ -40,6 +42,10 @@ pub const CALIBRE: &str = "calibre";
 pub const INKSCAPE: &str = "inkscape";
 /// PostScript and EPS: Ghostscript (Converter 10e).
 pub const GHOSTSCRIPT: &str = "ghostscript";
+/// SK, SK1, FIG, CGM: the sK1 project's UniConvertor (Converter 10f).
+pub const UNICONVERTOR: &str = "uniconvertor";
+/// DocBook: pandoc (Converter 10f).
+pub const PANDOC: &str = "pandoc";
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -114,6 +120,21 @@ impl Packs {
 
     pub fn ghostscript(&self) -> MoryResult<PathBuf> {
         self.exe(GHOSTSCRIPT, "gswin64c")
+    }
+
+    /// `packs\uniconvertor\uniconvertor.exe` (its Python and libraries sit
+    /// next to it), or `PackMissing`.
+    pub fn uniconvertor(&self) -> MoryResult<PathBuf> {
+        let path = self.dir(UNICONVERTOR).join("uniconvertor.exe");
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(MoryError::PackMissing(UNICONVERTOR.to_string()))
+        }
+    }
+
+    pub fn pandoc(&self) -> MoryResult<PathBuf> {
+        self.exe(PANDOC, "pandoc")
     }
 
     /// `packs\calibre\ebook-convert.exe` (it finds its `app` folder next to

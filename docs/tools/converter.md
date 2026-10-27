@@ -78,20 +78,20 @@
 
 | Формат | Что это | Движок | Статус |
 |---|---|---|---|
-| SK | Sketch / Skencil (старый Linux-редактор) | UniConvertor (sK1 project, GPL-3) — https://github.com/sk1project/uniconvertor | проверить |
-| SK1 | sK1 | UniConvertor | проверить |
-| FIG | XFig | `fig2dev` (transfig, свободная лицензия xfig) → SVG/PDF/EPS | проверить |
-| CGM | Computer Graphics Metafile | LibreOffice Draw (импорт CGM) или UniConvertor | проверить |
-| KWD | KWord (KOffice) | AbiWord CLI (`abiword --to=`) с плагином KWord | проверить |
-| AW | Applix Words / AbiWord | AbiWord / LibreOffice | проверить |
-| ABW | AbiWord | LibreOffice (libabw) / AbiWord | проверить |
-| SXW | OpenOffice 1.x Writer | LibreOffice | ✓ |
-| DBK | DocBook XML | pandoc (GPL-2) → DOCX/ODT/HTML | проверить |
-| DJVU | DjVu | djvulibre `ddjvu` (GPL-2) → TIFF/PDF; Calibre тоже читает | проверить |
-| LRF | Sony Reader | Calibre | ✓ по документации |
-| TCR | Psion | Calibre | ✓ по документации |
-| RB | Rocket eBook | Calibre | ✓ по документации |
-| SNB | Shanda Bambook | Calibre | ✓ по документации |
+| SK | Sketch / Skencil (старый Linux-редактор) | UniConvertor 2.0rc5 (sK1 project, AGPL-3) | ✓ проверено (2 файла с GitHub) |
+| SK1 | sK1 | UniConvertor | ✓ проверено (2 файла) |
+| FIG | XFig | UniConvertor → PDF / PNG; → SVG, EPS, EMF… через PDF и Inkscape. `fig2dev` для Windows нет | ✓ частично: FIG → SVG / SK / SK1 / CGM напрямую падает внутри UniConvertor |
+| CGM | Computer Graphics Metafile | UniConvertor (LibreOffice тоже открывает) | ✓ проверено (2 бинарных CGM из тестов LibreOffice); CGM → FIG не работает |
+| KWD | KWord (KOffice) | свой разборщик `maindoc.xml` → HTML → LibreOffice. AbiWord для Windows давно не собирается | ✓ только на файле, собранном по формату KWord 1.3: настоящего KWD не нашлось |
+| AW | Applix Words | свой разборщик → HTML → LibreOffice (LibreOffice открывает AW как простой текст с разметкой) | ✓ проверено (2 настоящих файла) |
+| ABW | AbiWord | LibreOffice (libabw) | ✓ проверено (документация AbiWord, тест LibreOffice) |
+| SXW | OpenOffice 1.x Writer | LibreOffice | ✓ проверено (тестовый файл LibreOffice 2002 г.) |
+| DBK | DocBook XML | pandoc 3.12.1 (GPL-2+) → DOCX / ODT / HTML / EPUB / RTF / TXT, PDF через DOCX и LibreOffice; DOCX / ODT / HTML / EPUB → DBK | ✓ проверено (YAML spec errata) |
+| DJVU | DjVu | встроенный `djvu-rs` (MIT) → PDF (с текстовым слоем), PNG / JPG страниц, TXT. djvulibre для Windows — только установщик с правами администратора | ✓ проверено (спецификация DjVu 71 стр., книга-раскраска 62 стр.) |
+| LRF | Sony Reader | Calibre | ✓ в обе стороны (файл, сделанный Calibre) |
+| TCR | Psion | Calibre | ✓ в обе стороны (файл, сделанный Calibre) |
+| RB | Rocket eBook | Calibre | ✓ в обе стороны (файл, сделанный Calibre) |
+| SNB | Shanda Bambook | Calibre | ✓ проверено (настоящий SNB) |
 
 ## UI
 
@@ -158,7 +158,7 @@ trait Engine {
 - **Движок** `converter/calibre.rs`: `ebook-convert вход.ext выход.ext`. EPUB, MOBI, AZW3 (и AZW), FB2, PDB → друг в друга и в PDF, DOCX, RTF, TXT; DOCX, RTF, TXT, PDF, ODT, HTML → EPUB, MOBI, AZW3, FB2, PDB. Документ в документ (DOCX → PDF) по-прежнему делает LibreOffice: Calibre стоит после него в `ENGINES`. Страницы книги картинками — цепочкой через PDF (Calibre + MuPDF).
 - Свои настройки Calibre (`CALIBRE_CONFIG_DIRECTORY` во временной папке): установленный у пользователя Calibre не трогается. Прогресс — по строкам `34% …` из вывода. Файл копируется в рабочую папку под простым именем. В `runner` добавлен `run_env` (переменные окружения для программы).
 - Окно: группа «E-books», карточка пакета Calibre. Меню Проводника на книгах: «Convert to ▸ EPUB · PDF · MOBI · AZW3» (когда пакет стоит).
-- LRF, TCR, RB, SNB Calibre тоже читает — они по плану в 10f.
+- LRF, TCR, RB, SNB добавлены в 10f (см. ниже).
 
 ## Как сделано: 10e (0.4.4)
 
@@ -169,3 +169,13 @@ trait Engine {
 - **Картинки → SVG** (без пакетов): «встроить» (PNG внутри SVG, точь-в-точь) или «векторизовать» (`vtracer`, пресет Poster, до 16 Мп) — закрывает «запись SVG» из 10a.
 - Inkscape работает со своим каталогом настроек во временной папке (`INKSCAPE_PROFILE_DIR`). Запуск Inkscape ≈ 2–3 с на файл.
 - Окно: группа «Vector», выбор «Embed / Trace» для SVG из картинки. Меню Проводника на векторе: «Convert to ▸ PNG · SVG · PDF».
+
+## Как сделано: 10f (0.4.5)
+
+- **Пакет `uniconvertor`** — UniConvertor 2.0rc5 (sK1 project, **AGPL-3**), официальный MSI «win64 headless» (29 МБ), административная распаковка; внутри свой Python 2.7, ImageMagick и Cairo; на диске 69 МБ. Движок `converter/uniconv.rs`: SK, SK1, CGM → PDF, PNG, SVG и друг в друга; FIG → PDF, PNG; SVG, WMF, PLT → SK, SK1, FIG, CGM. Не предлагаются пары, которые на настоящих файлах падают внутри UniConvertor: FIG → SVG / SK / SK1 / CGM (FIG → SVG идёт цепочкой через PDF и Inkscape) и CGM → FIG. Настройки и журнал UniConvertor пишет в домашнюю папку — ему подставляется своя (`USERPROFILE` / `HOME` во временной папке). PNG — в DPI из настроек (масштаб от 72 точек на дюйм). 0,3 с на файл.
+- **Пакет `pandoc`** — pandoc 3.12.1 (**GPL-2+**), официальный zip (42 МБ, на диске 225 МБ), в пакете только `pandoc.exe` и лицензии. Движок `converter/pandoc.rs`: DBK → DOCX, ODT, HTML, EPUB, RTF, TXT (0,1–0,4 с) и DOCX, ODT, HTML, EPUB → DBK (DocBook 4). DBK → PDF — цепочкой через DOCX и LibreOffice (новая цепочка `docx → pdf`). LibreOffice DocBook тоже открывает, но сливает разделы в один абзац.
+- **DjVu встроен** (`converter/djvu.rs`, крейт `djvu-rs` 0.43, MIT, написан по спецификации DjVu без кода djvulibre): PDF (картинки страниц + невидимый текст для поиска + оглавление, через движок крейта), PNG / JPG страниц в DPI из настроек (одна страница — картинка, много — zip, как у MuPDF), TXT из текстового слоя. Только «связанные» (bundled) DjVu; DjVu из нескольких файлов не читается. Цепочки от DjVu запрещены: скан в SVG / EMF бессмыслен.
+- **ABW, SXW** — LibreOffice как есть (добавлены в список Writer).
+- **AW (Applix Words), KWD (KWord 1.x)** — свои разборщики (`converter/wordproc.rs`) в HTML, дальше LibreOffice (DOCX, ODT, PDF, RTF, DOC, TXT; HTML — сразу). AW: прогоны `<T>`, абзацы `<P>` со стилями (заголовки `h1`…, код), байты `^xx`, продолжение строк после `\`, у полей берётся значение, не код. KWD: `maindoc.xml` из zip (KWord 1.2+), tar.gz (1.0–1.1) или голый XML; текст основной рамки, жирный / курсив / подчёркнутый по `FORMAT`, заголовки по стилю «Head N». Колонтитулы, таблицы, картинки и раскладка страницы не переносятся.
+- **LRF, TCR, RB, SNB** — Calibre в обе стороны (добавлены в список книг).
+- **Окно**: новые цели в группах «Documents» (DBK), «E-books» (LRF, TCR, RB, SNB), «Vector» (CGM, SK, SK1, FIG); карточки пакетов UniConvertor и pandoc.

@@ -7,6 +7,9 @@
 //! LibreOffice's own PDF import (text boxes at their places, not flowing
 //! text: D-037).
 //!
+//! 10f: AbiWord (ABW) and OpenOffice 1.x (SXW) open as they are; Applix
+//! Words (AW) and KWord (KWD) are read by `wordproc` into HTML first.
+//!
 //! LibreOffice runs with its own profile in the temp folder, so a user's open
 //! LibreOffice is never touched, and one conversion at a time: two
 //! instances on one profile block each other.
@@ -18,8 +21,12 @@ use std::sync::Mutex;
 use mory_core::{media, JobContext, MoryError, MoryResult};
 use mory_sidecar::runner;
 
-pub const WRITER_IN: &[&str] =
-    &["doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "txt", "html", "htm", "sxw"];
+use super::wordproc;
+
+pub const WRITER_IN: &[&str] = &[
+    "doc", "docx", "docm", "dot", "dotx", "odt", "rtf", "txt", "html", "htm", "sxw", "abw", "zabw", "aw",
+    "kwd",
+];
 pub const CALC_IN: &[&str] = &["xls", "xlsx", "xlsm", "ods", "csv"];
 pub const IMPRESS_IN: &[&str] = &["ppt", "pptx", "pps", "ppsx", "odp"];
 pub const WRITER_OUT: &[&str] = &["pdf", "docx", "odt", "rtf", "doc", "txt", "html"];
@@ -95,8 +102,30 @@ pub fn convert(soffice: &Path, input: &Path, output: &Path, work: &Path, ctx: &J
     let _ = fs::remove_dir_all(work);
     fs::create_dir_all(&inbox)?;
     fs::create_dir_all(&outbox)?;
-    let copy = inbox.join(format!("document.{source}"));
-    fs::copy(input, &copy)?;
+    let copy = match source.as_str() {
+        "aw" | "kwd" => {
+            let bytes = fs::read(input)?;
+            let html = if source == "aw" {
+                wordproc::applix_to_html(&bytes)?
+            } else {
+                wordproc::kword_to_html(&bytes)?
+            };
+            if target == "html" {
+                fs::write(output, html)?;
+                let _ = fs::remove_dir_all(work);
+                ctx.progress(1.0);
+                return Ok(());
+            }
+            let path = inbox.join("document.html");
+            fs::write(&path, html)?;
+            path
+        }
+        _ => {
+            let path = inbox.join(format!("document.{source}"));
+            fs::copy(input, &path)?;
+            path
+        }
+    };
     let profile = std::env::temp_dir().join("morytools").join("libreoffice-profile");
     let profile_url = format!("file:///{}", profile.to_string_lossy().replace('\\', "/"));
     let mut args: Vec<String> = vec![
