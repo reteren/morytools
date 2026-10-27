@@ -11,6 +11,7 @@ use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
 use mory_tools::compress::{self, CompressParams};
 use mory_tools::crop_stretch::{self, CropStretchParams};
+use mory_tools::ico_generator::{self, IcoParams};
 use mory_tools::remove_bg::{self, RemoveBgParams};
 use mory_tools::upscale::{self, UpscaleParams};
 use tauri::{AppHandle, Manager};
@@ -90,6 +91,10 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
             Ok((out.width, out.height))
         }
+        ToolId::IcoGenerator => {
+            let out = ico_generator::run(input, staged, &IcoParams::windows(), &ctx)?;
+            Ok((out.size, out.size))
+        }
         other => Err(MoryError::NotImplemented(other)),
     }
 }
@@ -101,6 +106,7 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
         ToolId::Upscale => crate::commands::upscale_ext(input),
         // Transparency needs PNG whatever the source was.
         ToolId::RemoveBackground => "png".into(),
+        ToolId::IcoGenerator => "ico".into(),
         _ => media::extension(input),
     };
     let staged = state.staging.new_file(stem, &ext);

@@ -62,7 +62,7 @@ impl ResampleFilter {
         }
     }
 
-    fn to_image(self) -> FilterType {
+    pub(crate) fn to_image(self) -> FilterType {
         match self {
             ResampleFilter::Lanczos => FilterType::Lanczos3,
             ResampleFilter::Bicubic => FilterType::CatmullRom,

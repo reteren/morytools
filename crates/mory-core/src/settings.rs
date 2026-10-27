@@ -168,6 +168,7 @@ impl Default for ShellSettings {
                 ToolId::Metadata,
                 ToolId::CropStretch,
                 ToolId::TextureRipper,
+                ToolId::IcoGenerator,
             ],
         }
     }

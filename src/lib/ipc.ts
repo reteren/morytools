@@ -18,6 +18,9 @@ import {
   type NobgMask,
   type NobgParams,
   type RipParams,
+  type IcoEntry,
+  type IcoParams,
+  type IcoResult,
   type CropStretchParams,
   type FileInfo,
   type JobProgress,
@@ -75,6 +78,12 @@ export const compressDefaults = (strength: number) => invoke<CompressDefaults>('
 
 export const textureRip = (jobId: string, input: string, params: RipParams) =>
   invoke<StagedResult>('texture_rip', { jobId, input, params })
+
+export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
+  invoke<IcoResult>('ico_generate', { jobId, input, params })
+
+/** Every image inside an .ico / .cur, each as a staged PNG. */
+export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
 
 export const listPacks = () => invoke<PackInfo[]>('list_packs')
 

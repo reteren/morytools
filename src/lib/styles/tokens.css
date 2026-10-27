@@ -41,6 +41,12 @@
 
   /* ---- ext palette (file-extension accent hues, kept off --accent) --- */
 
+  /* ---- ICO Generator preview: Explorer's light and dark, not themed --- */
+  --ico-preview-light: #f3f3f3;
+  --ico-preview-light-text: #1a1a1a;
+  --ico-preview-dark: #202020;
+  --ico-preview-dark-text: #e8e8e8;
+
   /* ---- status -------------------------------------------------------- */
 
 

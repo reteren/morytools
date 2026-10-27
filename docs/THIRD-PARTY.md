@@ -20,11 +20,12 @@
 | `ravif` | AVIF | BSD-3 | 3 |
 | `imageproc` | гомография (Texture Ripper) | MIT | 5 |
 | `ort` / ONNX Runtime | нейросети | MIT / Apache-2.0 | 7 |
-| `ico` | ICO/CUR | MIT | 9 |
+| `ico` 0.6 | ICO/CUR | MIT | 9 |
 | `kamadak-exif`, `img-parts`, `little_exif` | метаданные | BSD-2, MIT/Apache | 9 |
 | `palette` | цветовые пространства | MIT / Apache-2.0 | 9 |
 | `rectangle-pack` или `crunch` | упаковка | MIT / Apache-2.0 | 5, 9 |
-| `resvg` | SVG → растр | Apache-2.0 / MIT | 9–10 |
+| `resvg` 0.49 (+ `usvg`, `tiny-skia`, `fontdb`) | SVG → растр (ICO Generator) | Apache-2.0 / MIT | 9 |
+| `zip` 9 | favicon-набор, установка пакетов | MIT | 6, 9 |
 | `vtracer` | растр → SVG | MIT | 10 |
 | `image_dds` | DDS с BCn | MIT | 10 |
 | `psd` | чтение PSD | MIT | 10 |

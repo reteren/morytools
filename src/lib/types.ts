@@ -186,6 +186,41 @@ export interface RipParams {
   regions: RipRegion[]
 }
 
+// ---- ICO Generator (mirrors `mory_tools::ico_generator`) ----------------------
+
+export type IcoOutput = 'ico' | 'cur' | 'favicon'
+export type IcoStorage = 'auto' | 'png'
+
+export interface IcoSizeParams {
+  size: number
+  filter: ResampleFilter
+  /** A picture drawn for this size; null takes the main source. */
+  source: string | null
+}
+
+export interface IcoParams {
+  output: IcoOutput
+  sizes: IcoSizeParams[]
+  storage: IcoStorage
+  /** CUR only: fraction of the side, 0–1. */
+  hotspot: { x: number; y: number } | null
+}
+
+export interface IcoResult extends StagedResult {
+  previews: { size: number; path: string }[]
+}
+
+export interface IcoEntry {
+  width: number
+  height: number
+  bitsPerPixel: number
+  png: boolean
+  hotspot: [number, number] | null
+  /** The entry as a staged PNG. */
+  path: string
+  bytes: number
+}
+
 /** Mirrors `mory_sidecar::install::Manifest`. */
 export interface PackManifest {
   id: string

@@ -71,7 +71,9 @@
         else if (p.type === 'leave') dragging = false
         else if (p.type === 'drop') {
           dragging = false
-          void deliverPaths(p.paths)
+          // Physical pixels; a tool may care where the files landed.
+          const dpr = window.devicePixelRatio || 1
+          void deliverPaths(p.paths, { x: p.position.x / dpr, y: p.position.y / dpr })
         }
       })
       addCleanup(unDrop)

@@ -64,7 +64,8 @@ export function saveSettingsSoon(): void {
 // to it. A stack, so a tool page can take over from the home screen and hand
 // control back when it unmounts.
 
-type FileHandler = (files: FileInfo[]) => void
+/** `at`: where a drag & drop landed, in CSS pixels of the window. */
+type FileHandler = (files: FileInfo[], at?: { x: number; y: number }) => void
 const handlers: FileHandler[] = []
 
 export function onFiles(handler: FileHandler): () => void {
@@ -75,12 +76,12 @@ export function onFiles(handler: FileHandler): () => void {
   }
 }
 
-export async function deliverPaths(paths: string[]): Promise<void> {
+export async function deliverPaths(paths: string[], at?: { x: number; y: number }): Promise<void> {
   if (paths.length === 0) return
   const files = await ipc.probeFiles(paths)
   if (files.length === 0) return
   const top = handlers[handlers.length - 1]
-  if (top) top(files)
+  if (top) top(files, at)
   else app.pending = [...app.pending, ...files]
 }
 

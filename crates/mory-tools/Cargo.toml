@@ -33,6 +33,11 @@ ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "
 half = "2.7.1"
 # Loads the pack's DirectML.dll ahead of onnxruntime.dll (see remove_bg::engine).
 libloading = "0.9.0"
+# ICO Generator (docs/tools/ico-generator.md): ICO/CUR entries, SVG at each
+# size, the favicon set as one zip.
+ico = "0.6.0"
+resvg = "0.49.0"
+zip = { version = "9.1.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile.workspace = true

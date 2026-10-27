@@ -100,6 +100,8 @@ pub fn run() {
             commands::compress_image,
             commands::compress_defaults,
             commands::texture_rip,
+            commands::ico_generate,
+            commands::ico_entries,
             commands::list_packs,
             commands::install_pack,
             commands::install_pack_file,

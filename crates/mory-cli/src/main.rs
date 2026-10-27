@@ -9,6 +9,9 @@
 //!                    [--audio-speed N] [--record] [--fit pad|shortest|stretch] [--fast]
 //!                    (video and audio go through the FFmpeg pack)
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
+//! morytools-cli ico <input> [--sizes 16,32,48,256|--windows|--favicon|--all] [--cur x,y] [--png]
+//!                   [--filter lanczos|nearest] [-o <output.ico|.cur|.zip>]
+//!                   (an .ico / .cur input without -o lists its images)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -48,12 +51,13 @@ fn main() -> ExitCode {
         Some("compress") => cmd_compress(&args[1..]),
         Some("rip") => cmd_rip(&args[1..]),
         Some("upscale") => cmd_upscale(&args[1..]),
+        Some("ico") => cmd_ico(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -333,6 +337,66 @@ fn cmd_upscale(args: &[String]) -> Result<(), MoryError> {
         out.bytes,
         started.elapsed().as_millis()
     );
+    Ok(())
+}
+
+fn cmd_ico(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::ico_generator::{self, Hotspot, IcoOutput, IcoParams, IcoStorage, SizeParams};
+    let input = PathBuf::from(args.first().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?);
+    let ext = mory_core::media::extension(&input);
+    if matches!(ext.as_str(), "ico" | "cur") && flag_value(args, "-o").is_none() {
+        for e in ico_generator::entries(&input)? {
+            let i = e.info;
+            let hotspot = i.hotspot.map(|(x, y)| format!(" hotspot {x},{y}")).unwrap_or_default();
+            let storage = if i.png { "png" } else { "bmp" };
+            // A cursor keeps its hotspot where an icon keeps the bit depth.
+            let depth =
+                if i.hotspot.is_none() { format!(" {}-bit", i.bits_per_pixel) } else { String::new() };
+            println!("{}x{}{depth} {storage}{hotspot}", i.width, i.height);
+        }
+        return Ok(());
+    }
+    let filter = match flag_value(args, "--filter") {
+        None => ResampleFilter::Lanczos,
+        Some(f) => ResampleFilter::parse(f).ok_or_else(|| {
+            MoryError::InvalidParams("--filter expects lanczos|bicubic|bilinear|nearest".into())
+        })?,
+    };
+    let list: Vec<u32> = if let Some(v) = flag_value(args, "--sizes") {
+        v.split(',')
+            .map(|s| s.trim().parse::<u32>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| MoryError::InvalidParams("--sizes expects 16,32,48".into()))?
+    } else if args.iter().any(|a| a == "--all") {
+        ico_generator::SIZES.to_vec()
+    } else {
+        ico_generator::WINDOWS_SIZES.to_vec()
+    };
+    let hotspot = flag_value(args, "--cur")
+        .map(|v| {
+            v.split_once(',')
+                .and_then(|(x, y)| Some(Hotspot { x: x.trim().parse().ok()?, y: y.trim().parse().ok()? }))
+                .ok_or_else(|| MoryError::InvalidParams("--cur expects x,y as fractions 0-1".into()))
+        })
+        .transpose()?;
+    let output = if args.iter().any(|a| a == "--favicon") {
+        IcoOutput::Favicon
+    } else if hotspot.is_some() {
+        IcoOutput::Cur
+    } else {
+        IcoOutput::Ico
+    };
+    let params = IcoParams {
+        output,
+        sizes: list.into_iter().map(|size| SizeParams { size, filter, source: None }).collect(),
+        storage: if args.iter().any(|a| a == "--png") { IcoStorage::Png } else { IcoStorage::Auto },
+        hotspot,
+    };
+    let out_path = flag_value(args, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_output(&input, ToolId::IcoGenerator).with_extension(output.extension()));
+    let out = ico_generator::run(&input, &out_path, &params, &JobContext::detached())?;
+    println!("{} -> {} ({} bytes)", input.display(), out_path.display(), out.bytes);
     Ok(())
 }
 

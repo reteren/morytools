@@ -18,6 +18,7 @@ use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN};
 use mory_tools::av::{self, MediaInfo};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
+use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
@@ -293,6 +294,100 @@ pub async fn texture_rip(
         width: Some(outcome.width),
         height: Some(outcome.height),
     })
+}
+
+// ---------------------------------------------------------------------------
+// ICO generator
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IcoPreview {
+    pub size: u32,
+    /// The drawn size as a staged PNG, shown at its real size.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IcoResult {
+    #[serde(flatten)]
+    pub staged: StagedResult,
+    pub previews: Vec<IcoPreview>,
+}
+
+/// ICO Generator: an ICO, a CUR or the favicon set (zip), plus every size
+/// as a PNG for the preview.
+#[tauri::command]
+pub async fn ico_generate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: IcoParams,
+) -> Result<IcoResult, MoryError> {
+    let input = PathBuf::from(input);
+    let stem = stem_of(&input);
+    let output = state.staging.new_file(&stem, params.output.extension());
+    let out = output.clone();
+    let rendered = run_job(&app, &state, &job_id, move |ctx| {
+        let rendered = ico_generator::render(&input, &params, ctx)?;
+        ctx.check()?;
+        let outcome = ico_generator::write(&rendered, &out, &params)?;
+        Ok((rendered, outcome))
+    })
+    .await;
+    let (rendered, outcome) = rendered?;
+    let previews = rendered
+        .iter()
+        .map(|r| {
+            let path = state.staging.new_file(&format!("{stem}_{}", r.size), "png");
+            r.image.save(&path).map_err(mory_tools::imageio::img_err)?;
+            Ok(IcoPreview { size: r.size, path: path.to_string_lossy().into_owned() })
+        })
+        .collect::<MoryResult<Vec<_>>>()?;
+    let side = Some(outcome.size);
+    Ok(IcoResult {
+        staged: StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes: outcome.bytes,
+            width: side,
+            height: side,
+        },
+        previews,
+    })
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IcoEntryResult {
+    #[serde(flatten)]
+    pub info: EntryInfo,
+    /// The entry as a staged PNG: shown, saved and copied like any result.
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// The other way round: every image inside an `.ico` / `.cur` as a PNG.
+#[tauri::command]
+pub async fn ico_entries(state: State<'_, AppState>, path: String) -> Result<Vec<IcoEntryResult>, MoryError> {
+    let input = PathBuf::from(path);
+    let stem = stem_of(&input);
+    let entries = tauri::async_runtime::spawn_blocking(move || ico_generator::entries(&input))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))??;
+    entries
+        .into_iter()
+        .map(|e| {
+            let out = state.staging.new_file(&format!("{stem}_{}", e.info.width), "png");
+            e.image.save(&out).map_err(mory_tools::imageio::img_err)?;
+            Ok(IcoEntryResult {
+                info: e.info,
+                bytes: fs::metadata(&out)?.len(),
+                path: out.to_string_lossy().into_owned(),
+            })
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -704,11 +799,12 @@ pub async fn copy_image_to_clipboard(
         .map_err(|e| MoryError::Other(format!("main window handle: {e}")))?
         .0 as usize;
     tauri::async_runtime::spawn_blocking(move || {
-        // Video and audio go as a file only; images also as pixels.
+        // Video and audio go as a file only; images also as pixels, unless
+        // they cannot be decoded here (a cursor, say), then as a file too.
         let pixels = MediaKind::from_extension(&media::extension(&path))
             .is_raster()
-            .then(|| mory_tools::clipboard_image::formats_from_path(&path))
-            .transpose()?;
+            .then(|| mory_tools::clipboard_image::formats_from_path(&path).ok())
+            .flatten();
         let durable = crate::clipboard::durable_copy(&path)?;
         let result = match &pixels {
             Some((png, dib_v5)) => crate::clipboard::write_image_and_file(owner, &durable, png, dib_v5),
