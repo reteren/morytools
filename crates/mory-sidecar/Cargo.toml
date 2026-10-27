@@ -15,6 +15,9 @@ sha2 = "0.11.1"
 tracing.workspace = true
 ureq = "3.5.0"
 zip = { version = "9.1.0", default-features = false, features = ["deflate"] }
+# conda-forge packages (.conda = zip of zstd tars): the Ghostscript pack.
+ruzstd = "0.8"
+tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true

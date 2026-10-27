@@ -430,6 +430,8 @@ pub(crate) fn converter_tools() -> converter::Tools {
         soffice: packs.soffice().ok(),
         mutool: packs.mutool().ok(),
         ebook_convert: packs.ebook_convert().ok(),
+        inkscape: packs.inkscape().ok(),
+        ghostscript: packs.ghostscript().ok(),
     }
 }
 

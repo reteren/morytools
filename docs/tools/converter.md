@@ -159,3 +159,13 @@ trait Engine {
 - Свои настройки Calibre (`CALIBRE_CONFIG_DIRECTORY` во временной папке): установленный у пользователя Calibre не трогается. Прогресс — по строкам `34% …` из вывода. Файл копируется в рабочую папку под простым именем. В `runner` добавлен `run_env` (переменные окружения для программы).
 - Окно: группа «E-books», карточка пакета Calibre. Меню Проводника на книгах: «Convert to ▸ EPUB · PDF · MOBI · AZW3» (когда пакет стоит).
 - LRF, TCR, RB, SNB Calibre тоже читает — они по плану в 10f.
+
+## Как сделано: 10e (0.4.4)
+
+- **Пакет `inkscape`** — Inkscape 1.4.4 (GPL-2+), официальный MSI x64 (170 МБ), административная распаковка, как у LibreOffice и Calibre; на диске ≈ 665 МБ. Внимание: на сервере Inkscape файл `…-x64.signed.msi` на самом деле ARM64-сборка, x64 — `…-x64.signed_xMx7DJV.msi` (выяснено по заголовку PE).
+- **Пакет `ghostscript`** — Ghostscript 10.08.0 (AGPL-3) из conda-forge: Artifex выкладывает только NSIS-установщики, их без запуска (и прав администратора) не распаковать. `.conda` — zip с tar + zstd, распаковывается своим кодом (`ruzstd`, `tar`, новый вид пакета `Layout::Conda`); в пакет — `bin\gswin64c.exe`, `gsdll64.dll` и ресурсы (`Init`, `Font`, `CMap`…) рядом, как в пакете; 41 МБ. Зависит только от VC runtime.
+- **Движки** (`converter/vector.rs`): Ghostscript — EPS, PS → PDF и PNG (страницы как у MuPDF: одна — картинка, много — zip); Inkscape — SVG, PDF (первая страница), AI, EMF, WMF, PLT / HPGL → SVG, PDF, PNG, EMF, WMF, EPS, PS, PLT. AI с PDF внутри (Illustrator 9+) открывается как PDF, старый PostScript-AI идёт сначала через Ghostscript. EPS / PS → SVG, EMF, WMF, PLT — цепочкой через PDF (Ghostscript + Inkscape). PNG по умолчанию из SVG — встроенный `resvg` (мгновенно), Inkscape — для EMF / WMF / PLT → PNG.
+- **PLT / HPGL** читается своим разборщиком (`converter/hpgl.rs`: IN, SP, PU, PD, PA, PR; 40 единиц на мм, ось Y вверх, перья — цвета): импорт HPGL в Inkscape 1.4.4 для Windows сломан (нет модуля `pyparsing`). Запись PLT — экспорт Inkscape `hpgl` с переименованием.
+- **Картинки → SVG** (без пакетов): «встроить» (PNG внутри SVG, точь-в-точь) или «векторизовать» (`vtracer`, пресет Poster, до 16 Мп) — закрывает «запись SVG» из 10a.
+- Inkscape работает со своим каталогом настроек во временной папке (`INKSCAPE_PROFILE_DIR`). Запуск Inkscape ≈ 2–3 с на файл.
+- Окно: группа «Vector», выбор «Embed / Trace» для SVG из картинки. Меню Проводника на векторе: «Convert to ▸ PNG · SVG · PDF».

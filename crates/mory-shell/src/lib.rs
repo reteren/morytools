@@ -93,12 +93,11 @@ pub fn tool_label(tool: ToolId) -> &'static str {
 /// Target formats offered under "Convert to" for a kind (docs/tools/converter.md).
 pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
     match kind {
-        // Vector formats: a later level (10e).
         MediaKind::Image => &["png", "jpg", "webp", "avif", "ico"],
         MediaKind::Animated => &["mp4", "webm", "webp", "png"],
         MediaKind::Video => &["mp4", "webm", "gif", "mp3"],
         MediaKind::Audio => &["mp3", "wav", "flac", "ogg"],
-        MediaKind::Vector => &["png"],
+        MediaKind::Vector => &["png", "svg", "pdf"],
         MediaKind::Pdf => &["docx", "pptx", "jpg", "png"],
         MediaKind::Document => &["pdf", "docx", "odt"],
         MediaKind::Ebook => &["epub", "pdf", "mobi", "azw3"],

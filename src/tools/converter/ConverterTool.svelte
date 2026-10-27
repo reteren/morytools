@@ -33,6 +33,7 @@
     GifDither,
     MoryError,
     StagedResult,
+    SvgMode,
   } from '../../lib/types'
 
   interface Item {
@@ -89,6 +90,7 @@
     framesFps: 12,
     cpuOnly: false,
     pdfDpi: 150,
+    svgMode: 'embed',
   })
   let batchCancelled = false
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
@@ -511,6 +513,15 @@
         {#each missing as id (id)}
           <PackCard {id} onChange={() => void loadPacks()} />
         {/each}
+      {/if}
+      {#if target === 'svg' && current.info.kind !== 'vector' && !chosen?.packs.length}
+        <Dropdown
+          label={t('convert.svgMode')}
+          value={params.svgMode}
+          disabled={busy}
+          options={(['embed', 'trace'] as SvgMode[]).map((m) => ({ value: m, label: t(`convert.svgMode.${m}`) }))}
+          onChange={(v) => { params.svgMode = v; changed() }}
+        />
       {/if}
       {#if pages}
         <p class="small muted">{t('convert.pagesTip')}</p>

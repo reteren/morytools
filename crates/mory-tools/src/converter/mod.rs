@@ -8,6 +8,7 @@
 //! * `mupdf` (10c) — PDF / XPS pages as pictures, pictures → PDF;
 //! * `office` (10c) — documents, spreadsheets, slides: LibreOffice;
 //! * `calibre` (10d) — e-books: Calibre's ebook-convert;
+//! * `ghostscript`, `inkscape` (10e) — PostScript, EPS, vector formats;
 //! * `Images` (10a) — pictures, below.
 //!
 //! When no engine makes a pair, a chain of two through PDF or PNG may
@@ -26,8 +27,10 @@
 pub mod animation;
 pub mod calibre;
 pub mod ffmpeg;
+pub mod hpgl;
 pub mod mupdf;
 pub mod office;
+pub mod vector;
 #[cfg(windows)]
 mod wic;
 
@@ -53,6 +56,9 @@ pub const READ: &[&str] = &[
 ];
 
 /// What the picture engine writes, in the order the UI offers them.
+/// Pictures also go into SVG: embedded as they are, or traced into paths.
+pub const WRITE_SVG: &str = "svg";
+
 pub const WRITE: &[&str] =
     &["png", "jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi"];
 
@@ -89,7 +95,11 @@ impl Engine for Images {
         if !READ.contains(&ext) {
             return Vec::new();
         }
-        WRITE.iter().copied().filter(|t| *t != canonical(ext)).collect()
+        let mut t: Vec<&'static str> = WRITE.iter().copied().filter(|t| *t != canonical(ext)).collect();
+        if ext != "svg" {
+            t.push(WRITE_SVG);
+        }
+        t
     }
 }
 
@@ -186,12 +196,56 @@ impl Engine for CalibreEngine {
     }
 }
 
-/// In order of preference for a pair more than one engine makes.
-pub static ENGINES: &[&dyn Engine] =
-    &[&Animation, &FfmpegEngine, &MupdfEngine, &OfficeEngine, &CalibreEngine, &Images];
+/// 10e: PostScript and EPS (the Ghostscript pack).
+struct GhostscriptEngine;
+
+impl Engine for GhostscriptEngine {
+    fn id(&self) -> &'static str {
+        "ghostscript"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("ghostscript")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        vector::gs_targets(ext)
+    }
+}
+
+/// 10e: vector formats (the Inkscape pack).
+struct InkscapeEngine;
+
+impl Engine for InkscapeEngine {
+    fn id(&self) -> &'static str {
+        "inkscape"
+    }
+    fn pack(&self) -> Option<&'static str> {
+        Some("inkscape")
+    }
+    fn targets(&self, ext: &str) -> Vec<&'static str> {
+        vector::inkscape_targets(ext)
+    }
+}
+
+/// In order of preference for a pair more than one engine makes. Pictures
+/// before Inkscape: SVG → PNG is instant in process.
+pub static ENGINES: &[&dyn Engine] = &[
+    &Animation,
+    &FfmpegEngine,
+    &MupdfEngine,
+    &OfficeEngine,
+    &CalibreEngine,
+    &Images,
+    &GhostscriptEngine,
+    &InkscapeEngine,
+];
 
 /// Two-step routes: through this format, only to these targets.
-const CHAINS: &[(&str, &[&str])] = &[("pdf", &["png", "jpg"]), ("png", &["pdf"])];
+const CHAINS: &[(&str, &[&str])] = &[
+    ("pdf", &["png", "jpg"]),
+    ("png", &["pdf"]),
+    // EPS / PS (and documents) into vector formats: a PDF first.
+    ("pdf", &["svg", "emf", "wmf", "eps", "ps", "plt"]),
+];
 
 /// A format a file converts into, and the packs that takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -201,7 +255,7 @@ pub struct Target {
 }
 
 /// Every format the converter writes, with its group for the UI
-/// (`image`, `video`, `audio`, `frames`, `document`, `sheet`, `slides`, `ebook`),
+/// (`image`, `video`, `audio`, `frames`, `document`, `sheet`, `slides`, `ebook`, `vector`),
 /// in display order.
 pub fn formats() -> Vec<(&'static str, &'static str)> {
     let mut out: Vec<(&'static str, &'static str)> = WRITE.iter().map(|f| (*f, "image")).collect();
@@ -209,6 +263,7 @@ pub fn formats() -> Vec<(&'static str, &'static str)> {
     out.extend(["xlsx", "ods", "xls", "csv"].map(|f| (f, "sheet")));
     out.extend(["pptx", "odp", "ppt"].map(|f| (f, "slides")));
     out.extend(calibre::BOOKS.iter().map(|f| (*f, "ebook")));
+    out.extend(["svg", "eps", "ps", "emf", "wmf", "plt"].map(|f| (f, "vector")));
     out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
     out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
     out.push(("zip", "frames"));
@@ -322,6 +377,17 @@ pub enum GifDither {
     None,
 }
 
+/// A picture into SVG.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SvgMode {
+    /// The pixels inside an SVG, exactly.
+    #[default]
+    Embed,
+    /// Traced into coloured shapes (logos, drawings, pixel art).
+    Trace,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ConvertParams {
@@ -362,6 +428,7 @@ pub struct ConvertParams {
     pub cpu_only: bool,
     /// PDF / XPS pages as pictures: dots per inch.
     pub pdf_dpi: u32,
+    pub svg_mode: SvgMode,
 }
 
 impl Default for ConvertParams {
@@ -389,6 +456,7 @@ impl Default for ConvertParams {
             frames_fps: 12.0,
             cpu_only: false,
             pdf_dpi: 150,
+            svg_mode: SvgMode::Embed,
         }
     }
 }
@@ -406,6 +474,8 @@ pub struct Tools {
     pub soffice: Option<PathBuf>,
     pub mutool: Option<PathBuf>,
     pub ebook_convert: Option<PathBuf>,
+    pub inkscape: Option<PathBuf>,
+    pub ghostscript: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -591,6 +661,7 @@ fn encode(
             fs::write(output, compress::other::encode_tiff(image)?)?;
             Ok(())
         }
+        "svg" => fs::write(output, raster_svg(image, p.svg_mode)?).map_err(Into::into),
         "ico" | "cur" => {
             let mut params = IcoParams::windows();
             if target == "cur" {
@@ -631,6 +702,52 @@ fn route(input: &Path, ext: &str, target: &str) -> Option<Route> {
         return Some(Route::Direct(engine));
     }
     chain(ext, target)
+}
+
+/// A picture as SVG: the PNG inside (`Embed`) or vtracer's colour shapes.
+fn raster_svg(image: &DynamicImage, mode: SvgMode) -> MoryResult<String> {
+    let rgba = image.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    match mode {
+        SvgMode::Embed => {
+            let mut png = Vec::new();
+            PngEncoder::new(&mut png)
+                .write_image(rgba.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+                .map_err(imageio::img_err)?;
+            Ok(format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n  <image width=\"{w}\" height=\"{h}\" href=\"data:image/png;base64,{}\"/>\n</svg>\n",
+                base64(&png)
+            ))
+        }
+        SvgMode::Trace => {
+            if u64::from(w) * u64::from(h) > 16_000_000 {
+                return Err(MoryError::InvalidParams("tracing takes pictures up to 16 megapixels".into()));
+            }
+            let img = vtracer::ColorImage { pixels: rgba.into_raw(), width: w as usize, height: h as usize };
+            let config = vtracer::Config::from_preset(vtracer::Preset::Poster);
+            let svg = vtracer::convert(img, config).map_err(|e| MoryError::Image(format!("tracing: {e}")))?;
+            Ok(svg.to_string())
+        }
+    }
+}
+
+/// Standard base64, for the embedded PNG.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Converts `input` into `output`; the target format is `output`'s
@@ -696,6 +813,28 @@ fn with_engine(
             ffmpeg::convert(tools.media.as_ref().ok_or_else(missing)?, input, output, p, work, ctx).map(at)
         }
         "mupdf" => mupdf::convert(tools.mutool.as_deref().ok_or_else(missing)?, input, output, p, work, ctx),
+        "ghostscript" => vector::ghostscript(
+            tools.ghostscript.as_deref().ok_or_else(missing)?,
+            input,
+            output,
+            p,
+            work,
+            ctx,
+        ),
+        "inkscape" => vector::inkscape(
+            tools.inkscape.as_deref().ok_or_else(missing)?,
+            tools.ghostscript.as_deref(),
+            input,
+            output,
+            p,
+            work,
+            ctx,
+        )
+        .map(|()| {
+            // A PNG from Inkscape: its size for the name template.
+            let (w, h) = imageio::dimensions(output).unwrap_or((0, 0));
+            (output.to_path_buf(), w, h)
+        }),
         "calibre" => {
             calibre::convert(tools.ebook_convert.as_deref().ok_or_else(missing)?, input, output, work, ctx)
                 .map(|()| (output.to_path_buf(), 0, 0))
@@ -778,9 +917,17 @@ mod tests {
     fn targets_leave_out_the_own_format() {
         assert!(!fmts("JPEG").contains(&"jpg") && fmts("jpeg").contains(&"png"));
         assert!(!fmts("tif").contains(&"tiff"));
-        assert_eq!(fmts("svg").len(), WRITE.len() + 1); // + PDF through PNG
-        assert!(fmts("eps").is_empty());
-        // Video: other containers, GIF, frames and sound, all through FFmpeg.
+        // SVG: every picture writer, and the vector formats through Inkscape.
+        let svg = fmts("svg");
+        assert!(svg.contains(&"png") && svg.contains(&"pdf") && svg.contains(&"emf") && svg.contains(&"plt"));
+        assert_eq!(targets("svg").iter().find(|t| t.format == "png").unwrap().packs, Vec::<&str>::new());
+        // EPS: PDF and PNG by Ghostscript, SVG through a PDF into Inkscape.
+        assert!(targets("eps").contains(&Target { format: "pdf", packs: vec!["ghostscript"] }));
+        assert!(targets("eps").contains(&Target { format: "svg", packs: vec!["ghostscript", "inkscape"] }));
+        // Pictures into SVG need nothing.
+        assert!(targets("png").contains(&Target { format: "svg", packs: vec![] }));
+        assert!(fmts("sk1").is_empty()); // 10f
+                                         // Video: other containers, GIF, frames and sound, all through FFmpeg.
         let mp4 = targets("mp4");
         assert!(mp4.iter().all(|t| t.packs == ["ffmpeg"]));
         let mp4: Vec<_> = mp4.iter().map(|t| t.format).collect();
@@ -884,6 +1031,26 @@ mod tests {
         run_t(&input, &output, &ConvertParams::default(), &JobContext::detached()).unwrap();
         let mut decoder = ImageReader::open(&output).unwrap().into_decoder().unwrap();
         assert!(decoder.icc_profile().unwrap().is_some_and(|icc| icc.ends_with(b"Display P3")));
+    }
+
+    #[test]
+    fn pictures_into_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = source(dir.path());
+        let ctx = JobContext::detached();
+        let embed = dir.path().join("e.svg");
+        run_t(&input, &embed, &ConvertParams::default(), &ctx).unwrap();
+        let text = fs::read_to_string(&embed).unwrap();
+        assert!(text.contains("data:image/png;base64,iVBORw0KGgo"));
+        // The embedded picture draws back the same.
+        assert_eq!(probe(&embed).unwrap(), (40, 30));
+        let traced = dir.path().join("t.svg");
+        run_t(&input, &traced, &ConvertParams { svg_mode: SvgMode::Trace, ..Default::default() }, &ctx)
+            .unwrap();
+        assert!(fs::read_to_string(&traced).unwrap().contains("<path"));
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
     }
 
     #[test]

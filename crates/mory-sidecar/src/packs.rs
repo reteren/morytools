@@ -11,6 +11,8 @@
 //!   libreoffice\   pack.json  program\soffice.com  share\…  (LibreOffice as installed)
 //!   mupdf\         pack.json  bin\mutool.exe
 //!   calibre\       pack.json  ebook-convert.exe  app\…   (Calibre as installed)
+//!   inkscape\      pack.json  bin\inkscape.com  lib\…  share\…
+//!   ghostscript\   pack.json  bin\gswin64c.exe  bin\gsdll64.dll  Init\  Font\ …
 //!   ...
 //! ```
 //!
@@ -34,6 +36,10 @@ pub const LIBREOFFICE: &str = "libreoffice";
 pub const MUPDF: &str = "mupdf";
 /// E-books: Calibre's ebook-convert (Converter 10d).
 pub const CALIBRE: &str = "calibre";
+/// Vector graphics: Inkscape's command line (Converter 10e).
+pub const INKSCAPE: &str = "inkscape";
+/// PostScript and EPS: Ghostscript (Converter 10e).
+pub const GHOSTSCRIPT: &str = "ghostscript";
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -93,6 +99,21 @@ impl Packs {
 
     pub fn mutool(&self) -> MoryResult<PathBuf> {
         self.exe(MUPDF, "mutool")
+    }
+
+    /// `packs\inkscape\bin\inkscape.com`, the console front end (waits and
+    /// prints), or `PackMissing`.
+    pub fn inkscape(&self) -> MoryResult<PathBuf> {
+        let path = self.dir(INKSCAPE).join("bin").join("inkscape.com");
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(MoryError::PackMissing(INKSCAPE.to_string()))
+        }
+    }
+
+    pub fn ghostscript(&self) -> MoryResult<PathBuf> {
+        self.exe(GHOSTSCRIPT, "gswin64c")
     }
 
     /// `packs\calibre\ebook-convert.exe` (it finds its `app` folder next to

@@ -48,6 +48,12 @@ fn render(exe: &Path, input: &Path, dir: &Path, dpi: u32, ctx: &JobContext) -> M
         input.to_string_lossy().into_owned(),
     ];
     mutool(exe, &args, ctx)?;
+    rendered_pages(dir)
+}
+
+/// `page-1.png`, `page-2.png`… in `dir`, in page order (MuPDF and
+/// Ghostscript both number them so).
+fn rendered_pages(dir: &Path) -> MoryResult<Vec<PathBuf>> {
     let mut pages: Vec<(u32, PathBuf)> = fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter_map(|p| {
@@ -57,9 +63,42 @@ fn render(exe: &Path, input: &Path, dir: &Path, dpi: u32, ctx: &JobContext) -> M
         .collect();
     pages.sort();
     if pages.is_empty() {
-        return Err(MoryError::Sidecar { tool: "MuPDF".into(), message: "no pages".into() });
+        return Err(MoryError::Sidecar { tool: "converter".into(), message: "no pages".into() });
     }
     Ok(pages.into_iter().map(|(_, p)| p).collect())
+}
+
+/// Rendered pages (`page-N.png` in `pages`) as the result: one page → one
+/// picture at `output`; more → a zip of `name_001.png`… next to it.
+pub(crate) fn pages_to_output(
+    pages: &Path,
+    input: &Path,
+    output: &Path,
+    p: &ConvertParams,
+    work: &Path,
+    ctx: &JobContext,
+) -> MoryResult<(PathBuf, u32, u32)> {
+    let pages = rendered_pages(pages)?;
+    ctx.progress(0.7);
+    let target = media::extension(output);
+    let (w, h) = imageio::dimensions(&pages[0])?;
+    if pages.len() == 1 {
+        write_picture(&pages[0], output, p)?;
+        return Ok((output.to_path_buf(), w, h));
+    }
+    let zip = output.with_extension("zip");
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
+    let pictures = work.join("out");
+    fs::create_dir_all(&pictures)?;
+    let mut files = Vec::with_capacity(pages.len());
+    for (i, page) in pages.iter().enumerate() {
+        ctx.check()?;
+        let file = pictures.join(format!("{stem}_{:03}.{target}", i + 1));
+        write_picture(page, &file, p)?;
+        files.push(file);
+    }
+    animation::zip_files(&files, &zip, ctx)?;
+    Ok((zip, w, h))
 }
 
 fn write_picture(png: &Path, output: &Path, p: &ConvertParams) -> MoryResult<()> {
@@ -108,27 +147,9 @@ pub fn convert(
             Ok((output.to_path_buf(), 0, 0))
         }
         "png" | "jpg" => {
-            let pages = render(exe, input, &work.join("pages"), p.pdf_dpi, ctx)?;
-            ctx.progress(0.7);
-            let (w, h) = imageio::dimensions(&pages[0])?;
-            if pages.len() == 1 {
-                write_picture(&pages[0], output, p)?;
-                return Ok((output.to_path_buf(), w, h));
-            }
-            // Many pages: pictures in a zip next to where one picture would be.
-            let zip = output.with_extension("zip");
-            let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
-            let pictures = work.join("out");
-            fs::create_dir_all(&pictures)?;
-            let mut files = Vec::with_capacity(pages.len());
-            for (i, page) in pages.iter().enumerate() {
-                ctx.check()?;
-                let file = pictures.join(format!("{stem}_{:03}.{target}", i + 1));
-                write_picture(page, &file, p)?;
-                files.push(file);
-            }
-            animation::zip_files(&files, &zip, ctx)?;
-            Ok((zip, w, h))
+            let pages = work.join("pages");
+            render(exe, input, &pages, p.pdf_dpi, ctx)?;
+            pages_to_output(&pages, input, output, p, work, ctx)
         }
         other => Err(MoryError::Unsupported(other.to_string())),
     })();

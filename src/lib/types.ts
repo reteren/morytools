@@ -225,8 +225,9 @@ export interface IcoEntry {
 
 export type DdsFormat = 'bc1' | 'bc3' | 'bc7' | 'rgba'
 export type GifDither = 'sierra' | 'bayer' | 'floyd-steinberg' | 'none'
+export type SvgMode = 'embed' | 'trace'
 
-/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`, `calibre`). */
+/** A format a file converts into and the packs that takes (`ffmpeg`, `libreoffice`, `mupdf`, `calibre`, `inkscape`, `ghostscript`). */
 export interface ConvertTarget {
   format: string
   packs: string[]
@@ -234,7 +235,7 @@ export interface ConvertTarget {
 
 export interface FormatGroup {
   format: string
-  group: 'image' | 'document' | 'sheet' | 'slides' | 'ebook' | 'video' | 'audio' | 'frames'
+  group: 'image' | 'document' | 'sheet' | 'slides' | 'ebook' | 'vector' | 'video' | 'audio' | 'frames'
 }
 
 export interface ConvertParams {
@@ -268,6 +269,8 @@ export interface ConvertParams {
   cpuOnly: boolean
   /** PDF / XPS pages as pictures. */
   pdfDpi: number
+  /** A picture into SVG: embedded or traced into paths. */
+  svgMode: SvgMode
 }
 
 // ---- Sprite Sheet (mirrors `mory_tools::sprite_sheet`) ---------------------------

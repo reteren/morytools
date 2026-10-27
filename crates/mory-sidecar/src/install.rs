@@ -22,7 +22,9 @@ use mory_core::{JobContext, MoryError, MoryResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::packs::{Packs, BIREFNET, CALIBRE, FFMPEG, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN};
+use crate::packs::{
+    Packs, BIREFNET, CALIBRE, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, REALESRGAN,
+};
 
 pub const MANIFEST: &str = "pack.json";
 
@@ -53,6 +55,9 @@ pub enum Layout {
     /// (`msiexec /a`: no admin rights, nothing registered), then mapped like
     /// a zip.
     Msi(fn(&str) -> Option<String>),
+    /// A conda package (`.conda`: a zip of zstd-compressed tars), its tar
+    /// entries mapped like a zip's.
+    Conda(fn(&str) -> Option<String>),
 }
 
 /// An upstream file we know how to install.
@@ -95,6 +100,25 @@ fn calibre_map(entry: &str) -> Option<String> {
         "LICENSE" => Some("LICENSE-Calibre.txt".into()),
         _ => Some(rest.to_string()),
     }
+}
+
+/// Inkscape's administrative image: the program folder as installed.
+fn inkscape_map(entry: &str) -> Option<String> {
+    let rest = entry.strip_prefix("PFiles64/Inkscape/")?;
+    match rest {
+        "COPYING" | "LICENSE.txt" => Some("LICENSE-Inkscape.txt".into()),
+        _ => Some(rest.to_string()),
+    }
+}
+
+/// conda-forge's Ghostscript: the programs and their resources, laid out as
+/// in the package (`bin` next to `Init`, `Font`… which gs finds from
+/// there), without the import libraries; the license from its `info`.
+fn ghostscript_map(entry: &str) -> Option<String> {
+    if let Some(rest) = entry.strip_prefix("Library/") {
+        return (!rest.starts_with("lib/") && !rest.starts_with("include/")).then(|| rest.to_string());
+    }
+    (entry == "info/licenses/LICENSE").then(|| "LICENSE-Ghostscript.txt".into())
 }
 
 /// Artifex's Windows build: only mutool (no viewers) and the AGPL text.
@@ -174,6 +198,28 @@ pub const SOURCES: &[Source] = &[
         sha256: "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5",
         size: 240_201_728,
         layout: Layout::Msi(calibre_map),
+        licenses: &[],
+    },
+    // Inkscape's own x64 MSI (GPL-2+). The plain "-x64.signed.msi" on their
+    // server is the ARM64 build; the x64 one carries the "_xMx7DJV" suffix.
+    Source {
+        id: INKSCAPE,
+        version: "1.4.4",
+        url: "https://media.inkscape.org/dl/resources/file/inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi",
+        sha256: "2fa033e95113ae83d6430b2479e7e63e4266d0632a5b03f99ee3db9360e3b8b8",
+        size: 170_323_968,
+        layout: Layout::Msi(inkscape_map),
+        licenses: &[],
+    },
+    // Artifex publishes only NSIS installers (need elevation to run); the
+    // conda-forge build is the same AGPL Ghostscript in an archive.
+    Source {
+        id: GHOSTSCRIPT,
+        version: "10.08.0",
+        url: "https://conda.anaconda.org/conda-forge/win-64/ghostscript-10.08.0-hac47afa_0.conda",
+        sha256: "512be9413c58b0ad3a2cd95a63eaea73cbe32d9a6b9170c848bf825694a4adb0",
+        size: 19_295_904,
+        layout: Layout::Conda(ghostscript_map),
         licenses: &[],
     },
     Source {
@@ -273,6 +319,9 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
     }
     if let Some(source @ Source { layout: Layout::Msi(map), .. }) = known {
         return install_msi(packs, source, *map, archive, ctx, from);
+    }
+    if let Some(source @ Source { layout: Layout::Conda(map), .. }) = known {
+        return install_conda(packs, source, *map, archive, ctx, from);
     }
     let map = match known {
         Some(Source { layout: Layout::Zip(map), .. }) => Some(*map),
@@ -449,6 +498,88 @@ fn install_msi(
         Ok(manifest)
     })();
     let _ = fs::remove_dir_all(&extract);
+    commit(packs, source.id, &staging, result, ctx)
+}
+
+/// A known `.conda` (already verified by hash): every `*.tar.zst` inside is
+/// unpacked, entries mapped into the pack.
+fn install_conda(
+    packs: &Packs,
+    source: &Source,
+    map: fn(&str) -> Option<String>,
+    archive: &Path,
+    ctx: &JobContext,
+    from: f32,
+) -> MoryResult<Manifest> {
+    fs::create_dir_all(packs.root())?;
+    let staging = packs.root().join(format!(".install-{}-{}", source.id, std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+    let result = (|| -> MoryResult<Manifest> {
+        let mut zip =
+            zip::ZipArchive::new(File::open(archive)?).map_err(|e| pack_err(format!("not a .conda: {e}")))?;
+        let tars: Vec<String> = zip
+            .file_names()
+            .filter_map(|n| n.ok().map(|n| n.into_owned()))
+            .filter(|n| n.ends_with(".tar.zst"))
+            .collect();
+        let mut files = Vec::new();
+        for (i, name) in tars.iter().enumerate() {
+            ctx.check()?;
+            let entry = zip.by_name(name).map_err(|e| pack_err(e.to_string()))?;
+            let decoder =
+                ruzstd::decoding::StreamingDecoder::new(entry).map_err(|e| pack_err(format!("zstd: {e}")))?;
+            let mut tar = tar::Archive::new(decoder);
+            for item in tar.entries()? {
+                ctx.check()?;
+                let mut item = item?;
+                if !item.header().entry_type().is_file() {
+                    continue;
+                }
+                let path = item.path()?.to_string_lossy().replace('\\', "/");
+                let Some(dest) = map(&path) else { continue };
+                let target = staging.join(safe_relative(&dest)?);
+                if let Some(dir) = target.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                let mut out = File::create(&target)?;
+                let mut hasher = Sha256::new();
+                let mut buf = vec![0u8; 1 << 16];
+                loop {
+                    let n = item.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                    out.write_all(&buf[..n])?;
+                }
+                files.push(PackFile { path: dest, sha256: hex(&hasher.finalize()) });
+            }
+            ctx.progress(from + (1.0 - from) * 0.95 * (i + 1) as f32 / tars.len().max(1) as f32);
+        }
+        if files.is_empty() {
+            return Err(pack_err("the package holds no pack files"));
+        }
+        let licenses: Vec<String> = files
+            .iter()
+            .filter(|f| !f.path.contains('/') && f.path.ends_with(".txt"))
+            .map(|f| f.path.clone())
+            .collect();
+        let size =
+            files.iter().map(|f| fs::metadata(staging.join(&f.path)).map(|m| m.len()).unwrap_or(0)).sum();
+        let manifest = Manifest {
+            id: source.id.to_string(),
+            version: source.version.to_string(),
+            files,
+            licenses,
+            size,
+        };
+        fs::write(
+            staging.join(MANIFEST),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| pack_err(e.to_string()))?,
+        )?;
+        Ok(manifest)
+    })();
     commit(packs, source.id, &staging, result, ctx)
 }
 
@@ -716,6 +847,12 @@ mod tests {
         );
         assert_eq!(calibre_map("PFiles64/Calibre2/LICENSE").as_deref(), Some("LICENSE-Calibre.txt"));
         assert_eq!(calibre_map("calibre.msi"), None);
+        assert_eq!(inkscape_map("PFiles64/Inkscape/bin/inkscape.com").as_deref(), Some("bin/inkscape.com"));
+        assert_eq!(ghostscript_map("Library/bin/gsdll64.dll").as_deref(), Some("bin/gsdll64.dll"));
+        assert_eq!(ghostscript_map("Library/Init/gs_init.ps").as_deref(), Some("Init/gs_init.ps"));
+        assert_eq!(ghostscript_map("Library/lib/gsdll64.lib"), None);
+        assert_eq!(ghostscript_map("info/licenses/LICENSE").as_deref(), Some("LICENSE-Ghostscript.txt"));
+        assert_eq!(ghostscript_map("info/about.json"), None);
     }
 
     #[test]

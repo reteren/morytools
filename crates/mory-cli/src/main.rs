@@ -22,9 +22,9 @@
 //! morytools-cli convert <input> <format> [--quality N] [--lossless] [--speed 1-10] [--dds bc1|bc3|bc7|rgba]
 //!                       [--no-mips] [--svg-scale N] [--video-quality 0-100] [--audio-kbps N] [--fps N]
 //!                       [--width N] [--every N] [--start ms] [--end ms] [--reencode] [--once] [--cpu] [-o <output>]
-//!                       [--dpi N]
+//!                       [--dpi N] [--trace] (a picture into SVG paths, not embedded)
 //!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack;
-//!                       documents through LibreOffice, PDF / XPS pages through MuPDF, e-books through Calibre)
+//!                       documents through LibreOffice, PDF / XPS pages through MuPDF, e-books through Calibre, vector through Inkscape and Ghostscript)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -485,6 +485,9 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
     if let Some(d) = parse_u32(args, "--dpi")? {
         p.pdf_dpi = d;
     }
+    if args.iter().any(|a| a == "--trace") {
+        p.svg_mode = converter::SvgMode::Trace;
+    }
     let tools = {
         let packs = packs();
         converter::Tools {
@@ -496,6 +499,8 @@ fn cmd_convert(args: &[String]) -> Result<(), MoryError> {
             soffice: packs.soffice().ok(),
             mutool: packs.mutool().ok(),
             ebook_convert: packs.ebook_convert().ok(),
+            inkscape: packs.inkscape().ok(),
+            ghostscript: packs.ghostscript().ok(),
         }
     };
     let work = std::env::temp_dir().join("morytools").join(format!("convert-cli-{}", std::process::id()));
