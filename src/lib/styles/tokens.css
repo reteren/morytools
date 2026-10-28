@@ -61,6 +61,9 @@
   /* ---- type ---------------------------------------------------------- */
   --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  /* Text Styler: fonts Windows ships for runes, Ogham, Ethiopic, syllabics, math letters. */
+  --font-glyphs: "Segoe UI", "Segoe UI Symbol", "Segoe UI Historic", "Cambria Math", Ebrima, Gadugi, "Yu Gothic UI",
+    "Microsoft YaHei UI", "Segoe UI Emoji", sans-serif;
   --fs-2xs: 10px;
   --fs-xs: 11px;
   --fs-sm: 12px;

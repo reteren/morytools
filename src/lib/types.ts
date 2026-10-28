@@ -15,6 +15,7 @@ export type ToolId =
   | 'sprite-sheet'
   | 'pdf-editor'
   | 'editor'
+  | 'text-styler'
 
 export type ToolStatus = 'ready' | 'preview' | 'planned'
 
@@ -523,3 +524,27 @@ export const EVENTS = {
   jobProgress: 'job://progress',
   launchRequest: 'launch://request',
 } as const
+
+// ---- Text Styler (crates/mory-tools/src/text_styler.rs) ----
+
+export type TextLatin = 'auto' | 'always' | 'never'
+
+export interface TextParams {
+  /** 0–100. */
+  intensity: number
+  seed: number
+  latin: TextLatin
+}
+
+export interface TextPreset {
+  id: string
+  group: string
+  latin: boolean
+  tunable: boolean
+  random: boolean
+}
+
+export interface TextStyled {
+  id: string
+  text: string
+}

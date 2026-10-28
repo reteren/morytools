@@ -1,0 +1,1489 @@
+//! Text Styler (docs/tools/text-styler.md): plain text restyled with Unicode
+//! — look-alike letters, combining marks, mojibake, other scripts, codes.
+//!
+//! Every preset is a pure function of the text, the intensity (0–100: how
+//! much of it is distorted) and a seed: the same input gives the same output,
+//! "Reroll" just changes the seed. Presets that only have Latin letter forms
+//! (fraktur, runes, upside down…) transliterate Cyrillic first unless told
+//! not to (`Latin`).
+
+use mory_core::{MoryError, MoryResult};
+use serde::{Deserialize, Serialize};
+
+/// Longer texts are refused: every preset is shown live.
+pub const MAX_CHARS: usize = 20_000;
+
+/// A style and how it behaves.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    pub id: &'static str,
+    /// UI group: examples, glitch, scripts, fancy, twists, marks, codes.
+    pub group: &'static str,
+    /// Transliterates Cyrillic into Latin by default.
+    pub latin: bool,
+    /// The intensity changes the result.
+    pub tunable: bool,
+    /// The seed changes the result.
+    pub random: bool,
+}
+
+const fn p(id: &'static str, group: &'static str, latin: bool, tunable: bool, random: bool) -> Preset {
+    Preset { id, group, latin, tunable, random }
+}
+
+/// In display order.
+pub const PRESETS: &[Preset] = &[
+    // The author's examples.
+    p("sigil", "examples", true, true, true),
+    p("tilde", "examples", false, false, false),
+    p("cursed", "examples", false, true, true),
+    p("doom", "examples", false, true, true),
+    // Broken text, as in the screenshot.
+    p("mojibake-latin", "glitch", false, false, false),
+    p("mojibake-cyrillic", "glitch", false, false, false),
+    p("mojibake-japanese", "glitch", false, false, false),
+    p("corrupt", "glitch", false, true, true),
+    p("zalgo", "glitch", false, true, true),
+    p("chaos", "glitch", false, true, true),
+    p("equation", "glitch", false, false, true),
+    p("chant", "glitch", true, true, true),
+    // Look-alikes from other writing systems.
+    p("syllabic", "scripts", true, true, true),
+    p("cjk", "scripts", true, false, false),
+    p("ethiopic", "scripts", true, false, false),
+    p("greek", "scripts", true, false, false),
+    p("ogham", "scripts", true, false, false),
+    p("runic", "scripts", true, false, false),
+    // Unicode letter forms.
+    p("fraktur", "fancy", true, false, false),
+    p("script", "fancy", true, false, false),
+    p("double-struck", "fancy", true, false, false),
+    p("monospace", "fancy", true, false, false),
+    p("bold", "fancy", true, false, false),
+    p("circled", "fancy", true, false, false),
+    p("squared", "fancy", true, false, false),
+    p("negative", "fancy", true, false, false),
+    p("fullwidth", "fancy", true, false, false),
+    p("small-caps", "fancy", true, false, false),
+    // Rearranged or recased.
+    p("witch-house", "twists", false, true, true),
+    p("cyber", "twists", true, true, true),
+    p("vaporwave", "twists", true, true, true),
+    p("upside-down", "twists", true, false, false),
+    p("mirror", "twists", true, false, false),
+    p("leet", "twists", true, true, true),
+    p("scramble", "twists", false, true, true),
+    p("sponge", "twists", false, true, true),
+    // A mark on every letter.
+    p("overline", "marks", false, false, false),
+    p("underline", "marks", false, false, false),
+    p("strike", "marks", false, false, false),
+    p("slashed", "marks", false, false, false),
+    // Real encodings.
+    p("braille", "codes", false, false, false),
+    p("morse", "codes", false, false, false),
+    p("binary", "codes", false, false, false),
+];
+
+/// Cyrillic → Latin before styling.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Latin {
+    /// As the preset prefers.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TextParams {
+    /// 0–100.
+    pub intensity: u8,
+    pub seed: u32,
+    pub latin: Latin,
+}
+
+impl Default for TextParams {
+    fn default() -> Self {
+        Self { intensity: 50, seed: 1, latin: Latin::Auto }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Styled {
+    pub id: &'static str,
+    pub text: String,
+}
+
+// ---- randomness ------------------------------------------------------------------------
+
+/// SplitMix64: small, fast, the same on every machine.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u32, preset: &str) -> Rng {
+        let salt = preset
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        Rng(u64::from(seed) ^ salt)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    fn chance(&mut self, p: f32) -> bool {
+        let unit = (self.next() >> 40) as f32 / (1u64 << 24) as f32;
+        unit < p
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+// ---- helpers ---------------------------------------------------------------------------
+
+/// Russian and Ukrainian letters in Latin, lower case.
+fn translit_lower(c: char) -> Option<&'static str> {
+    Some(match c {
+        'а' => "a",
+        'б' => "b",
+        'в' => "v",
+        'г' => "g",
+        'ґ' => "g",
+        'д' => "d",
+        'е' => "e",
+        'ё' => "yo",
+        'є' => "ye",
+        'ж' => "zh",
+        'з' => "z",
+        'и' => "i",
+        'і' => "i",
+        'ї' => "yi",
+        'й' => "y",
+        'к' => "k",
+        'л' => "l",
+        'м' => "m",
+        'н' => "n",
+        'о' => "o",
+        'п' => "p",
+        'р' => "r",
+        'с' => "s",
+        'т' => "t",
+        'у' => "u",
+        'ф' => "f",
+        'х' => "x",
+        'ц' => "ts",
+        'ч' => "ch",
+        'ш' => "sh",
+        'щ' => "sch",
+        'ъ' => "",
+        'ы' => "y",
+        'ь' => "",
+        'э' => "e",
+        'ю' => "yu",
+        'я' => "ya",
+        _ => return None,
+    })
+}
+
+pub fn translit(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match translit_lower(lower) {
+            Some(latin) if lower != c => {
+                let mut chars = latin.chars();
+                if let Some(first) = chars.next() {
+                    out.extend(first.to_uppercase());
+                    out.push_str(chars.as_str());
+                }
+            }
+            Some(latin) => out.push_str(latin),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// Look-alike table: a letter and the glyphs that may stand for it.
+type Table = &'static [(char, &'static [&'static str])];
+
+fn lookup(table: Table, c: char) -> Option<&'static [&'static str]> {
+    table.iter().find(|(k, _)| *k == c).map(|(_, v)| *v)
+}
+
+/// Each letter in the table swapped for one of its look-alikes with
+/// probability `p`; the case of the source letter is dropped.
+fn swap(text: &str, table: Table, rng: &mut Rng, p: f32) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match lookup(table, lower) {
+            Some(glyphs) if rng.chance(p) => out.push_str(rng.pick(glyphs)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// A fixed letter → glyph map (first entry of each), keeping other characters.
+fn map(text: &str, table: Table) -> String {
+    text.chars()
+        .map(|c| {
+            let lower = c.to_lowercase().next().unwrap_or(c);
+            lookup(table, lower).map_or_else(|| c.to_string(), |g| g[0].to_string())
+        })
+        .collect()
+}
+
+/// Latin letters (and digits) moved into a Unicode alphabet at `upper` /
+/// `lower` / `digit` offsets; `holes` are letters that live elsewhere.
+fn alphabet(
+    text: &str,
+    upper: u32,
+    lower: Option<u32>,
+    digit: Option<u32>,
+    holes: &[(char, char)],
+) -> String {
+    text.chars()
+        .map(|c| {
+            if let Some((_, h)) = holes.iter().find(|(k, _)| *k == c) {
+                return *h;
+            }
+            let shifted = match c {
+                'A'..='Z' => Some(upper + (c as u32 - 'A' as u32)),
+                'a'..='z' => {
+                    Some(lower.map_or(upper + (c as u32 - 'a' as u32), |l| l + (c as u32 - 'a' as u32)))
+                }
+                '0'..='9' => digit.map(|d| d + (c as u32 - '0' as u32)),
+                _ => None,
+            };
+            shifted.and_then(char::from_u32).unwrap_or(c)
+        })
+        .collect()
+}
+
+/// `mark` after every character; spaces too when `on_spaces`, else each
+/// space becomes `space`.
+fn marks(text: &str, mark: char, on_spaces: bool, space: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for c in text.chars() {
+        if c.is_whitespace() && !on_spaces {
+            out.push_str(if c == ' ' { space } else { " " });
+            continue;
+        }
+        out.push(c);
+        if !c.is_whitespace() || on_spaces {
+            out.push(mark);
+        }
+    }
+    out
+}
+
+fn upper(text: &str) -> String {
+    text.to_uppercase()
+}
+
+fn lower(text: &str) -> String {
+    text.to_lowercase()
+}
+
+// ---- tables ----------------------------------------------------------------------------
+
+const SIGIL: Table = &[
+    ('a', &["⍺", "α", "⍶", "ą"]),
+    ('b', &["ƀ", "ɓ", "b"]),
+    ('c', &["¢", "ç", "ↄ"]),
+    ('d', &["ɖ", "đ", "∂"]),
+    ('e', &["ℯ", "ε", "∊", "ɇ"]),
+    ('f', &["ƒ", "ʄ"]),
+    ('g', &["ɠ", "ğ", "ɡ"]),
+    ('h', &["ɦ", "ħ", "ℏ"]),
+    ('i', &["ɪ", "ι", "⍳", "ɨ"]),
+    ('j', &["ʝ", "ɉ"]),
+    ('k', &["ƙ", "ĸ", "k"]),
+    ('l', &["ł", "ℓ", "ɭ"]),
+    ('m', &["ɱ", "₥"]),
+    ('n', &["ɲ", "ŋ", "ƞ"]),
+    ('o', &["⍥", "ø", "⊙", "σ", "⍜"]),
+    ('p', &["ρ", "ƥ", "℘"]),
+    ('q', &["ʠ", "q"]),
+    ('r', &["ɼ", "ɾ", "ř"]),
+    ('s', &["ʂ", "§", "ś", "s"]),
+    ('t', &["†", "ţ", "ŧ"]),
+    ('u', &["µ", "ʊ", "ų"]),
+    ('v', &["ʋ", "ν", "v"]),
+    ('w', &["ω", "ɯ", "⍵"]),
+    ('x', &["χ", "×", "x"]),
+    ('y', &["ɣ", "¥", "ʏ"]),
+    ('z', &["ʐ", "ƶ", "ʑ"]),
+];
+
+const SIGIL_MARKS: &[&str] = &["⌁", "⊗", "⍾", "⌖", "⎈", "⌘", "⋄", "∷", "⟡", "⌬", "⏣", "⍟", "✶", "☍"];
+
+const CURSED: Table = &[
+    ('а', &["â", "ä", "à"]),
+    ('в', &["ß"]),
+    ('г', &["ğ"]),
+    ('д', &["đ"]),
+    ('е', &["ę", "ë", "ē"]),
+    ('з', &["з", "ʒ"]),
+    ('и', &["î", "ï"]),
+    ('й', &["ĭ"]),
+    ('к', &["к", "ќ"]),
+    ('л', &["ł"]),
+    ('н', &["н", "ң"]),
+    ('о', &["ø", "ö"]),
+    ('п', &["п", "π"]),
+    ('р', &["я", "ρ"]),
+    ('с', &["c", "¢"]),
+    ('т', &["†", "ţ"]),
+    ('у', &["µ", "ў"]),
+    ('ф', &["ɸ"]),
+    ('х', &["x"]),
+    ('ч', &["ҷ"]),
+    ('ш', &["ɯ"]),
+    ('э', &["є"]),
+    ('я', &["ʁ"]),
+    ('a', &["â", "ä"]),
+    ('c', &["ç"]),
+    ('d', &["đ"]),
+    ('e', &["ę", "ë"]),
+    ('g', &["ğ"]),
+    ('i', &["î", "ï"]),
+    ('l', &["ł"]),
+    ('n', &["ñ"]),
+    ('o', &["ø", "ö"]),
+    ('r', &["я"]),
+    ('s', &["ß", "š"]),
+    ('t', &["†"]),
+    ('u', &["µ", "ü"]),
+    ('y', &["ÿ"]),
+    ('z', &["ž"]),
+];
+
+const DOOM: Table = &[
+    ('о', &["Ø"]),
+    ('а', &["∆", "Δ"]),
+    ('е', &["Є", "≡"]),
+    ('в', &["B"]),
+    ('л', &["Λ"]),
+    ('п', &["Π"]),
+    ('э', &["Є"]),
+    ('o', &["Ø"]),
+    ('a', &["∆", "Δ"]),
+    ('e', &["Є", "≡"]),
+    ('n', &["И"]),
+    ('r', &["Я"]),
+    ('s', &["Ƨ"]),
+];
+
+const SYLLABIC: Table = &[
+    ('a', &["ᗩ"]),
+    ('b', &["ᗷ"]),
+    ('c', &["ᑕ"]),
+    ('d', &["ᗪ"]),
+    ('e', &["ᕮ"]),
+    ('f', &["ᖴ"]),
+    ('g', &["ᘜ"]),
+    ('h', &["ᕼ"]),
+    ('i', &["ᓰ"]),
+    ('j', &["ᒍ"]),
+    ('k', &["ᖽᐸ"]),
+    ('l', &["ᒪ"]),
+    ('m', &["ᗰ"]),
+    ('n', &["ᑎ"]),
+    ('o', &["ᗝ"]),
+    ('p', &["ᑭ"]),
+    ('q', &["ᑫ"]),
+    ('r', &["ᖇ"]),
+    ('s', &["ᔕ"]),
+    ('t', &["ᖶ"]),
+    ('u', &["ᑌ"]),
+    ('v', &["ᐯ"]),
+    ('w', &["ᗯ"]),
+    ('x', &["᙭"]),
+    ('y', &["ᖻ"]),
+    ('z', &["ᘔ"]),
+];
+
+const SYLLABIC_DOTS: &[&str] = &["ᐧ", "ᐨ", "ᐟ", "ᐠ", "ᐩ", "᐀"];
+
+const CJK: Table = &[
+    ('a', &["卂"]),
+    ('b', &["乃"]),
+    ('c', &["匚"]),
+    ('d', &["ᗪ"]),
+    ('e', &["乇"]),
+    ('f', &["千"]),
+    ('g', &["Ꮆ"]),
+    ('h', &["卄"]),
+    ('i', &["丨"]),
+    ('j', &["ﾌ"]),
+    ('k', &["Ҝ"]),
+    ('l', &["ㄥ"]),
+    ('m', &["爪"]),
+    ('n', &["几"]),
+    ('o', &["ㄖ"]),
+    ('p', &["卩"]),
+    ('q', &["Ɋ"]),
+    ('r', &["尺"]),
+    ('s', &["丂"]),
+    ('t', &["ㄒ"]),
+    ('u', &["ㄩ"]),
+    ('v', &["ᐯ"]),
+    ('w', &["山"]),
+    ('x', &["乂"]),
+    ('y', &["ㄚ"]),
+    ('z', &["乙"]),
+];
+
+const ETHIOPIC: Table = &[
+    ('a', &["ል"]),
+    ('b', &["ጌ"]),
+    ('c', &["ር"]),
+    ('d', &["ዕ"]),
+    ('e', &["ቿ"]),
+    ('f', &["ቻ"]),
+    ('g', &["ኗ"]),
+    ('h', &["ዘ"]),
+    ('i', &["ጎ"]),
+    ('j', &["ጋ"]),
+    ('k', &["ጕ"]),
+    ('l', &["ረ"]),
+    ('m', &["ጠ"]),
+    ('n', &["ክ"]),
+    ('o', &["ዐ"]),
+    ('p', &["የ"]),
+    ('q', &["ዒ"]),
+    ('r', &["ዪ"]),
+    ('s', &["ነ"]),
+    ('t', &["ፕ"]),
+    ('u', &["ሁ"]),
+    ('v', &["ሀ"]),
+    ('w', &["ሠ"]),
+    ('x', &["ሸ"]),
+    ('y', &["ሃ"]),
+    ('z', &["ጊ"]),
+];
+
+const GREEK: Table = &[
+    ('a', &["α"]),
+    ('b', &["β"]),
+    ('c', &["ς"]),
+    ('d', &["δ"]),
+    ('e', &["ε"]),
+    ('f', &["ϝ"]),
+    ('g', &["ɣ"]),
+    ('h', &["η"]),
+    ('i', &["ι"]),
+    ('j', &["ϳ"]),
+    ('k', &["κ"]),
+    ('l', &["λ"]),
+    ('m', &["μ"]),
+    ('n', &["π"]),
+    ('o', &["σ"]),
+    ('p', &["ρ"]),
+    ('q', &["φ"]),
+    ('r', &["г"]),
+    ('s', &["ѕ"]),
+    ('t', &["τ"]),
+    ('u', &["υ"]),
+    ('v', &["ν"]),
+    ('w', &["ω"]),
+    ('x', &["χ"]),
+    ('y', &["γ"]),
+    ('z', &["ζ"]),
+];
+
+/// Ogham (Irish), by sound; `ng` is one letter.
+const OGHAM: Table = &[
+    ('b', &["ᚁ"]),
+    ('l', &["ᚂ"]),
+    ('f', &["ᚃ"]),
+    ('v', &["ᚃ"]),
+    ('w', &["ᚃ"]),
+    ('s', &["ᚄ"]),
+    ('n', &["ᚅ"]),
+    ('h', &["ᚆ"]),
+    ('d', &["ᚇ"]),
+    ('t', &["ᚈ"]),
+    ('c', &["ᚉ"]),
+    ('k', &["ᚉ"]),
+    ('q', &["ᚊ"]),
+    ('m', &["ᚋ"]),
+    ('g', &["ᚌ"]),
+    ('j', &["ᚌ"]),
+    ('z', &["ᚎ"]),
+    ('r', &["ᚏ"]),
+    ('a', &["ᚐ"]),
+    ('o', &["ᚑ"]),
+    ('u', &["ᚒ"]),
+    ('e', &["ᚓ"]),
+    ('i', &["ᚔ"]),
+    ('y', &["ᚔ"]),
+    ('p', &["ᚚ"]),
+    ('x', &["ᚉᚄ"]),
+];
+
+/// Elder Futhark, by sound.
+const RUNIC: Table = &[
+    ('a', &["ᚨ"]),
+    ('b', &["ᛒ"]),
+    ('c', &["ᚲ"]),
+    ('d', &["ᛞ"]),
+    ('e', &["ᛖ"]),
+    ('f', &["ᚠ"]),
+    ('g', &["ᚷ"]),
+    ('h', &["ᚺ"]),
+    ('i', &["ᛁ"]),
+    ('j', &["ᛃ"]),
+    ('k', &["ᚲ"]),
+    ('l', &["ᛚ"]),
+    ('m', &["ᛗ"]),
+    ('n', &["ᚾ"]),
+    ('o', &["ᛟ"]),
+    ('p', &["ᛈ"]),
+    ('q', &["ᚲ"]),
+    ('r', &["ᚱ"]),
+    ('s', &["ᛊ"]),
+    ('t', &["ᛏ"]),
+    ('u', &["ᚢ"]),
+    ('v', &["ᚹ"]),
+    ('w', &["ᚹ"]),
+    ('x', &["ᚲᛊ"]),
+    ('y', &["ᛃ"]),
+    ('z', &["ᛉ"]),
+];
+
+const SMALL_CAPS: Table = &[
+    ('a', &["ᴀ"]),
+    ('b', &["ʙ"]),
+    ('c', &["ᴄ"]),
+    ('d', &["ᴅ"]),
+    ('e', &["ᴇ"]),
+    ('f', &["ꜰ"]),
+    ('g', &["ɢ"]),
+    ('h', &["ʜ"]),
+    ('i', &["ɪ"]),
+    ('j', &["ᴊ"]),
+    ('k', &["ᴋ"]),
+    ('l', &["ʟ"]),
+    ('m', &["ᴍ"]),
+    ('n', &["ɴ"]),
+    ('o', &["ᴏ"]),
+    ('p', &["ᴘ"]),
+    ('q', &["ǫ"]),
+    ('r', &["ʀ"]),
+    ('s', &["ꜱ"]),
+    ('t', &["ᴛ"]),
+    ('u', &["ᴜ"]),
+    ('v', &["ᴠ"]),
+    ('w', &["ᴡ"]),
+    ('x', &["x"]),
+    ('y', &["ʏ"]),
+    ('z', &["ᴢ"]),
+];
+
+const UPSIDE_DOWN: Table = &[
+    ('a', &["ɐ"]),
+    ('b', &["q"]),
+    ('c', &["ɔ"]),
+    ('d', &["p"]),
+    ('e', &["ǝ"]),
+    ('f', &["ɟ"]),
+    ('g', &["ƃ"]),
+    ('h', &["ɥ"]),
+    ('i', &["ᴉ"]),
+    ('j', &["ɾ"]),
+    ('k', &["ʞ"]),
+    ('l', &["l"]),
+    ('m', &["ɯ"]),
+    ('n', &["u"]),
+    ('o', &["o"]),
+    ('p', &["d"]),
+    ('q', &["b"]),
+    ('r', &["ɹ"]),
+    ('s', &["s"]),
+    ('t', &["ʇ"]),
+    ('u', &["n"]),
+    ('v', &["ʌ"]),
+    ('w', &["ʍ"]),
+    ('x', &["x"]),
+    ('y', &["ʎ"]),
+    ('z', &["z"]),
+    ('.', &["˙"]),
+    (',', &["'"]),
+    ('\'', &[","]),
+    ('!', &["¡"]),
+    ('?', &["¿"]),
+    ('(', &[")"]),
+    (')', &["("]),
+    ('[', &["]"]),
+    (']', &["["]),
+    ('<', &[">"]),
+    ('>', &["<"]),
+    ('_', &["‾"]),
+    ('&', &["⅋"]),
+    ('1', &["Ɩ"]),
+    ('2', &["ᄅ"]),
+    ('3', &["Ɛ"]),
+    ('4', &["ㄣ"]),
+    ('5', &["ϛ"]),
+    ('6', &["9"]),
+    ('7', &["ㄥ"]),
+    ('9', &["6"]),
+];
+
+const MIRROR: Table = &[
+    ('a', &["ɒ"]),
+    ('b', &["d"]),
+    ('c', &["ɔ"]),
+    ('d', &["b"]),
+    ('e', &["ɘ"]),
+    ('f', &["ꟻ"]),
+    ('g', &["ǫ"]),
+    ('h', &["ʜ"]),
+    ('j', &["į"]),
+    ('k', &["ʞ"]),
+    ('l', &["l"]),
+    ('n', &["ᴎ"]),
+    ('p', &["q"]),
+    ('q', &["p"]),
+    ('r', &["ɿ"]),
+    ('s', &["ƨ"]),
+    ('t', &["ƚ"]),
+    ('y', &["γ"]),
+    ('z', &["ƹ"]),
+    ('(', &[")"]),
+    (')', &["("]),
+    ('[', &["]"]),
+    (']', &["["]),
+    ('<', &[">"]),
+    ('>', &["<"]),
+    ('?', &["⸮"]),
+];
+
+const LEET: Table = &[
+    ('a', &["4", "/-\\", "@"]),
+    ('b', &["8", "|3"]),
+    ('c', &["(", "<"]),
+    ('d', &["|)", "[)"]),
+    ('e', &["3"]),
+    ('f', &["|=", "ph"]),
+    ('g', &["9", "6"]),
+    ('h', &["#", "|-|"]),
+    ('i', &["1", "!"]),
+    ('j', &["_|"]),
+    ('k', &["|<", "|{"]),
+    ('l', &["1", "|_"]),
+    ('m', &["/\\/\\", "|\\/|"]),
+    ('n', &["|\\|", "/\\/"]),
+    ('o', &["0", "()"]),
+    ('p', &["|*", "|>"]),
+    ('q', &["0_", "(,)"]),
+    ('r', &["|2", "12"]),
+    ('s', &["5", "$"]),
+    ('t', &["7", "+"]),
+    ('u', &["|_|", "(_)"]),
+    ('v', &["\\/"]),
+    ('w', &["\\/\\/", "VV"]),
+    ('x', &["><", "}{"]),
+    ('y', &["`/", "¥"]),
+    ('z', &["2", "7_"]),
+];
+
+const WITCH: Table = &[
+    ('а', &["Λ"]),
+    ('е', &["Σ"]),
+    ('о', &["Θ", "Ø"]),
+    ('и', &["Ͷ"]),
+    ('п', &["Π"]),
+    ('г', &["Γ"]),
+    ('л', &["Λ"]),
+    ('ш', &["Ш"]),
+    ('a', &["Λ"]),
+    ('e', &["Σ"]),
+    ('o', &["Θ", "Ø"]),
+    ('t', &["Ƭ"]),
+    ('n', &["Π"]),
+    ('r', &["Я"]),
+    ('u', &["Ʊ"]),
+    ('w', &["Ш"]),
+];
+
+const WITCH_MARKS: &[&str] = &["✝", "†", "‡", "▲", "▼", "▽", "△", "⛧", "☩", "✟"];
+
+const CYBER: Table =
+    &[('a', &["Λ"]), ('e', &["Ξ"]), ('o', &["Ø"]), ('i', &["Ɨ"]), ('u', &["Ʉ"]), ('s', &["$"])];
+
+const BRAILLE: Table = &[
+    ('a', &["⠁"]),
+    ('b', &["⠃"]),
+    ('c', &["⠉"]),
+    ('d', &["⠙"]),
+    ('e', &["⠑"]),
+    ('f', &["⠋"]),
+    ('g', &["⠛"]),
+    ('h', &["⠓"]),
+    ('i', &["⠊"]),
+    ('j', &["⠚"]),
+    ('k', &["⠅"]),
+    ('l', &["⠇"]),
+    ('m', &["⠍"]),
+    ('n', &["⠝"]),
+    ('o', &["⠕"]),
+    ('p', &["⠏"]),
+    ('q', &["⠟"]),
+    ('r', &["⠗"]),
+    ('s', &["⠎"]),
+    ('t', &["⠞"]),
+    ('u', &["⠥"]),
+    ('v', &["⠧"]),
+    ('w', &["⠺"]),
+    ('x', &["⠭"]),
+    ('y', &["⠽"]),
+    ('z', &["⠵"]),
+    // Russian Braille.
+    ('а', &["⠁"]),
+    ('б', &["⠃"]),
+    ('в', &["⠺"]),
+    ('г', &["⠛"]),
+    ('д', &["⠙"]),
+    ('е', &["⠑"]),
+    ('ё', &["⠡"]),
+    ('ж', &["⠚"]),
+    ('з', &["⠵"]),
+    ('и', &["⠊"]),
+    ('й', &["⠯"]),
+    ('к', &["⠅"]),
+    ('л', &["⠇"]),
+    ('м', &["⠍"]),
+    ('н', &["⠝"]),
+    ('о', &["⠕"]),
+    ('п', &["⠏"]),
+    ('р', &["⠗"]),
+    ('с', &["⠎"]),
+    ('т', &["⠞"]),
+    ('у', &["⠥"]),
+    ('ф', &["⠋"]),
+    ('х', &["⠓"]),
+    ('ц', &["⠉"]),
+    ('ч', &["⠟"]),
+    ('ш', &["⠱"]),
+    ('щ', &["⠭"]),
+    ('ъ', &["⠷"]),
+    ('ы', &["⠮"]),
+    ('ь', &["⠾"]),
+    ('э', &["⠪"]),
+    ('ю', &["⠳"]),
+    ('я', &["⠫"]),
+    ('.', &["⠲"]),
+    (',', &["⠂"]),
+    ('?', &["⠢"]),
+    ('!', &["⠖"]),
+    ('-', &["⠤"]),
+];
+
+/// Morse, Latin and Russian, as dots and dashes.
+const MORSE: Table = &[
+    ('a', &[".-"]),
+    ('b', &["-..."]),
+    ('c', &["-.-."]),
+    ('d', &["-.."]),
+    ('e', &["."]),
+    ('f', &["..-."]),
+    ('g', &["--."]),
+    ('h', &["...."]),
+    ('i', &[".."]),
+    ('j', &[".---"]),
+    ('k', &["-.-"]),
+    ('l', &[".-.."]),
+    ('m', &["--"]),
+    ('n', &["-."]),
+    ('o', &["---"]),
+    ('p', &[".--."]),
+    ('q', &["--.-"]),
+    ('r', &[".-."]),
+    ('s', &["..."]),
+    ('t', &["-"]),
+    ('u', &["..-"]),
+    ('v', &["...-"]),
+    ('w', &[".--"]),
+    ('x', &["-..-"]),
+    ('y', &["-.--"]),
+    ('z', &["--.."]),
+    ('0', &["-----"]),
+    ('1', &[".----"]),
+    ('2', &["..---"]),
+    ('3', &["...--"]),
+    ('4', &["....-"]),
+    ('5', &["....."]),
+    ('6', &["-...."]),
+    ('7', &["--..."]),
+    ('8', &["---.."]),
+    ('9', &["----."]),
+    ('а', &[".-"]),
+    ('б', &["-..."]),
+    ('в', &[".--"]),
+    ('г', &["--."]),
+    ('д', &["-.."]),
+    ('е', &["."]),
+    ('ё', &["."]),
+    ('ж', &["...-"]),
+    ('з', &["--.."]),
+    ('и', &[".."]),
+    ('й', &[".---"]),
+    ('к', &["-.-"]),
+    ('л', &[".-.."]),
+    ('м', &["--"]),
+    ('н', &["-."]),
+    ('о', &["---"]),
+    ('п', &[".--."]),
+    ('р', &[".-."]),
+    ('с', &["..."]),
+    ('т', &["-"]),
+    ('у', &["..-"]),
+    ('ф', &["..-."]),
+    ('х', &["...."]),
+    ('ц', &["-.-."]),
+    ('ч', &["---."]),
+    ('ш', &["----"]),
+    ('щ', &["--.-"]),
+    ('ъ', &["--.--"]),
+    ('ы', &["-.--"]),
+    ('ь', &["-..-"]),
+    ('э', &["..-.."]),
+    ('ю', &["..--"]),
+    ('я', &[".-.-"]),
+    ('.', &[".-.-.-"]),
+    (',', &["--..--"]),
+    ('?', &["..--.."]),
+    ('!', &["-.-.--"]),
+];
+
+/// Windows-1252 at 0x80–0x9F (None: not assigned).
+const CP1252_HIGH: [Option<char>; 32] = [
+    Some('€'),
+    None,
+    Some('‚'),
+    Some('ƒ'),
+    Some('„'),
+    Some('…'),
+    Some('†'),
+    Some('‡'),
+    Some('ˆ'),
+    Some('‰'),
+    Some('Š'),
+    Some('‹'),
+    Some('Œ'),
+    None,
+    Some('Ž'),
+    None,
+    None,
+    Some('‘'),
+    Some('’'),
+    Some('“'),
+    Some('”'),
+    Some('•'),
+    Some('–'),
+    Some('—'),
+    Some('˜'),
+    Some('™'),
+    Some('š'),
+    Some('›'),
+    Some('œ'),
+    None,
+    Some('ž'),
+    Some('Ÿ'),
+];
+
+/// Windows-1251 at 0x80–0xBF.
+const CP1251_HIGH: &str = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u{fffd}™љ›њќћџ\u{a0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{ad}®Ї°±Ііґµ¶·ё№є»јЅѕї";
+
+/// Kanji that UTF-8 bytes read as Shift-JIS tend to land on.
+const KANJI: &[char] = &[
+    '繧', '縺', '譁', '蟄', '怜', '喧', '縺', '鬮', '螟', '荳', '繝', '蜈', '驛', '譛', '邨', '髢', '莨',
+    '螳', '逕', '豁',
+];
+
+const NOISE: &[&str] = &[
+    "&", "→", "@", "$", "¤", "¿", "ᆼ", "ᥰ", "\u{fffd}", "▯", "░", "▒", "ᐩ", "ᓭ", "˚", "°", "~", "^", "¦", "ꜟ",
+    "ᵔ", "ϟ", "⸸", "⍉",
+];
+
+// ---- presets ---------------------------------------------------------------------------
+
+fn sigil(line: &str, rng: &mut Rng, k: f32) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let words: Vec<String> = lower(line).split(' ').map(|w| swap(w, SIGIL, rng, 0.3 + 0.6 * k)).collect();
+    let mut out = String::new();
+    if rng.chance(0.4 + 0.6 * k) {
+        out.push_str(rng.pick(SIGIL_MARKS));
+        out.push(' ');
+    }
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            if rng.chance(0.5 * k) {
+                out.push(' ');
+                out.push_str(rng.pick(SIGIL_MARKS));
+            }
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    if rng.chance(0.3 + 0.5 * k) {
+        out.push(' ');
+        out.push_str(rng.pick(SIGIL_MARKS));
+    }
+    out
+}
+
+fn cursed(line: &str, rng: &mut Rng, k: f32) -> String {
+    let swapped = swap(&lower(line), CURSED, rng, 0.35 + 0.65 * k);
+    let mut out = String::new();
+    for c in swapped.chars() {
+        out.push(c);
+        out.push(if rng.chance(0.5) { '\u{337}' } else { '\u{335}' });
+    }
+    out
+}
+
+fn doom(line: &str, rng: &mut Rng, k: f32) -> String {
+    let swapped = swap(&lower(line), DOOM, rng, 0.4 + 0.6 * k);
+    let mut out = String::new();
+    for c in swapped.chars().flat_map(char::to_uppercase) {
+        out.push(c);
+        if c.is_alphabetic() && rng.chance(0.12 * k) {
+            out.push('\u{335}');
+        }
+    }
+    out
+}
+
+fn mojibake_latin(line: &str) -> String {
+    line.bytes()
+        .map(|b| match b {
+            0x80..=0x9f => CP1252_HIGH[usize::from(b - 0x80)].unwrap_or('\u{fffd}'),
+            _ => char::from(b),
+        })
+        .collect()
+}
+
+fn mojibake_cyrillic(line: &str) -> String {
+    let high: Vec<char> = CP1251_HIGH.chars().collect();
+    line.bytes()
+        .map(|b| match b {
+            0x00..=0x7f => char::from(b),
+            0x80..=0xbf => high[usize::from(b - 0x80)],
+            _ => char::from_u32(0x410 + u32::from(b - 0xc0)).unwrap_or('?'),
+        })
+        .collect()
+}
+
+fn mojibake_japanese(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            0x00..=0x7f => out.push(char::from(b)),
+            0xa1..=0xdf => out.push(char::from_u32(0xff61 + u32::from(b - 0xa1)).unwrap_or('･')),
+            0x81..=0x9f | 0xe0..=0xfc if i + 1 < bytes.len() => {
+                let pair = usize::from(b) * 256 + usize::from(bytes[i + 1]);
+                out.push(KANJI[pair % KANJI.len()]);
+                i += 1;
+            }
+            _ => out.push('・'),
+        }
+        i += 1;
+    }
+    out
+}
+
+fn corrupt(line: &str, rng: &mut Rng, k: f32) -> String {
+    let mut out = String::new();
+    for c in line.chars() {
+        if c != ' ' && rng.chance(0.1 + 0.5 * k) {
+            match rng.below(4) {
+                0 => out.push_str(rng.pick(NOISE)),
+                1 => {
+                    out.push(c);
+                    out.push('\u{20de}');
+                }
+                2 => {
+                    out.push(c);
+                    out.push_str(rng.pick(NOISE));
+                }
+                _ => {
+                    out.push(c);
+                    out.push(c);
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn zalgo(line: &str, rng: &mut Rng, k: f32) -> String {
+    const UP: &[u32] = &[
+        0x300, 0x301, 0x302, 0x303, 0x304, 0x305, 0x306, 0x307, 0x308, 0x309, 0x30a, 0x30b, 0x30c, 0x30d,
+        0x30e, 0x30f, 0x310, 0x311, 0x312, 0x313, 0x314, 0x33d, 0x33e, 0x33f, 0x340, 0x341, 0x342, 0x343,
+        0x344, 0x346, 0x34a, 0x34b, 0x34c, 0x350, 0x351, 0x352, 0x357, 0x35b, 0x363, 0x364, 0x365, 0x366,
+        0x367, 0x368, 0x369, 0x36a, 0x36b, 0x36c, 0x36d, 0x36e, 0x36f,
+    ];
+    const DOWN: &[u32] = &[
+        0x316, 0x317, 0x318, 0x319, 0x31c, 0x31d, 0x31e, 0x31f, 0x320, 0x321, 0x322, 0x323, 0x324, 0x325,
+        0x326, 0x327, 0x328, 0x329, 0x32a, 0x32b, 0x32c, 0x32d, 0x32e, 0x32f, 0x330, 0x331, 0x332, 0x333,
+        0x339, 0x33a, 0x33b, 0x33c, 0x345, 0x347, 0x348, 0x349, 0x34d, 0x34e, 0x353, 0x354, 0x355, 0x356,
+        0x359, 0x35a,
+    ];
+    const MIDDLE: &[u32] = &[0x334, 0x335, 0x336, 0x337, 0x338];
+    let most = 1 + (k * 9.0) as usize;
+    let mut out = String::new();
+    for c in line.chars() {
+        out.push(c);
+        if c.is_whitespace() {
+            continue;
+        }
+        for _ in 0..rng.below(most + 1) {
+            out.extend(char::from_u32(*rng.pick(UP)));
+        }
+        if rng.chance(0.3 * k) {
+            out.extend(char::from_u32(*rng.pick(MIDDLE)));
+        }
+        for _ in 0..rng.below(most + 1) {
+            out.extend(char::from_u32(*rng.pick(DOWN)));
+        }
+    }
+    out
+}
+
+/// Every word through one of the glyph presets, picked at random.
+fn chaos(line: &str, rng: &mut Rng, k: f32) -> String {
+    const MIX: &[&str] =
+        &["sigil", "cursed", "syllabic", "cjk", "ethiopic", "runic", "corrupt", "zalgo", "fraktur", "greek"];
+    line.split(' ')
+        .map(|w| {
+            let id = *rng.pick(MIX);
+            let word = if preset(id).is_some_and(|p| p.latin) { translit(w) } else { w.to_string() };
+            styled_line(id, &word, rng, k * 0.6)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Words become numbers, joined by operators, ending in a made-up total.
+fn equation(line: &str, rng: &mut Rng) -> String {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    const OPS: &[&str] = &[" + ", " - ", " * ", " / "];
+    let mut out = String::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push_str(rng.pick(OPS));
+        }
+        let digits = 1 + w.chars().count().min(6);
+        let n = w.chars().fold(7u64, |n, c| n.wrapping_mul(31).wrapping_add(u64::from(c)))
+            % 10u64.pow(digits as u32);
+        out.push_str(&n.to_string());
+    }
+    let total = 1_000 + rng.next() % 9_999_000;
+    let total = total.to_string();
+    let mut grouped = String::new();
+    for (i, c) in total.chars().enumerate() {
+        if i > 0 && (total.len() - i).is_multiple_of(3) {
+            grouped.push(' ');
+        }
+        grouped.push(c);
+    }
+    format!("{out} = {grouped}")
+}
+
+fn chant(line: &str, rng: &mut Rng, k: f32) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let mut out = String::new();
+    for c in upper(line).chars() {
+        if c == ' ' {
+            out.push(if rng.chance(0.3) { ' ' } else { '.' });
+            continue;
+        }
+        out.push(c);
+        let consonant = c.is_alphabetic() && !"AEIOUY".contains(c);
+        if consonant && rng.chance(0.15 + 0.45 * k) {
+            out.push(c);
+        }
+        if rng.chance(0.06 * k) {
+            out.push('?');
+        }
+    }
+    out.push_str(" >>");
+    out
+}
+
+fn syllabic(line: &str, rng: &mut Rng, k: f32) -> String {
+    let mut out = String::new();
+    for c in map(line, SYLLABIC).chars() {
+        out.push(c);
+        if c != ' ' && rng.chance(0.15 * k) {
+            out.push_str(rng.pick(SYLLABIC_DOTS));
+        }
+    }
+    out
+}
+
+fn ogham(line: &str) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let body = lower(line).replace("ng", "ᚍ").replace(' ', "\u{1680}");
+    format!("᚛{}᚜", map(&body, OGHAM))
+}
+
+fn runic(line: &str) -> String {
+    let body = lower(line).replace("th", "ᚦ").replace("ng", "ᛜ").replace(' ', "᛫");
+    map(&body, RUNIC)
+}
+
+fn witch(line: &str, rng: &mut Rng, k: f32) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let words: Vec<String> =
+        lower(line).split(' ').map(|w| upper(&swap(w, WITCH, rng, 0.5 + 0.5 * k))).collect();
+    let mut out = String::new();
+    if rng.chance(0.5 + 0.5 * k) {
+        out.push_str(rng.pick(WITCH_MARKS));
+        out.push(' ');
+    }
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            if rng.chance(0.5 * k) {
+                out.push(' ');
+                out.push_str(rng.pick(WITCH_MARKS));
+            }
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    if rng.chance(0.5 * k) {
+        out.push(' ');
+        out.push_str(rng.pick(WITCH_MARKS));
+    }
+    out
+}
+
+fn cyber(line: &str, rng: &mut Rng, k: f32) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let body = upper(&map(&lower(line), CYBER));
+    let mut out = String::from("[ ");
+    for c in body.chars() {
+        if c == ' ' {
+            out.push_str(if rng.chance(0.5) { " // " } else { "_" });
+            continue;
+        }
+        out.push(c);
+        if rng.chance(0.12 * k) {
+            out.push_str(rng.pick(&["▓", "░", "▒", "█"]));
+        }
+    }
+    out.push_str(" ]");
+    out
+}
+
+fn vaporwave(line: &str, rng: &mut Rng, k: f32) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    const TAILS: &[&str] = &["「ｴｽﾃﾃｨｯｸ」", "【夢】", "「ｳｪｲﾌﾞ」", "【光】", "「ﾘﾗｯｸｽ」"];
+    let wide: String = alphabet(&upper(line), 0xff21, Some(0xff41), Some(0xff10), &[]);
+    let spaced: Vec<String> =
+        wide.split(' ').map(|w| w.chars().map(String::from).collect::<Vec<_>>().join(" ")).collect();
+    let mut out = spaced.join("\u{3000}\u{3000}");
+    if rng.chance(0.3 + 0.7 * k) {
+        out.push(' ');
+        out.push_str(rng.pick(TAILS));
+    }
+    out
+}
+
+fn upside_down(line: &str) -> String {
+    map(&lower(line), UPSIDE_DOWN).chars().rev().collect()
+}
+
+fn mirror(line: &str) -> String {
+    map(&lower(line), MIRROR).chars().rev().collect()
+}
+
+fn leet(line: &str, rng: &mut Rng, k: f32) -> String {
+    let mut out = String::new();
+    for c in lower(line).chars() {
+        match lookup(LEET, c) {
+            Some(g) if rng.chance(0.3 + 0.7 * k) => {
+                // The plain digit first; the drawn ones only at high intensity.
+                let i = if k > 0.6 && rng.chance(k - 0.4) { rng.below(g.len()) } else { 0 };
+                out.push_str(g[i]);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Letters inside each word shuffled; the first and last stay.
+fn scramble(line: &str, rng: &mut Rng, k: f32) -> String {
+    line.split(' ')
+        .map(|w| {
+            let mut chars: Vec<char> = w.chars().collect();
+            let letters = chars.iter().filter(|c| c.is_alphabetic()).count();
+            if letters >= 4 && chars.iter().all(|c| c.is_alphabetic()) && rng.chance(0.3 + 0.7 * k) {
+                let n = chars.len();
+                for i in (2..n - 1).rev() {
+                    let j = 1 + rng.below(i);
+                    chars.swap(i, j);
+                }
+            }
+            chars.into_iter().collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sponge(line: &str, rng: &mut Rng, k: f32) -> String {
+    let mut up = false;
+    line.chars()
+        .flat_map(|c| {
+            if !c.is_alphabetic() {
+                return vec![c];
+            }
+            up = if rng.chance(k * 0.5) { up } else { !up };
+            if up {
+                c.to_uppercase().collect()
+            } else {
+                c.to_lowercase().collect()
+            }
+        })
+        .collect()
+}
+
+fn braille(line: &str) -> String {
+    let mut out = String::new();
+    for c in lower(line).chars() {
+        if c.is_ascii_digit() {
+            out.push('⠼');
+            let letter = if c == '0' { 'j' } else { char::from(b'a' + (c as u8 - b'1')) };
+            out.push_str(lookup(BRAILLE, letter).map_or("", |g| g[0]));
+        } else {
+            match lookup(BRAILLE, c) {
+                Some(g) => out.push_str(g[0]),
+                None => out.push(c),
+            }
+        }
+    }
+    out
+}
+
+fn morse(line: &str) -> String {
+    line.split_whitespace()
+        .map(|w| {
+            lower(w)
+                .chars()
+                .filter_map(|c| lookup(MORSE, c).map(|g| g[0].replace('.', "·").replace('-', "−")))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn binary(line: &str) -> String {
+    line.bytes().map(|b| format!("{b:08b}")).collect::<Vec<_>>().join(" ")
+}
+
+fn preset(id: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.id == id)
+}
+
+/// One line through one preset (the text already transliterated if needed).
+fn styled_line(id: &str, line: &str, rng: &mut Rng, k: f32) -> String {
+    match id {
+        "sigil" => sigil(line, rng, k),
+        "tilde" => marks(line, '\u{360}', false, "   "),
+        "cursed" => cursed(line, rng, k),
+        "doom" => doom(line, rng, k),
+        "mojibake-latin" => mojibake_latin(line),
+        "mojibake-cyrillic" => mojibake_cyrillic(line),
+        "mojibake-japanese" => mojibake_japanese(line),
+        "corrupt" => corrupt(line, rng, k),
+        "zalgo" => zalgo(line, rng, k),
+        "chaos" => chaos(line, rng, k),
+        "equation" => equation(line, rng),
+        "chant" => chant(line, rng, k),
+        "syllabic" => syllabic(line, rng, k),
+        "cjk" => map(line, CJK),
+        "ethiopic" => map(line, ETHIOPIC),
+        "greek" => map(line, GREEK),
+        "ogham" => ogham(line),
+        "runic" => runic(line),
+        "fraktur" => alphabet(line, 0x1d56c, Some(0x1d586), None, &[]),
+        "script" => alphabet(line, 0x1d4d0, Some(0x1d4ea), None, &[]),
+        "double-struck" => alphabet(
+            line,
+            0x1d538,
+            Some(0x1d552),
+            Some(0x1d7d8),
+            &[('C', 'ℂ'), ('H', 'ℍ'), ('N', 'ℕ'), ('P', 'ℙ'), ('Q', 'ℚ'), ('R', 'ℝ'), ('Z', 'ℤ')],
+        ),
+        "monospace" => alphabet(line, 0x1d670, Some(0x1d68a), Some(0x1d7f6), &[]),
+        "bold" => alphabet(line, 0x1d5d4, Some(0x1d5ee), Some(0x1d7ec), &[]),
+        "circled" => alphabet(line, 0x24b6, Some(0x24d0), Some(0x245f), &[('0', '⓪')]),
+        "squared" => alphabet(&upper(line), 0x1f130, None, None, &[]),
+        "negative" => alphabet(&upper(line), 0x1f150, None, None, &[]),
+        "fullwidth" => alphabet(line, 0xff21, Some(0xff41), Some(0xff10), &[(' ', '\u{3000}')]),
+        "small-caps" => map(line, SMALL_CAPS),
+        "witch-house" => witch(line, rng, k),
+        "cyber" => cyber(line, rng, k),
+        "vaporwave" => vaporwave(line, rng, k),
+        "upside-down" => upside_down(line),
+        "mirror" => mirror(line),
+        "leet" => leet(line, rng, k),
+        "scramble" => scramble(line, rng, k),
+        "sponge" => sponge(line, rng, k),
+        "overline" => marks(line, '\u{305}', true, " "),
+        "underline" => marks(line, '\u{332}', true, " "),
+        "strike" => marks(line, '\u{336}', true, " "),
+        "slashed" => marks(line, '\u{338}', false, " "),
+        "braille" => braille(line),
+        "morse" => morse(line),
+        "binary" => binary(line),
+        _ => line.to_string(),
+    }
+}
+
+/// `text` in the style `id`.
+pub fn style(id: &str, text: &str, p: &TextParams) -> MoryResult<String> {
+    let preset = preset(id).ok_or_else(|| MoryError::InvalidParams(format!("unknown text style {id}")))?;
+    if text.chars().count() > MAX_CHARS {
+        return Err(MoryError::InvalidParams(format!("text styles take up to {MAX_CHARS} characters")));
+    }
+    let latin = match p.latin {
+        Latin::Auto => preset.latin,
+        Latin::Always => true,
+        Latin::Never => false,
+    };
+    let text = text.replace("\r\n", "\n");
+    let text = if latin { translit(&text) } else { text };
+    let k = f32::from(p.intensity.min(100)) / 100.0;
+    let mut rng = Rng::new(p.seed, id);
+    let mut lines: Vec<String> = text.split('\n').map(|line| styled_line(id, line, &mut rng, k)).collect();
+    if id == "upside-down" {
+        lines.reverse();
+    }
+    Ok(lines.join("\n"))
+}
+
+/// `text` in every style, in `PRESETS` order.
+pub fn style_all(text: &str, p: &TextParams) -> MoryResult<Vec<Styled>> {
+    PRESETS.iter().map(|preset| Ok(Styled { id: preset.id, text: style(preset.id, text, p)? })).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(id: &str, text: &str) -> String {
+        style(id, text, &TextParams::default()).unwrap()
+    }
+
+    #[test]
+    fn every_preset_runs_and_is_stable() {
+        let text = "Астрал в гидре\nboги 42, hello!";
+        for preset in PRESETS {
+            let a = s(preset.id, text);
+            assert!(!a.is_empty(), "{}", preset.id);
+            assert_eq!(a, s(preset.id, text), "{} is not deterministic", preset.id);
+        }
+        assert_eq!(style_all(text, &TextParams::default()).unwrap().len(), PRESETS.len());
+    }
+
+    #[test]
+    fn the_seed_rerolls_only_random_presets() {
+        let other = TextParams { seed: 99, ..Default::default() };
+        let text = "ногти тараканы пьют";
+        for preset in PRESETS {
+            let changed = style(preset.id, text, &other).unwrap() != s(preset.id, text);
+            if !preset.random {
+                assert!(!changed, "{} changed with the seed", preset.id);
+            }
+        }
+        assert_ne!(style("zalgo", text, &other).unwrap(), s("zalgo", text));
+    }
+
+    #[test]
+    fn the_examples() {
+        assert_eq!(s("tilde", "в гидре"), "в\u{360}   г\u{360}и\u{360}д\u{360}р\u{360}е\u{360}");
+        assert_eq!(translit("Астрал в гидре, щука"), "Astral v gidre, schuka");
+        let doom = s("doom", "боги с далеких садов");
+        assert_eq!(doom, doom.to_uppercase());
+        // Every character of the cursed style carries a slash.
+        let cursed = s("cursed", "ногти");
+        assert_eq!(cursed.chars().filter(|c| matches!(c, '\u{335}' | '\u{337}')).count(), 5);
+        assert!(s("sigil", "астрал").chars().all(|c| !('а'..='я').contains(&c)));
+    }
+
+    #[test]
+    fn real_encodings() {
+        assert_eq!(s("mojibake-latin", "ая"), "Ð°Ñ\u{fffd}");
+        assert_eq!(s("mojibake-cyrillic", "Привет"), "РџСЂРёРІРµС‚");
+        assert_eq!(s("binary", "A"), "01000001");
+        assert_eq!(s("morse", "sos"), "··· −−− ···");
+        assert_eq!(s("morse", "да нет"), "−·· ·− / −· · −");
+        assert_eq!(s("braille", "мир 1"), "⠍⠊⠗ ⠼⠁");
+        assert_eq!(s("ogham", "song"), "᚛ᚄᚑᚍ᚜");
+        assert_eq!(s("runic", "the"), "ᚦᛖ");
+    }
+
+    #[test]
+    fn letter_forms() {
+        assert_eq!(s("fraktur", "Ab"), "𝕬𝖇");
+        assert_eq!(s("double-struck", "CR1"), "ℂℝ𝟙");
+        assert_eq!(s("circled", "a1"), "ⓐ①");
+        assert_eq!(s("fullwidth", "Hi 1"), "Ｈｉ\u{3000}１");
+        assert_eq!(s("upside-down", "hello\nab"), "qɐ\nollǝɥ");
+        assert_eq!(s("small-caps", "Мир"), "ᴍɪʀ");
+    }
+
+    #[test]
+    fn latin_override_and_limits() {
+        let never = TextParams { latin: Latin::Never, ..Default::default() };
+        assert_eq!(style("fraktur", "мир", &never).unwrap(), "мир");
+        assert!(style("nope", "x", &TextParams::default()).is_err());
+        assert!(style("tilde", &"x".repeat(MAX_CHARS + 1), &TextParams::default()).is_err());
+    }
+}

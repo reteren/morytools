@@ -87,6 +87,7 @@ pub fn tool_label(tool: ToolId) -> &'static str {
         ToolId::SpriteSheet => "Sprite Sheet",
         ToolId::PdfEditor => "PDF Editor",
         ToolId::Editor => "Editor",
+        ToolId::TextStyler => "Text Styler",
     }
 }
 

@@ -60,6 +60,11 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: ['image'],
     icon: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
   },
+  // Typed text, no files.
+  'text-styler': {
+    accepts: [],
+    icon: 'M4 7V5h12v2M10 5v14M7 19h6M15 13l2-2 2 2M17 11v8',
+  },
 }
 
 /** Grid order: the iloveimg-style essentials first, then the rest. */
@@ -74,6 +79,7 @@ export const TOOL_ORDER: ToolId[] = [
   'metadata',
   'color-picker',
   'sprite-sheet',
+  'text-styler',
   'pdf-editor',
   'editor',
 ]

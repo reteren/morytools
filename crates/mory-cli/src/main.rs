@@ -25,6 +25,8 @@
 //!                       [--dpi N] [--trace] (a picture into SVG paths, not embedded)
 //!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack;
 //!                       documents through LibreOffice, PDF / XPS pages through MuPDF, e-books through Calibre, vector through Inkscape and Ghostscript)
+//! morytools-cli text <style|all|list> <text…> [--intensity 0-100] [--seed N] [--latin|--no-latin]
+//!                    (text from the arguments, or from stdin when there is none)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
 //! morytools-cli pack list | download <id> | install <zip> | remove <id>
@@ -69,12 +71,13 @@ fn main() -> ExitCode {
         Some("palette") => cmd_palette(&args[1..]),
         Some("sheet") => cmd_sheet(&args[1..]),
         Some("convert") => cmd_convert(&args[1..]),
+        Some("text") => cmd_text(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -426,6 +429,56 @@ fn pair(args: &[String], name: &str, seps: &[char]) -> Result<Option<(u32, u32)>
                 .ok_or_else(|| MoryError::InvalidParams(format!("{name} expects two numbers")))
         })
         .transpose()
+}
+
+fn cmd_text(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::text_styler::{self, Latin, TextParams};
+    let style = args.first().map(String::as_str).unwrap_or("list");
+    if style == "list" {
+        for p in text_styler::PRESETS {
+            println!("{:<18} {}", p.id, p.group);
+        }
+        return Ok(());
+    }
+    let mut p = TextParams::default();
+    if let Some(k) = parse_u32(args, "--intensity")? {
+        p.intensity = k.min(100) as u8;
+    }
+    if let Some(seed) = parse_u32(args, "--seed")? {
+        p.seed = seed;
+    }
+    if args.iter().any(|a| a == "--latin") {
+        p.latin = Latin::Always;
+    } else if args.iter().any(|a| a == "--no-latin") {
+        p.latin = Latin::Never;
+    }
+    // Words that are not options or their values.
+    let mut words = Vec::new();
+    let mut skip = false;
+    for a in &args[1..] {
+        if skip {
+            skip = false;
+        } else if a == "--intensity" || a == "--seed" {
+            skip = true;
+        } else if !a.starts_with("--") {
+            words.push(a.as_str());
+        }
+    }
+    let text = if words.is_empty() {
+        let mut input = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+        input.trim_end_matches(['\r', '\n']).to_string()
+    } else {
+        words.join(" ")
+    };
+    if style == "all" {
+        for styled in text_styler::style_all(&text, &p)? {
+            println!("{:<18} {}", styled.id, styled.text);
+        }
+    } else {
+        println!("{}", text_styler::style(style, &text, &p)?);
+    }
+    Ok(())
 }
 
 fn cmd_convert(args: &[String]) -> Result<(), MoryError> {

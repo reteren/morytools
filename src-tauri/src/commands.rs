@@ -24,6 +24,7 @@ use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
+use mory_tools::text_styler::{self, Preset, Styled, TextParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
@@ -403,6 +404,18 @@ pub struct FormatGroup {
     pub format: &'static str,
     /// `image`, `video`, `audio` or `frames`.
     pub group: &'static str,
+}
+
+/// Every text style, in display order.
+#[tauri::command]
+pub fn text_styles() -> Vec<Preset> {
+    text_styler::PRESETS.to_vec()
+}
+
+/// `text` in every style at once: the tool shows them all live.
+#[tauri::command]
+pub fn style_text(text: String, params: TextParams) -> Result<Vec<Styled>, MoryError> {
+    text_styler::style_all(&text, &params)
 }
 
 /// Every format the converter writes, in the order the UI offers them.
@@ -1116,6 +1129,19 @@ pub async fn copy_image_to_clipboard(
             let _ = fs::remove_file(&durable);
         }
         result
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Plain text onto the clipboard from Rust: the web clipboard API refuses
+/// when the window is not focused.
+#[tauri::command]
+pub async fn copy_text_to_clipboard(text: String) -> Result<(), MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| MoryError::Other(format!("clipboard: {e}")))?;
+        clipboard.set_text(text).map_err(|e| MoryError::Other(format!("clipboard: {e}")))
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?

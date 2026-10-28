@@ -17,6 +17,7 @@
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
   import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
   import SpriteSheetTool from '../tools/sprite-sheet/SpriteSheetTool.svelte'
+  import TextStylerTool from '../tools/text-styler/TextStylerTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
   import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
   import Planned from './Planned.svelte'
@@ -55,6 +56,8 @@
       <SpriteSheetTool />
     {:else if tool === 'converter'}
       <ConverterTool />
+    {:else if tool === 'text-styler'}
+      <TextStylerTool />
     {:else}
       <Planned {tool} />
     {/if}

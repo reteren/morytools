@@ -20,6 +20,7 @@ pub mod metadata;
 pub mod pixel_art;
 pub mod remove_bg;
 pub mod sprite_sheet;
+pub mod text_styler;
 pub mod texture_ripper;
 pub mod upscale;
 
@@ -39,6 +40,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Metadata, ToolStatus::Preview, 9),
         entry(ColorPicker, ToolStatus::Preview, 9),
         entry(SpriteSheet, ToolStatus::Preview, 9),
+        entry(TextStyler, ToolStatus::Preview, 9),
         entry(Converter, ToolStatus::Preview, 10),
         entry(PdfEditor, ToolStatus::Planned, 11),
         entry(Editor, ToolStatus::Planned, 14),

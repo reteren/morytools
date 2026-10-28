@@ -22,10 +22,11 @@ pub enum ToolId {
     SpriteSheet,
     PdfEditor,
     Editor,
+    TextStyler,
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 12] = [
+    pub const ALL: [ToolId; 13] = [
         ToolId::Compress,
         ToolId::CropStretch,
         ToolId::Converter,
@@ -38,6 +39,7 @@ impl ToolId {
         ToolId::SpriteSheet,
         ToolId::PdfEditor,
         ToolId::Editor,
+        ToolId::TextStyler,
     ];
 
     /// The kebab-case id, as used in file names (`{tool}` in the name
@@ -56,6 +58,7 @@ impl ToolId {
             ToolId::SpriteSheet => "sprite-sheet",
             ToolId::PdfEditor => "pdf-editor",
             ToolId::Editor => "editor",
+            ToolId::TextStyler => "text-styler",
         }
     }
 
@@ -83,12 +86,14 @@ impl ToolId {
             ToolId::SpriteSheet => &[Image, Animated, Video],
             ToolId::PdfEditor => &[Pdf],
             ToolId::Editor => &[Image],
+            // Typed or pasted text, no files.
+            ToolId::TextStyler => &[],
         }
     }
 
     /// Whether the tool may appear in the Explorer right-click menu at all.
     pub fn in_explorer(self) -> bool {
-        !matches!(self, ToolId::Editor)
+        !matches!(self, ToolId::Editor | ToolId::TextStyler)
     }
 
     /// Short suffix for output names: `photo_compressed.png` reads better than
@@ -107,6 +112,7 @@ impl ToolId {
             ToolId::SpriteSheet => "sheet",
             ToolId::PdfEditor => "edited",
             ToolId::Editor => "edited",
+            ToolId::TextStyler => "styled",
         }
     }
 }

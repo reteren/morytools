@@ -18,6 +18,9 @@ import {
   type NobgMask,
   type NobgParams,
   type RipParams,
+  type TextParams,
+  type TextPreset,
+  type TextStyled,
   type IcoEntry,
   type MetadataReport,
   type PaletteColor,
@@ -98,6 +101,12 @@ export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
 
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
+
+/** Every text style, in display order. */
+export const textStyles = () => invoke<TextPreset[]>('text_styles')
+
+/** The text in every style at once. */
+export const styleText = (text: string, params: TextParams) => invoke<TextStyled[]>('style_text', { text, params })
 
 /** Every format the converter writes, in display order. */
 export const convertFormats = () => invoke<FormatGroup[]>('convert_formats')
@@ -183,6 +192,7 @@ export const saveResultTo = (staged: string, dest: string) => invoke<string>('sa
 
 export const copyImageToClipboard = (path: string) => invoke<void>('copy_image_to_clipboard', { path })
 export const pasteFromClipboard = () => invoke<string[]>('paste_from_clipboard')
+export const copyTextToClipboard = (text: string) => invoke<void>('copy_text_to_clipboard', { text })
 export const beginDrag = (path: string) => invoke<void>('begin_drag', { path })
 
 // ---- errors -----------------------------------------------------------------
