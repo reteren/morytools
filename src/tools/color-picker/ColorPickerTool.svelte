@@ -349,7 +349,10 @@
         <button class="btn ghost x" title={t('files.remove')} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
-    {#if items.length > 0}<AddFilesButton />{/if}
+    {#if items.length > 0}
+      <AddFilesButton />
+      <button class="btn ghost shot" disabled={capturing} onclick={pickFromScreen} title={t('color.fromScreenTip')}>+ {t('color.takeScreenshot')}</button>
+    {/if}
   </aside>
 
   <!-- picture -->
@@ -495,6 +498,13 @@
     overflow: auto;
     padding: 10px;
     border-inline-end: 1px solid var(--border-1);
+  }
+
+  /* Same look as AddFilesButton right above it. */
+  .btn.shot {
+    width: 100%;
+    margin-top: 6px;
+    border: 1px dashed var(--border-2);
   }
 
   .file {
