@@ -5,7 +5,8 @@
   picture moves under it while the view zooms (wheel) and pans (drag, middle
   button). Grabbing the line with the left button moves it left or right;
   the hit zone is checked on the whole view in the capture phase, so the
-  wheel still zooms over the line. Both images must have the same size (Compress).
+  wheel still zooms over the line. "after" is drawn over the whole of "before"
+  (`width` × `height`), so a larger result (Upscale) lines up with its source.
   Without `after` it is just the zoomable image, so the view keeps its zoom
   when a result arrives.
 
@@ -162,9 +163,14 @@
     background-position: 0 0, 8px 8px, 0 0;
   }
 
+  /* Laid over "before" at its size, whatever its own pixel size: an upscaled
+     result is 2–8 times larger and would otherwise show its top-left corner. */
   .after {
     position: absolute;
+    inset: 0;
     display: block;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
 
