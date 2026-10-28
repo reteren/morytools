@@ -20,7 +20,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, PaletteColor, PaletteMethod } from '../../lib/types'
+  import type { FileInfo, PaletteColor } from '../../lib/types'
   import { contrast, format, FORMATS, hex, oklch, parseHex, sortHue, type Rgb } from './color'
 
   interface Item {
@@ -50,8 +50,6 @@
   let average = $state<'1' | '3' | '5'>('1')
   let history = $state<string[]>(loadHistory())
   let count = $state(8)
-  let method = $state<PaletteMethod>('kmeans')
-  let ignoreExtremes = $state(false)
   let sortBy = $state<SortBy>('share')
   let exportFormat = $state<ExportFormat>('gpl')
   let paletteBusy = $state(false)
@@ -299,7 +297,7 @@
     paletteJob = jobId
     paletteBusy = true
     try {
-      item.palette = await ipc.colorPalette(jobId, item.info.path, { count, method, ignoreExtremes })
+      item.palette = await ipc.colorPalette(jobId, item.info.path, { count, method: 'kmeans', ignoreExtremes: false })
       item.paletteError = null
     } catch (e) {
       item.paletteError = errorText(ipc.asMoryError(e))
@@ -438,11 +436,6 @@
           <button class="btn ghost" title={t('color.swap')} onclick={swap}>⇄</button>
         </div>
         <div class="sample" style:background={hex(compareWith)} style:color={hex(color)}>{t('color.sampleText')}</div>
-        <div class="grades small">
-          {#each [['AA', 4.5], ['AA large', 3], ['AAA', 7], ['AAA large', 4.5]] as [name, need] (name)}
-            <span class:pass={ratio >= Number(need)} class:fail={ratio < Number(need)}>{name} {ratio >= Number(need) ? '✓' : '✗'}</span>
-          {/each}
-        </div>
       </section>
     {/if}
 
@@ -466,19 +459,6 @@
         <label>
           <span class="row-head small">{t('color.count')} <span class="mono">{count}</span></span>
           <input type="range" min="2" max="32" step="1" value={count} oninput={(e) => { count = e.currentTarget.valueAsNumber; paletteChanged() }} />
-        </label>
-        <Dropdown
-          label={t('color.method')}
-          value={method}
-          options={[
-            { value: 'kmeans', label: t('color.method.kmeans') },
-            { value: 'median-cut', label: t('color.method.median-cut') },
-          ]}
-          onChange={(v) => { method = v; paletteChanged() }}
-        />
-        <label class="check">
-          <input type="checkbox" bind:checked={ignoreExtremes} onchange={paletteChanged} />
-          {t('color.ignoreExtremes')}
         </label>
         {#if paletteBusy && !current.palette}
           <p class="small muted">{t('color.extracting')}</p>
@@ -674,12 +654,6 @@
     gap: 4px;
   }
 
-  .palette label.check {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
-  }
-
   .picked {
     flex-direction: row;
     align-items: flex-start;
@@ -748,20 +722,6 @@
     padding: 8px 10px;
     border-radius: var(--r-sm);
     font-size: var(--fs-md);
-  }
-
-  .grades {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .pass {
-    color: var(--ok);
-  }
-
-  .fail {
-    color: var(--danger);
   }
 
   .row-head {

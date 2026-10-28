@@ -393,10 +393,6 @@
   "color.clear": "Clear",
   "color.palette": "Palette",
   "color.count": "Colors",
-  "color.method": "Method",
-  "color.method.kmeans": "k-means in OKLab (as the eye sees)",
-  "color.method.median-cut": "Median cut (faster)",
-  "color.ignoreExtremes": "Leave out near-white and near-black",
   "color.extracting": "Finding the main colors…",
   "color.sort": "Sort",
   "color.sort.share": "By share",
@@ -685,5 +681,10 @@
   "text.savePngTip": "Save the result as a picture (Ctrl+S)",
   "text.copyPicture": "Copy picture",
   "text.copyPictureTip": "Copy the picture, transparent where there is no background",
-  "text.pictureSize": "{w} × {h} px"
+  "text.pictureSize": "{w} × {h} px",
+  "text.width": "Width",
+  "text.height": "Height",
+  "text.sizeAuto": "Auto",
+  "text.sizeTip": "Empty: as the text needs. One side: the other follows. Both: exactly that size, the text fitted and centred.",
+  "text.sizeReset": "Auto size"
 }

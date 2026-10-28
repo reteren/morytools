@@ -18,6 +18,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
+  import { evalNumber, numeric } from '../../lib/numeric'
   import { toast } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextPreset } from '../../lib/types'
 
@@ -34,6 +35,8 @@
     textColor: string
     background: 'none' | 'color'
     backgroundColor: string
+    pictureWidth: number | null
+    pictureHeight: number | null
   }
 
   const saved = load()
@@ -47,6 +50,8 @@
   let textColor = $state(saved.textColor)
   let background = $state<'none' | 'color'>(saved.background)
   let backgroundColor = $state(saved.backgroundColor)
+  let pictureWidth = $state<number | null>(saved.pictureWidth)
+  let pictureHeight = $state<number | null>(saved.pictureHeight)
   let picture = $state<StagedResult | null>(null)
   let pictureFor = ''
   let pictureTimer: ReturnType<typeof setTimeout> | null = null
@@ -77,6 +82,8 @@
       textColor: '#ffffff',
       background: 'none',
       backgroundColor: '#1e1e24',
+      pictureWidth: null,
+      pictureHeight: null,
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
@@ -88,7 +95,18 @@
 
   function remember(): void {
     try {
-      const values: Saved = { text, selected, intensity, latin, fontSize, textColor, background, backgroundColor }
+      const values: Saved = {
+        text,
+        selected,
+        intensity,
+        latin,
+        fontSize,
+        textColor,
+        background,
+        backgroundColor,
+        pictureWidth,
+        pictureHeight,
+      }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
       // Not remembered this time; nothing else depends on it.
@@ -148,11 +166,22 @@
       color: rgb(textColor),
       background: background === 'color' ? rgb(backgroundColor) : null,
       padding: 0.5,
+      width: pictureWidth,
+      height: pictureHeight,
     }
   }
 
+  /** A size field: empty is "auto", otherwise 1–16384 px. */
+  function sizeValue(raw: string, previous: number | null): number | null {
+    if (raw.trim() === '') return null
+    const v = Math.round(evalNumber(raw))
+    return Number.isFinite(v) && v >= 1 && v <= 16384 ? v : previous
+  }
+
   /** What the picture shows; it is redrawn when this changes. */
-  const pictureKey = $derived(JSON.stringify([result, fontSize, textColor, background, backgroundColor]))
+  const pictureKey = $derived(
+    JSON.stringify([result, fontSize, textColor, background, backgroundColor, pictureWidth, pictureHeight]),
+  )
 
   $effect(() => {
     const key = pictureKey
@@ -357,6 +386,54 @@
             }}
           />
         </label>
+        <div class="size" title={t('text.sizeTip')}>
+          <label class="small">
+            {t('text.width')}
+            <input
+              class="field"
+              type="text"
+              inputmode="numeric"
+              use:numeric
+              min="1"
+              max="16384"
+              placeholder={pictureWidth === null && picture?.width ? String(picture.width) : t('text.sizeAuto')}
+              value={pictureWidth ?? ''}
+              onchange={(e) => {
+                pictureWidth = sizeValue(e.currentTarget.value, pictureWidth)
+                e.currentTarget.value = pictureWidth === null ? '' : String(pictureWidth)
+                remember()
+              }}
+            />
+          </label>
+          <span class="times muted">×</span>
+          <label class="small">
+            {t('text.height')}
+            <input
+              class="field"
+              type="text"
+              inputmode="numeric"
+              use:numeric
+              min="1"
+              max="16384"
+              placeholder={pictureHeight === null && picture?.height ? String(picture.height) : t('text.sizeAuto')}
+              value={pictureHeight ?? ''}
+              onchange={(e) => {
+                pictureHeight = sizeValue(e.currentTarget.value, pictureHeight)
+                e.currentTarget.value = pictureHeight === null ? '' : String(pictureHeight)
+                remember()
+              }}
+            />
+          </label>
+          <button
+            class="btn ghost"
+            disabled={pictureWidth === null && pictureHeight === null}
+            onclick={() => {
+              pictureWidth = null
+              pictureHeight = null
+              remember()
+            }}>{t('text.sizeAuto')}</button
+          >
+        </div>
         <div class="colors">
           <label class="color small">
             <input type="color" value={textColor} oninput={(e) => { textColor = e.currentTarget.value; remember() }} />
@@ -576,6 +653,28 @@
 
   .label {
     font-weight: 600;
+  }
+
+  .size {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .size label {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .size .field {
+    width: 100%;
+  }
+
+  .times {
+    padding-bottom: 7px;
   }
 
   .colors {

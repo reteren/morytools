@@ -557,4 +557,7 @@ export interface TextImageParams {
   background: [number, number, number] | null
   /** Around the text, as a share of the font size. */
   padding: number
+  /** The picture's size; null: as the text needs (one side given: the other by proportion). */
+  width: number | null
+  height: number | null
 }

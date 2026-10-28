@@ -1429,11 +1429,23 @@ pub struct TextImageParams {
     pub background: Option<[u8; 3]>,
     /// Around the text, as a share of the font size.
     pub padding: f32,
+    /// The picture's size in pixels. None: as the text needs. One side
+    /// given: the other follows the text's proportions. Both: exactly that,
+    /// the text redrawn to fit and centred (never stretched).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 impl Default for TextImageParams {
     fn default() -> Self {
-        Self { font_size: 64, color: [255, 255, 255], background: None, padding: 0.5 }
+        Self {
+            font_size: 64,
+            color: [255, 255, 255],
+            background: None,
+            padding: 0.5,
+            width: None,
+            height: None,
+        }
     }
 }
 
@@ -1464,25 +1476,19 @@ fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// `text` (already styled) drawn into a PNG at `output`, cut to the text plus
-/// the padding; returns its size.
-pub fn render(text: &str, p: &TextImageParams, output: &Path) -> MoryResult<(u32, u32)> {
-    if text.trim().is_empty() {
-        return Err(MoryError::InvalidParams("there is no text to draw".into()));
-    }
-    if text.chars().count() > MAX_CHARS * 8 {
-        return Err(MoryError::InvalidParams("the text is too long to draw".into()));
-    }
-    let size = p.font_size.clamp(8, 400) as f32;
+const TOO_BIG: &str = "the picture would be larger than 16384 px; make the font smaller";
+
+/// The drawn text at `size` px, cut to its ink (and to whole lines'
+/// height), transparent around.
+fn ink(lines: &[&str], size: f32, color: [u8; 3]) -> MoryResult<image::RgbaImage> {
     let line_height = size * 1.5;
-    let lines: Vec<&str> = text.split('\n').collect();
     // Laid out on a canvas far larger than needed, then cut to the ink.
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\">\
          <g font-family=\"{FONTS}\" font-size=\"{size}\" fill=\"{fill}\" xml:space=\"preserve\">",
         w = MAX_SIDE * 4.0,
         h = (lines.len() as f32 + 2.0) * line_height,
-        fill = hex(p.color),
+        fill = hex(color),
     );
     for (i, line) in lines.iter().enumerate() {
         if !line.trim().is_empty() {
@@ -1496,22 +1502,20 @@ pub fn render(text: &str, p: &TextImageParams, output: &Path) -> MoryResult<(u32
     svg.push_str("</g></svg>");
     let options = usvg::Options { fontdb: system_fonts(), ..Default::default() };
     let tree = usvg::Tree::from_str(&svg, &options).map_err(|e| MoryError::Image(format!("text: {e}")))?;
-    let ink = tree.root().abs_bounding_box();
-    if ink.width() <= 0.0 || ink.height() <= 0.0 {
+    let layout = tree.root().abs_bounding_box();
+    if layout.width() <= 0.0 || layout.height() <= 0.0 {
         return Err(MoryError::Image("the text draws nothing with the installed fonts".into()));
     }
     // The layout box leaves out stacked marks (Zalgo): draw with room to
     // spare around it, then cut to the pixels actually drawn.
     let margin = size * 4.0;
-    let (cw, ch) = (ink.width() + 2.0 * margin, ink.height() + 2.0 * margin);
+    let (cw, ch) = (layout.width() + 2.0 * margin, layout.height() + 2.0 * margin);
     if cw > MAX_SIDE * 1.5 || ch > MAX_SIDE * 1.5 {
-        return Err(MoryError::InvalidParams(
-            "the picture would be larger than 16384 px; make the font smaller".into(),
-        ));
+        return Err(MoryError::InvalidParams(TOO_BIG.into()));
     }
     let mut canvas = tiny_skia::Pixmap::new(cw.ceil() as u32, ch.ceil() as u32)
         .ok_or_else(|| MoryError::Image("text: empty picture".into()))?;
-    let shift = tiny_skia::Transform::from_translate(margin - ink.left(), margin - ink.top());
+    let shift = tiny_skia::Transform::from_translate(margin - layout.left(), margin - layout.top());
     resvg::render(&tree, shift, &mut canvas.as_mut());
     let drawn = image::RgbaImage::from_raw(canvas.width(), canvas.height(), canvas.take_demultiplied())
         .ok_or_else(|| MoryError::Image("text: bad picture size".into()))?;
@@ -1526,24 +1530,58 @@ pub fn render(text: &str, p: &TextImageParams, output: &Path) -> MoryResult<(u32
     if x0 > x1 {
         return Err(MoryError::Image("the text draws nothing with the installed fonts".into()));
     }
-    let first_line_top = margin - ink.top() + line_height - size * 1.1;
-    let last_line_bottom = margin - ink.top() + lines.len() as f32 * line_height + size * 0.35;
+    let first_line_top = margin - layout.top() + line_height - size * 1.1;
+    let last_line_bottom = margin - layout.top() + lines.len() as f32 * line_height + size * 0.35;
     let y0 = y0.min(first_line_top.max(0.0) as u32);
     let y1 = y1.max((last_line_bottom as u32).min(drawn.height() - 1));
-    let pad = (size * p.padding.clamp(0.0, 4.0)).round() as u32;
-    let (w, h) = (x1 - x0 + 1 + 2 * pad, y1 - y0 + 1 + 2 * pad);
+    Ok(image::imageops::crop_imm(&drawn, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image())
+}
+
+/// `text` (already styled) drawn into a PNG at `output`: cut to the text plus
+/// the padding, or at the size asked for; returns the picture's size.
+pub fn render(text: &str, p: &TextImageParams, output: &Path) -> MoryResult<(u32, u32)> {
+    if text.trim().is_empty() {
+        return Err(MoryError::InvalidParams("there is no text to draw".into()));
+    }
+    if text.chars().count() > MAX_CHARS * 8 {
+        return Err(MoryError::InvalidParams("the text is too long to draw".into()));
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let size = p.font_size.clamp(8, 400) as f32;
+    let padding = p.padding.clamp(0.0, 4.0);
+    let mut cut = ink(&lines, size, p.color)?;
+    let pad = (size * padding).round() as u32;
+    let natural = (cut.width() + 2 * pad, cut.height() + 2 * pad);
+    let (w, h) = match (p.width.filter(|v| *v > 0), p.height.filter(|v| *v > 0)) {
+        (None, None) => natural,
+        (Some(w), None) => (w, (u64::from(w) * u64::from(natural.1) / u64::from(natural.0)).max(1) as u32),
+        (None, Some(h)) => ((u64::from(h) * u64::from(natural.0) / u64::from(natural.1)).max(1) as u32, h),
+        (Some(w), Some(h)) => (w, h),
+    };
     if w as f32 > MAX_SIDE || h as f32 > MAX_SIDE {
-        return Err(MoryError::InvalidParams(
-            "the picture would be larger than 16384 px; make the font smaller".into(),
-        ));
+        return Err(MoryError::InvalidParams(TOO_BIG.into()));
+    }
+    if (w, h) != natural {
+        // Redrawn at the font size that fits, not scaled as pixels.
+        let k = (w as f32 / natural.0 as f32).min(h as f32 / natural.1 as f32);
+        cut = ink(&lines, (size * k).max(1.0), p.color)?;
+        if cut.width() > w || cut.height() > h {
+            // Rounding can leave a pixel or two over: fit those exactly.
+            let f = (w as f32 / cut.width() as f32).min(h as f32 / cut.height() as f32);
+            let (fw, fh) =
+                ((cut.width() as f32 * f).max(1.0) as u32, (cut.height() as f32 * f).max(1.0) as u32);
+            cut = image::imageops::resize(&cut, fw, fh, image::imageops::FilterType::Lanczos3);
+        }
     }
     let fill = match p.background {
         Some(bg) => image::Rgba([bg[0], bg[1], bg[2], 255]),
         None => image::Rgba([0, 0, 0, 0]),
     };
     let mut out = image::RgbaImage::from_pixel(w, h, fill);
-    let cut = image::imageops::crop_imm(&drawn, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
-    image::imageops::overlay(&mut out, &cut, i64::from(pad), i64::from(pad));
+    // Centred; with the natural size that is exactly the padding.
+    let x = i64::from(w.saturating_sub(cut.width()) / 2);
+    let y = i64::from(h.saturating_sub(cut.height()) / 2);
+    image::imageops::overlay(&mut out, &cut, x, y);
     out.save_with_format(output, image::ImageFormat::Png).map_err(imageio::img_err)?;
     Ok((w, h))
 }
@@ -1637,6 +1675,17 @@ mod tests {
         // Other scripts draw too (fallback fonts).
         render(&s("runic", "astral"), &p, &dir.path().join("runes.png")).unwrap();
         assert!(render("   ", &p, &dir.path().join("empty.png")).is_err());
+        // An exact size: the picture is that size, the text centred inside.
+        let exact = dir.path().join("exact.png");
+        let sized = TextImageParams { width: Some(800), height: Some(300), ..p.clone() };
+        assert_eq!(render(&text, &sized, &exact).unwrap(), (800, 300));
+        let img = image::open(&exact).unwrap().to_rgba8();
+        assert!(img.pixels().any(|px| px[3] == 255));
+        // One side: the other follows the text's proportions.
+        let (nw, nh) = render(&text, &p, &clear).unwrap();
+        let (ww, wh) = render(&text, &TextImageParams { width: Some(nw * 2), ..p.clone() }, &exact).unwrap();
+        assert_eq!(ww, nw * 2);
+        assert!((wh as i64 - (nh * 2) as i64).abs() <= 1, "{wh} vs {}", nh * 2);
     }
 
     #[test]
