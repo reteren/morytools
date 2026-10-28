@@ -15,6 +15,7 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
+  import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import CompareSlider from '../../lib/components/CompareSlider.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
@@ -536,6 +537,7 @@
         <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
+    {#if items.length > 0}<AddFilesButton />{/if}
   </aside>
 
   <!-- preview -->

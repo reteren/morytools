@@ -16,6 +16,7 @@
   import { onMount } from 'svelte'
   import { ask, save } from '@tauri-apps/plugin-dialog'
 
+  import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import { History } from '../../lib/history'
@@ -518,6 +519,7 @@
         <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
+    {#if items.length > 0}<AddFilesButton />{/if}
   </aside>
 
   <!-- canvas -->

@@ -20,6 +20,7 @@
 
   import AnimationTimeline from '../../lib/components/AnimationTimeline.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
+  import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import MediaTimeline from '../../lib/components/MediaTimeline.svelte'
@@ -867,6 +868,7 @@
         <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
+    {#if items.length > 0}<AddFilesButton />{/if}
   </aside>
 
   <!-- canvas + timeline -->
