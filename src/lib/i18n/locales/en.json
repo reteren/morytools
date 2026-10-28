@@ -381,7 +381,6 @@
   "sprite.needsFfmpeg": "Video frames need the FFmpeg pack (Settings → Packs).",
   "color.fromScreen": "Pick from screen",
   "color.fromScreenTip": "Take a snapshot of every monitor and pick from it (S)",
-  "color.average": "Average over",
   "color.clickToPick": "Click the picture to pick a color. Ctrl+C copies the HEX.",
   "color.openPicture": "Open a picture or pick from the screen.",
   "color.copyTip": "Click to copy",

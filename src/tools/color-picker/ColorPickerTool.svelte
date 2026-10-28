@@ -47,7 +47,6 @@
   let hover = $state<Rgb | null>(null)
   let color = $state<Rgb | null>(null)
   let compareWith = $state<Rgb | null>(null)
-  let average = $state<'1' | '3' | '5'>('1')
   let history = $state<string[]>(loadHistory())
   let count = $state(8)
   let sortBy = $state<SortBy>('share')
@@ -121,25 +120,16 @@
 
   // ---- reading pixels ---------------------------------------------------------------
 
-  /** Mean colour of the `size` square around (x, y), alpha-weighted. */
-  function sample(x: number, y: number, size: number): Rgb | null {
+  /** The colour of the pixel at (x, y); null where it is fully transparent. */
+  function sample(x: number, y: number): Rgb | null {
     if (!source) return null
-    const half = Math.floor(size / 2)
-    reader.canvas.width = size
-    reader.canvas.height = size
-    reader.clearRect(0, 0, size, size)
-    reader.drawImage(source, x - half, y - half, size, size, 0, 0, size, size)
-    const data = reader.getImageData(0, 0, size, size).data
-    let [r, g, b, w] = [0, 0, 0, 0]
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3]!
-      r += data[i]! * a
-      g += data[i + 1]! * a
-      b += data[i + 2]! * a
-      w += a
-    }
-    if (w === 0) return null
-    return { r: Math.round(r / w), g: Math.round(g / w), b: Math.round(b / w) }
+    reader.canvas.width = 1
+    reader.canvas.height = 1
+    reader.clearRect(0, 0, 1, 1)
+    reader.drawImage(source, x, y, 1, 1, 0, 0, 1, 1)
+    const [r, g, b, a] = reader.getImageData(0, 0, 1, 1).data
+    if (!a) return null
+    return { r: r!, g: g!, b: b! }
   }
 
   function pointAt(e: PointerEvent | MouseEvent): { x: number; y: number } | null {
@@ -164,14 +154,14 @@
     if (x + LOUPE > rect.width) x -= LOUPE + 48
     if (y + LOUPE + 28 > rect.height) y -= LOUPE + 76
     loupe = { x, y, px: p.x, py: p.y }
-    hover = sample(p.x, p.y, Number(average))
+    hover = sample(p.x, p.y)
   }
 
   function pick(e: MouseEvent): void {
     if (e.button !== 0) return
     const p = pointAt(e)
     if (!p) return
-    const c = sample(p.x, p.y, Number(average))
+    const c = sample(p.x, p.y)
     if (c) setColor(c)
   }
 
@@ -202,12 +192,11 @@
       ctx.lineTo(LOUPE, i * ZOOM + 0.5)
     }
     ctx.stroke()
-    // The averaged area, in the accent colour.
-    const n = Number(average)
-    const at = (half - Math.floor(n / 2)) * ZOOM
+    // The pixel that is picked, in the accent colour.
+    const at = half * ZOOM
     ctx.strokeStyle = style.getPropertyValue('--accent') || '#7aa2ff'
     ctx.lineWidth = 2
-    ctx.strokeRect(at + 1, at + 1, n * ZOOM - 1, n * ZOOM - 1)
+    ctx.strokeRect(at + 1, at + 1, ZOOM - 1, ZOOM - 1)
   })
 
   // ---- copying and history ---------------------------------------------------------
@@ -395,20 +384,6 @@
   <!-- colour, contrast, history, palette -->
   <aside class="panel">
     <button class="btn" disabled={capturing} onclick={pickFromScreen} title={t('color.fromScreenTip')}>{t('color.fromScreen')} <kbd>S</kbd></button>
-
-    <div class="field-row">
-      <span class="label">{t('color.average')}</span>
-      <Dropdown
-        label={t('color.average')}
-        value={average}
-        options={[
-          { value: '1', label: '1 × 1' },
-          { value: '3', label: '3 × 3' },
-          { value: '5', label: '5 × 5' },
-        ]}
-        onChange={(v) => (average = v)}
-      />
-    </div>
 
     {#if color}
       <section class="picked">
@@ -647,7 +622,6 @@
     border-top: 1px solid var(--border-1);
   }
 
-  .field-row,
   .palette label {
     display: flex;
     flex-direction: column;
