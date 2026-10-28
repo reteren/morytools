@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mory_core::{MoryError, MoryResult};
+use mory_tools::clipboard_image::ClipboardImage;
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows::Win32::System::DataExchange::{
@@ -17,6 +18,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
+const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 const CF_HDROP: u32 = 15;
 static COPY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -143,8 +145,9 @@ fn cleanup_except(dir: &Path, active: &[PathBuf]) {
 }
 
 /// Publishes an already staged result as both an image and a file. Explorer
-/// reads CF_HDROP; image editors and chat apps can read PNG or CF_DIBV5.
-pub fn write_image_and_file(owner: usize, path: &Path, png: &[u8], dib_v5: &[u8]) -> MoryResult<()> {
+/// reads CF_HDROP; chat apps, Office and GIMP read PNG; Photoshop reads
+/// CF_DIBV5; older programs CF_DIB.
+pub fn write_image_and_file(owner: usize, path: &Path, image: &ClipboardImage) -> MoryResult<()> {
     let hdrop = build_cf_hdrop(&[path.to_path_buf()])?;
     let png_format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     let image_png_format = unsafe { RegisterClipboardFormatW(w!("image/png")) };
@@ -155,10 +158,13 @@ pub fn write_image_and_file(owner: usize, path: &Path, png: &[u8], dib_v5: &[u8]
     // Pass its raw pointer-sized value across the blocking-thread boundary.
     let _guard = ClipboardGuard::open(Some(HWND(owner as *mut _)))?;
     unsafe { EmptyClipboard() }.map_err(|e| clipboard_error("clear", e))?;
-    set_clipboard_raw(png_format, png)?;
-    set_clipboard_raw(image_png_format, png)?;
-    set_clipboard_raw(CF_DIBV5, dib_v5)?;
+    set_clipboard_raw(png_format, &image.png)?;
+    set_clipboard_raw(image_png_format, &image.png)?;
+    set_clipboard_raw(CF_DIBV5, &image.dib_v5)?;
     set_clipboard_hdrop(&hdrop)?;
+    // Our own CF_DIB: one Windows derived from the DIBV5 would take the
+    // repeated masks for pixels.
+    set_clipboard_raw(CF_DIB, &image.dib)?;
     Ok(())
 }
 

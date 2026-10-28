@@ -4,19 +4,26 @@
 use std::io::Cursor;
 use std::path::Path;
 
-use image::ImageFormat;
+use image::{ImageFormat, RgbaImage};
 use mory_core::{MoryError, MoryResult};
 
 use crate::imageio;
 
-/// The PNG registered clipboard format and a 32-bit bottom-up CF_DIBV5.
-pub fn formats_from_path(path: &Path) -> MoryResult<(Vec<u8>, Vec<u8>)> {
+/// What a picture is put on the clipboard as: the registered PNG format,
+/// CF_DIBV5 (alpha for Photoshop) and a plain CF_DIB for older programs.
+pub struct ClipboardImage {
+    pub png: Vec<u8>,
+    pub dib_v5: Vec<u8>,
+    pub dib: Vec<u8>,
+}
+
+pub fn formats_from_path(path: &Path) -> MoryResult<ClipboardImage> {
     let image = imageio::load_oriented(path)?;
     let mut png = Cursor::new(Vec::new());
     image.write_to(&mut png, ImageFormat::Png).map_err(imageio::img_err)?;
     let png = png.into_inner();
-    let dib = png_to_dib_v5(&png)?;
-    Ok((png, dib))
+    let rgba = image.to_rgba8();
+    Ok(ClipboardImage { dib_v5: dib_v5(&rgba)?, dib: dib(&rgba)?, png })
 }
 
 /// Saves RGBA pixels received from the OS clipboard into staging as PNG.
@@ -35,20 +42,35 @@ pub fn save_bgra_screen(path: &Path, width: u32, height: u32, mut bytes: Vec<u8>
     save_rgba(path, width, height, bytes)
 }
 
-/// Converts PNG bytes into BITMAPV5HEADER followed by bottom-up BGRA pixels.
-pub fn png_to_dib_v5(png: &[u8]) -> MoryResult<Vec<u8>> {
-    let rgba =
-        image::load_from_memory_with_format(png, ImageFormat::Png).map_err(imageio::img_err)?.to_rgba8();
-    let width = i32::try_from(rgba.width()).map_err(|_| MoryError::Image("image too wide for DIB".into()))?;
-    let height =
-        i32::try_from(rgba.height()).map_err(|_| MoryError::Image("image too tall for DIB".into()))?;
-    let pixels = usize::try_from(width)
-        .ok()
-        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
-        .and_then(|n| n.checked_mul(4))
-        .ok_or_else(|| MoryError::Image("image too large for DIB".into()))?;
-    let size_image = u32::try_from(pixels).map_err(|_| MoryError::Image("image too large for DIB".into()))?;
-    let mut dib = Vec::with_capacity(124 + pixels);
+/// Width, height and pixel byte count of a 32-bit DIB.
+fn dib_size(rgba: &RgbaImage) -> MoryResult<(i32, i32, u32)> {
+    let too_big = || MoryError::Image("image too large for DIB".into());
+    let width = i32::try_from(rgba.width()).map_err(|_| too_big())?;
+    let height = i32::try_from(rgba.height()).map_err(|_| too_big())?;
+    let bytes = rgba.width().checked_mul(rgba.height()).and_then(|n| n.checked_mul(4)).ok_or_else(too_big)?;
+    Ok((width, height, bytes))
+}
+
+/// Bottom-up BGRA rows, straight (not premultiplied) alpha.
+fn push_pixels(dib: &mut Vec<u8>, rgba: &RgbaImage) {
+    for row in rgba.rows().rev() {
+        for px in row {
+            dib.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        }
+    }
+}
+
+const MASKS: [u32; 4] = [0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000];
+
+/// BITMAPV5HEADER (BI_BITFIELDS) and bottom-up BGRA pixels, with the three
+/// colour masks repeated after the header as for a BITMAPINFOHEADER.
+/// Photoshop 2025 pastes this with its alpha; without the repeated masks,
+/// or as BI_RGB, top-down or bottom-up, it pastes black where the picture
+/// is transparent (measured, D-042). Other readers take the masks from the
+/// header and the pixels after the color table.
+pub fn dib_v5(rgba: &RgbaImage) -> MoryResult<Vec<u8>> {
+    let (width, height, size_image) = dib_size(rgba)?;
+    let mut dib = Vec::with_capacity(136 + size_image as usize);
     dib.extend_from_slice(&124u32.to_le_bytes());
     dib.extend_from_slice(&width.to_le_bytes());
     dib.extend_from_slice(&height.to_le_bytes());
@@ -57,51 +79,80 @@ pub fn png_to_dib_v5(png: &[u8]) -> MoryResult<Vec<u8>> {
     dib.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
     dib.extend_from_slice(&size_image.to_le_bytes());
     dib.extend_from_slice(&[0; 16]); // resolution and palette fields
-    dib.extend_from_slice(&0x00ff_0000u32.to_le_bytes()); // red mask
-    dib.extend_from_slice(&0x0000_ff00u32.to_le_bytes()); // green mask
-    dib.extend_from_slice(&0x0000_00ffu32.to_le_bytes()); // blue mask
-    dib.extend_from_slice(&0xff00_0000u32.to_le_bytes()); // alpha mask
+    for mask in MASKS {
+        dib.extend_from_slice(&mask.to_le_bytes());
+    }
     dib.extend_from_slice(&0x7352_4742u32.to_le_bytes()); // LCS_sRGB
     dib.extend_from_slice(&[0; 48]); // endpoints and gamma
     dib.extend_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
     dib.extend_from_slice(&[0; 12]); // profile and reserved
     debug_assert_eq!(dib.len(), 124);
-    for row in rgba.rows().rev() {
-        for px in row {
-            dib.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-        }
+    for mask in &MASKS[..3] {
+        dib.extend_from_slice(&mask.to_le_bytes());
     }
+    push_pixels(&mut dib, rgba);
+    Ok(dib)
+}
+
+/// A plain CF_DIB (BITMAPINFOHEADER, 32-bit BI_RGB, bottom-up). Given
+/// explicitly so Windows does not derive one from the DIBV5 above.
+pub fn dib(rgba: &RgbaImage) -> MoryResult<Vec<u8>> {
+    let (width, height, size_image) = dib_size(rgba)?;
+    let mut dib = Vec::with_capacity(40 + size_image as usize);
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&width.to_le_bytes());
+    dib.extend_from_slice(&height.to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&size_image.to_le_bytes());
+    dib.extend_from_slice(&[0; 16]); // resolution and palette fields
+    push_pixels(&mut dib, rgba);
     Ok(dib)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Rgba, RgbaImage};
+    use image::Rgba;
 
-    #[test]
-    fn dib_v5_header_alpha_mask_and_bottom_up_pixels() {
+    fn sample() -> RgbaImage {
         let mut image = RgbaImage::new(1, 2);
         image.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
         image.put_pixel(0, 1, Rgba([0, 0, 255, 128]));
-        let mut png = Cursor::new(Vec::new());
-        image.write_to(&mut png, ImageFormat::Png).unwrap();
-        let dib = png_to_dib_v5(&png.into_inner()).unwrap();
-        assert_eq!(dib.len(), 132);
-        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 124);
+        image
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn dib_v5_masks_twice_and_bottom_up_pixels() {
+        let dib = dib_v5(&sample()).unwrap();
+        assert_eq!(dib.len(), 124 + 12 + 8);
+        assert_eq!(u32_at(&dib, 0), 124);
         assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 1);
         assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
         assert_eq!(u16::from_le_bytes(dib[14..16].try_into().unwrap()), 32);
-        assert_eq!(u32::from_le_bytes(dib[16..20].try_into().unwrap()), 3);
-        assert_eq!(u32::from_le_bytes(dib[20..24].try_into().unwrap()), 8);
-        assert_eq!(u32::from_le_bytes(dib[40..44].try_into().unwrap()), 0x00ff_0000);
-        assert_eq!(u32::from_le_bytes(dib[44..48].try_into().unwrap()), 0x0000_ff00);
-        assert_eq!(u32::from_le_bytes(dib[48..52].try_into().unwrap()), 0x0000_00ff);
-        assert_eq!(u32::from_le_bytes(dib[52..56].try_into().unwrap()), 0xff00_0000);
-        assert_eq!(u32::from_le_bytes(dib[56..60].try_into().unwrap()), 0x7352_4742);
-        assert_eq!(u32::from_le_bytes(dib[108..112].try_into().unwrap()), 4);
-        assert_eq!(&dib[124..128], &[255, 0, 0, 128]);
-        assert_eq!(&dib[128..132], &[0, 0, 255, 255]);
+        assert_eq!(u32_at(&dib, 16), 3);
+        assert_eq!(u32_at(&dib, 20), 8);
+        assert_eq!([u32_at(&dib, 40), u32_at(&dib, 44), u32_at(&dib, 48), u32_at(&dib, 52)], MASKS);
+        assert_eq!(u32_at(&dib, 56), 0x7352_4742);
+        assert_eq!(u32_at(&dib, 108), 4);
+        // The masks again after the header, then the bottom row first.
+        assert_eq!([u32_at(&dib, 124), u32_at(&dib, 128), u32_at(&dib, 132)], [MASKS[0], MASKS[1], MASKS[2]]);
+        assert_eq!(&dib[136..140], &[255, 0, 0, 128]);
+        assert_eq!(&dib[140..144], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn plain_dib_for_older_programs() {
+        let dib = dib(&sample()).unwrap();
+        assert_eq!(dib.len(), 40 + 8);
+        assert_eq!(u32_at(&dib, 0), 40);
+        assert_eq!(u32_at(&dib, 16), 0);
+        assert_eq!(&dib[40..44], &[255, 0, 0, 128]);
     }
 
     #[test]

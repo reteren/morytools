@@ -1122,7 +1122,7 @@ pub async fn copy_image_to_clipboard(
             .flatten();
         let durable = crate::clipboard::durable_copy(&path)?;
         let result = match &pixels {
-            Some((png, dib_v5)) => crate::clipboard::write_image_and_file(owner, &durable, png, dib_v5),
+            Some(image) => crate::clipboard::write_image_and_file(owner, &durable, image),
             None => crate::clipboard::write_file(owner, &durable),
         };
         if result.is_err() {
