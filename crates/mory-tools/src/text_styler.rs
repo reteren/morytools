@@ -6,9 +6,19 @@
 //! "Reroll" just changes the seed. Presets that only have Latin letter forms
 //! (fraktur, runes, upside down…) transliterate Cyrillic first unless told
 //! not to (`Latin`).
+//!
+//! `render` draws styled text into a PNG (transparent or on a colour) with
+//! the system fonts, falling back font by font for runes, Ethiopic, math
+//! letters and the rest, as the window does.
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use mory_core::{MoryError, MoryResult};
+use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
+
+use crate::imageio;
 
 /// Longer texts are refused: every preset is shown live.
 pub const MAX_CHARS: usize = 20_000;
@@ -1408,6 +1418,136 @@ pub fn style(id: &str, text: &str, p: &TextParams) -> MoryResult<String> {
     Ok(lines.join("\n"))
 }
 
+/// Styled text as a picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TextImageParams {
+    /// Pixels, 8–400.
+    pub font_size: u32,
+    pub color: [u8; 3],
+    /// None: transparent.
+    pub background: Option<[u8; 3]>,
+    /// Around the text, as a share of the font size.
+    pub padding: f32,
+}
+
+impl Default for TextImageParams {
+    fn default() -> Self {
+        Self { font_size: 64, color: [255, 255, 255], background: None, padding: 0.5 }
+    }
+}
+
+/// Fonts Windows ships for the scripts the styles use; anything else falls
+/// back to whichever system font has the character.
+const FONTS: &str = "'Segoe UI', 'Segoe UI Symbol', 'Segoe UI Historic', 'Cambria Math', Ebrima, Gadugi, \
+                     'Yu Gothic UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif";
+
+/// The largest picture side, pixels.
+const MAX_SIDE: f32 = 16_384.0;
+
+fn system_fonts() -> Arc<usvg::fontdb::Database> {
+    static FONTS_DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    FONTS_DB
+        .get_or_init(|| {
+            let mut db = usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        })
+        .clone()
+}
+
+fn hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `text` (already styled) drawn into a PNG at `output`, cut to the text plus
+/// the padding; returns its size.
+pub fn render(text: &str, p: &TextImageParams, output: &Path) -> MoryResult<(u32, u32)> {
+    if text.trim().is_empty() {
+        return Err(MoryError::InvalidParams("there is no text to draw".into()));
+    }
+    if text.chars().count() > MAX_CHARS * 8 {
+        return Err(MoryError::InvalidParams("the text is too long to draw".into()));
+    }
+    let size = p.font_size.clamp(8, 400) as f32;
+    let line_height = size * 1.5;
+    let lines: Vec<&str> = text.split('\n').collect();
+    // Laid out on a canvas far larger than needed, then cut to the ink.
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\">\
+         <g font-family=\"{FONTS}\" font-size=\"{size}\" fill=\"{fill}\" xml:space=\"preserve\">",
+        w = MAX_SIDE * 4.0,
+        h = (lines.len() as f32 + 2.0) * line_height,
+        fill = hex(p.color),
+    );
+    for (i, line) in lines.iter().enumerate() {
+        if !line.trim().is_empty() {
+            svg.push_str(&format!(
+                "<text x=\"{size}\" y=\"{}\">{}</text>",
+                (i as f32 + 1.0) * line_height,
+                xml_escape(line)
+            ));
+        }
+    }
+    svg.push_str("</g></svg>");
+    let options = usvg::Options { fontdb: system_fonts(), ..Default::default() };
+    let tree = usvg::Tree::from_str(&svg, &options).map_err(|e| MoryError::Image(format!("text: {e}")))?;
+    let ink = tree.root().abs_bounding_box();
+    if ink.width() <= 0.0 || ink.height() <= 0.0 {
+        return Err(MoryError::Image("the text draws nothing with the installed fonts".into()));
+    }
+    // The layout box leaves out stacked marks (Zalgo): draw with room to
+    // spare around it, then cut to the pixels actually drawn.
+    let margin = size * 4.0;
+    let (cw, ch) = (ink.width() + 2.0 * margin, ink.height() + 2.0 * margin);
+    if cw > MAX_SIDE * 1.5 || ch > MAX_SIDE * 1.5 {
+        return Err(MoryError::InvalidParams(
+            "the picture would be larger than 16384 px; make the font smaller".into(),
+        ));
+    }
+    let mut canvas = tiny_skia::Pixmap::new(cw.ceil() as u32, ch.ceil() as u32)
+        .ok_or_else(|| MoryError::Image("text: empty picture".into()))?;
+    let shift = tiny_skia::Transform::from_translate(margin - ink.left(), margin - ink.top());
+    resvg::render(&tree, shift, &mut canvas.as_mut());
+    let drawn = image::RgbaImage::from_raw(canvas.width(), canvas.height(), canvas.take_demultiplied())
+        .ok_or_else(|| MoryError::Image("text: bad picture size".into()))?;
+    // Ink rows and columns, joined with every line's own box so a line of
+    // dots or dashes keeps a line's height.
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, px) in drawn.enumerate_pixels() {
+        if px[3] > 0 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if x0 > x1 {
+        return Err(MoryError::Image("the text draws nothing with the installed fonts".into()));
+    }
+    let first_line_top = margin - ink.top() + line_height - size * 1.1;
+    let last_line_bottom = margin - ink.top() + lines.len() as f32 * line_height + size * 0.35;
+    let y0 = y0.min(first_line_top.max(0.0) as u32);
+    let y1 = y1.max((last_line_bottom as u32).min(drawn.height() - 1));
+    let pad = (size * p.padding.clamp(0.0, 4.0)).round() as u32;
+    let (w, h) = (x1 - x0 + 1 + 2 * pad, y1 - y0 + 1 + 2 * pad);
+    if w as f32 > MAX_SIDE || h as f32 > MAX_SIDE {
+        return Err(MoryError::InvalidParams(
+            "the picture would be larger than 16384 px; make the font smaller".into(),
+        ));
+    }
+    let fill = match p.background {
+        Some(bg) => image::Rgba([bg[0], bg[1], bg[2], 255]),
+        None => image::Rgba([0, 0, 0, 0]),
+    };
+    let mut out = image::RgbaImage::from_pixel(w, h, fill);
+    let cut = image::imageops::crop_imm(&drawn, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image();
+    image::imageops::overlay(&mut out, &cut, i64::from(pad), i64::from(pad));
+    out.save_with_format(output, image::ImageFormat::Png).map_err(imageio::img_err)?;
+    Ok((w, h))
+}
+
 /// `text` in every style, in `PRESETS` order.
 pub fn style_all(text: &str, p: &TextParams) -> MoryResult<Vec<Styled>> {
     PRESETS.iter().map(|preset| Ok(Styled { id: preset.id, text: style(preset.id, text, p)? })).collect()
@@ -1477,6 +1617,26 @@ mod tests {
         assert_eq!(s("fullwidth", "Hi 1"), "Ｈｉ\u{3000}１");
         assert_eq!(s("upside-down", "hello\nab"), "qɐ\nollǝɥ");
         assert_eq!(s("small-caps", "Мир"), "ᴍɪʀ");
+    }
+
+    #[test]
+    fn renders_transparent_and_on_a_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = s("doom", "боги\nсадов");
+        let clear = dir.path().join("clear.png");
+        let p = TextImageParams { font_size: 40, ..Default::default() };
+        let (w, h) = render(&text, &p, &clear).unwrap();
+        assert!(w > 80 && h > 80, "{w}x{h}");
+        let img = image::open(&clear).unwrap().to_rgba8();
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
+        // Some white ink somewhere.
+        assert!(img.pixels().any(|px| px[3] == 255 && px[0] > 200));
+        let solid = dir.path().join("solid.png");
+        render(&text, &TextImageParams { background: Some([10, 20, 30]), ..p.clone() }, &solid).unwrap();
+        assert_eq!(image::open(&solid).unwrap().to_rgba8().get_pixel(0, 0), &image::Rgba([10, 20, 30, 255]));
+        // Other scripts draw too (fallback fonts).
+        render(&s("runic", "astral"), &p, &dir.path().join("runes.png")).unwrap();
+        assert!(render("   ", &p, &dir.path().join("empty.png")).is_err());
     }
 
     #[test]

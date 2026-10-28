@@ -107,6 +107,7 @@ pub fn run() {
             commands::color_palette,
             commands::text_styles,
             commands::style_text,
+            commands::text_render,
             commands::copy_text_to_clipboard,
             commands::convert_formats,
             commands::convert_targets,

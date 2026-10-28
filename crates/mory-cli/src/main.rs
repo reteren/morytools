@@ -26,6 +26,7 @@
 //!                       (pictures, GIF / WebP / zip of frames; video and audio through the FFmpeg pack;
 //!                       documents through LibreOffice, PDF / XPS pages through MuPDF, e-books through Calibre, vector through Inkscape and Ghostscript)
 //! morytools-cli text <style|all|list> <text…> [--intensity 0-100] [--seed N] [--latin|--no-latin]
+//!                    [--png <out.png> [--size N] [--color RRGGBB] [--bg RRGGBB]] (a picture, transparent without --bg)
 //!                    (text from the arguments, or from stdin when there is none)
 //! morytools-cli upscale <input> [--model realesrgan-x4plus] [--scale 1.5..8] [--tta] [-o <output>]
 //! morytools-cli nobg <input> [--hard] [--cpu] [--no-clean] [-o <output.png>]
@@ -77,7 +78,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--png out.png [--size N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -432,7 +433,7 @@ fn pair(args: &[String], name: &str, seps: &[char]) -> Result<Option<(u32, u32)>
 }
 
 fn cmd_text(args: &[String]) -> Result<(), MoryError> {
-    use mory_tools::text_styler::{self, Latin, TextParams};
+    use mory_tools::text_styler::{self, Latin, TextImageParams, TextParams};
     let style = args.first().map(String::as_str).unwrap_or("list");
     if style == "list" {
         for p in text_styler::PRESETS {
@@ -458,7 +459,7 @@ fn cmd_text(args: &[String]) -> Result<(), MoryError> {
     for a in &args[1..] {
         if skip {
             skip = false;
-        } else if a == "--intensity" || a == "--seed" {
+        } else if matches!(a.as_str(), "--intensity" | "--seed" | "--png" | "--size" | "--color" | "--bg") {
             skip = true;
         } else if !a.starts_with("--") {
             words.push(a.as_str());
@@ -471,6 +472,28 @@ fn cmd_text(args: &[String]) -> Result<(), MoryError> {
     } else {
         words.join(" ")
     };
+    if let Some(out) = flag_value(args, "--png") {
+        let color = |name: &str| -> Result<Option<[u8; 3]>, MoryError> {
+            flag_value(args, name)
+                .map(|v| {
+                    let n = u32::from_str_radix(v.trim_start_matches('#'), 16)
+                        .map_err(|_| MoryError::InvalidParams(format!("{name} expects RRGGBB")))?;
+                    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+                })
+                .transpose()
+        };
+        let mut image = TextImageParams { background: color("--bg")?, ..Default::default() };
+        if let Some(c) = color("--color")? {
+            image.color = c;
+        }
+        if let Some(size) = parse_u32(args, "--size")? {
+            image.font_size = size;
+        }
+        let styled = text_styler::style(style, &text, &p)?;
+        let (w, h) = text_styler::render(&styled, &image, Path::new(out))?;
+        println!("{out} ({w}x{h})");
+        return Ok(());
+    }
     if style == "all" {
         for styled in text_styler::style_all(&text, &p)? {
             println!("{:<18} {}", styled.id, styled.text);

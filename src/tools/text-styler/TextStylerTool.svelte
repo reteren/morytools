@@ -2,29 +2,38 @@
   Text Styler (docs/tools/text-styler.md): typed or pasted text in every
   Unicode style at once.
 
-    text (left) · every style, live, by group (center) · chosen style: distortion, reroll, result, Copy (right)
+    text (left) · every style, live, by group (center) · chosen style: distortion, reroll, result, Copy,
+    and the result as a picture (right)
 
   The styles are made in Rust (`style_text`) on each change, a little after
   typing stops. Click a card to choose it, double-click to copy it. The text
-  and the chosen style are remembered on this computer.
+  and the chosen style are remembered on this computer. The picture (PNG,
+  transparent or on a colour) is drawn in Rust too, with the system fonts, and
+  shown here as it will be saved.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { save } from '@tauri-apps/plugin-dialog'
 
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { toast } from '../../lib/stores/app.svelte'
-  import type { TextLatin, TextPreset } from '../../lib/types'
+  import type { StagedResult, TextImageParams, TextLatin, TextPreset } from '../../lib/types'
 
   const STORE_KEY = 'morytools.textStyler'
   const DEBOUNCE_MS = 60
+  const PICTURE_DEBOUNCE_MS = 250
 
   interface Saved {
     text: string
     selected: string
     intensity: number
     latin: TextLatin
+    fontSize: number
+    textColor: string
+    background: 'none' | 'color'
+    backgroundColor: string
   }
 
   const saved = load()
@@ -34,6 +43,14 @@
   let selected = $state(saved.selected)
   let intensity = $state(saved.intensity)
   let latin = $state<TextLatin>(saved.latin)
+  let fontSize = $state(saved.fontSize)
+  let textColor = $state(saved.textColor)
+  let background = $state<'none' | 'color'>(saved.background)
+  let backgroundColor = $state(saved.backgroundColor)
+  let picture = $state<StagedResult | null>(null)
+  let pictureFor = ''
+  let pictureTimer: ReturnType<typeof setTimeout> | null = null
+  let pictureRequest = 0
   let seed = $state(1)
   let error = $state<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -51,7 +68,16 @@
   })
 
   function load(): Saved {
-    const fallback: Saved = { text: '', selected: 'sigil', intensity: 50, latin: 'auto' }
+    const fallback: Saved = {
+      text: '',
+      selected: 'sigil',
+      intensity: 50,
+      latin: 'auto',
+      fontSize: 64,
+      textColor: '#ffffff',
+      background: 'none',
+      backgroundColor: '#1e1e24',
+    }
     try {
       const raw = localStorage.getItem(STORE_KEY)
       return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<Saved>) } : fallback
@@ -62,7 +88,8 @@
 
   function remember(): void {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ text, selected, intensity, latin } satisfies Saved))
+      const values: Saved = { text, selected, intensity, latin, fontSize, textColor, background, backgroundColor }
+      localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
       // Not remembered this time; nothing else depends on it.
     }
@@ -108,8 +135,93 @@
     }
   }
 
+  // ---- picture --------------------------------------------------------------------
+
+  function rgb(hex: string): [number, number, number] {
+    const n = Number.parseInt(hex.slice(1), 16)
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+  }
+
+  function imageParams(): TextImageParams {
+    return {
+      fontSize,
+      color: rgb(textColor),
+      background: background === 'color' ? rgb(backgroundColor) : null,
+      padding: 0.5,
+    }
+  }
+
+  /** What the picture shows; it is redrawn when this changes. */
+  const pictureKey = $derived(JSON.stringify([result, fontSize, textColor, background, backgroundColor]))
+
+  $effect(() => {
+    const key = pictureKey
+    if (key === pictureFor) return
+    if (pictureTimer) clearTimeout(pictureTimer)
+    pictureTimer = setTimeout(() => void drawPicture(), PICTURE_DEBOUNCE_MS)
+  })
+
+  async function drawPicture(): Promise<StagedResult | null> {
+    if (!result.trim()) {
+      picture = null
+      return null
+    }
+    const id = ++pictureRequest
+    const key = pictureKey
+    try {
+      const staged = await ipc.textRender(result, imageParams())
+      if (id === pictureRequest) {
+        picture = staged
+        pictureFor = key
+      }
+      return staged
+    } catch (e) {
+      if (id === pictureRequest) toast(errorText(ipc.asMoryError(e)))
+      return null
+    }
+  }
+
+  /** The picture of what is on screen now, drawn if it is not yet. */
+  async function currentPicture(): Promise<StagedResult | null> {
+    if (picture && pictureFor === pictureKey) return picture
+    if (pictureTimer) clearTimeout(pictureTimer)
+    return drawPicture()
+  }
+
+  async function savePicture(): Promise<void> {
+    const staged = await currentPicture()
+    if (!staged) return
+    try {
+      const dest = await save({
+        defaultPath: `${chosen?.id ?? 'text'}.png`,
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      })
+      if (!dest) return
+      const path = await ipc.saveResultTo(staged.path, dest)
+      toast(t('result.saved', { path }))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function copyPicture(): Promise<void> {
+    const staged = await currentPicture()
+    if (!staged) return
+    try {
+      await ipc.copyImageToClipboard(staged.path)
+      toast(t('result.copied'))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
   function onKey(e: KeyboardEvent): void {
     const k = shortcutKey(e)
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 's') {
+      e.preventDefault()
+      void savePicture()
+      return
+    }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 'c') {
       e.preventDefault()
       void copy(result)
@@ -130,6 +242,7 @@
     void restyle()
     return () => {
       if (timer) clearTimeout(timer)
+      if (pictureTimer) clearTimeout(pictureTimer)
     }
   })
 </script>
@@ -227,6 +340,59 @@
       <button class="btn primary" disabled={!result} onclick={() => copy(result)} title={t('text.copyTip')}>
         {t('text.copy')}
       </button>
+
+      <section class="picture">
+        <span class="label">{t('text.picture')}</span>
+        <label class="opt">
+          <span class="row-head small">{t('text.fontSize')} <span class="mono">{fontSize}</span></span>
+          <input
+            type="range"
+            min="12"
+            max="200"
+            step="2"
+            value={fontSize}
+            oninput={(e) => {
+              fontSize = e.currentTarget.valueAsNumber
+              remember()
+            }}
+          />
+        </label>
+        <div class="colors">
+          <label class="color small">
+            <input type="color" value={textColor} oninput={(e) => { textColor = e.currentTarget.value; remember() }} />
+            {t('text.textColor')}
+          </label>
+          <div class="segmented" role="group" aria-label={t('text.background')}>
+            {#each ['none', 'color'] as const as option (option)}
+              <button
+                class:on={background === option}
+                onclick={() => {
+                  background = option
+                  remember()
+                }}>{t(`text.background.${option}`)}</button
+              >
+            {/each}
+          </div>
+          {#if background === 'color'}
+            <input
+              type="color"
+              aria-label={t('text.background')}
+              value={backgroundColor}
+              oninput={(e) => { backgroundColor = e.currentTarget.value; remember() }}
+            />
+          {/if}
+        </div>
+        {#if picture}
+          <div class="preview" class:checker={background === 'none'}>
+            <img src={ipc.fileUrl(picture.path)} alt={t('text.picture')} />
+          </div>
+          <span class="small muted">{t('text.pictureSize', { w: picture.width ?? 0, h: picture.height ?? 0 })}</span>
+        {/if}
+        <div class="buttons">
+          <button class="btn" disabled={!result} onclick={savePicture} title={t('text.savePngTip')}>{t('text.savePng')}</button>
+          <button class="btn" disabled={!result} onclick={copyPicture} title={t('text.copyPictureTip')}>{t('text.copyPicture')}</button>
+        </div>
+      </section>
     {/if}
   </aside>
 </div>
@@ -341,6 +507,10 @@
     background: var(--panel);
   }
 
+  .panel > :global(*) {
+    flex-shrink: 0;
+  }
+
   h2 {
     margin: 0 0 4px;
     font-size: var(--fs-xl);
@@ -353,7 +523,6 @@
   }
 
   .opt.grow {
-    flex: 1;
     min-height: 120px;
   }
 
@@ -395,6 +564,74 @@
 
   .small {
     font-size: var(--fs-sm);
+  }
+
+  .picture {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-1);
+  }
+
+  .label {
+    font-weight: 600;
+  }
+
+  .colors {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .colors .segmented {
+    flex: 1;
+  }
+
+  .color {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  input[type='color'] {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border-2);
+    border-radius: var(--r-sm);
+    background: none;
+    cursor: pointer;
+  }
+
+  .preview {
+    display: grid;
+    place-items: center;
+    max-height: 220px;
+    overflow: hidden;
+    padding: 8px;
+    border: 1px solid var(--border-1);
+    border-radius: var(--r-md);
+  }
+
+  /* Transparent pictures over a checkerboard, as in the other tools. */
+  .preview.checker {
+    background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-1) 0% 50%) 0 0 / 16px 16px;
+  }
+
+  .preview img {
+    max-width: 100%;
+    max-height: 200px;
+    object-fit: contain;
+  }
+
+  .buttons {
+    display: flex;
+    gap: 8px;
+  }
+
+  .buttons .btn {
+    flex: 1;
   }
 
   .error {

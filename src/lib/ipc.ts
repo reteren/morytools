@@ -18,6 +18,7 @@ import {
   type NobgMask,
   type NobgParams,
   type RipParams,
+  type TextImageParams,
   type TextParams,
   type TextPreset,
   type TextStyled,
@@ -107,6 +108,10 @@ export const textStyles = () => invoke<TextPreset[]>('text_styles')
 
 /** The text in every style at once. */
 export const styleText = (text: string, params: TextParams) => invoke<TextStyled[]>('style_text', { text, params })
+
+/** Styled text drawn into a staged PNG. */
+export const textRender = (text: string, params: TextImageParams) =>
+  invoke<StagedResult>('text_render', { text, params })
 
 /** Every format the converter writes, in display order. */
 export const convertFormats = () => invoke<FormatGroup[]>('convert_formats')

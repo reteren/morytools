@@ -24,7 +24,7 @@ use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
-use mory_tools::text_styler::{self, Preset, Styled, TextParams};
+use mory_tools::text_styler::{self, Preset, Styled, TextImageParams, TextParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
@@ -416,6 +416,28 @@ pub fn text_styles() -> Vec<Preset> {
 #[tauri::command]
 pub fn style_text(text: String, params: TextParams) -> Result<Vec<Styled>, MoryError> {
     text_styler::style_all(&text, &params)
+}
+
+/// Styled text drawn into a staged PNG (transparent or on a colour).
+#[tauri::command]
+pub async fn text_render(
+    state: State<'_, AppState>,
+    text: String,
+    params: TextImageParams,
+) -> Result<StagedResult, MoryError> {
+    let output = state.staging.new_file("styled-text", "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (w, h) = text_styler::render(&text, &params, &output)?;
+        let bytes = fs::metadata(&output)?.len();
+        Ok(StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes,
+            width: Some(w),
+            height: Some(h),
+        })
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 /// Every format the converter writes, in the order the UI offers them.

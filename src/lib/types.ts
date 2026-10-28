@@ -548,3 +548,13 @@ export interface TextStyled {
   id: string
   text: string
 }
+
+export interface TextImageParams {
+  /** Pixels, 8–400. */
+  fontSize: number
+  color: [number, number, number]
+  /** null: transparent. */
+  background: [number, number, number] | null
+  /** Around the text, as a share of the font size. */
+  padding: number
+}

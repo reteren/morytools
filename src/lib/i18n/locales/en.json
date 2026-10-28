@@ -674,5 +674,16 @@
   "text.preset.morse": "Morse",
   "text.about.morse": "Real Morse code, Latin and Russian.",
   "text.preset.binary": "Binary",
-  "text.about.binary": "The UTF-8 bytes in ones and zeros."
+  "text.about.binary": "The UTF-8 bytes in ones and zeros.",
+  "text.picture": "Picture",
+  "text.fontSize": "Font size",
+  "text.textColor": "Text",
+  "text.background": "Background",
+  "text.background.none": "Transparent",
+  "text.background.color": "Color",
+  "text.savePng": "Save PNG…",
+  "text.savePngTip": "Save the result as a picture (Ctrl+S)",
+  "text.copyPicture": "Copy picture",
+  "text.copyPictureTip": "Copy the picture, transparent where there is no background",
+  "text.pictureSize": "{w} × {h} px"
 }
