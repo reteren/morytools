@@ -490,6 +490,7 @@
   "error.packMissing": "A required pack is not installed.",
   "error.codecMissing": "Windows has no codec for this format. HEIC needs “HEIF Image Extensions”, AVIF needs “AV1 Video Extension” (both free in the Microsoft Store).",
   "error.notImplemented": "Not implemented yet.",
+  "error.wrongPassword": "Wrong password, or the PDF needs one.",
   "error.revealFile": "Could not show the saved file in Explorer.",
   "error.other": "Something went wrong.",
   "text.input": "Text",

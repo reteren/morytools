@@ -51,6 +51,10 @@ pub enum MoryError {
     #[error("{0:?} is not implemented yet")]
     NotImplemented(ToolId),
 
+    /// A password-protected PDF and no password, or a wrong one.
+    #[error("wrong or missing password")]
+    WrongPassword,
+
     #[error("{0}")]
     Other(String),
 }
@@ -72,6 +76,7 @@ impl MoryError {
             MoryError::PackMissing(_) => "packMissing",
             MoryError::CodecMissing(_) => "codecMissing",
             MoryError::NotImplemented(_) => "notImplemented",
+            MoryError::WrongPassword => "wrongPassword",
             MoryError::Other(_) => "other",
         }
     }

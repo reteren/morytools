@@ -188,7 +188,120 @@ fn onnxruntime_map(entry: &str) -> Option<String> {
     }
 }
 
+const TESSDATA_LICENSE: &[(&str, &str)] =
+    &[("LICENSE-tessdata.txt", include_str!("../licenses/tessdata-Apache-2.0.txt"))];
+
 pub const SOURCES: &[Source] = &[
+    // Tesseract's "fast" language models (Apache-2.0), pinned to the 4.1.0
+    // tag; MuPDF's built-in Tesseract reads them (PDF Editor OCR, D-043).
+    Source {
+        id: "ocr-eng",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata",
+        sha256: "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        size: 4_113_088,
+        layout: Layout::File("tessdata/eng.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-rus",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/rus.traineddata",
+        sha256: "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225",
+        size: 3_861_738,
+        layout: Layout::File("tessdata/rus.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-ukr",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/ukr.traineddata",
+        sha256: "d59e53e2bded32f4445f124b4b00240fcac7e8044c003ab822ccb94f0b3db59b",
+        size: 3_825_102,
+        layout: Layout::File("tessdata/ukr.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-deu",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata",
+        sha256: "19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d",
+        size: 1_525_436,
+        layout: Layout::File("tessdata/deu.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-fra",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/fra.traineddata",
+        sha256: "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca",
+        size: 1_130_365,
+        layout: Layout::File("tessdata/fra.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-spa",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata",
+        sha256: "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464",
+        size: 2_294_433,
+        layout: Layout::File("tessdata/spa.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-ita",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/ita.traineddata",
+        sha256: "b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827",
+        size: 2_701_314,
+        layout: Layout::File("tessdata/ita.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-por",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/por.traineddata",
+        sha256: "c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb",
+        size: 1_982_756,
+        layout: Layout::File("tessdata/por.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-pol",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/pol.traineddata",
+        sha256: "c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2",
+        size: 4_765_518,
+        layout: Layout::File("tessdata/pol.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-chi_sim",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/chi_sim.traineddata",
+        sha256: "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
+        size: 2_469_156,
+        layout: Layout::File("tessdata/chi_sim.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-jpn",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/jpn.traineddata",
+        sha256: "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d",
+        size: 2_471_260,
+        layout: Layout::File("tessdata/jpn.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
+    Source {
+        id: "ocr-kor",
+        version: "4.1.0",
+        url: "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/kor.traineddata",
+        sha256: "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2",
+        size: 1_677_415,
+        layout: Layout::File("tessdata/kor.traineddata"),
+        licenses: TESSDATA_LICENSE,
+    },
     // gyan.dev's GPL "essentials" build, mirrored as a pinned GitHub release.
     // 8.0.x on purpose: 8.1+ needs NVENC API 13.1, i.e. an NVIDIA driver ≥ 610
     // (D-029); 8.0 runs NVENC on drivers from 570.

@@ -16,4 +16,5 @@ mory-core.workspace = true
 mory-tools.workspace = true
 mory-sidecar.workspace = true
 mory-shell.workspace = true
+serde.workspace = true
 serde_json.workspace = true

@@ -34,6 +34,16 @@
 //! morytools-cli compress <input> [--strength 0-100] [--size-mb N] [--cpu] [--preset fast|balanced|slow]
 //!                        [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N]
 //!                        [--rate HZ] [--channels 1|2] [-o <output>]
+//! morytools-cli pdf info <in> [--password P] | merge <in…> | split <in> (--ranges 1-3,5|--every N|--each)
+//!                   | pages <in> --keep 3,1-2 [--rotate 90] | rotate <in> 90|180|270 [--pages 1,3]
+//!                   | compress <in> [--level low|recommended|extreme] | repair <in> | pdfa <in>
+//!                   | protect <in> [--user P] [--owner P] [--no-print] [--no-copy] [--no-edit]
+//!                   | unlock <in> --password P | ocr <in> --lang eng+rus
+//!                   | numbers <in> [--format "{n} / {total}"] [--position bottom] [--size N] [--start N] [--from N]
+//!                   | watermark <in> (--text T|--image F) [--opacity 0.3] [--angle 45] [--size N] [--tile]
+//!                   | crop <in> --rect l,t,r,b (shares of the page) [--pages 1,3]
+//!                   | redact <in> --area page,x,y,w,h […] | compare <a> <b>     [-o <output>]
+//!                   (through the MuPDF pack; PDF/A through Ghostscript, OCR with the ocr-<lang> packs)
 //! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook|<ext>] [--all]
 //! ```
 //!
@@ -72,13 +82,14 @@ fn main() -> ExitCode {
         Some("palette") => cmd_palette(&args[1..]),
         Some("sheet") => cmd_sheet(&args[1..]),
         Some("convert") => cmd_convert(&args[1..]),
+        Some("pdf") => cmd_pdf(&args[1..]),
         Some("text") => cmd_text(&args[1..]),
         Some("nobg") => cmd_nobg(&args[1..]),
         Some("pack") => cmd_pack(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind|ext> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | pdf <op> <input> … | menu-preview <kind|ext> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -905,6 +916,201 @@ fn output_size(args: &[String], width: u32, height: u32) -> Result<Option<Output
         return Ok(Some(OutputSize { width, height }));
     }
     Ok(None)
+}
+
+/// 1-based "3,1-2" into 0-based page indices, in that order.
+fn page_list(text: &str, count: usize) -> Result<Vec<u32>, MoryError> {
+    use mory_tools::pdf_editor::{split_groups, SplitMode};
+    Ok(split_groups(SplitMode::Ranges, text, 0, count)?.into_iter().flatten().collect())
+}
+
+/// A camelCase enum value from the command line ("bottomRight", "extreme").
+fn enum_arg<T: serde::de::DeserializeOwned>(value: &str, name: &str) -> Result<T, MoryError> {
+    serde_json::from_value(serde_json::Value::String(value.to_string()))
+        .map_err(|_| MoryError::InvalidParams(format!("{name}: unknown value {value}")))
+}
+
+fn cmd_pdf(args: &[String]) -> Result<(), MoryError> {
+    use mory_tools::pdf_editor::{self as pdf, CompressLevel, PageSource, PdfOp, PdfTools, SplitMode};
+    let op = args.first().map(String::as_str).unwrap_or("");
+    let rest = args.get(1..).unwrap_or(&[]);
+    let inputs: Vec<String> = rest.iter().take_while(|a| !a.starts_with('-')).cloned().collect();
+    let input = inputs.first().cloned().ok_or_else(|| MoryError::InvalidParams("missing input".into()))?;
+    let packs = packs();
+    let tools = PdfTools {
+        mutool: packs.mutool().ok(),
+        ghostscript: packs.ghostscript().ok(),
+        languages: packs.ocr_languages(),
+    };
+    let mutool = tools.mutool.clone().ok_or_else(|| MoryError::PackMissing("mupdf".into()))?;
+    let work = std::env::temp_dir().join("morytools").join(format!("pdf-cli-{}", std::process::id()));
+    let ctx = JobContext::detached();
+    let count = || -> Result<usize, MoryError> {
+        Ok(pdf::info(&mutool, Path::new(&input), None, &work)?.pages.len())
+    };
+    let page = |index, rotate| PageSource::Page { path: input.clone(), index, rotate };
+    let number = |name: &str, default: f32| -> Result<f32, MoryError> {
+        flag_value(rest, name)
+            .map(|v| v.parse().map_err(|_| MoryError::InvalidParams(format!("{name} expects a number"))))
+            .transpose()
+            .map(|v| v.unwrap_or(default))
+    };
+    let op = match op {
+        "info" => {
+            let info = pdf::info(&mutool, Path::new(&input), flag_value(rest, "--password"), &work)?;
+            if info.needs_password {
+                println!("{input}: locked (needs a password)");
+            }
+            for (i, p) in info.pages.iter().enumerate() {
+                println!("page {}: {} x {} pt, rotated {}", i + 1, p.width, p.height, p.rotation);
+            }
+            return Ok(());
+        }
+        "compare" => {
+            let b = inputs.get(1).ok_or_else(|| MoryError::InvalidParams("compare <a> <b>".into()))?;
+            let c = pdf::compare(&mutool, Path::new(&input), Path::new(b), &work, &ctx)?;
+            for ch in &c.removed {
+                println!("- p{}: {}", ch.page + 1, ch.line.text.trim());
+            }
+            for ch in &c.added {
+                println!("+ p{}: {}", ch.page + 1, ch.line.text.trim());
+            }
+            println!("{} removed, {} added", c.removed.len(), c.added.len());
+            return Ok(());
+        }
+        "merge" => {
+            let mut pages = Vec::new();
+            for file in &inputs {
+                let n = pdf::info(&mutool, Path::new(file), None, &work)?.pages.len() as u32;
+                pages.extend((0..n).map(|index| PageSource::Page { path: file.clone(), index, rotate: 0 }));
+            }
+            PdfOp::Assemble { pages }
+        }
+        "pages" => {
+            let keep =
+                flag_value(rest, "--keep").ok_or_else(|| MoryError::InvalidParams("--keep 3,1-2".into()))?;
+            let rotate = parse_u32(rest, "--rotate")?.unwrap_or(0) as i32;
+            PdfOp::Assemble {
+                pages: page_list(keep, count()?)?.into_iter().map(|i| page(i, rotate)).collect(),
+            }
+        }
+        "rotate" => {
+            let angle: i32 = inputs.get(1).and_then(|a| a.parse().ok()).unwrap_or(90);
+            let n = count()?;
+            let chosen = flag_value(rest, "--pages").map(|p| page_list(p, n)).transpose()?;
+            let pages = (0..n as u32)
+                .map(|i| page(i, if chosen.as_ref().is_none_or(|c| c.contains(&i)) { angle } else { 0 }))
+                .collect();
+            PdfOp::Assemble { pages }
+        }
+        "split" => {
+            let (mode, every) = if rest.iter().any(|a| a == "--each") {
+                (SplitMode::Each, 1)
+            } else if let Some(n) = parse_u32(rest, "--every")? {
+                (SplitMode::Every, n)
+            } else {
+                (SplitMode::Ranges, 0)
+            };
+            PdfOp::Split {
+                input: input.clone(),
+                mode,
+                ranges: flag_value(rest, "--ranges").unwrap_or("").into(),
+                every,
+            }
+        }
+        "compress" => PdfOp::Compress {
+            input: input.clone(),
+            level: flag_value(rest, "--level")
+                .map(|l| enum_arg(l, "--level"))
+                .transpose()?
+                .unwrap_or(CompressLevel::Recommended),
+        },
+        "repair" => PdfOp::Repair { input: input.clone() },
+        "pdfa" => PdfOp::PdfA { input: input.clone() },
+        "protect" => PdfOp::Protect {
+            input: input.clone(),
+            user_password: flag_value(rest, "--user").unwrap_or("").into(),
+            owner_password: flag_value(rest, "--owner").unwrap_or("").into(),
+            allow_print: !rest.iter().any(|a| a == "--no-print"),
+            allow_copy: !rest.iter().any(|a| a == "--no-copy"),
+            allow_edit: !rest.iter().any(|a| a == "--no-edit"),
+        },
+        "unlock" => PdfOp::Unlock {
+            input: input.clone(),
+            password: flag_value(rest, "--password").unwrap_or("").into(),
+        },
+        "ocr" => PdfOp::Ocr {
+            input: input.clone(),
+            languages: flag_value(rest, "--lang").unwrap_or("eng").split('+').map(str::to_string).collect(),
+        },
+        "numbers" => {
+            let mut p = pdf::NumberParams::default();
+            if let Some(f) = flag_value(rest, "--format") {
+                p.template = f.into();
+            }
+            if let Some(pos) = flag_value(rest, "--position") {
+                p.position = enum_arg(pos, "--position")?;
+            }
+            p.size = number("--size", p.size)?;
+            p.start = parse_u32(rest, "--start")?.unwrap_or(1);
+            p.range.from = parse_u32(rest, "--from")?.unwrap_or(1);
+            PdfOp::PageNumbers { input: input.clone(), params: p }
+        }
+        "watermark" => {
+            let mut p = pdf::WatermarkParams::default();
+            if let Some(t) = flag_value(rest, "--text") {
+                p.text = t.into();
+            }
+            p.image = flag_value(rest, "--image").map(str::to_string);
+            p.opacity = number("--opacity", p.opacity)?;
+            p.rotation = number("--angle", p.rotation)?;
+            p.size = number("--size", p.size)?;
+            p.tile = rest.iter().any(|a| a == "--tile");
+            PdfOp::Watermark { input: input.clone(), params: p }
+        }
+        "crop" => {
+            let rect: Vec<f32> = flag_value(rest, "--rect")
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|v| v.trim().parse().ok())
+                .collect();
+            let rect: [f32; 4] =
+                rect.try_into().map_err(|_| MoryError::InvalidParams("--rect l,t,r,b".into()))?;
+            let pages =
+                flag_value(rest, "--pages").map(|p| page_list(p, count()?)).transpose()?.unwrap_or_default();
+            PdfOp::Crop { input: input.clone(), pages, rect }
+        }
+        "redact" => {
+            let mut areas = Vec::new();
+            for (i, a) in rest.iter().enumerate() {
+                if a != "--area" {
+                    continue;
+                }
+                let v: Vec<f32> = rest
+                    .get(i + 1)
+                    .map_or("", |s| s.as_str())
+                    .split(',')
+                    .filter_map(|v| v.trim().parse().ok())
+                    .collect();
+                let [page, x, y, width, height] = v[..] else {
+                    return Err(MoryError::InvalidParams("--area page,x,y,w,h".into()));
+                };
+                areas.push(pdf::Area { page: (page as u32).saturating_sub(1), x, y, width, height });
+            }
+            PdfOp::Redact { input: input.clone(), areas }
+        }
+        other => return Err(MoryError::InvalidParams(format!("unknown pdf op {other:?}"))),
+    };
+    let output = flag_value(rest, "-o").map(PathBuf::from).unwrap_or_else(|| {
+        default_output(Path::new(&input), ToolId::PdfEditor).with_extension(op.output_extension())
+    });
+    let out = pdf::run(&op, &output, &tools, &work, &ctx);
+    let _ = std::fs::remove_dir_all(&work);
+    let out = out?;
+    let what =
+        if out.parts > 0 { format!("{} files", out.parts) } else { format!("{} pages", out.pages.len()) };
+    println!("{input} -> {} ({what}, {} bytes)", out.path.display(), out.bytes);
+    Ok(())
 }
 
 /// Prints the Explorer submenu that would be registered for a file kind, or

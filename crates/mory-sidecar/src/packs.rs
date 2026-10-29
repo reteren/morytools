@@ -15,6 +15,7 @@
 //!   ghostscript\   pack.json  bin\gswin64c.exe  bin\gsdll64.dll  Init\  Font\ …
 //!   uniconvertor\  pack.json  uniconvertor.exe  python27.dll  libs\  dlls\ …
 //!   pandoc\        pack.json  bin\pandoc.exe
+//!   ocr-eng\       pack.json  tessdata\eng.traineddata   (one pack per OCR language)
 //!   ...
 //! ```
 //!
@@ -46,6 +47,15 @@ pub const GHOSTSCRIPT: &str = "ghostscript";
 pub const UNICONVERTOR: &str = "uniconvertor";
 /// DocBook: pandoc (Converter 10f).
 pub const PANDOC: &str = "pandoc";
+/// OCR languages for the Tesseract inside MuPDF (PDF Editor), one pack each:
+/// `ocr-<code>` with `tessdata\<code>.traineddata`. Display order.
+pub const OCR_LANGUAGES: &[&str] =
+    &["eng", "rus", "ukr", "deu", "fra", "spa", "ita", "por", "pol", "chi_sim", "jpn", "kor"];
+
+/// The pack id of an OCR language.
+pub fn ocr_pack(lang: &str) -> String {
+    format!("ocr-{lang}")
+}
 
 #[derive(Debug, Clone)]
 pub struct Packs {
@@ -101,6 +111,18 @@ impl Packs {
         } else {
             Err(MoryError::PackMissing(LIBREOFFICE.to_string()))
         }
+    }
+
+    /// Installed OCR languages: code → its `.traineddata`, in display order.
+    pub fn ocr_languages(&self) -> Vec<(String, PathBuf)> {
+        OCR_LANGUAGES
+            .iter()
+            .filter(|l| self.is_installed(&ocr_pack(l)))
+            .map(|l| {
+                (l.to_string(), self.dir(&ocr_pack(l)).join("tessdata").join(format!("{l}.traineddata")))
+            })
+            .filter(|(_, f)| f.is_file())
+            .collect()
     }
 
     pub fn mutool(&self) -> MoryResult<PathBuf> {

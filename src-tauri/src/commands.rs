@@ -22,6 +22,7 @@ use mory_tools::converter::{self, ConvertParams, Target};
 use mory_tools::crop_stretch::{self, AnimationInfo, CropStretchParams};
 use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
+use mory_tools::pdf_editor::{self, Comparison, PageInfo, PdfInfo, PdfOp, PdfTools};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
 use mory_tools::text_styler::{self, Preset, Styled, TextImageParams, TextParams};
@@ -503,6 +504,150 @@ pub async fn convert_file(
         width: size(outcome.width),
         height: size(outcome.height),
     })
+}
+
+// ---------------------------------------------------------------------------
+// PDF Editor
+// ---------------------------------------------------------------------------
+
+/// The programs and OCR languages of the installed packs.
+fn pdf_tools() -> PdfTools {
+    let packs = packs();
+    PdfTools {
+        mutool: packs.mutool().ok(),
+        ghostscript: packs.ghostscript().ok(),
+        languages: packs.ocr_languages(),
+    }
+}
+
+fn pdf_work(job: &str) -> PathBuf {
+    std::env::temp_dir().join("morytools").join(format!("pdf-{}-{job}", std::process::id()))
+}
+
+/// Page sizes of a PDF, or `needsPassword` when it is locked.
+#[tauri::command]
+pub async fn pdf_info(path: String, password: Option<String>) -> Result<PdfInfo, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mutool =
+            pdf_tools().mutool.ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::MUPDF.into()))?;
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let work = pdf_work(&format!("info-{}", CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let info = pdf_editor::info(&mutool, Path::new(&path), password.as_deref(), &work);
+        let _ = fs::remove_dir_all(&work);
+        info
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Pages as pictures for the thumbnails (all of them) or the page view
+/// (`page`, 0-based). Cached per file, size, change time and dpi: the
+/// editor's versions never change once written.
+#[tauri::command]
+pub async fn pdf_render(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    path: String,
+    dpi: u32,
+    page: Option<u32>,
+) -> Result<Vec<String>, MoryError> {
+    run_job(&app, &state, &job_id, move |ctx| {
+        use std::hash::{Hash, Hasher};
+        let mutool =
+            pdf_tools().mutool.ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::MUPDF.into()))?;
+        let meta = fs::metadata(&path)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&path, meta.len(), meta.modified().ok(), dpi, page).hash(&mut h);
+        let dir = std::env::temp_dir()
+            .join("morytools")
+            .join(format!("pdf-render-{}", std::process::id()))
+            .join(format!("{:016x}", h.finish()));
+        let done = dir.join("done");
+        if !done.is_file() {
+            let _ = fs::remove_dir_all(&dir);
+            pdf_editor::render(&mutool, Path::new(&path), &dir, dpi, page, ctx)?;
+            fs::write(&done, b"")?;
+        }
+        let mut files: Vec<(u32, PathBuf)> = fs::read_dir(&dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.strip_prefix("p-")?.parse().ok()?, p)))
+            .collect();
+        files.sort_by_key(|(n, _)| *n);
+        Ok(files.into_iter().map(|(_, p)| p.to_string_lossy().into_owned()).collect())
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfStaged {
+    pub path: String,
+    pub bytes: u64,
+    pub pages: Vec<PageInfo>,
+    pub parts: u32,
+}
+
+/// Every PDF Editor action: a new staged file (a PDF, or Split's zip).
+#[tauri::command]
+pub async fn pdf_edit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    op: PdfOp,
+) -> Result<PdfStaged, MoryError> {
+    let stem = op.input().map(|p| Staging::original_stem(Path::new(p))).unwrap_or_else(|| "document".into());
+    let output = state.staging.new_file(&stem, op.output_extension());
+    let work = pdf_work(&job_id);
+    let w = work.clone();
+    let result =
+        run_job(&app, &state, &job_id, move |ctx| pdf_editor::run(&op, &output, &pdf_tools(), &w, ctx)).await;
+    let _ = fs::remove_dir_all(&work);
+    let outcome = result?;
+    Ok(PdfStaged {
+        path: outcome.path.to_string_lossy().into_owned(),
+        bytes: outcome.bytes,
+        pages: outcome.pages,
+        parts: outcome.parts,
+    })
+}
+
+/// Compare PDF: lines only in `a` (removed) and only in `b` (added).
+#[tauri::command]
+pub async fn pdf_compare(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    a: String,
+    b: String,
+) -> Result<Comparison, MoryError> {
+    let work = pdf_work(&job_id);
+    let w = work.clone();
+    let result = run_job(&app, &state, &job_id, move |ctx| {
+        let mutool =
+            pdf_tools().mutool.ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::MUPDF.into()))?;
+        pdf_editor::compare(&mutool, Path::new(&a), Path::new(&b), &w, ctx)
+    })
+    .await;
+    let _ = fs::remove_dir_all(&work);
+    result
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrLanguage {
+    pub code: &'static str,
+    pub installed: bool,
+}
+
+/// Every OCR language morytools offers, in display order.
+#[tauri::command]
+pub fn pdf_languages() -> Vec<OcrLanguage> {
+    let installed = packs().ocr_languages();
+    mory_sidecar::packs::OCR_LANGUAGES
+        .iter()
+        .map(|code| OcrLanguage { code, installed: installed.iter().any(|(c, _)| c == code) })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

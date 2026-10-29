@@ -31,6 +31,7 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
                 && match tool {
                     mory_core::ToolId::Upscale => upscale_ready,
                     mory_core::ToolId::RemoveBackground => nobg_ready,
+                    mory_core::ToolId::PdfEditor => packs.is_installed(mory_sidecar::packs::MUPDF),
                     // Something this file converts into with the packs at hand.
                     mory_core::ToolId::Converter => mory_tools::converter::targets(ext)
                         .iter()

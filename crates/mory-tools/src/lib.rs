@@ -17,6 +17,7 @@ pub mod crop_stretch;
 pub mod ico_generator;
 pub mod imageio;
 pub mod metadata;
+pub mod pdf_editor;
 pub mod pixel_art;
 pub mod remove_bg;
 pub mod sprite_sheet;
@@ -42,7 +43,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(SpriteSheet, ToolStatus::Preview, 9),
         entry(TextStyler, ToolStatus::Preview, 9),
         entry(Converter, ToolStatus::Preview, 10),
-        entry(PdfEditor, ToolStatus::Planned, 11),
+        entry(PdfEditor, ToolStatus::Preview, 11),
         entry(Editor, ToolStatus::Planned, 14),
     ]
 }
@@ -69,6 +70,8 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
             RASTER.contains(&ext.as_str()) || av::compress::VIDEO_EXTENSIONS.contains(&ext.as_str())
         }
         ToolId::Metadata => metadata::IMAGE_EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
+        // Through the MuPDF pack; the caller checks it is installed.
+        ToolId::PdfEditor => ext == "pdf",
         _ => false,
     }
 }
@@ -97,6 +100,7 @@ mod tests {
         assert!(!super::opens(Metadata, "gif") && !super::opens(Metadata, "pdf"));
         assert!(super::opens(IcoGenerator, "svg") && super::opens(IcoGenerator, "CUR"));
         assert!(!super::opens(IcoGenerator, "mp4"));
+        assert!(super::opens(PdfEditor, "PDF") && !super::opens(PdfEditor, "xps"));
     }
 
     #[test]

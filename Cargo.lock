@@ -3020,6 +3020,7 @@ dependencies = [
  "mory-shell",
  "mory-sidecar",
  "mory-tools",
+ "serde",
  "serde_json",
 ]
 
