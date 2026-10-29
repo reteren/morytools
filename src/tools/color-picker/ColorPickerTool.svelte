@@ -21,7 +21,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { onFiles, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, PaletteColor } from '../../lib/types'
+  import type { FileInfo, PaletteColor, SimilarColors } from '../../lib/types'
   import { contrast, format, FORMATS, hex, oklch, parseHex, sortHue, type Rgb } from './color'
 
   interface Item {
@@ -34,6 +34,8 @@
   const ZOOM = 12 // screen px per picture pixel in the loupe
   const HISTORY_KEY = 'morytools.colorPicker.history'
   const HISTORY_MAX = 20
+  const SIMILAR_KEY = 'morytools.colorPicker.similar'
+  const SIMILAR_COUNTS = [3, 5, 8] as const
   const EXPORTS = ['png', 'gpl', 'ase', 'hex', 'css', 'json'] as const
   type ExportFormat = (typeof EXPORTS)[number]
   type SortBy = 'share' | 'hue' | 'lightness'
@@ -54,6 +56,13 @@
   let exportFormat = $state<ExportFormat>('gpl')
   let paletteBusy = $state(false)
   let capturing = $state(false)
+  let similarCount = $state<number>(loadSimilarCount())
+  let showSimilar = $state(true)
+  /** Shades near the picked colour on the current picture. */
+  let similar = $state<{ path: string; key: string; result: SimilarColors } | null>(null)
+  let dimCanvas = $state<HTMLCanvasElement>()
+  let similarTimer: ReturnType<typeof setTimeout> | null = null
+  let similarJob: string | null = null
   let paletteTimer: ReturnType<typeof setTimeout> | null = null
   let paletteJob: string | null = null
   let source: HTMLImageElement | null = null
@@ -91,6 +100,8 @@
       off()
       if (paletteTimer) clearTimeout(paletteTimer)
       if (paletteJob) void ipc.cancelJob(paletteJob)
+      if (similarTimer) clearTimeout(similarTimer)
+      if (similarJob) void ipc.cancelJob(similarJob)
     }
   })
 
@@ -257,6 +268,74 @@
     }
   }
 
+  // ---- similar colours --------------------------------------------------------------
+
+  function loadSimilarCount(): number {
+    const n = Number(localStorage.getItem(SIMILAR_KEY))
+    return (SIMILAR_COUNTS as readonly number[]).includes(n) ? n : 5
+  }
+
+  function setSimilarCount(n: number): void {
+    similarCount = n
+    try {
+      localStorage.setItem(SIMILAR_KEY, String(n))
+    } catch {}
+  }
+
+  // Picking a colour (or another picture, or another count) looks for its
+  // shades on the picture; only the latest request's answer is kept.
+  $effect(() => {
+    const path = current?.info.path
+    const c = color
+    const n = similarCount
+    if (similarTimer) clearTimeout(similarTimer)
+    if (!path || !c) {
+      similar = null
+      return
+    }
+    const key = `${path}|${hex(c)}|${n}`
+    if (similar?.key === key) return
+    similarTimer = setTimeout(() => void findSimilar(path, c, n, key), 120)
+  })
+
+  async function findSimilar(path: string, c: Rgb, n: number, key: string): Promise<void> {
+    if (similarJob) void ipc.cancelJob(similarJob)
+    const jobId = ipc.newJobId('color-picker')
+    similarJob = jobId
+    try {
+      const result = await ipc.colorSimilar(jobId, path, [c.r, c.g, c.b], n)
+      if (similarJob === jobId) similar = { path, key, result }
+    } catch (e) {
+      const err = ipc.asMoryError(e)
+      if (err.code !== 'cancelled' && similarJob === jobId) toast(errorText(err))
+    } finally {
+      if (similarJob === jobId) similarJob = null
+    }
+  }
+
+  // The dimming over everything that is not similar: the scrim colour kept
+  // where the mask is opaque. (CSS and SVG masks do not take the asset
+  // protocol's pictures in WebView2; a canvas does.)
+  $effect(() => {
+    const cv = dimCanvas
+    const mask = similar?.result.mask
+    if (!cv || !mask) return
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.src = ipc.fileUrl(mask)
+    img.decode().then(() => {
+      if (similar?.result.mask !== mask) return
+      cv.width = img.naturalWidth
+      cv.height = img.naturalHeight
+      const ctx = cv.getContext('2d')!
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.fillStyle = getComputedStyle(cv).getPropertyValue('--scrim-1')
+      ctx.fillRect(0, 0, cv.width, cv.height)
+      ctx.globalCompositeOperation = 'destination-in'
+      ctx.drawImage(img, 0, 0)
+    }, () => {})
+  })
+
   // ---- palette ----------------------------------------------------------------------
 
   function paletteChanged(): void {
@@ -370,6 +449,10 @@
             onpointerleave={() => { loupe = null; hover = null }}
             onclick={pick}
           ></svg>
+          {#if showSimilar && similar && similar.path === current.info.path}
+            <!-- Everything but the similar pixels is dimmed: the mask is opaque there. -->
+            <canvas class="dim" bind:this={dimCanvas}></canvas>
+          {/if}
         </ImageCanvas>
       {/key}
       {#if loupe}
@@ -401,6 +484,38 @@
       </section>
     {:else}
       <p class="small muted">{current ? t('color.clickToPick') : t('color.openPicture')}</p>
+    {/if}
+
+    {#if color && current}
+      <section class="similar">
+        <div class="row-head">
+          <span class="label">{t('color.similar')}</span>
+          <div class="segments" role="group" aria-label={t('color.similar')}>
+            {#each SIMILAR_COUNTS as n (n)}
+              <button class="btn" class:primary={similarCount === n} onclick={() => setSimilarCount(n)}>{n}</button>
+            {/each}
+          </div>
+        </div>
+        {#if similar && similar.path === current.info.path}
+          {#if similar.result.colors.length === 0}
+            <p class="small muted">{t('color.similarNone')}</p>
+          {:else}
+            <div class="shades" style:grid-template-columns="repeat({similarCount > 5 ? 4 : similarCount}, 1fr)">
+              {#each similar.result.colors as c (c.rgb.join())}
+                {@const code = hex({ r: c.rgb[0], g: c.rgb[1], b: c.rgb[2] })}
+                <button class="shade" title={t('color.copyTip')} onclick={() => copyText(code)}>
+                  <span class="chip-big" style:background={code}></span>
+                  <span class="mono">{code}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <label class="check">
+            <input type="checkbox" bind:checked={showSimilar} />
+            <span>{t('color.similarShow', { n: (similar.result.coverage * 100).toFixed(1) })}</span>
+          </label>
+        {/if}
+      </section>
     {/if}
 
     {#if color && compareWith && ratio !== null}
@@ -572,6 +687,14 @@
     width: 100%;
     height: 100%;
     cursor: crosshair;
+  }
+
+  .dim {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
   }
 
   .loupe {
@@ -751,6 +874,51 @@
 
   .pal .muted {
     margin-inline-start: auto;
+  }
+
+  .segments {
+    display: flex;
+    gap: 4px;
+  }
+
+  .segments .btn {
+    min-width: 34px;
+    padding: 2px 8px;
+  }
+
+  .shades {
+    display: grid;
+    gap: 6px;
+  }
+
+  .shade {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 2px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text-2);
+    cursor: copy;
+  }
+
+  .shade:hover {
+    background: var(--hover);
+  }
+
+  .chip-big {
+    height: 28px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--r-sm);
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
   }
 
   .export {

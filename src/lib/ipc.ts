@@ -30,6 +30,7 @@ import {
   type IcoEntry,
   type MetadataReport,
   type PaletteColor,
+  type SimilarColors,
   type Atlas,
   type ConvertParams,
   type ConvertTarget,
@@ -144,6 +145,9 @@ export const colorPalette = (jobId: string, input: string, params: PaletteParams
   invoke<PaletteColor[]>('color_palette', { jobId, input, params })
 
 /** The palette as a staged file in `format` (png, gpl, ase, hex, css, json). */
+export const colorSimilar = (jobId: string, input: string, rgb: [number, number, number], count: number) =>
+  invoke<SimilarColors>('color_similar', { jobId, input, rgb, count })
+
 export const paletteExport = (colors: PaletteColor[], name: string, format: string) =>
   invoke<StagedResult>('palette_export', { colors, name, format })
 

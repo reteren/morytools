@@ -270,6 +270,88 @@ pub fn palette(input: &Path, params: &PaletteParams, ctx: &JobContext) -> MoryRe
     palette_of(&img, params, ctx)
 }
 
+// ---- similar colours -------------------------------------------------------------------
+
+/// How far (OKLab distance) a pixel may be from the picked colour to count
+/// as similar; the highlight fades out up to `FADE` × that.
+pub const SIMILAR_RADIUS: f64 = 0.1;
+const FADE: f64 = 1.5;
+/// Long side of the highlight mask; the UI stretches it over the picture.
+const MASK_SIDE: u32 = 1024;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Similar {
+    /// Shades among the similar pixels, darkest first; `share` is their
+    /// part of the similar pixels.
+    pub colors: Vec<PaletteColor>,
+    /// Part of the picture's opaque pixels that is similar, 0–1.
+    pub coverage: f64,
+}
+
+/// Colours of the picture close to `rgb`: up to `count` shades of them, and
+/// at `mask` a PNG of the picture's shape whose alpha is opaque where
+/// pixels are not similar (the UI dims there) and clear where they are.
+pub fn similar_of(
+    img: &RgbaImage,
+    rgb: [u8; 3],
+    count: u32,
+    mask: Option<&Path>,
+    ctx: &JobContext,
+) -> MoryResult<Similar> {
+    if !(1..=MAX_COLORS).contains(&count) {
+        return Err(MoryError::InvalidParams(format!("colors must be 1–{MAX_COLORS}")));
+    }
+    let target = oklab(rgb);
+    let distance = |p: [u8; 3]| dist2(&oklab(p), &target).sqrt();
+    let pixels = samples(img, false);
+    let opaque = pixels.len().max(1);
+    let near: Vec<[f64; 3]> =
+        pixels.into_iter().filter(|&p| distance(p) <= SIMILAR_RADIUS).map(oklab).collect();
+    ctx.progress(0.2);
+    let mut colors: Vec<PaletteColor> = if near.is_empty() {
+        Vec::new()
+    } else {
+        let total = near.len() as f64;
+        kmeans(&near, count as usize, ctx)?
+            .into_iter()
+            .map(|(c, n)| PaletteColor { rgb: from_oklab(c), share: n as f64 / total })
+            .collect()
+    };
+    colors.sort_by(|a, b| oklab(a.rgb)[0].total_cmp(&oklab(b.rgb)[0]));
+    colors.dedup_by_key(|c| c.rgb);
+    if let Some(mask) = mask {
+        let small = if img.width().max(img.height()) > MASK_SIDE {
+            imageops::thumbnail(img, scaled(img.width(), img), scaled(img.height(), img))
+        } else {
+            img.clone()
+        };
+        let alpha = RgbaImage::from_fn(small.width(), small.height(), |x, y| {
+            let Rgba([r, g, b, a]) = *small.get_pixel(x, y);
+            let t = if a < 128 {
+                1.0
+            } else {
+                let d = distance([r, g, b]);
+                ((d - SIMILAR_RADIUS) / (SIMILAR_RADIUS * (FADE - 1.0))).clamp(0.0, 1.0)
+            };
+            Rgba([255, 255, 255, (t * 255.0).round() as u8])
+        });
+        alpha.save(mask).map_err(imageio::img_err)?;
+    }
+    ctx.progress(1.0);
+    Ok(Similar { colors, coverage: near.len() as f64 / opaque as f64 })
+}
+
+fn scaled(side: u32, img: &RgbaImage) -> u32 {
+    let long = img.width().max(img.height());
+    ((u64::from(side) * u64::from(MASK_SIDE) / u64::from(long)) as u32).max(1)
+}
+
+pub fn similar(input: &Path, rgb: [u8; 3], count: u32, mask: &Path, ctx: &JobContext) -> MoryResult<Similar> {
+    let img = imageio::load_oriented(input)?.to_rgba8();
+    similar_of(&img, rgb, count, Some(mask), ctx)
+}
+
 // ---- export ----------------------------------------------------------------------------
 
 /// Palette file formats, by extension.
@@ -411,6 +493,25 @@ mod tests {
             palette_of(&img, &params(1, PaletteMethod::Kmeans), &JobContext::detached()),
             Err(MoryError::InvalidParams(_))
         ));
+    }
+
+    #[test]
+    fn similar_finds_shades_near_the_pick_and_masks_the_rest() {
+        // Two reds close to each other, a blue far away.
+        let img = RgbaImage::from_fn(90, 10, |x, _| match x {
+            0..30 => Rgba([200, 30, 40, 255]),
+            30..60 => Rgba([170, 20, 30, 255]),
+            _ => Rgba([30, 60, 220, 255]),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mask = dir.path().join("m.png");
+        let s = similar_of(&img, [190, 25, 35], 3, Some(&mask), &JobContext::detached()).unwrap();
+        assert_eq!(s.colors.len(), 2);
+        assert_eq!(s.colors[0].rgb, [170, 20, 30]); // darkest first
+        assert!((s.coverage - 2.0 / 3.0).abs() < 0.02);
+        let m = image::open(&mask).unwrap().to_rgba8();
+        assert_eq!(m.get_pixel(5, 5)[3], 0);
+        assert_eq!(m.get_pixel(80, 5)[3], 255);
     }
 
     #[test]

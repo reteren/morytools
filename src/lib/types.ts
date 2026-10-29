@@ -352,6 +352,16 @@ export interface PaletteColor {
   share: number
 }
 
+/** Shades of a picture close to a picked colour (`color_similar`). */
+export interface SimilarColors {
+  /** Darkest first; `share` is the part of the similar pixels. */
+  colors: PaletteColor[]
+  /** Part of the picture's opaque pixels that is similar, 0–1. */
+  coverage: number
+  /** Staged PNG whose alpha is opaque where pixels are not similar. */
+  mask: string
+}
+
 // ---- Metadata (mirrors `mory_tools::metadata`) ----------------------------------
 
 export type StripMode = 'all' | 'gps' | 'camera' | 'keep-copyright'

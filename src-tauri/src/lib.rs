@@ -105,6 +105,7 @@ pub fn run() {
             commands::ico_entries,
             commands::metadata_read,
             commands::color_palette,
+            commands::color_similar,
             commands::text_styles,
             commands::style_text,
             commands::text_render,

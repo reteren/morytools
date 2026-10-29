@@ -759,6 +759,32 @@ pub async fn color_palette(
     run_job(&app, &state, &job_id, move |ctx| color_picker::palette(Path::new(&input), &params, ctx)).await
 }
 
+/// Shades of the picture close to `rgb`, and a staged mask of where they are.
+#[tauri::command]
+pub async fn color_similar(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    rgb: [u8; 3],
+    count: u32,
+) -> Result<SimilarColors, MoryError> {
+    let mask = state.staging.new_file("similar", "png");
+    run_job(&app, &state, &job_id, move |ctx| {
+        let similar = color_picker::similar(Path::new(&input), rgb, count, &mask, ctx)?;
+        Ok(SimilarColors { similar, mask: mask.to_string_lossy().into_owned() })
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimilarColors {
+    #[serde(flatten)]
+    pub similar: color_picker::Similar,
+    pub mask: String,
+}
+
 /// A palette as a staged file: `format` is one of `color_picker::EXPORT_FORMATS`.
 #[tauri::command]
 pub fn palette_export(
