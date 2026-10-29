@@ -15,6 +15,7 @@
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
+  import PdfEditorTool from '../tools/pdf-editor/PdfEditorTool.svelte'
   import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
   import SpriteSheetTool from '../tools/sprite-sheet/SpriteSheetTool.svelte'
   import TextStylerTool from '../tools/text-styler/TextStylerTool.svelte'
@@ -58,6 +59,8 @@
       <ConverterTool />
     {:else if tool === 'text-styler'}
       <TextStylerTool />
+    {:else if tool === 'pdf-editor'}
+      <PdfEditorTool />
     {:else}
       <Planned {tool} />
     {/if}

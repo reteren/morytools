@@ -7,6 +7,11 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import {
   EVENTS,
+  type OcrLanguage,
+  type PdfComparison,
+  type PdfInfo,
+  type PdfOp,
+  type PdfStaged,
   type AnimationInfo,
   type MediaInfo,
   type CompressDefaults,
@@ -180,6 +185,16 @@ export const videoStrip = (path: string, durationMs: number, count: number) =>
   invoke<string[]>('video_strip', { path, durationMs, count })
 
 /** Bounding box of non-transparent pixels; null if fully transparent or opaque. */
+// ---- PDF Editor -------------------------------------------------------------
+
+export const pdfInfo = (path: string, password: string | null = null) => invoke<PdfInfo>('pdf_info', { path, password })
+/** Page pictures: all pages, or one (0-based `page`) for the page view. */
+export const pdfRender = (jobId: string, path: string, dpi: number, page: number | null = null) =>
+  invoke<string[]>('pdf_render', { jobId, path, dpi, page })
+export const pdfEdit = (jobId: string, op: PdfOp) => invoke<PdfStaged>('pdf_edit', { jobId, op })
+export const pdfCompare = (jobId: string, a: string, b: string) => invoke<PdfComparison>('pdf_compare', { jobId, a, b })
+export const pdfLanguages = () => invoke<OcrLanguage[]>('pdf_languages')
+
 // ---- saving -----------------------------------------------------------------
 
 export const saveResult = (args: {

@@ -50,6 +50,11 @@ export function locale(): LocaleCode {
   return active
 }
 
+/** Windows display languages (BCP 47), for dates and numbers in content. */
+export function systemLocales(): string[] {
+  return [...systemTags]
+}
+
 export function setLanguage(value: string | null | undefined): void {
   const next: LanguageSetting =
     value !== null && value !== undefined && (value === 'system' || value in DICTS)

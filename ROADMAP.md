@@ -275,13 +275,17 @@
 
 Отдельный тул с большинством функций iLovePDF. Конвертации в Word/Excel и обратно живут в Converter. Спека: `docs/tools/pdf-editor.md`.
 
-- [ ] Merge, Split, Remove / Extract pages, Organize (перетаскивание миниатюр), Rotate
-- [ ] Compress PDF, Repair, PDF/A
-- [ ] Page numbers, Watermark, Crop PDF
-- [ ] Edit PDF (текст, картинки, фигуры поверх страницы), Sign (визуальная подпись), Redact
-- [ ] Protect / Unlock (пароль)
-- [ ] OCR (Tesseract, пакет языков)
-- [ ] Compare PDF
+- [x] Merge, Split, Remove / Extract pages, Organize (перетаскивание миниатюр), Rotate
+- [x] Compress PDF, Repair, PDF/A
+- [x] Page numbers, Watermark, Crop PDF
+- [x] Edit PDF (текст, картинки, фигуры поверх страницы), Sign (визуальная подпись), Redact
+- [x] Protect / Unlock (пароль)
+- [x] OCR (Tesseract, пакет языков)
+- [x] Compare PDF
+
+Всё через пакет MuPDF (`mutool`), PDF/A — Ghostscript, языки OCR — пакеты `ocr-<код>` (D-043); как сделано — `docs/tools/pdf-editor.md`.
+
+**Итог фазы (0.5.8, 2026-10-29):** все функции таблицы спеки работают из окна и CLI; проверено unit- и интеграционными тестами на настоящем `mutool` и в окне через CDP (`docs/KNOWN-ISSUES.md`). Отдельного критерия «Готово, когда» у фазы не было — закрыта по строке карты «Тулы iLovePDF локально». Руками автора не проверено то, что перечислено в KNOWN-ISSUES.
 
 ---
 

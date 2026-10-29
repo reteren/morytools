@@ -32,8 +32,6 @@
 | `image_dds` 0.7 (+ `intel_tex_2`, ISPC Texture Compressor) | DDS с BCn | MIT | 10 |
 | `psd` 0.3 | чтение PSD (сведённая картинка) | MIT | 10 |
 | Windows Imaging Component | чтение HEIC / AVIF кодеками Windows | часть Windows | 10 |
-| `pdfium-render` + PDFium | PDF | Apache-2.0 / MIT + BSD-3 | 10–11 |
-| `lopdf` | структура PDF | MIT | 11 |
 
 ## Пакеты (отдельные программы)
 
@@ -47,7 +45,8 @@
 | `uniconvertor` | UniConvertor 2.0rc5 — официальный MSI «win64 headless» sK1 project (https://sk1project.net/uc2/), административная распаковка; SK, SK1, FIG, CGM | **AGPL-3.0**; `LICENSE-UniConvertor.rtf` в пакете; отдельный процесс (D-003) |
 | `pandoc` | pandoc 3.12.1 — официальный zip (https://github.com/jgm/pandoc/releases/tag/3.12.1); DocBook | **GPL-2.0-or-later**; `LICENSE-pandoc.rtf`, `COPYRIGHT-pandoc.txt` в пакете; отдельный процесс (D-003) |
 | `calibre` | Calibre 9.17.0 — официальный MSI Kovid Goyal (https://github.com/kovidgoyal/calibre/releases/tag/v9.17.0), административная распаковка; электронные книги | **GPL-3.0**; `LICENSE-Calibre.txt` в пакете; отдельный процесс (D-003) |
-| `mupdf` | MuPDF 1.28.5 `mutool.exe` — Artifex (https://mupdf.com) | **AGPL-3.0**; `LICENSE-MuPDF.txt` в пакете; отдельный процесс (D-003), с GPL-3 приложения совместимо |
+| `mupdf` | MuPDF 1.28.5 `mutool.exe` — Artifex (https://mupdf.com); Converter и весь PDF Editor, включая встроенный Tesseract для OCR (D-043) | **AGPL-3.0**; `LICENSE-MuPDF.txt` в пакете; отдельный процесс (D-003), с GPL-3 приложения совместимо |
+| `ocr-<код>` | языки OCR — `*.traineddata` из tessdata_fast 4.1.0 (https://github.com/tesseract-ocr/tessdata_fast): eng, rus, ukr, deu, fra, spa, ita, por, pol, chi_sim, jpn, kor | **Apache-2.0**; `LICENSE-tessdata.txt` в пакете |
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
 | `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |
 | `onnxruntime` | ONNX Runtime 1.24.4 с DirectML — колесо `onnxruntime-directml` с PyPI (Microsoft) | MIT (+ ThirdPartyNotices из колеса) |
@@ -62,8 +61,6 @@
 | `mupdf` (`mutool`) | XPS → PDF | AGPL-3.0 |
 | `uniconvertor` | SK, SK1, FIG, CGM | AGPL-3.0 |
 | `pandoc` | DocBook | GPL-2.0+ |
-| `qpdf` | шифрование, repair | Apache-2.0 |
-| `tesseract` + языки | OCR | Apache-2.0 |
 | `exiftool` | полный доступ к метаданным | Artistic / GPL |
 | `heif` (libheif) | чтение HEIC | LGPL-3.0 |
 

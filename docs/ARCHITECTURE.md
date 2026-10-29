@@ -93,7 +93,8 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
   realesrgan\        pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin  LICENSE*
   onnxruntime\       pack.json  bin\onnxruntime.dll  bin\DirectML.dll  LICENSE*
   birefnet\          pack.json  models\birefnet.onnx  LICENSE-BiRefNet.txt
-  libreoffice\  calibre\  inkscape\  ghostscript\  tesseract\  qpdf\  gifsicle\  exiftool\
+  libreoffice\  calibre\  inkscape\  ghostscript\  mupdf\  uniconvertor\  pandoc\
+  ocr-eng\  ocr-rus\ …  pack.json  tessdata\<код>.traineddata   (языки OCR, по пакету на язык)
 ```
 
 `pack.json`: `{ id, version, files: [{ path, sha256 }], licenses: [...], size }`. Источник — GitHub Releases этого репозитория (пока он приватный, скачивание не работает → «Установить из файла…»). Скачивание учитывает «Разрешить сеть». Хеши проверяются до распаковки.

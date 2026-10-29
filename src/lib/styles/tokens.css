@@ -47,6 +47,14 @@
   --ico-preview-dark: #202020;
   --ico-preview-dark-text: #e8e8e8;
 
+  /* ---- PDF Editor: the document's own colours, not themed ------------- */
+  --pdf-paper: #ffffff;
+  --pdf-paper-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  /* Redaction comes out black in the file; the preview shows it so. */
+  --pdf-redact: rgb(0 0 0 / 0.75);
+  --pdf-removed: rgb(229 72 77 / 0.32);
+  --pdf-added: rgb(48 164 108 / 0.32);
+
   /* ---- status -------------------------------------------------------- */
 
 

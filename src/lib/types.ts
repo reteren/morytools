@@ -561,3 +561,131 @@ export interface TextImageParams {
   width: number | null
   height: number | null
 }
+
+// ---- PDF Editor (crates/mory-tools/src/pdf_editor) ----------------------------
+
+/** A page as shown: points after its rotation. */
+export interface PdfPage {
+  width: number
+  height: number
+  rotation: number
+}
+
+export interface PdfInfo {
+  pages: PdfPage[]
+  needsPassword: boolean
+}
+
+export type PdfPageSource =
+  | { kind: 'page'; path: string; index: number; rotate: number }
+  | { kind: 'blank'; width: number; height: number }
+
+export type PdfSplitMode = 'ranges' | 'every' | 'each'
+export type PdfCompressLevel = 'low' | 'recommended' | 'extreme'
+export type PdfFont = 'sans' | 'serif' | 'mono' | 'script'
+export type PdfAnchor = 'left' | 'center' | 'right'
+export type PdfPosition =
+  | 'topLeft'
+  | 'top'
+  | 'topRight'
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'bottomLeft'
+  | 'bottom'
+  | 'bottomRight'
+export type Rgb = [number, number, number]
+
+/** Drawn onto a page; x / y in points from the page's top-left as shown. */
+export type PdfMark =
+  | { kind: 'text'; page: number; x: number; y: number; size: number; text: string; font: PdfFont; anchor: PdfAnchor; color: Rgb; opacity: number; rotation: number }
+  | { kind: 'image'; page: number; x: number; y: number; width: number; height: number; path: string; opacity: number; rotation: number }
+  | { kind: 'rect' | 'ellipse'; page: number; x: number; y: number; width: number; height: number; stroke: Rgb | null; fill: Rgb | null; lineWidth: number; opacity: number; rotation: number }
+  | { kind: 'line'; page: number; x1: number; y1: number; x2: number; y2: number; color: Rgb; lineWidth: number; opacity: number }
+  | { kind: 'ink'; page: number; strokes: [number, number][][]; color: Rgb; lineWidth: number; opacity: number }
+
+export interface PdfArea {
+  page: number
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PdfPageRange {
+  from: number
+  to: number | null
+}
+
+export interface PdfNumberParams {
+  position: PdfPosition
+  margin: number
+  template: string
+  size: number
+  color: Rgb
+  font: PdfFont
+  start: number
+  range: PdfPageRange
+}
+
+export interface PdfWatermarkParams {
+  text: string
+  image: string | null
+  size: number
+  scale: number
+  color: Rgb
+  font: PdfFont
+  opacity: number
+  rotation: number
+  position: PdfPosition
+  tile: boolean
+  range: PdfPageRange
+}
+
+export type PdfOp =
+  | { op: 'assemble'; pages: PdfPageSource[] }
+  | { op: 'split'; input: string; mode: PdfSplitMode; ranges: string; every: number }
+  | { op: 'compress'; input: string; level: PdfCompressLevel }
+  | { op: 'repair'; input: string }
+  | { op: 'pdfA'; input: string }
+  | { op: 'protect'; input: string; userPassword: string; ownerPassword: string; allowPrint: boolean; allowCopy: boolean; allowEdit: boolean }
+  | { op: 'unlock'; input: string; password: string }
+  | { op: 'ocr'; input: string; languages: string[] }
+  | { op: 'crop'; input: string; pages: number[]; rect: [number, number, number, number] }
+  | { op: 'pageNumbers'; input: string; params: PdfNumberParams }
+  | { op: 'watermark'; input: string; params: PdfWatermarkParams }
+  | { op: 'stamp'; input: string; marks: PdfMark[] }
+  | { op: 'redact'; input: string; areas: PdfArea[] }
+
+export interface PdfStaged {
+  path: string
+  bytes: number
+  /** Empty for Split's zip and for a locked (Protect) result. */
+  pages: PdfPage[]
+  parts: number
+}
+
+export interface PdfTextLine {
+  text: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PdfChange {
+  page: number
+  line: PdfTextLine
+}
+
+export interface PdfComparison {
+  removed: PdfChange[]
+  added: PdfChange[]
+  pagesA: PdfPage[]
+  pagesB: PdfPage[]
+}
+
+export interface OcrLanguage {
+  code: string
+  installed: boolean
+}
