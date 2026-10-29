@@ -54,6 +54,7 @@
     newKey,
     placeStrokes,
     planIsIdentity,
+    PICTURE_EXTENSIONS,
     rgbToHex,
     type PageTool,
     type PlanEntry,
@@ -195,7 +196,9 @@
   // ---- intake -------------------------------------------------------------------
 
   async function add(files: FileInfo[]): Promise<void> {
+    const pictures = files.filter((f) => f.kind === 'image' || f.kind === 'animated')
     for (const info of files) {
+      if (pictures.includes(info)) continue
       if (info.ext !== 'pdf') {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
         continue
@@ -226,6 +229,44 @@
       await loadInfo(docs[docs.length - 1]!)
     }
     if (docs.length > 0 && selected >= docs.length) selected = docs.length - 1
+    if (pictures.length > 0) await fromPictures(pictures)
+  }
+
+  /** Pictures dropped together become one new PDF, a page each, in their order. */
+  async function fromPictures(pictures: FileInfo[]): Promise<void> {
+    const first = pictures[0]!
+    const d: Doc = {
+      id: ++docId,
+      name: first.name.replace(/\.[^.]+$/, '.pdf'),
+      source: first.path,
+      locked: false,
+      unknown: false,
+      made: true,
+      versions: [{ path: first.path, pages: [] }],
+      at: 0,
+      plan: [],
+      marks: [],
+      areas: [],
+      exported: null,
+      savedPath: null,
+      exportSavedPath: null,
+      error: null,
+      busy: false,
+      progress: 0,
+      jobId: null,
+      cancelling: false,
+    }
+    histories.set(d.id, new History())
+    docs.push(d)
+    const added = docs[docs.length - 1]!
+    selected = docs.length - 1
+    const pages = pictures.map((f) => ({ kind: 'image' as const, path: f.path }))
+    if (await runOp(added, { op: 'assemble', pages }, 'version')) {
+      // The new PDF is the document's start: no undo back to the picture.
+      added.versions.splice(0, added.at)
+      added.at = 0
+      histories.get(added.id)?.clear()
+    }
   }
 
   async function loadInfo(d: Doc): Promise<void> {
@@ -476,19 +517,32 @@
   async function insertPdf(): Promise<void> {
     const d = doc
     if (!d || busy) return
-    const picked = await open({ multiple: false, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
-    if (typeof picked !== 'string') return
+    const chosen = await open({ multiple: true, filters: [{ name: t('pdf.pdfOrPictures'), extensions: ['pdf', ...PICTURE_EXTENSIONS] }] })
+    if (!Array.isArray(chosen) || chosen.length === 0) return
+    const ext = (p: string) => p.split('.').pop()?.toLowerCase() ?? ''
+    const pdfs = chosen.filter((p) => ext(p) === 'pdf')
+    const pictures = chosen.filter((p) => ext(p) !== 'pdf')
     try {
-      const info = await ipc.pdfInfo(picked)
-      if (info.needsPassword) {
-        toast(t('error.wrongPassword'))
-        return
+      // Pictures go in as a PDF made of them, after the chosen PDFs.
+      if (pictures.length > 0) {
+        const made = await ipc.pdfEdit(ipc.newJobId('pdf-editor'), { op: 'assemble', pages: pictures.map((path) => ({ kind: 'image' as const, path })) })
+        pdfs.push(made.path)
       }
-      pagesByPath[picked] = info.pages
-      void ensureThumbs(picked)
+      const entries: PlanEntry[] = []
+      for (const p of pdfs) {
+        const info = await ipc.pdfInfo(p)
+        if (info.needsPassword) {
+          toast(t('error.wrongPassword'))
+          continue
+        }
+        pagesByPath[p] = info.pages
+        void ensureThumbs(p)
+        entries.push(...info.pages.map((_, index) => ({ key: newKey(), source: { kind: 'page' as const, path: p, index, rotate: 0 } })))
+      }
+      if (entries.length === 0) return
       const at = insertAt()
       commit(d, () => {
-        d.plan.splice(at, 0, ...info.pages.map((_, index) => ({ key: newKey(), source: { kind: 'page' as const, path: picked, index, rotate: 0 } })))
+        d.plan.splice(at, 0, ...entries)
       })
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -707,7 +761,7 @@
   }
 
   async function pickImage(): Promise<{ path: string; aspect: number } | null> {
-    const picked = await open({ multiple: false, filters: [{ name: t('pdf.images'), extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tif', 'tiff'] }] })
+    const picked = await open({ multiple: false, filters: [{ name: t('pdf.images'), extensions: PICTURE_EXTENSIONS }] })
     if (typeof picked !== 'string') return null
     const img = new Image()
     img.src = ipc.fileUrl(picked)
@@ -1110,7 +1164,7 @@
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()}>{t('pdf.delete')} <kbd>Del</kbd></button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
-            <button class="btn" disabled={busy} onclick={insertPdf}>{t('pdf.insertPdf')}</button>
+            <button class="btn" disabled={busy} onclick={insertPdf}>{t('pdf.insertFiles')}</button>
           </div>
           <button class="btn ghost" disabled={busy} onclick={selectAll}>{t('pdf.selectAll')} <kbd>Ctrl+A</kbd></button>
           <p class="small muted">{t('pdf.organize.tip')}</p>

@@ -202,6 +202,44 @@ fn assemble_reorders_rotates_merges_and_adds_blank_pages() {
     assert_eq!(page_text(&out.path), vec!["Page 3 text", "Page 1 text", "", "Page 1 text"]);
 }
 
+/// A JPEG of `w` × `h` with an EXIF "turn 90° clockwise" tag.
+fn turned_jpeg(path: &Path, w: u32, h: u32) {
+    let mut jpeg = Vec::new();
+    image::RgbImage::from_pixel(w, h, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut exif = b"Exif  II*                ".to_vec();
+    let len = (exif.len() + 2) as u16;
+    let mut app1 = vec![0xFF, 0xE1];
+    app1.extend(len.to_be_bytes());
+    app1.append(&mut exif);
+    jpeg.splice(2..2, app1);
+    fs::write(path, jpeg).unwrap();
+}
+
+#[test]
+#[ignore]
+fn pictures_become_pages_upright_and_in_their_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("a.png");
+    image::RgbImage::from_pixel(400, 300, image::Rgb([10, 120, 10])).save(&png).unwrap();
+    let jpg = dir.path().join("b.jpg");
+    turned_jpeg(&jpg, 200, 100);
+    let webp = dir.path().join("c.webp");
+    image::RgbaImage::from_pixel(300, 150, image::Rgba([0, 0, 255, 128])).save(&webp).unwrap();
+    assert!(Path::new(&pdf_picture(&png, dir.path(), 0).unwrap()) == png);
+    assert!(pdf_picture(&jpg, dir.path(), 1).unwrap().ends_with("picture-1.jpg"));
+    assert!(pdf_picture(&webp, dir.path(), 2).unwrap().ends_with("picture-2.png"));
+    let image = |p: &Path| PageSource::Image { path: path_arg(p) };
+    let out =
+        go(PdfOp::Assemble { pages: vec![image(&png), image(&jpg), image(&webp)] }, dir.path(), "o.pdf");
+    let size = |p: &PageInfo| (p.width.round(), p.height.round());
+    assert_eq!(
+        out.pages.iter().map(size).collect::<Vec<_>>(),
+        vec![(842.0, 632.0), (421.0, 842.0), (842.0, 421.0)]
+    );
+}
+
 #[test]
 #[ignore]
 fn split_into_a_zip_of_parts() {

@@ -331,6 +331,20 @@ function assemble(pages, sources) {
       out.insertPage(-1, out.addPage([0, 0, p.width, p.height], 0, out.newDictionary(), ""));
       return;
     }
+    if (p.kind === "image") {
+      // The page takes the picture's shape, its long side as long as A4's.
+      var img = new Image(p.path);
+      var scale = 842 / Math.max(img.getWidth(), img.getHeight());
+      var w = Math.round(img.getWidth() * scale * 100) / 100;
+      var h = Math.round(img.getHeight() * scale * 100) / 100;
+      var xobjects = out.newDictionary();
+      xobjects.put("Im0", out.addImage(img));
+      var res = out.newDictionary();
+      res.put("XObject", xobjects);
+      var content = "q " + num(w) + " 0 0 " + num(h) + " 0 0 cm /Im0 Do Q";
+      out.insertPage(-1, out.addPage([0, 0, w, h], 0, res, content));
+      return;
+    }
     if (!opened[p.path]) opened[p.path] = open(p.path, sources && sources[p.path]);
     out.graftPage(-1, opened[p.path], p.index);
     if (p.rotate) {

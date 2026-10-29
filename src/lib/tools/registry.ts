@@ -53,7 +53,7 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     icon: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
   },
   'pdf-editor': {
-    accepts: ['pdf'],
+    accepts: ['pdf', 'image', 'animated'],
     icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5',
   },
   editor: {

@@ -34,7 +34,7 @@
 //! morytools-cli compress <input> [--strength 0-100] [--size-mb N] [--cpu] [--preset fast|balanced|slow]
 //!                        [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N]
 //!                        [--rate HZ] [--channels 1|2] [-o <output>]
-//! morytools-cli pdf info <in> [--password P] | merge <in…> | split <in> (--ranges 1-3,5|--every N|--each)
+//! morytools-cli pdf info <in> [--password P] | merge <pdf or picture…> | split <in> (--ranges 1-3,5|--every N|--each)
 //!                   | pages <in> --keep 3,1-2 [--rotate 90] | rotate <in> 90|180|270 [--pages 1,3]
 //!                   | compress <in> [--level low|recommended|extreme] | repair <in> | pdfa <in>
 //!                   | protect <in> [--user P] [--owner P] [--no-print] [--no-copy] [--no-edit]
@@ -981,6 +981,10 @@ fn cmd_pdf(args: &[String]) -> Result<(), MoryError> {
         "merge" => {
             let mut pages = Vec::new();
             for file in &inputs {
+                if MediaKind::from_path(Path::new(file)).is_raster() {
+                    pages.push(PageSource::Image { path: file.clone() });
+                    continue;
+                }
                 let n = pdf::info(&mutool, Path::new(file), None, &work)?.pages.len() as u32;
                 pages.extend((0..n).map(|index| PageSource::Page { path: file.clone(), index, rotate: 0 }));
             }

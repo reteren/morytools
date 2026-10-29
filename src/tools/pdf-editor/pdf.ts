@@ -9,8 +9,12 @@ export type PageTool = 'select' | 'text' | 'rect' | 'ellipse' | 'line' | 'ink' |
 /** One page of the plan the grid edits; `key` survives reordering. */
 export interface PlanEntry {
   key: string
-  source: PdfPageSource
+  /** Pictures are made into a PDF first, so the grid never holds one. */
+  source: Exclude<PdfPageSource, { kind: 'image' }>
 }
+
+/** Pictures the PDF Editor turns into pages (what the backend decodes). */
+export const PICTURE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'cur', 'dds', 'hdr', 'avif', 'heic', 'heif', 'psd', 'qoi', 'gif', 'apng']
 
 let keyCounter = 0
 export const newKey = () => `p${++keyCounter}`

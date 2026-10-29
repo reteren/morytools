@@ -22,10 +22,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use mory_core::{JobContext, MoryError, MoryResult};
+use image::{ImageDecoder, ImageEncoder};
+use mory_core::{media, JobContext, MoryError, MoryResult};
 use mory_sidecar::runner::{self, Stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::{converter, imageio};
 
 const SCRIPT: &str = include_str!("edit.js");
 
@@ -56,6 +59,8 @@ pub enum PageSource {
     Page { path: String, index: u32, rotate: i32 },
     /// An empty page, in points.
     Blank { width: f32, height: f32 },
+    /// A picture as a page of its own shape, the long side as long as A4's.
+    Image { path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,7 +410,7 @@ impl PdfOp {
     pub fn input(&self) -> Option<&str> {
         match self {
             PdfOp::Assemble { pages } => pages.iter().find_map(|p| match p {
-                PageSource::Page { path, .. } => Some(path.as_str()),
+                PageSource::Page { path, .. } | PageSource::Image { path } => Some(path.as_str()),
                 PageSource::Blank { .. } => None,
             }),
             PdfOp::Split { input, .. }
@@ -561,6 +566,19 @@ pub fn run(
             if pages.is_empty() {
                 return Err(MoryError::InvalidParams("no pages".into()));
             }
+            let pictures = work.join("pictures");
+            let pages = pages
+                .iter()
+                .enumerate()
+                .map(|(n, p)| match p {
+                    PageSource::Image { path } => {
+                        ctx.check()?;
+                        let path = path_arg(&pdf_picture(Path::new(path), &pictures, n)?);
+                        Ok(PageSource::Image { path })
+                    }
+                    other => Ok(other.clone()),
+                })
+                .collect::<MoryResult<Vec<_>>>()?;
             Some(script(mutool, work, json!({ "op": "assemble", "pages": pages, "output": output }), ctx)?)
         }
         PdfOp::Split { input, mode, ranges, every } => {
@@ -732,12 +750,15 @@ fn stamp(
     work: &Path,
     ctx: &JobContext,
 ) -> MoryResult<Value> {
-    let marks: Vec<Value> = marks.iter().map(script_mark).collect::<MoryResult<_>>()?;
+    let pictures = work.join("pictures");
+    let marks: Vec<Value> =
+        marks.iter().enumerate().map(|(n, m)| script_mark(m, &pictures, n)).collect::<MoryResult<_>>()?;
     script(mutool, work, json!({ "op": "stamp", "input": input, "marks": marks, "output": output }), ctx)
 }
 
-/// A mark as the script wants it: text marks carry font files.
-fn script_mark(mark: &Mark) -> MoryResult<Value> {
+/// A mark as the script wants it: text marks carry font files, pictures
+/// come in a format MuPDF reads (copies go to `pictures`).
+fn script_mark(mark: &Mark, pictures: &Path, n: usize) -> MoryResult<Value> {
     let mut value = serde_json::to_value(mark).map_err(|e| MoryError::Other(e.to_string()))?;
     if let Mark::Text { font, .. } = mark {
         let (main, fallbacks) = font_files(*font)?;
@@ -748,8 +769,45 @@ fn script_mark(mark: &Mark) -> MoryResult<Value> {
         if !Path::new(path).is_file() {
             return Err(MoryError::InvalidParams(format!("no picture {path}")));
         }
+        value["path"] = json!(path_arg(&pdf_picture(Path::new(path), pictures, n)?));
     }
     Ok(value)
+}
+
+/// `path` itself when MuPDF reads it as it should look (PNG, or a JPEG
+/// without an EXIF turn), else an upright copy in `dir`: a JPEG for opaque
+/// pictures, a PNG for ones with see-through pixels. Any picture the
+/// converter decodes works: WebP, AVIF, HEIC, TIFF, PSD, DDS, ICO, GIF…
+pub fn pdf_picture(path: &Path, dir: &Path, n: usize) -> MoryResult<PathBuf> {
+    let ext = media::extension(path);
+    let as_is = match ext.as_str() {
+        "png" => true,
+        "jpg" | "jpeg" | "jfif" => image::ImageReader::open(path)?
+            .with_guessed_format()?
+            .into_decoder()
+            .and_then(|mut d| d.orientation())
+            .is_ok_and(|o| o == image::metadata::Orientation::NoTransforms),
+        _ => false,
+    };
+    if as_is {
+        return Ok(path.to_path_buf());
+    }
+    let image = converter::decode(path, &converter::ConvertParams::default())?.image;
+    fs::create_dir_all(dir)?;
+    let opaque = !image.color().has_alpha() || image.to_rgba8().pixels().all(|p| p[3] == 255);
+    if opaque {
+        let file = dir.join(format!("picture-{n}.jpg"));
+        let rgb = image.to_rgb8();
+        let out = std::io::BufWriter::new(fs::File::create(&file)?);
+        image::codecs::jpeg::JpegEncoder::new_with_quality(out, 95)
+            .write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+            .map_err(imageio::img_err)?;
+        Ok(file)
+    } else {
+        let file = dir.join(format!("picture-{n}.png"));
+        image.to_rgba8().save(&file).map_err(imageio::img_err)?;
+        Ok(file)
+    }
 }
 
 fn fonts_dir() -> PathBuf {

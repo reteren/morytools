@@ -579,6 +579,8 @@ export interface PdfInfo {
 export type PdfPageSource =
   | { kind: 'page'; path: string; index: number; rotate: number }
   | { kind: 'blank'; width: number; height: number }
+  /** A picture as a page of its own shape (WebP, HEIC… are converted first). */
+  | { kind: 'image'; path: string }
 
 export type PdfSplitMode = 'ranges' | 'every' | 'each'
 export type PdfCompressLevel = 'low' | 'recommended' | 'extreme'

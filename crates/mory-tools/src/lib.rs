@@ -71,7 +71,8 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
         }
         ToolId::Metadata => metadata::IMAGE_EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         // Through the MuPDF pack; the caller checks it is installed.
-        ToolId::PdfEditor => ext == "pdf",
+        // Pictures become pages of a new PDF.
+        ToolId::PdfEditor => ext == "pdf" || mory_core::media::MediaKind::from_extension(&ext).is_raster(),
         _ => false,
     }
 }
@@ -101,6 +102,7 @@ mod tests {
         assert!(super::opens(IcoGenerator, "svg") && super::opens(IcoGenerator, "CUR"));
         assert!(!super::opens(IcoGenerator, "mp4"));
         assert!(super::opens(PdfEditor, "PDF") && !super::opens(PdfEditor, "xps"));
+        assert!(super::opens(PdfEditor, "heic") && super::opens(PdfEditor, "JPG"));
     }
 
     #[test]
