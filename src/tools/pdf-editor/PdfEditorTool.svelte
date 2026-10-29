@@ -805,7 +805,10 @@
     if (a === 'redact') pageTool = 'redact'
     if (a === 'crop') pageTool = 'crop'
     if (a === 'sign') pageTool = 'place'
-    if (PAGE_ACTIONS.includes(a) && selectedIndices.length > 0 && !planDirty) pageIndex = selectedIndices[0]!
+    if (PAGE_ACTIONS.includes(a) && selectedIndices.length > 0) pageIndex = selectedIndices[0]!
+    // The page view shows the document's version: a blank or inserted page
+    // in the grid must become part of it first, or it cannot be reached.
+    if (PAGE_ACTIONS.includes(a) && doc && planDirty && !busy) void applyPlan(doc)
     if (a === 'compare' && compareWith === null) compareWith = docs.find((d) => d !== doc)?.id ?? null
   }
 
