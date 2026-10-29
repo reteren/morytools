@@ -639,12 +639,14 @@ pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Resul
         .get_webview_window("main")
         .ok_or_else(|| MoryError::Other("main window is unavailable".into()))?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = window.hide();
-        // Long enough for the window's fade-out animation to finish.
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // The window stays on screen: excluded from capture
+        // (WDA_EXCLUDEFROMCAPTURE), it is left out of the shot instead of
+        // being hidden and shown again.
+        let _ = window.set_content_protected(true);
+        // DWM applies the exclusion on its next composed frames.
+        std::thread::sleep(std::time::Duration::from_millis(100));
         let shot = crate::screen::capture();
-        let _ = window.show();
-        let _ = window.set_focus();
+        let _ = window.set_content_protected(false);
         let (width, height, bgra) = shot?;
         mory_tools::clipboard_image::save_bgra_screen(&output, width, height, bgra)?;
         Ok(output.to_string_lossy().into_owned())

@@ -6,7 +6,7 @@
 
   Pixels are read here from the picture itself (canvas, CORS-enabled asset
   URL), so hovering and picking cost no IPC. "Pick from screen" snapshots
-  every monitor (the window hides for a moment) and opens the shot like any
+  every monitor (this window left out of the shot) and opens the shot like any
   picture. The palette and its export run in Rust.
 -->
 <script lang="ts">
@@ -349,10 +349,7 @@
         <button class="btn ghost x" title={t('files.remove')} onclick={() => removeItem(i)}>×</button>
       </div>
     {/each}
-    {#if items.length > 0}
-      <AddFilesButton />
-      <button class="btn ghost shot" disabled={capturing} onclick={pickFromScreen} title={t('color.fromScreenTip')}>+ {t('color.takeScreenshot')}</button>
-    {/if}
+    {#if items.length > 0}<AddFilesButton />{/if}
   </aside>
 
   <!-- picture -->
@@ -498,13 +495,6 @@
     overflow: auto;
     padding: 10px;
     border-inline-end: 1px solid var(--border-1);
-  }
-
-  /* Same look as AddFilesButton right above it. */
-  .btn.shot {
-    width: 100%;
-    margin-top: 6px;
-    border: 1px dashed var(--border-2);
   }
 
   .file {

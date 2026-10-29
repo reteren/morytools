@@ -1,5 +1,5 @@
 //! Color Picker's "pick from screen": a snapshot of every monitor (the
-//! virtual screen) through GDI, taken while the app window is hidden, so the
+//! virtual screen) through GDI, taken with the app window excluded from capture, so the
 //! user picks from it with the same loupe as from a picture. The pixels go
 //! to `mory_tools::clipboard_image::save_bgra_screen` as GDI gives them.
 
