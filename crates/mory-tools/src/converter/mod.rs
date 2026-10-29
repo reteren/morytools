@@ -490,11 +490,11 @@ pub struct ConvertParams {
 impl Default for ConvertParams {
     fn default() -> Self {
         Self {
-            jpeg_quality: 90,
+            jpeg_quality: 100,
             background: [255, 255, 255],
             webp_lossless: false,
-            webp_quality: 85,
-            avif_quality: 70,
+            webp_quality: 100,
+            avif_quality: 100,
             avif_speed: 6,
             dds_format: DdsFormat::Bc7,
             dds_mipmaps: true,

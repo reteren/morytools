@@ -69,11 +69,12 @@
   let fromText = $state('')
   let toText = $state('')
   let params = $state<ConvertParams>({
-    jpegQuality: 90,
+    // Pictures are always written at full quality: no slider (author, 2026-10-29).
+    jpegQuality: 100,
     background: [255, 255, 255],
     webpLossless: false,
-    webpQuality: 85,
-    avifQuality: 70,
+    webpQuality: 100,
+    avifQuality: 100,
     avifSpeed: 6,
     ddsFormat: 'bc7',
     ddsMipmaps: true,
@@ -508,7 +509,6 @@
           </div>
         </div>
       {/each}
-      <p class="small muted">{t(`convert.about.${target}`)}</p>
 
       {#if blocked}
         <p class="small">{t('convert.needsPacks')}</p>
@@ -531,15 +531,9 @@
       {/if}
 
       <!-- pictures (10a) -->
-      {#if target === 'jpg'}
-        {@render slider(t('convert.quality'), params.jpegQuality, 1, 100, (v) => (params.jpegQuality = v))}
-      {:else if target === 'webp'}
+      {#if target === 'webp'}
         <label class="check"><input type="checkbox" bind:checked={params.webpLossless} disabled={busy} onchange={changed} /> {t('convert.lossless')}</label>
-        {#if !params.webpLossless}
-          {@render slider(t('convert.quality'), params.webpQuality, 0, 100, (v) => (params.webpQuality = v))}
-        {/if}
       {:else if target === 'avif'}
-        {@render slider(t('convert.quality'), params.avifQuality, 1, 100, (v) => (params.avifQuality = v))}
         {@render slider(t('convert.speed'), params.avifSpeed, 1, 10, (v) => (params.avifSpeed = v))}
       {:else if target === 'dds'}
         <Dropdown
