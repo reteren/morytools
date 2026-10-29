@@ -1133,6 +1133,43 @@ mod tests {
         assert_eq!(base64(b"M"), "TQ==");
     }
 
+    /// The matrix the window and the Explorer menu offer (`targets`) is the
+    /// one `run` executes: every pair has a route, and it takes the packs
+    /// the window asks to install.
+    #[test]
+    fn every_offered_pair_has_a_route_with_those_packs() {
+        use mory_core::MediaKind;
+        let kinds = [
+            MediaKind::Image,
+            MediaKind::Animated,
+            MediaKind::Video,
+            MediaKind::Audio,
+            MediaKind::Vector,
+            MediaKind::Pdf,
+            MediaKind::Document,
+            MediaKind::Ebook,
+        ];
+        let mut exts: Vec<&str> = kinds.iter().flat_map(|k| k.extensions().iter().copied()).collect();
+        exts.extend(READ);
+        exts.extend(formats().iter().map(|(f, _)| *f));
+        let mut pairs = 0;
+        for ext in exts {
+            for t in targets(ext) {
+                // Not on disk: a GIF or WebP counts as still (the animation
+                // engine steps aside, as for most real files), a zip as frames.
+                let route = route(Path::new(&format!("missing.{ext}")), ext, t.format)
+                    .unwrap_or_else(|| panic!("{ext} → {}: offered, but no route", t.format));
+                let mut packs = packs_of(&route);
+                let mut offered = t.packs.clone();
+                packs.sort_unstable();
+                offered.sort_unstable();
+                assert_eq!(packs, offered, "{ext} → {}: packs", t.format);
+                pairs += 1;
+            }
+        }
+        assert!(pairs > 500, "only {pairs} pairs");
+    }
+
     #[test]
     fn unsupported_pairs_are_refused() {
         let dir = tempfile::tempdir().unwrap();

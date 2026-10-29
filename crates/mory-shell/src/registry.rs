@@ -58,12 +58,19 @@ mod imp {
     /// replaced, so this is also how the menu is refreshed after an update or
     /// a settings change. `ready(tool, ext)`: can the tool process that
     /// extension today; extensions with no ready tool get no menu at all.
-    pub fn register(exe: &str, enabled: &[ToolId], ready: &dyn Fn(ToolId, &str) -> bool) -> io::Result<()> {
+    /// `converts(ext, target)`: does that extension convert into `target` today.
+    pub fn register(
+        exe: &str,
+        enabled: &[ToolId],
+        ready: &dyn Fn(ToolId, &str) -> bool,
+        converts: &dyn Fn(&str, &str) -> bool,
+    ) -> io::Result<()> {
         unregister()?;
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for kind in MENU_KINDS {
             for ext in kind.extensions() {
-                let items = build_menu(kind, enabled, &|tool| ready(tool, ext));
+                let items =
+                    build_menu(kind, enabled, &|tool| ready(tool, ext), &|target| converts(ext, target));
                 if items.is_empty() {
                     continue;
                 }
@@ -107,6 +114,7 @@ mod imp {
         _exe: &str,
         _enabled: &[ToolId],
         _ready: &dyn Fn(ToolId, &str) -> bool,
+        _converts: &dyn Fn(&str, &str) -> bool,
     ) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is Windows-only"))
     }

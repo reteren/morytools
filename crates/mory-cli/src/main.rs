@@ -34,7 +34,7 @@
 //! morytools-cli compress <input> [--strength 0-100] [--size-mb N] [--cpu] [--preset fast|balanced|slow]
 //!                        [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N]
 //!                        [--rate HZ] [--channels 1|2] [-o <output>]
-//! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook] [--all]
+//! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook|<ext>] [--all]
 //! ```
 //!
 //! Without `-o`, the output goes next to the input as `<name>_cropped.<ext>`.
@@ -78,7 +78,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | menu-preview <kind|ext> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -907,20 +907,34 @@ fn output_size(args: &[String], width: u32, height: u32) -> Result<Option<Output
     Ok(None)
 }
 
-/// Prints the Explorer submenu that would be registered for a file kind.
-/// `--all` pretends every tool is implemented, to preview the final menu.
+/// Prints the Explorer submenu that would be registered for a file kind, or
+/// for one extension (`menu-preview djvu`): then "Convert to" lists only the
+/// pairs the converter's engines make for it. `--all` pretends every tool is
+/// implemented and every pack installed, to preview the final menu.
 fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
-    let kind = args.first().filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or("image");
-    let kind = mory_shell::MENU_KINDS
-        .into_iter()
-        .find(|k| format!("{k:?}").eq_ignore_ascii_case(kind))
-        .unwrap_or(MediaKind::Image);
+    let arg = args.first().filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or("image");
+    let by_name = mory_shell::MENU_KINDS.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(arg));
+    let (kind, exts): (MediaKind, Vec<&str>) = match by_name {
+        Some(kind) => (kind, kind.extensions().to_vec()),
+        None => match MediaKind::from_extension(arg) {
+            MediaKind::Unknown => (MediaKind::Image, MediaKind::Image.extensions().to_vec()),
+            kind => (kind, vec![arg.trim_start_matches('.')]),
+        },
+    };
     let all = args.iter().any(|a| a == "--all");
-    // The first extension of the kind a tool opens decides; the real menu is
+    // For a kind, the first extension a tool opens decides; the real menu is
     // written per extension (`--register-shell`).
-    let ready = |tool: ToolId| all || kind.extensions().iter().any(|ext| mory_tools::opens(tool, ext));
+    let ready = |tool: ToolId| all || exts.iter().any(|ext| mory_tools::opens(tool, ext));
+    let packs = packs();
+    let converts = |target: &str| {
+        exts.iter().any(|ext| {
+            mory_tools::converter::targets(ext)
+                .iter()
+                .any(|t| t.format == target && (all || t.packs.iter().all(|p| packs.is_installed(p))))
+        })
+    };
     let enabled = mory_core::settings::Settings::default().shell.tools;
-    let items = mory_shell::build_menu(kind, &enabled, &ready);
+    let items = mory_shell::build_menu(kind, &enabled, &ready, &converts);
     println!("morytools ▸ ({kind:?})");
     print!("{}", mory_shell::registry::describe(&items, r"C:\Program Files\morytools\morytools.exe"));
     Ok(())

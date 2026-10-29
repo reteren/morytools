@@ -91,7 +91,9 @@ pub fn tool_label(tool: ToolId) -> &'static str {
     }
 }
 
-/// Target formats offered under "Convert to" for a kind (docs/tools/converter.md).
+/// Target formats offered under "Convert to" for a kind (docs/tools/converter.md):
+/// the short list to pick from. Which of them a file really gets is decided by
+/// the converter's engines (`converts` in [`build_menu`]).
 pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
     match kind {
         MediaKind::Image => &["png", "jpg", "webp", "avif", "ico"],
@@ -110,7 +112,14 @@ pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
 ///
 /// `enabled`: tools ticked in Settings → Explorer menu.
 /// `ready`: whether a tool can process this file type today.
-pub fn build_menu(kind: MediaKind, enabled: &[ToolId], ready: &dyn Fn(ToolId) -> bool) -> Vec<MenuItem> {
+/// `converts`: whether the file converts into a target format today (an
+/// engine makes the pair and its packs are installed).
+pub fn build_menu(
+    kind: MediaKind,
+    enabled: &[ToolId],
+    ready: &dyn Fn(ToolId) -> bool,
+    converts: &dyn Fn(&str) -> bool,
+) -> Vec<MenuItem> {
     let mut items = Vec::new();
     for (i, tool) in ToolId::ALL.into_iter().enumerate() {
         if !tool.in_explorer() || !enabled.contains(&tool) || !ready(tool) || !tool.accepts().contains(&kind)
@@ -164,6 +173,7 @@ pub fn build_menu(kind: MediaKind, enabled: &[ToolId], ready: &dyn Fn(ToolId) ->
             ToolId::Converter => {
                 let mut c: Vec<MenuItem> = convert_targets(kind)
                     .iter()
+                    .filter(|ext| converts(ext))
                     .enumerate()
                     .map(|(n, ext)| {
                         let action = format!("to:{ext}");
@@ -204,7 +214,7 @@ mod tests {
 
     #[test]
     fn not_ready_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &all(), &|t| t == ToolId::CropStretch);
+        let items = build_menu(MediaKind::Image, &all(), &|t| t == ToolId::CropStretch, &|_| true);
         assert!(find(&items, "_upscale").is_none());
         let crop = find(&items, "_crop-stretch").expect("crop & stretch in menu");
         assert!(find(&crop.children, "_half").is_some());
@@ -213,7 +223,7 @@ mod tests {
 
     #[test]
     fn disabled_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any);
+        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any, &|_| true);
         assert_eq!(items.len(), 1);
         assert!(items[0].key.ends_with("_crop-stretch"));
         assert_eq!(items[0].children.len(), 3);
@@ -221,21 +231,32 @@ mod tests {
 
     #[test]
     fn only_tools_for_the_kind() {
-        let items = build_menu(MediaKind::Pdf, &all(), &any);
+        let items = build_menu(MediaKind::Pdf, &all(), &any, &|_| true);
         assert!(find(&items, "_crop-stretch").is_none());
         assert!(find(&items, "_pdf-editor").is_some());
     }
 
     #[test]
     fn video_crop_stretch_has_no_raster_presets() {
-        let items = build_menu(MediaKind::Video, &all(), &any);
+        let items = build_menu(MediaKind::Video, &all(), &any, &|_| true);
         let crop = find(&items, "_crop-stretch").unwrap();
         assert_eq!(crop.children.len(), 1);
     }
 
     #[test]
+    fn convert_offers_only_real_pairs() {
+        // A PNG does not convert into PNG; AVIF needs something not at hand.
+        let items = build_menu(MediaKind::Image, &all(), &any, &|t| !matches!(t, "png" | "avif"));
+        let convert = find(&items, "_converter").unwrap();
+        let labels: Vec<_> = convert.children.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["JPG", "WEBP", "ICO", "Other…"]);
+        // Keys stay in display order after the gaps.
+        assert!(convert.children.windows(2).all(|w| w[0].key < w[1].key));
+    }
+
+    #[test]
     fn keys_sort_in_tool_order() {
-        let items = build_menu(MediaKind::Image, &all(), &any);
+        let items = build_menu(MediaKind::Image, &all(), &any, &|_| true);
         let keys: Vec<_> = items.iter().map(|i| i.key.clone()).collect();
         let mut sorted = keys.clone();
         sorted.sort();

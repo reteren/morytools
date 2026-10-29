@@ -17,18 +17,29 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
     let upscale_ready = packs.is_installed(mory_sidecar::packs::REALESRGAN);
     let nobg_ready = crate::commands::remove_bg_ready();
     let ffmpeg_ready = packs.is_installed(mory_sidecar::packs::FFMPEG);
-    mory_shell::registry::register(&exe.to_string_lossy(), &shell.tools, &|tool, ext| {
-        mory_tools::opens(tool, ext)
-            && match tool {
-                mory_core::ToolId::Upscale => upscale_ready,
-                mory_core::ToolId::RemoveBackground => nobg_ready,
-                // Something this file converts into with the packs at hand.
-                mory_core::ToolId::Converter => mory_tools::converter::targets(ext)
-                    .iter()
-                    .any(|t| t.packs.iter().all(|p| packs.is_installed(p))),
-                // Video and audio go through the FFmpeg pack.
-                _ if mory_tools::needs_ffmpeg(ext) => ffmpeg_ready,
-                _ => true,
-            }
-    })
+    // A pair the converter's engines make, with the packs at hand.
+    let converts = |ext: &str, target: &str| {
+        mory_tools::converter::targets(ext)
+            .iter()
+            .any(|t| t.format == target && t.packs.iter().all(|p| packs.is_installed(p)))
+    };
+    mory_shell::registry::register(
+        &exe.to_string_lossy(),
+        &shell.tools,
+        &|tool, ext| {
+            mory_tools::opens(tool, ext)
+                && match tool {
+                    mory_core::ToolId::Upscale => upscale_ready,
+                    mory_core::ToolId::RemoveBackground => nobg_ready,
+                    // Something this file converts into with the packs at hand.
+                    mory_core::ToolId::Converter => mory_tools::converter::targets(ext)
+                        .iter()
+                        .any(|t| t.packs.iter().all(|p| packs.is_installed(p))),
+                    // Video and audio go through the FFmpeg pack.
+                    _ if mory_tools::needs_ffmpeg(ext) => ffmpeg_ready,
+                    _ => true,
+                }
+        },
+        &converts,
+    )
 }
