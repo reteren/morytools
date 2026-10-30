@@ -1269,16 +1269,15 @@
       {/each}
 
       <div class="options">
-        <p class="small muted">{t(`pdf.about.${action}`)}</p>
+        {#if action !== 'organize'}<p class="small muted">{t(`pdf.about.${action}`)}</p>{/if}
 
         {#if action === 'organize'}
           <div class="row">
-            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↺ {t('pdf.rotateLeft')}</button>
-            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↻ {t('pdf.rotateRight')}</button>
+            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↻ {t('pdf.rotateLeft')}</button>
+            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↺ {t('pdf.rotateRight')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()}>{t('pdf.delete')} <kbd>Del</kbd></button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
-            <button class="btn" disabled={busy} onclick={() => void insertPdf()}>{t('pdf.insertFiles')}</button>
           </div>
           <button class="btn ghost" disabled={busy} onclick={selectAll}>{t('pdf.selectAll')} <kbd>Ctrl+A</kbd></button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
