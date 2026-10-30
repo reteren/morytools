@@ -69,12 +69,17 @@
       const unDrop = await getCurrentWebview().onDragDropEvent((event) => {
         if (disposed) return
         const p = event.payload
-        if (p.type === 'enter' || p.type === 'over') dragging = true
-        else if (p.type === 'leave') dragging = false
-        else if (p.type === 'drop') {
+        // Physical pixels; a tool may care where the files are.
+        const dpr = window.devicePixelRatio || 1
+        if (p.type === 'enter' || p.type === 'over') {
+          dragging = true
+          app.dragAt = { x: p.position.x / dpr, y: p.position.y / dpr }
+        } else if (p.type === 'leave') {
           dragging = false
-          // Physical pixels; a tool may care where the files landed.
-          const dpr = window.devicePixelRatio || 1
+          app.dragAt = null
+        } else if (p.type === 'drop') {
+          dragging = false
+          app.dragAt = null
           void deliverPaths(p.paths, { x: p.position.x / dpr, y: p.position.y / dpr })
         }
       })
@@ -144,7 +149,7 @@
     <Settings />
   {/if}
 
-  {#if dragging}
+  {#if dragging && !app.ownDropVeil}
     <div class="drop-veil" aria-hidden="true"></div>
   {/if}
 

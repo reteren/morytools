@@ -148,6 +148,7 @@
   let menu = $state<{ index: number; x: number; y: number } | null>(null)
   let docId = 0
   let pageGrid = $state<PageGrid>()
+  let centerEl = $state<HTMLElement>()
   const histories = new Map<number, History>()
   const cancelled = new Set<string>()
 
@@ -201,9 +202,19 @@
 
   // ---- intake -------------------------------------------------------------------
 
+  /** Files at this point go into the open document (over the pages), not into new ones. */
+  function intoOpen(at: { x: number; y: number } | undefined): boolean {
+    const r = centerEl?.getBoundingClientRect()
+    if (!at || !r || !doc || doc.locked || doc.unknown || !hasMupdf) return false
+    return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom
+  }
+
+  /** What a drop where the files are now would do: shown before it happens. */
+  const dropZone = $derived(app.dragAt ? (intoOpen(app.dragAt) ? 'open' : 'new') : null)
+  const fileDropAt = $derived(dropZone === 'open' && !pageMode && pageGrid && app.dragAt ? pageGrid.dropIndex(app.dragAt.x, app.dragAt.y) : null)
+
   async function add(files: FileInfo[], at?: { x: number; y: number }): Promise<void> {
-    const over = at && document.elementFromPoint(at.x, at.y)
-    if (over && over.closest('.center') && doc && !doc.locked && !doc.unknown && hasMupdf) {
+    if (at && intoOpen(at)) {
       const usable = files.filter((f) => f.ext === 'pdf' || f.kind === 'image' || f.kind === 'animated')
       for (const f of files) if (!usable.includes(f)) toast(t('files.unsupported', { name: f.name, ext: f.ext }))
       const index = !pageMode && pageGrid ? pageGrid.dropIndex(at.x, at.y) : undefined
@@ -351,6 +362,7 @@
   }
 
   onMount(() => {
+    app.ownDropVeil = true
     void loadPacks().then(() => add(takePending()))
     const offFiles = onFiles((files, at) => void add(files, at))
     const progress = ipc.onJobProgress((p) => {
@@ -358,6 +370,7 @@
       if (d) d.progress = p.fraction
     })
     return () => {
+      app.ownDropVeil = false
       cancelJobs()
       offFiles()
       progress.then((un) => un())
@@ -1140,10 +1153,18 @@
       </div>
     {/each}
     {#if docs.length > 0}<AddFilesButton />{/if}
+    {#if dropZone === 'new' && docs.length > 0}
+      <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.new')}</span></div>
+    {/if}
   </aside>
 
   <!-- pages -->
-  <main class="center">
+  <main class="center" bind:this={centerEl}>
+    {#if dropZone === 'open' && doc}
+      <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.into', { name: doc.name })}</span></div>
+    {:else if dropZone === 'new' && docs.length === 0}
+      <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.new')}</span></div>
+    {/if}
     {#if !hasMupdf}
       <div class="card">
         <p class="small">{t('pdf.needsMupdf')}</p>
@@ -1207,6 +1228,7 @@
           onOpen={openPage}
           onMenu={(index, x, y) => (menu = { index, x, y })}
           onAdd={() => void insertPdf(doc?.plan.length)}
+          {fileDropAt}
         />
       </div>
     {/if}
@@ -1573,7 +1595,31 @@
     min-height: 0;
   }
 
+  .drop-veil {
+    position: absolute;
+    inset: 6px;
+    z-index: 5;
+    display: grid;
+    place-items: end center;
+    padding-bottom: 24px;
+    border: 2px dashed var(--accent);
+    border-radius: var(--r-lg);
+    background: var(--accent-soft);
+    pointer-events: none;
+  }
+
+  .drop-veil span {
+    max-width: 90%;
+    padding: 6px 12px;
+    border-radius: var(--r-md);
+    background: var(--surface-3);
+    font-size: var(--fs-sm);
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
   .files {
+    position: relative;
     overflow: auto;
     padding: 10px;
     border-inline-end: 1px solid var(--border-1);

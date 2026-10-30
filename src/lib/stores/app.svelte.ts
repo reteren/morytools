@@ -18,6 +18,10 @@ export const app = $state({
   pending: [] as FileInfo[],
   /** A short message at the bottom of the window. */
   toast: null as string | null,
+  /** Where files being dragged over the window are, in CSS pixels; null when none are. */
+  dragAt: null as { x: number; y: number } | null,
+  /** The tool on screen shows where a drop lands itself: no veil over the whole window. */
+  ownDropVeil: false,
 })
 
 export function navigate(route: Route): void {

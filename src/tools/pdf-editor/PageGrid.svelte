@@ -20,6 +20,7 @@
     onOpen,
     onMenu,
     onAdd,
+    fileDropAt = null,
   }: {
     plan: PlanEntry[]
     /** Keys of the selected entries. */
@@ -33,6 +34,8 @@
     onMenu: (index: number, x: number, y: number) => void
     /** The "+" card: add files after the last page. */
     onAdd: () => void
+    /** Files dragged from outside would land before this plan entry. */
+    fileDropAt?: number | null
   } = $props()
 
   const CARD = 150
@@ -41,6 +44,7 @@
   let drag = $state<{ keys: string[]; pointerId: number; x: number; y: number; moving: boolean } | null>(null)
   /** Where a drop would land: before the plan entry at this index. */
   let dropAt = $state<number | null>(null)
+  const gap = $derived(dropAt ?? fileDropAt)
 
   function select(e: MouseEvent, key: string, i: number): void {
     const next = new Set(selected)
@@ -154,8 +158,8 @@
       ondblclick={() => onOpen(i)}
       oncontextmenu={(e) => contextMenu(e, i)}
     >
-      {#if dropAt === i}<span class="drop before"></span>{/if}
-      {#if dropAt === plan.length && i === plan.length - 1}<span class="drop after"></span>{/if}
+      {#if gap === i}<span class="drop before"></span>{/if}
+      {#if gap === plan.length && i === plan.length - 1}<span class="drop after"></span>{/if}
       <div class="sheet" style:--s="{CARD - 16}px">
         {#if entry.source.kind === 'blank'}
           <span class="blank" style:aspect-ratio="{size.width} / {size.height}"></span>
