@@ -10,6 +10,15 @@
 //! Where the model sees nothing to tell apart, the brush acts as a plain
 //! hard brush.
 //!
+//! Remove works by colour instead (like a magic wand seeded by the stroke),
+//! on what is still the subject: the main colours of the subject under the
+//! brush are taken, and the selection grows from the stroke over connected
+//! subject pixels of those colours, stopping at sharp edges, at the
+//! background (it never runs across it to another object) and at
+//! [`REMOVE_REACH`] brush radii. A rough stroke over the wheel
+//! of a car so takes the tyre and the rim, and not the body next to them,
+//! which the model sees as one object with the wheel.
+//!
 //! A zone depends only on the photo and the stroke, so it is computed once
 //! and kept in a small cache: re-renders (undo, other options) are instant.
 
@@ -50,6 +59,26 @@ const STROKE_SHARE: f32 = 0.5;
 const PIECE_SHARE: f32 = 0.3;
 /// The outer part of the reach (as a share of it) fades out.
 const FEATHER: f32 = 0.15;
+/// How far Remove may grow from the stroke, in brush radii (the brush is
+/// sized on screen, so this follows the zoom like Keep's reach).
+pub const REMOVE_REACH: f32 = 4.0;
+/// Half-transparent pixels this close (working pixels) to what Remove
+/// takes go with it.
+const RIM: f32 = 3.0;
+/// Highlights and shading may differ from the stroke's colours in
+/// lightness, but their hue stays: OKLab a/b distance at most this.
+const SHADE_TOLERANCE: f32 = 0.08;
+/// A pixel joins when its OKLab distance to one of the stroke's colours is
+/// at most this...
+const COLOUR_TOLERANCE: f32 = 0.09;
+/// ...and the step to it from a selected neighbour is no sharper than this.
+const EDGE_TOLERANCE: f32 = 0.07;
+/// Colours under the stroke: at most this many, each at least this share of
+/// what the brush covered.
+const STROKE_COLOURS: usize = 4;
+const STROKE_COLOUR_SHARE: f32 = 0.12;
+/// A colour region goes when the brush covered this share of it.
+const REMOVE_PIECE_SHARE: f32 = 0.2;
 /// Zones kept for re-renders.
 const CACHE: usize = 64;
 
@@ -76,9 +105,9 @@ fn radius(stroke: &Stroke) -> f32 {
 
 /// The window around a stroke: its bounding box grown by the reach, at
 /// least [`MIN_CROP`] a side, inside the image.
-fn window(stroke: &Stroke, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+fn window(stroke: &Stroke, reach: f32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
     let first = stroke.points.first()?;
-    let reach = radius(stroke) * REACH;
+    let reach = radius(stroke) * reach;
     let (mut x0, mut y0, mut x1, mut y1) = (first[0], first[1], first[0], first[1]);
     for p in &stroke.points {
         x0 = x0.min(p[0]);
@@ -264,9 +293,215 @@ pub(crate) fn select(local: &Plane, stroke: &Stroke, origin: (f32, f32), scale: 
     Plane::new(local.width, local.height, data)
 }
 
-fn cache_key(input: &Path, stroke: &Stroke) -> u64 {
+fn lab(p: &image::Rgb<u8>) -> [f32; 3] {
+    let [l, a, b] = crate::color_picker::oklab(p.0);
+    [l as f32, a as f32, b as f32]
+}
+
+fn lab_dist(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// The main colours of `points` (k-means, k up to [`STROKE_COLOURS`]),
+/// leaving out the ones that hold less than [`STROKE_COLOUR_SHARE`] of them.
+fn stroke_colours(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    // Seeds spread over the points by lightness, then a few rounds.
+    let mut sorted: Vec<usize> = (0..points.len()).collect();
+    sorted.sort_by(|a, b| points[*a][0].total_cmp(&points[*b][0]));
+    let k = STROKE_COLOURS.min(points.len());
+    let mut centres: Vec<[f32; 3]> =
+        (0..k).map(|i| points[sorted[(2 * i + 1) * points.len() / (2 * k)]]).collect();
+    let mut assign = vec![0usize; points.len()];
+    for _ in 0..12 {
+        for (a, p) in assign.iter_mut().zip(points) {
+            *a = (0..centres.len())
+                .min_by(|x, y| lab_dist(p, &centres[*x]).total_cmp(&lab_dist(p, &centres[*y])))
+                .unwrap_or(0);
+        }
+        let mut sums = vec![([0.0f32; 3], 0usize); centres.len()];
+        for (p, &c) in points.iter().zip(&assign) {
+            for (s, v) in sums[c].0.iter_mut().zip(p) {
+                *s += v;
+            }
+            sums[c].1 += 1;
+        }
+        for (c, (s, n)) in centres.iter_mut().zip(&sums) {
+            if *n > 0 {
+                *c = [s[0] / *n as f32, s[1] / *n as f32, s[2] / *n as f32];
+            }
+        }
+    }
+    let mut counts = vec![0usize; centres.len()];
+    for &a in &assign {
+        counts[a] += 1;
+    }
+    let total = points.len() as f32;
+    centres
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, n)| *n as f32 >= STROKE_COLOUR_SHARE * total)
+        .map(|(c, _)| c)
+        .collect()
+}
+
+/// The zone of a Remove stroke on `lab` (the colours of the window,
+/// `width` x `height`, placed in the source by `origin` and `scale`;
+/// `subject` is the mask there): connected subject pixels of the colours
+/// of the subject under the brush, grown from the stroke.
+pub(crate) fn select_by_colour(
+    lab: &[[f32; 3]],
+    subject: &[f32],
+    width: usize,
+    height: usize,
+    stroke: &Stroke,
+    origin: (f32, f32),
+    scale: f32,
+) -> Plane {
+    let dist = stroke_distance(stroke, origin, scale, width, height);
+    let r = radius(stroke) * scale;
+    let reach = r * REMOVE_REACH;
+    // Already removed pixels neither give colours nor carry the selection.
+    let open = |i: usize| subject[i] >= 0.25;
+    let under: Vec<usize> = (0..width * height).filter(|&i| dist[i] <= r && subject[i] >= 0.5).collect();
+    let candidates = stroke_colours(&under.iter().map(|&i| lab[i]).collect::<Vec<_>>());
+    let flood = |seeds: Vec<usize>, joins: &dyn Fn(usize, usize) -> bool| {
+        let mut region = vec![false; width * height];
+        for &i in &seeds {
+            region[i] = true;
+        }
+        let mut stack = seeds;
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % width, i / width);
+            let mut visit = |j: usize| {
+                if !region[j] && open(j) && dist[j] <= reach && joins(i, j) {
+                    region[j] = true;
+                    stack.push(j);
+                }
+            };
+            if x > 0 {
+                visit(i - 1);
+            }
+            if x + 1 < width {
+                visit(i + 1);
+            }
+            if y > 0 {
+                visit(i - width);
+            }
+            if y + 1 < height {
+                visit(i + width);
+            }
+        }
+        region
+    };
+    let smooth = |i: usize, j: usize| lab_dist(&lab[i], &lab[j]) <= EDGE_TOLERANCE;
+    let part = |region: &[bool]| {
+        let size = region.iter().filter(|t| **t).count().max(1);
+        under.iter().filter(|&&i| region[i]).count() as f32 / size as f32
+    };
+    // Each colour under the brush stands for the thing it is on: what joins
+    // it without a sharp edge (shading and highlights included). The thing
+    // goes when the brush covered a good part of it: the wheel under a rough
+    // stroke goes, the big body (or tube) the brush spilled onto does not,
+    // even when the brush lies mostly on it.
+    let mut taken = vec![false; width * height];
+    let mut colours = Vec::new();
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for c in &candidates {
+        let seeds: Vec<usize> =
+            under.iter().copied().filter(|&i| lab_dist(&lab[i], c) <= COLOUR_TOLERANCE).collect();
+        let thing = flood(seeds, &smooth);
+        let covered = part(&thing);
+        if covered >= REMOVE_PIECE_SHARE {
+            colours.push(*c);
+            for (t, r) in taken.iter_mut().zip(&thing) {
+                *t |= *r;
+            }
+        } else if best.is_none_or(|(p, _)| covered > p) {
+            best = Some((covered, *c));
+        }
+    }
+    // Nothing stands out: the pixels of the best covered colour, as far as
+    // that colour goes.
+    if colours.is_empty() {
+        if let Some((_, c)) = best {
+            let near = |i: usize| lab_dist(&lab[i], &c) <= COLOUR_TOLERANCE;
+            let seeds: Vec<usize> = under.iter().copied().filter(|&i| near(i)).collect();
+            let region = flood(seeds, &|i, j| smooth(i, j) && near(j));
+            colours.push(c);
+            taken = region;
+        }
+    }
+    // Highlights and shading on the edge of what was taken (the light rim of
+    // a glossy object) are not among the stroke's colours but run on from
+    // it smoothly in the same hue: follow those, up to a brush radius further.
+    let shade = |j: usize| {
+        colours
+            .iter()
+            .any(|c| ((lab[j][1] - c[1]).powi(2) + (lab[j][2] - c[2]).powi(2)).sqrt() <= SHADE_TOLERANCE)
+    };
+    let extra = r.max(4.0) as u32;
+    let mut depth: Vec<u32> = taken.iter().map(|t| if *t { 0 } else { u32::MAX }).collect();
+    let mut queue: std::collections::VecDeque<usize> = (0..width * height).filter(|&i| taken[i]).collect();
+    while let Some(i) = queue.pop_front() {
+        let next = depth[i] + 1;
+        if next > extra {
+            continue;
+        }
+        let (x, y) = (i % width, i / width);
+        let mut visit = |j: usize| {
+            if depth[j] == u32::MAX
+                && open(j)
+                && dist[j] <= reach
+                && lab_dist(&lab[i], &lab[j]) <= EDGE_TOLERANCE
+                && shade(j)
+            {
+                depth[j] = next;
+                taken[j] = true;
+                queue.push_back(j);
+            }
+        };
+        if x > 0 {
+            visit(i - 1);
+        }
+        if x + 1 < width {
+            visit(i + 1);
+        }
+        if y > 0 {
+            visit(i - width);
+        }
+        if y + 1 < height {
+            visit(i + width);
+        }
+    }
+    // Close specks and seams (a highlight on a rim, the line between two
+    // colours): grow by two pixels, then shrink back.
+    let grown = distance(width, height, |i| taken[i]);
+    let closed: Vec<bool> = grown.iter().map(|d| *d <= 2.0).collect();
+    let outside = distance(width, height, |i| !closed[i]);
+    let data = (0..width * height)
+        .map(|i| {
+            let fade = ((reach - dist[i]) / (FEATHER * reach)).clamp(0.0, 1.0);
+            // The half-transparent rim of what goes, whatever its colour,
+            // goes with it: no faint outline is left behind.
+            if grown[i] <= RIM && subject[i] < 0.95 {
+                return fade;
+            }
+            // About a pixel of soft edge on each side of the outline.
+            let inside = outside[i] - 2.0;
+            ((inside + 1.0) / 2.0).clamp(0.0, 1.0) * fade
+        })
+        .collect();
+    Plane::new(width as u32, height as u32, data)
+}
+
+/// `prior` stands for the mask the stroke works on (Remove depends on it).
+fn cache_key(input: &Path, stroke: &Stroke, prior: u64) -> u64 {
     let mut h = DefaultHasher::new();
     input.hash(&mut h);
+    prior.hash(&mut h);
     stroke.keep.hash(&mut h);
     if let Ok(modified) = std::fs::metadata(input).and_then(|m| m.modified()) {
         modified.hash(&mut h);
@@ -279,10 +514,18 @@ fn cache_key(input: &Path, stroke: &Stroke) -> u64 {
     h.finish()
 }
 
-/// The zone `stroke` selects in `rgb` (the photo at `input`), from the cache
-/// or from the model; `None` when the stroke misses the image.
-pub fn zone(model: &Model, input: &Path, rgb: &RgbImage, stroke: &Stroke) -> MoryResult<Option<Arc<Zone>>> {
-    let key = cache_key(input, stroke);
+/// The zone `stroke` selects in `rgb` (the photo at `input`) over `mask`
+/// (the alpha so far, which `prior` identifies), from the cache or worked
+/// out; `None` when the stroke misses the image.
+pub fn zone(
+    model: &Model,
+    input: &Path,
+    rgb: &RgbImage,
+    stroke: &Stroke,
+    mask: &Plane,
+    prior: u64,
+) -> MoryResult<Option<Arc<Zone>>> {
+    let key = cache_key(input, stroke, prior);
     if let Some(z) = cached(key) {
         return Ok(Some(z));
     }
@@ -290,13 +533,36 @@ pub fn zone(model: &Model, input: &Path, rgb: &RgbImage, stroke: &Stroke) -> Mor
     if let Some(z) = cached(key) {
         return Ok(Some(z));
     }
-    let Some((x, y, ww, wh)) = window(stroke, rgb.width(), rgb.height()) else { return Ok(None) };
+    let reach = if stroke.keep { REACH } else { REMOVE_REACH };
+    let Some((x, y, ww, wh)) = window(stroke, reach, rgb.width(), rgb.height()) else { return Ok(None) };
     let crop = image::imageops::crop_imm(rgb, x, y, ww, wh).to_image();
-    let small = engine::infer(&model.runtime, &model.file, &engine::MODEL, &crop, model.gpu)?;
     let scale = (WORK_MAX as f32 / ww.max(wh) as f32).min(1.0);
     let (sw, sh) = (((ww as f32 * scale).round() as u32).max(1), ((wh as f32 * scale).round() as u32).max(1));
-    let local = refine::resize(&Plane::new(small.width, small.height, small.values), sw, sh);
-    let cover = refine::resize(&select(&local, stroke, (x as f32, y as f32), scale), ww, wh);
+    let selected = if stroke.keep {
+        let small = engine::infer(&model.runtime, &model.file, &engine::MODEL, &crop, model.gpu)?;
+        let local = refine::resize(&Plane::new(small.width, small.height, small.values), sw, sh);
+        select(&local, stroke, (x as f32, y as f32), scale)
+    } else {
+        let small = if (sw, sh) == (ww, wh) {
+            crop
+        } else {
+            image::imageops::resize(&crop, sw, sh, image::imageops::FilterType::Triangle)
+        };
+        let lab: Vec<[f32; 3]> = small.pixels().map(lab).collect();
+        let window_mask = Plane::new(
+            ww,
+            wh,
+            (y..y + wh)
+                .flat_map(|row| {
+                    let start = (row * mask.width + x) as usize;
+                    mask.data[start..start + ww as usize].iter().copied()
+                })
+                .collect(),
+        );
+        let subject = refine::resize(&window_mask, sw, sh);
+        select_by_colour(&lab, &subject.data, sw as usize, sh as usize, stroke, (x as f32, y as f32), scale)
+    };
+    let cover = refine::resize(&selected, ww, wh);
     let zone = Arc::new(Zone { x, y, cover });
     let mut cache = ZONES.lock().unwrap_or_else(|p| p.into_inner());
     if cache.len() >= CACHE {
@@ -320,9 +586,14 @@ pub fn apply_strokes(
     to: f32,
 ) -> MoryResult<()> {
     let w = mask.width as usize;
+    // Strokes so far, for Remove's cache key: they made the mask it sees.
+    let mut prior = 0u64;
     for (n, stroke) in strokes.iter().enumerate() {
         ctx.check()?;
-        let Some(zone) = zone(model, input, rgb, stroke)? else { continue };
+        let key_prior = if stroke.keep { 0 } else { prior };
+        let found = zone(model, input, rgb, stroke, mask, key_prior)?;
+        prior = cache_key(input, stroke, prior);
+        let Some(zone) = found else { continue };
         paint(mask, w, &zone, stroke.keep);
         ctx.progress(from + (to - from) * (n + 1) as f32 / strokes.len() as f32);
     }
@@ -437,6 +708,179 @@ mod tests {
         let z = select(&half, &stroke, (20.0, 20.0), 0.5);
         assert!(at(&z, 30, 30) > 0.99, "{}", at(&z, 30, 30));
         assert!(at(&z, 15, 30) < 0.01);
+    }
+
+    /// A red body with a wheel on it: a dark tyre ring round a grey rim.
+    fn car() -> (Vec<[f32; 3]>, usize, usize) {
+        let (w, h) = (200usize, 120usize);
+        let red = lab(&image::Rgb([200, 30, 30]));
+        let (tyre, rim) = (lab(&image::Rgb([25, 25, 28])), lab(&image::Rgb([170, 170, 175])));
+        let px = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 - 100.0, (i / w) as f32 - 60.0);
+                match x.hypot(y) {
+                    d if d <= 15.0 => rim,
+                    d if d <= 30.0 => tyre,
+                    _ => red,
+                }
+            })
+            .collect();
+        (px, w, h)
+    }
+
+    #[test]
+    fn remove_takes_the_wheel_by_its_colours_and_not_the_body() {
+        let (lab, w, h) = car();
+        // A rough stroke across the wheel that spills onto the body.
+        let stroke = Stroke { keep: false, size: 24.0, points: vec![[84.0, 60.0], [116.0, 60.0]] };
+        let z = select_by_colour(&lab, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
+        let at = |x: usize, y: usize| z.data[y * w + x];
+        // Tyre and rim, also where the brush never went.
+        assert!(at(100, 35) > 0.99 && at(100, 85) > 0.99, "tyre {} {}", at(100, 35), at(100, 85));
+        assert!(at(100, 50) > 0.99, "rim {}", at(100, 50));
+        // The body stays, right next to the wheel and where the stroke spilled over.
+        assert!(at(100, 27) < 0.01, "body above {}", at(100, 27));
+        assert!(at(60, 60) < 0.01 && at(140, 60) < 0.01, "{} {}", at(60, 60), at(140, 60));
+    }
+
+    #[test]
+    fn remove_takes_a_smooth_highlight_on_the_rim() {
+        // An orange disc whose rim brightens smoothly to a pale highlight,
+        // on a dark background.
+        let (w, h) = (160usize, 160usize);
+        let px: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let d = ((i % w) as f32 - 80.0).hypot((i / w) as f32 - 80.0);
+                if d > 50.0 {
+                    lab(&image::Rgb([20, 22, 28]))
+                } else {
+                    let t = ((d - 30.0) / 20.0).clamp(0.0, 1.0);
+                    let mix = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
+                    lab(&image::Rgb([mix(200.0, 255.0), mix(90.0, 200.0), mix(30.0, 150.0)]))
+                }
+            })
+            .collect();
+        let stroke = Stroke { keep: false, size: 30.0, points: vec![[75.0, 80.0], [85.0, 80.0]] };
+        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[80 * w + 128] > 0.99, "rim highlight left: {}", z.data[80 * w + 128]);
+    }
+
+    #[test]
+    fn remove_does_not_run_through_a_smooth_background_into_other_objects() {
+        // Two orange discs on a dark background with soft (blurred) edges.
+        let (w, h) = (300usize, 120usize);
+        let px: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let d = (x - 60.0).hypot(y - 60.0).min((x - 240.0).hypot(y - 60.0));
+                let t = ((d - 30.0) / 12.0).clamp(0.0, 1.0);
+                let mix = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
+                lab(&image::Rgb([mix(210.0, 20.0), mix(100.0, 22.0), mix(30.0, 28.0)]))
+            })
+            .collect();
+        let stroke = Stroke { keep: false, size: 40.0, points: vec![[60.0, 60.0]] };
+        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[60 * w + 60] > 0.99);
+        assert!(z.data[60 * w + 240] < 0.01, "the other disc: {}", z.data[60 * w + 240]);
+    }
+
+    #[test]
+    fn remove_never_crosses_the_removed_background() {
+        // Two orange squares; the gap between them is dark and already
+        // removed. A brush wider than the left square covers some of it.
+        let (w, h) = (200usize, 80usize);
+        let inside =
+            |x: usize, y: usize| (20..50).contains(&y) && ((20..60).contains(&x) || (100..140).contains(&x));
+        let orange = lab(&image::Rgb([210, 100, 30]));
+        let dark = lab(&image::Rgb([20, 22, 28]));
+        let px: Vec<[f32; 3]> =
+            (0..w * h).map(|i| if inside(i % w, i / w) { orange } else { dark }).collect();
+        let subject: Vec<f32> = (0..w * h).map(|i| if inside(i % w, i / w) { 1.0 } else { 0.0 }).collect();
+        let stroke = Stroke { keep: false, size: 60.0, points: vec![[40.0, 35.0]] };
+        let z = select_by_colour(&px, &subject, w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[35 * w + 40] > 0.99);
+        assert!(z.data[35 * w + 120] < 0.01, "the other square: {}", z.data[35 * w + 120]);
+    }
+
+    #[test]
+    fn remove_takes_the_soft_rim_of_what_goes() {
+        // An orange square with a two-pixel half-transparent dark rim.
+        let (w, h) = (80usize, 80usize);
+        let core = |x: usize, y: usize| (20..60).contains(&x) && (20..60).contains(&y);
+        let rim = |x: usize, y: usize| (18..62).contains(&x) && (18..62).contains(&y) && !core(x, y);
+        let px: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                lab(&if core(i % w, i / w) { image::Rgb([210, 100, 30]) } else { image::Rgb([40, 30, 30]) })
+            })
+            .collect();
+        let subject: Vec<f32> = (0..w * h)
+            .map(|i| match (core(i % w, i / w), rim(i % w, i / w)) {
+                (true, _) => 1.0,
+                (_, true) => 0.4,
+                _ => 0.0,
+            })
+            .collect();
+        let stroke = Stroke { keep: false, size: 30.0, points: vec![[40.0, 40.0]] };
+        let z = select_by_colour(&px, &subject, w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(
+            z.data[40 * w + 18] > 0.99 && z.data[40 * w + 61] > 0.99,
+            "{} {}",
+            z.data[40 * w + 18],
+            z.data[40 * w + 61]
+        );
+    }
+
+    #[test]
+    fn a_brush_wider_than_the_object_takes_only_the_object() {
+        // An orange drop on a magenta tube; the brush is twice the drop.
+        let (w, h) = (200usize, 120usize);
+        let magenta = lab(&image::Rgb([150, 20, 120]));
+        let orange = lab(&image::Rgb([220, 120, 30]));
+        let px: Vec<[f32; 3]> =
+            (0..w * h)
+                .map(|i| {
+                    if ((i % w) as f32 - 100.0).hypot((i / w) as f32 - 60.0) <= 15.0 {
+                        orange
+                    } else {
+                        magenta
+                    }
+                })
+                .collect();
+        let stroke = Stroke { keep: false, size: 60.0, points: vec![[96.0, 56.0], [104.0, 64.0]] };
+        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[60 * w + 100] > 0.99 && z.data[60 * w + 113] > 0.99);
+        assert!(z.data[60 * w + 125] < 0.01, "the tube: {}", z.data[60 * w + 125]);
+    }
+
+    #[test]
+    fn a_drop_on_a_shaded_tube_goes_and_the_tube_stays() {
+        // The tube is shaded top to bottom; the drop on it is a flat orange.
+        let (w, h) = (240usize, 120usize);
+        let px: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                if (x - 120.0).hypot(y - 60.0) <= 15.0 {
+                    lab(&image::Rgb([220, 120, 30]))
+                } else {
+                    let t = y / h as f32;
+                    lab(&image::Rgb([(90.0 + 120.0 * t) as u8, 10, (70.0 + 100.0 * t) as u8]))
+                }
+            })
+            .collect();
+        let stroke = Stroke { keep: false, size: 50.0, points: vec![[116.0, 56.0], [124.0, 64.0]] };
+        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[60 * w + 120] > 0.99 && z.data[60 * w + 133] > 0.99, "drop");
+        assert!(z.data[60 * w + 140] < 0.01, "the tube: {}", z.data[60 * w + 140]);
+        assert!(z.data[30 * w + 120] < 0.01, "the tube above: {}", z.data[30 * w + 120]);
+    }
+
+    #[test]
+    fn remove_stops_at_its_reach_on_a_flat_colour() {
+        let flat = vec![lab(&image::Rgb([90, 140, 200])); 400 * 100];
+        let stroke = Stroke { keep: false, size: 10.0, points: vec![[200.0, 50.0]] };
+        let z = select_by_colour(&flat, &vec![1.0; 400 * 100], 400, 100, &stroke, (0.0, 0.0), 1.0);
+        assert!(z.data[50 * 400 + 215] > 0.99, "{}", z.data[50 * 400 + 215]);
+        assert!(z.data[50 * 400 + 225] < 0.01, "{}", z.data[50 * 400 + 225]);
     }
 
     #[test]
