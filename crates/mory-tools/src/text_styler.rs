@@ -1591,6 +1591,143 @@ pub fn style_all(text: &str, p: &TextParams) -> MoryResult<Vec<Styled>> {
     PRESETS.iter().map(|preset| Ok(Styled { id: preset.id, text: style(preset.id, text, p)? })).collect()
 }
 
+// ---- mixing ----------------------------------------------------------------------------
+
+/// How several styles share one text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MixMode {
+    /// Every word in one of the styles.
+    #[default]
+    Words,
+    /// Every letter in one of the styles.
+    Letters,
+    /// One style over the other, in order (Fraktur, then Zalgo, then Strikethrough…).
+    Layers,
+}
+
+/// Styles that look alike: "Auto mix" takes its picks from one of these, so
+/// the mix reads as one look rather than a random heap.
+pub const MOODS: &[&[&str]] = &[
+    // Occult, dark.
+    &["sigil", "cursed", "doom", "witch-house", "runic", "ogham", "fraktur", "chant", "zalgo"],
+    // Broken.
+    &[
+        "corrupt",
+        "zalgo",
+        "cursed",
+        "mojibake-latin",
+        "mojibake-cyrillic",
+        "mojibake-japanese",
+        "equation",
+        "scramble",
+        "slashed",
+        "strike",
+    ],
+    // Soft, aesthetic.
+    &[
+        "vaporwave",
+        "fullwidth",
+        "script",
+        "small-caps",
+        "circled",
+        "tilde",
+        "double-struck",
+        "overline",
+        "underline",
+    ],
+    // Machine.
+    &["cyber", "monospace", "leet", "binary", "squared", "negative", "bold", "morse", "braille"],
+    // Foreign scripts.
+    &["syllabic", "cjk", "ethiopic", "greek", "ogham", "runic", "small-caps"],
+    // Playful.
+    &["sponge", "upside-down", "mirror", "leet", "circled", "squared", "scramble", "tilde"],
+];
+
+/// `text` with several styles mixed. One style is the same as `style`.
+pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> MoryResult<String> {
+    let presets = styles
+        .iter()
+        .map(|id| preset(id).ok_or_else(|| MoryError::InvalidParams(format!("unknown text style {id}"))))
+        .collect::<MoryResult<Vec<_>>>()?;
+    match presets.as_slice() {
+        [] => return Err(MoryError::InvalidParams("choose styles to mix".into())),
+        [one] => return style(one.id, text, p),
+        _ => {}
+    }
+    if text.chars().count() > MAX_CHARS {
+        return Err(MoryError::InvalidParams(format!("text styles take up to {MAX_CHARS} characters")));
+    }
+    if mode == MixMode::Layers {
+        return presets.iter().try_fold(text.to_string(), |acc, preset| style(preset.id, &acc, p));
+    }
+    let k = f32::from(p.intensity.min(100)) / 100.0;
+    let mut rng = Rng::new(p.seed, "mix");
+    let mut last = usize::MAX;
+    let mut piece = |piece: &str, rng: &mut Rng| -> String {
+        // Never the same style twice in a row: neighbours must differ to read as a mix.
+        let mut i = rng.below(presets.len());
+        if i == last {
+            i = (i + 1 + rng.below(presets.len() - 1)) % presets.len();
+        }
+        last = i;
+        let preset = presets[i];
+        let latin = match p.latin {
+            Latin::Auto => preset.latin,
+            Latin::Always => true,
+            Latin::Never => false,
+        };
+        let piece = if latin { translit(piece) } else { piece.to_string() };
+        styled_line(preset.id, &piece, rng, k)
+    };
+    let text = text.replace("\r\n", "\n");
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        let mut out = String::new();
+        if mode == MixMode::Words {
+            for (i, word) in line.split(' ').enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                if !word.is_empty() {
+                    out.push_str(&piece(word, &mut rng));
+                }
+            }
+        } else {
+            let mut buf = [0u8; 4];
+            for c in line.chars() {
+                if c.is_whitespace() {
+                    out.push(c);
+                } else {
+                    out.push_str(&piece(c.encode_utf8(&mut buf), &mut rng));
+                }
+            }
+        }
+        lines.push(out);
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Three styles that look alike, for "Auto mix". With `anchor` (a style the
+/// user already chose) the picks come from a mood it belongs to and keep it.
+pub fn auto_mix(anchor: Option<&str>, seed: u32) -> Vec<&'static str> {
+    let mut rng = Rng::new(seed, "auto-mix");
+    let anchor = anchor.and_then(preset).map(|p| p.id);
+    let moods: Vec<&[&str]> = match anchor {
+        Some(id) if MOODS.iter().any(|m| m.contains(&id)) => {
+            MOODS.iter().copied().filter(|m| m.contains(&id)).collect()
+        }
+        _ => MOODS.to_vec(),
+    };
+    let mood = *rng.pick(&moods);
+    let mut out: Vec<&'static str> = anchor.filter(|id| mood.contains(id)).into_iter().collect();
+    let mut rest: Vec<&'static str> = mood.iter().copied().filter(|id| !out.contains(id)).collect();
+    while out.len() < 3 && !rest.is_empty() {
+        out.push(rest.remove(rng.below(rest.len())));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1686,6 +1823,55 @@ mod tests {
         let (ww, wh) = render(&text, &TextImageParams { width: Some(nw * 2), ..p.clone() }, &exact).unwrap();
         assert_eq!(ww, nw * 2);
         assert!((wh as i64 - (nh * 2) as i64).abs() <= 1, "{wh} vs {}", nh * 2);
+    }
+
+    #[test]
+    fn mixes() {
+        let p = TextParams::default();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let text = "one two three four five six";
+        // By words: every word in one of the styles, neighbours different, spaces kept.
+        let words = mix(text, &ids(&["fraktur", "circled"]), MixMode::Words, &p).unwrap();
+        let parts: Vec<&str> = words.split(' ').collect();
+        assert_eq!(parts.len(), 6);
+        for (w, src) in parts.iter().zip(text.split(' ')) {
+            assert!(*w == s("fraktur", src) || *w == s("circled", src), "{w}");
+        }
+        let kinds: Vec<bool> =
+            parts.iter().zip(text.split(' ')).map(|(w, src)| *w == s("fraktur", src)).collect();
+        assert!(kinds.windows(2).all(|k| k[0] != k[1]));
+        assert_eq!(words, mix(text, &ids(&["fraktur", "circled"]), MixMode::Words, &p).unwrap());
+        // By letters.
+        let letters = mix("abcd", &ids(&["fraktur", "bold"]), MixMode::Letters, &p).unwrap();
+        assert_eq!(letters.chars().count(), 4);
+        assert!(letters.chars().zip("abcd".chars()).all(|(c, src)| {
+            let src = src.to_string();
+            c.to_string() == s("fraktur", &src) || c.to_string() == s("bold", &src)
+        }));
+        // Layers: one over the other.
+        assert_eq!(
+            mix("ab", &ids(&["fraktur", "strike"]), MixMode::Layers, &p).unwrap(),
+            s("strike", &s("fraktur", "ab"))
+        );
+        // One style is that style; none or an unknown one is an error.
+        assert_eq!(mix(text, &ids(&["bold"]), MixMode::Words, &p).unwrap(), s("bold", text));
+        assert!(mix(text, &[], MixMode::Words, &p).is_err());
+        assert!(mix(text, &ids(&["bold", "nope"]), MixMode::Words, &p).is_err());
+    }
+
+    #[test]
+    fn auto_mix_picks_alike_styles() {
+        for mood in MOODS {
+            assert!(mood.iter().all(|id| preset(id).is_some()), "{mood:?}");
+        }
+        for seed in 0..50 {
+            let picked = auto_mix(None, seed);
+            assert_eq!(picked.len(), 3);
+            assert!(MOODS.iter().any(|m| picked.iter().all(|id| m.contains(id))), "{picked:?}");
+            let kept = auto_mix(Some("zalgo"), seed);
+            assert_eq!(kept[0], "zalgo");
+            assert!(MOODS.iter().any(|m| kept.iter().all(|id| m.contains(id))), "{kept:?}");
+        }
     }
 
     #[test]

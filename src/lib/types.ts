@@ -539,6 +539,9 @@ export const EVENTS = {
 
 export type TextLatin = 'auto' | 'always' | 'never'
 
+/** How several styles share one text: a style per word, per letter, or one over another. */
+export type TextMixMode = 'words' | 'letters' | 'layers'
+
 export interface TextParams {
   /** 0–100. */
   intensity: number

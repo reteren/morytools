@@ -26,6 +26,7 @@ import {
   type TextImageParams,
   type TextParams,
   type TextPreset,
+  type TextMixMode,
   type TextStyled,
   type IcoEntry,
   type MetadataReport,
@@ -114,6 +115,9 @@ export const textStyles = () => invoke<TextPreset[]>('text_styles')
 
 /** The text in every style at once. */
 export const styleText = (text: string, params: TextParams) => invoke<TextStyled[]>('style_text', { text, params })
+export const styleMix = (text: string, styles: string[], mode: TextMixMode, params: TextParams) =>
+  invoke<string>('style_mix', { text, styles, mode, params })
+export const textAutoMix = (anchor: string | null, seed: number) => invoke<string[]>('text_auto_mix', { anchor, seed })
 
 /** Styled text drawn into a staged PNG. */
 export const textRender = (text: string, params: TextImageParams) =>

@@ -10,6 +10,10 @@
   and the chosen style are remembered on this computer. The picture (PNG,
   transparent or on a colour) is drawn in Rust too, with the system fonts, and
   shown here as it will be saved.
+
+  Mix: several styles in one text (a style per word, per letter, or one over
+  another). Ctrl+click or the + on a card adds a style; Auto mix picks three
+  that look alike (one "mood"), keeping the chosen style when it fits.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -20,10 +24,12 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { toast } from '../../lib/stores/app.svelte'
-  import type { StagedResult, TextImageParams, TextLatin, TextPreset } from '../../lib/types'
+  import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
 
   const STORE_KEY = 'morytools.textStyler'
   const DEBOUNCE_MS = 60
+  /** `selected` when the mix is chosen rather than one style. */
+  const MIX = 'mix'
   const PICTURE_DEBOUNCE_MS = 250
 
   interface Saved {
@@ -37,6 +43,8 @@
     backgroundColor: string
     pictureWidth: number | null
     pictureHeight: number | null
+    mix: string[]
+    mixMode: TextMixMode
   }
 
   const saved = load()
@@ -52,6 +60,10 @@
   let backgroundColor = $state(saved.backgroundColor)
   let pictureWidth = $state<number | null>(saved.pictureWidth)
   let pictureHeight = $state<number | null>(saved.pictureHeight)
+  let mix = $state<string[]>(saved.mix)
+  let mixMode = $state<TextMixMode>(saved.mixMode)
+  let mixResult = $state('')
+  let mixRequest = 0
   let picture = $state<StagedResult | null>(null)
   let pictureFor = ''
   let pictureTimer: ReturnType<typeof setTimeout> | null = null
@@ -61,8 +73,9 @@
   let timer: ReturnType<typeof setTimeout> | null = null
   let request = 0
 
-  const chosen = $derived(presets.find((p) => p.id === selected) ?? presets[0])
-  const result = $derived(chosen ? (results[chosen.id] ?? '') : '')
+  const isMix = $derived(selected === MIX)
+  const chosen = $derived(isMix ? undefined : (presets.find((p) => p.id === selected) ?? presets[0]))
+  const result = $derived(isMix ? mixResult : chosen ? (results[chosen.id] ?? '') : '')
   const groups = $derived.by(() => {
     const out: { group: string; items: TextPreset[] }[] = []
     for (const p of presets) {
@@ -84,6 +97,8 @@
       backgroundColor: '#1e1e24',
       pictureWidth: null,
       pictureHeight: null,
+      mix: [],
+      mixMode: 'words',
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
@@ -106,6 +121,8 @@
         backgroundColor,
         pictureWidth,
         pictureHeight,
+        mix,
+        mixMode,
       }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
@@ -124,6 +141,48 @@
     } catch (e) {
       if (id === request) error = errorText(ipc.asMoryError(e))
     }
+    await remix()
+  }
+
+  async function remix(): Promise<void> {
+    const id = ++mixRequest
+    if (mix.length === 0) {
+      mixResult = ''
+      return
+    }
+    const source = text.trim() ? text : t('text.sample')
+    try {
+      const styled = await ipc.styleMix(source, $state.snapshot(mix), mixMode, { intensity, seed, latin })
+      if (id === mixRequest) mixResult = styled
+    } catch (e) {
+      if (id === mixRequest) error = errorText(ipc.asMoryError(e))
+    }
+  }
+
+  /** In or out of the mix; the mix becomes the chosen one. */
+  function toggleMix(id: string): void {
+    mix = mix.includes(id) ? mix.filter((m) => m !== id) : [...mix, id]
+    selected = MIX
+    remember()
+    void remix()
+  }
+
+  async function autoMix(): Promise<void> {
+    const anchor = isMix ? (mix[0] ?? null) : selected
+    try {
+      mix = await ipc.textAutoMix(anchor, randomSeed())
+      selected = MIX
+      remember()
+      await remix()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  function setMixMode(mode: TextMixMode): void {
+    mixMode = mode
+    remember()
+    void remix()
   }
 
   function changed(): void {
@@ -132,14 +191,22 @@
     timer = setTimeout(() => void restyle(), DEBOUNCE_MS)
   }
 
-  function reroll(): void {
+  function randomSeed(): number {
     const values = new Uint32Array(1)
     crypto.getRandomValues(values)
-    seed = values[0]!
+    return values[0]!
+  }
+
+  function reroll(): void {
+    seed = randomSeed()
     void restyle()
   }
 
-  function choose(id: string): void {
+  function choose(e: MouseEvent, id: string): void {
+    if (e.ctrlKey || e.metaKey) {
+      toggleMix(id)
+      return
+    }
     selected = id
     remember()
   }
@@ -222,7 +289,7 @@
     if (!staged) return
     try {
       const dest = await save({
-        defaultPath: `${chosen?.id ?? 'text'}.png`,
+        defaultPath: `${isMix ? 'mix' : (chosen?.id ?? 'text')}.png`,
         filters: [{ name: 'PNG', extensions: ['png'] }],
       })
       if (!dest) return
@@ -257,7 +324,7 @@
       return
     }
     if (isEditable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
-    if (k === 'r' && chosen?.random) {
+    if (k === 'r' && (isMix || chosen?.random)) {
       e.preventDefault()
       reroll()
     }
@@ -266,7 +333,8 @@
   onMount(() => {
     void ipc.textStyles().then((list) => {
       presets = list
-      if (!list.some((p) => p.id === selected)) selected = list[0]?.id ?? ''
+      mix = mix.filter((id) => list.some((p) => p.id === id))
+      if (selected !== MIX && !list.some((p) => p.id === selected)) selected = list[0]?.id ?? ''
     })
     void restyle()
     return () => {
@@ -294,21 +362,48 @@
 
   <!-- every style -->
   <main class="styles">
+    <section>
+      <div class="group-head">
+        <h3 class="small muted">{t('text.group.mix')}</h3>
+        <button class="btn ghost small" onclick={() => void autoMix()} title={t('text.mix.autoTip')}>{t('text.mix.auto')}</button>
+      </div>
+      <button class="card mix-card" class:active={isMix} onclick={() => (selected = MIX, remember())} ondblclick={() => copy(mixResult)}>
+        <span class="name small">
+          {#if mix.length > 0}
+            {mix.map((id) => t(`text.preset.${id}`)).join(' + ')} · {t(`text.mix.mode.${mixMode}`)}
+          {:else}
+            {t('text.mix.empty')}
+          {/if}
+        </span>
+        {#if mixResult}<span class="glyphs">{mixResult}</span>{/if}
+      </button>
+    </section>
     {#each groups as g (g.group)}
       <section>
         <h3 class="small muted">{t(`text.group.${g.group}`)}</h3>
         <div class="cards">
           {#each g.items as p (p.id)}
-            <button
-              class="card"
-              class:active={p.id === chosen?.id}
-              title={t('text.cardTip')}
-              onclick={() => choose(p.id)}
-              ondblclick={() => copy(results[p.id] ?? '')}
-            >
-              <span class="name small">{t(`text.preset.${p.id}`)}</span>
-              <span class="glyphs">{results[p.id] ?? ''}</span>
-            </button>
+            {@const inMix = mix.indexOf(p.id)}
+            <div class="cell">
+              <button
+                class="card"
+                class:active={p.id === chosen?.id}
+                class:mixed={inMix >= 0}
+                title={t('text.cardTip')}
+                onclick={(e) => choose(e, p.id)}
+                ondblclick={(e) => e.ctrlKey || copy(results[p.id] ?? '')}
+              >
+                <span class="name small">{t(`text.preset.${p.id}`)}</span>
+                <span class="glyphs">{results[p.id] ?? ''}</span>
+              </button>
+              <button
+                class="to-mix"
+                class:on={inMix >= 0}
+                title={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
+                aria-label={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
+                onclick={() => toggleMix(p.id)}>{inMix >= 0 ? inMix + 1 : '+'}</button
+              >
+            </div>
           {/each}
         </div>
       </section>
@@ -317,13 +412,50 @@
 
   <!-- the chosen style -->
   <aside class="panel">
-    {#if chosen}
+    {#if isMix}
+      <div>
+        <h2>{t('text.mix')}</h2>
+        <p class="small muted">{t('text.mix.about')}</p>
+      </div>
+
+      {#if mix.length > 0}
+        <div class="chips">
+          {#each mix as id, i (id)}
+            <span class="chip small">
+              <span class="muted">{i + 1}</span>
+              {t(`text.preset.${id}`)}
+              <button class="btn ghost x" title={t('text.mix.remove')} aria-label={t('text.mix.remove')} onclick={() => toggleMix(id)}>×</button>
+            </span>
+          {/each}
+        </div>
+      {:else}
+        <p class="small muted">{t('text.mix.empty')}</p>
+      {/if}
+
+      <div class="opt">
+        <span class="small">{t('text.mix.mode')}</span>
+        <div class="segmented" role="group" aria-label={t('text.mix.mode')}>
+          {#each ['words', 'letters', 'layers'] as const as option (option)}
+            <button class:on={mixMode === option} title={t(`text.mix.mode.${option}Tip`)} onclick={() => setMixMode(option)}
+              >{t(`text.mix.mode.${option}`)}</button
+            >
+          {/each}
+        </div>
+      </div>
+
+      <div class="buttons">
+        <button class="btn" onclick={() => void autoMix()} title={t('text.mix.autoTip')}>{t('text.mix.auto')}</button>
+        <button class="btn" disabled={mix.length === 0} onclick={() => { mix = []; remember(); void remix() }}>{t('text.mix.clear')}</button>
+      </div>
+    {:else if chosen}
       <div>
         <h2>{t(`text.preset.${chosen.id}`)}</h2>
         <p class="small muted">{t(`text.about.${chosen.id}`)}</p>
       </div>
+    {/if}
 
-      {#if chosen.tunable}
+    {#if chosen || isMix}
+      {#if isMix || chosen?.tunable}
         <label class="opt">
           <span class="row-head small">{t('text.intensity')} <span class="mono">{intensity}</span></span>
           <input
@@ -340,7 +472,7 @@
         </label>
       {/if}
 
-      {#if chosen.random}
+      {#if isMix || chosen?.random}
         <button class="btn" onclick={reroll} title={t('text.rerollTip')}>{t('text.reroll')} <kbd>R</kbd></button>
       {/if}
 
@@ -545,6 +677,86 @@
 
   .card:hover {
     background: var(--hover);
+  }
+
+  .cell {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+
+  .cell .card {
+    flex: 1;
+  }
+
+  .card.mixed {
+    border-style: dashed;
+    border-color: var(--accent);
+  }
+
+  .mix-card {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .to-mix {
+    position: absolute;
+    top: 6px;
+    inset-inline-end: 6px;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--r-pill);
+    background: var(--panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+    opacity: 0;
+  }
+
+  .cell:hover .to-mix,
+  .to-mix:focus-visible,
+  .to-mix.on {
+    opacity: 1;
+  }
+
+  .to-mix.on {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--text-bright);
+  }
+
+  .group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .group-head h3 {
+    margin: 0;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 2px 2px 10px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--r-pill);
+  }
+
+  .chip .x {
+    height: 22px;
+    padding: 0 6px;
   }
 
   .card.active {

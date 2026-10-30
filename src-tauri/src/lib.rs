@@ -108,6 +108,8 @@ pub fn run() {
             commands::color_similar,
             commands::text_styles,
             commands::style_text,
+            commands::style_mix,
+            commands::text_auto_mix,
             commands::text_render,
             commands::copy_text_to_clipboard,
             commands::convert_formats,

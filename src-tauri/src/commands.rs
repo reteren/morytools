@@ -25,7 +25,7 @@ use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::pdf_editor::{self, Comparison, PageInfo, PdfInfo, PdfOp, PdfTools};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
 use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
-use mory_tools::text_styler::{self, Preset, Styled, TextImageParams, TextParams};
+use mory_tools::text_styler::{self, MixMode, Preset, Styled, TextImageParams, TextParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
 use serde::Serialize;
@@ -417,6 +417,23 @@ pub fn text_styles() -> Vec<Preset> {
 #[tauri::command]
 pub fn style_text(text: String, params: TextParams) -> Result<Vec<Styled>, MoryError> {
     text_styler::style_all(&text, &params)
+}
+
+/// `text` with several styles mixed (by words, letters or one over another).
+#[tauri::command]
+pub fn style_mix(
+    text: String,
+    styles: Vec<String>,
+    mode: MixMode,
+    params: TextParams,
+) -> Result<String, MoryError> {
+    text_styler::mix(&text, &styles, mode, &params)
+}
+
+/// Three styles that look alike, keeping `anchor` when it fits.
+#[tauri::command]
+pub fn text_auto_mix(anchor: Option<String>, seed: u32) -> Vec<&'static str> {
+    text_styler::auto_mix(anchor.as_deref(), seed)
 }
 
 /// Styled text drawn into a staged PNG (transparent or on a colour).
