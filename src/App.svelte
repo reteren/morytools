@@ -17,6 +17,8 @@
   import ToolPage from './routes/ToolPage.svelte'
 
   let dragging = $state(false)
+  /** Where the mouse last was: Ctrl+V lands there, like a drop. */
+  let pointer: { x: number; y: number } | undefined
 
   async function handleLaunch(req: LaunchRequest): Promise<void> {
     // Quick actions never get here: Rust runs them headless (quick.rs).
@@ -89,7 +91,7 @@
     try {
       const paths = await ipc.pasteFromClipboard()
       if (paths.length === 0) toast(t('files.pasteEmpty'))
-      else await deliverPaths(paths)
+      else await deliverPaths(paths, pointer)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -123,7 +125,12 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} oncontextmenu={onContextMenu} />
+<svelte:window
+  onkeydown={onKey}
+  oncontextmenu={onContextMenu}
+  onpointermove={(e) => (pointer = { x: e.clientX, y: e.clientY })}
+  onpointerleave={() => (pointer = undefined)}
+/>
 
 <div class="shell">
   {#if app.route.name === 'home'}

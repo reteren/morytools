@@ -19,6 +19,7 @@
     onMove,
     onOpen,
     onMenu,
+    onAdd,
   }: {
     plan: PlanEntry[]
     /** Keys of the selected entries. */
@@ -30,6 +31,8 @@
     onMove: (keys: string[], index: number) => void
     onOpen: (index: number) => void
     onMenu: (index: number, x: number, y: number) => void
+    /** The "+" card: add files after the last page. */
+    onAdd: () => void
   } = $props()
 
   const CARD = 150
@@ -94,6 +97,11 @@
       }
     }
     return best
+  }
+
+  /** Where files dropped at this point go in the plan. */
+  export function dropIndex(x: number, y: number): number {
+    return gapAt(x, y)
   }
 
   function move(e: PointerEvent): void {
@@ -168,6 +176,9 @@
       </span>
     </div>
   {/each}
+  <button class="card add" title={t('pdf.addPages')} aria-label={t('pdf.addPages')} {disabled} onclick={onAdd}>
+    <span class="sheet" style:--s="{CARD - 16}px"><span class="plus">+</span></span>
+  </button>
 </div>
 
 <style>
@@ -227,6 +238,30 @@
     height: var(--s);
     background: var(--pdf-paper);
     box-shadow: var(--pdf-paper-shadow);
+  }
+
+  .add {
+    color: var(--text-2);
+    background: none;
+    cursor: pointer;
+  }
+
+  .add .plus {
+    display: grid;
+    place-items: center;
+    width: 70%;
+    height: 90%;
+    border: 1px dashed var(--border-2);
+    border-radius: var(--r-md);
+    font-size: var(--fs-xl);
+  }
+
+  .add:hover:not(:disabled) {
+    color: var(--text-1);
+  }
+
+  .add:hover:not(:disabled) .plus {
+    border-color: var(--accent);
   }
 
   .num {

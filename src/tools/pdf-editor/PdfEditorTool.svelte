@@ -4,6 +4,11 @@
 
     PDF list (left) · page thumbnails or one page (center) · action and its options (right)
 
+  Files dropped or pasted (Ctrl+V lands under the mouse) over the pages go
+  into the open document there; over the list, or opened with Ctrl+O, they
+  are new documents. A document dragged onto another in the list is added to
+  its end.
+
   Every action writes a new version of the document; Ctrl+Z steps back
   through them. Page edits in the grid (order, turns, deletions, inserted
   pages) are a plan first and become a version on Apply (or before any other
@@ -142,6 +147,7 @@
   let selectedPages = $state<Set<string>>(new Set())
   let menu = $state<{ index: number; x: number; y: number } | null>(null)
   let docId = 0
+  let pageGrid = $state<PageGrid>()
   const histories = new Map<number, History>()
   const cancelled = new Set<string>()
 
@@ -195,7 +201,15 @@
 
   // ---- intake -------------------------------------------------------------------
 
-  async function add(files: FileInfo[]): Promise<void> {
+  async function add(files: FileInfo[], at?: { x: number; y: number }): Promise<void> {
+    const over = at && document.elementFromPoint(at.x, at.y)
+    if (over && over.closest('.center') && doc && !doc.locked && !doc.unknown && hasMupdf) {
+      const usable = files.filter((f) => f.ext === 'pdf' || f.kind === 'image' || f.kind === 'animated')
+      for (const f of files) if (!usable.includes(f)) toast(t('files.unsupported', { name: f.name, ext: f.ext }))
+      const index = !pageMode && pageGrid ? pageGrid.dropIndex(at.x, at.y) : undefined
+      if (usable.length > 0) await insertPaths(usable.map((f) => f.path), index)
+      return
+    }
     const pictures = files.filter((f) => f.kind === 'image' || f.kind === 'animated')
     for (const info of files) {
       if (pictures.includes(info)) continue
@@ -338,7 +352,7 @@
 
   onMount(() => {
     void loadPacks().then(() => add(takePending()))
-    const offFiles = onFiles((files) => void add(files))
+    const offFiles = onFiles((files, at) => void add(files, at))
     const progress = ipc.onJobProgress((p) => {
       const d = docs.find((x) => x.jobId === p.jobId)
       if (d) d.progress = p.fraction
@@ -514,11 +528,16 @@
     })
   }
 
-  async function insertPdf(): Promise<void> {
+  async function insertPdf(at?: number): Promise<void> {
+    if (!doc || busy) return
+    const chosen = await open({ multiple: true, filters: [{ name: t('pdf.pdfOrPictures'), extensions: ['pdf', ...PICTURE_EXTENSIONS] }] })
+    if (Array.isArray(chosen) && chosen.length > 0) await insertPaths(chosen, at)
+  }
+
+  /** PDFs and pictures into the open document's plan, at `at` or after the selection. */
+  async function insertPaths(chosen: string[], at = insertAt()): Promise<void> {
     const d = doc
     if (!d || busy) return
-    const chosen = await open({ multiple: true, filters: [{ name: t('pdf.pdfOrPictures'), extensions: ['pdf', ...PICTURE_EXTENSIONS] }] })
-    if (!Array.isArray(chosen) || chosen.length === 0) return
     const ext = (p: string) => p.split('.').pop()?.toLowerCase() ?? ''
     const pdfs = chosen.filter((p) => ext(p) === 'pdf')
     const pictures = chosen.filter((p) => ext(p) !== 'pdf')
@@ -540,10 +559,11 @@
         entries.push(...info.pages.map((_, index) => ({ key: newKey(), source: { kind: 'page' as const, path: p, index, rotate: 0 } })))
       }
       if (entries.length === 0) return
-      const at = insertAt()
       commit(d, () => {
-        d.plan.splice(at, 0, ...entries)
+        d.plan.splice(Math.min(at, d.plan.length), 0, ...entries)
       })
+      // The page view shows a version: the new pages must become part of it.
+      if (pageMode) await applyPlan(d)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -972,6 +992,60 @@
     e.preventDefault()
   }
 
+  // ---- the list: drag a document onto another to add it there ----------------
+
+  let docDrag = $state<{ from: number; pointerId: number; x: number; y: number; moving: boolean; over: number | null } | null>(null)
+  /** The click that ends a drag must not select the document. */
+  let dragEnded = false
+
+  function docDown(e: PointerEvent, i: number): void {
+    if (e.button !== 0 || busy) return
+    docDrag = { from: i, pointerId: e.pointerId, x: e.clientX, y: e.clientY, moving: false, over: null }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  function docMove(e: PointerEvent): void {
+    if (!docDrag || e.pointerId !== docDrag.pointerId) return
+    if (!docDrag.moving && Math.hypot(e.clientX - docDrag.x, e.clientY - docDrag.y) < 6) return
+    docDrag.moving = true
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-doc]')
+    const i = over ? Number(over.dataset.doc) : null
+    docDrag.over = i !== null && i !== docDrag.from ? i : null
+  }
+
+  function docUp(e: PointerEvent): void {
+    if (!docDrag || e.pointerId !== docDrag.pointerId) return
+    const { from, moving, over } = docDrag
+    docDrag = null
+    if (!moving) return
+    dragEnded = true
+    setTimeout(() => (dragEnded = false), 0)
+    if (over !== null) joinDocs(from, over)
+  }
+
+  /** The pages of `from` (as its grid shows them) go to the end of `into`; `from` leaves the list. */
+  function joinDocs(from: number, into: number): void {
+    const a = docs[from]
+    const b = docs[into]
+    if (!a || !b || busy) return
+    if (a.locked || a.unknown || b.locked || b.unknown) {
+      toast(t('pdf.locked'))
+      return
+    }
+    if (a.marks.length > 0 || a.areas.length > 0) {
+      selectDoc(from)
+      toast(t('pdf.applyFirst'))
+      return
+    }
+    const entries = ($state.snapshot(a.plan) as PlanEntry[]).map((e) => ({ ...e, key: newKey() }))
+    commit(b, () => {
+      b.plan.push(...entries)
+    })
+    removeDoc(from)
+    selectDoc(docs.indexOf(b))
+    toast(t('pdf.joined', { from: a.name, into: b.name }))
+  }
+
   function removeDoc(i: number): void {
     if (busy) return
     const [d] = docs.splice(i, 1)
@@ -1026,8 +1100,21 @@
   <aside class="files">
     {#each docs as d, i (d.id)}
       {@const v = d.versions[d.at]!}
-      <div class="file" class:active={i === selected}>
-        <button class="pick" onclick={() => selectDoc(i)}>
+      <div
+        class="file"
+        class:active={i === selected}
+        class:dragging={docDrag?.moving && docDrag.from === i}
+        class:target={docDrag?.over === i}
+        data-doc={i}
+      >
+        <button
+          class="pick"
+          onclick={() => dragEnded || selectDoc(i)}
+          onpointerdown={(e) => docDown(e, i)}
+          onpointermove={docMove}
+          onpointerup={docUp}
+          onpointercancel={() => (docDrag = null)}
+        >
           <span class="thumb">
             {#if thumbs[`${THUMB_DPI}|${v.path}`]?.[0]}
               <img src={ipc.fileUrl(thumbs[`${THUMB_DPI}|${v.path}`]![0]!)} alt="" />
@@ -1110,6 +1197,7 @@
     {:else}
       <div class="gridwrap">
         <PageGrid
+          bind:this={pageGrid}
           plan={doc.plan}
           bind:selected={selectedPages}
           {thumbOf}
@@ -1118,6 +1206,7 @@
           onMove={movePages}
           onOpen={openPage}
           onMenu={(index, x, y) => (menu = { index, x, y })}
+          onAdd={() => void insertPdf(doc?.plan.length)}
         />
       </div>
     {/if}
@@ -1167,7 +1256,7 @@
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()}>{t('pdf.delete')} <kbd>Del</kbd></button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
-            <button class="btn" disabled={busy} onclick={insertPdf}>{t('pdf.insertFiles')}</button>
+            <button class="btn" disabled={busy} onclick={() => void insertPdf()}>{t('pdf.insertFiles')}</button>
           </div>
           <button class="btn ghost" disabled={busy} onclick={selectAll}>{t('pdf.selectAll')} <kbd>Ctrl+A</kbd></button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
@@ -1504,6 +1593,15 @@
     background: var(--accent-soft);
   }
 
+  .file.dragging {
+    opacity: 0.4;
+  }
+
+  .file.target {
+    border-color: var(--accent);
+    border-style: dashed;
+  }
+
   .pick {
     position: relative;
     display: flex;
@@ -1516,6 +1614,7 @@
     background: none;
     text-align: start;
     cursor: pointer;
+    touch-action: none;
   }
 
   .thumb {

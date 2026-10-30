@@ -535,6 +535,8 @@
   "pdf.extract": "Keep only selected",
   "pdf.insertBlank": "Blank page",
   "pdf.insertFiles": "Insert files…",
+  "pdf.addPages": "Add PDFs or pictures",
+  "pdf.joined": "{from} added to the end of {into}",
   "pdf.pdfOrPictures": "PDF and pictures",
   "pdf.selectAll": "Select all",
   "pdf.organize.tip": "Page changes are applied before any other action, or with Apply.",
