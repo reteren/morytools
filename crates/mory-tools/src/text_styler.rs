@@ -1597,11 +1597,13 @@ pub fn style_all(text: &str, p: &TextParams) -> MoryResult<Vec<Styled>> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MixMode {
-    /// Every word in one of the styles.
+    /// Inside every word the letters change style in short runs, so a word
+    /// reads as one piece made of several styles.
     #[default]
+    #[serde(alias = "letters")]
+    Blend,
+    /// Every word in one of the styles.
     Words,
-    /// Every letter in one of the styles.
-    Letters,
     /// One style over the other, in order (Fraktur, then Zalgo, then Strikethrough…).
     Layers,
 }
@@ -1644,6 +1646,39 @@ pub const MOODS: &[&[&str]] = &[
     &["sponge", "upside-down", "mirror", "leet", "circled", "squared", "scramble", "tilde"],
 ];
 
+/// Styles that move letters around: they never blend inside a word, only take whole words.
+const WHOLE_WORDS: &[&str] = &["upside-down", "mirror", "scramble", "equation", "chaos"];
+
+/// A combining mark: it belongs to the letter before it.
+fn is_mark(c: char) -> bool {
+    matches!(u32::from(c), 0x300..=0x36f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0xfe20..=0xfe2f)
+}
+
+/// Letters with their marks.
+fn clusters(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in text.chars() {
+        match out.last_mut() {
+            Some(last) if is_mark(c) => last.push(c),
+            _ => out.push(c.to_string()),
+        }
+    }
+    out
+}
+
+/// `word` in the style `id`, one entry per letter, or None when the style
+/// does not keep letters in place (mojibake, Morse, runes for "th"…). Marks
+/// a style sets apart with spaces (Sigil's seals) are left out.
+fn per_letter(id: &str, word: &str, rng: &mut Rng, k: f32) -> Option<Vec<String>> {
+    if WHOLE_WORDS.contains(&id) {
+        return None;
+    }
+    let n = word.chars().count();
+    let styled = styled_line(id, word, rng, k);
+    let fits = |s: &str| Some(clusters(s)).filter(|c| c.len() == n);
+    fits(&styled).or_else(|| styled.split(' ').find_map(fits))
+}
+
 /// `text` with several styles mixed. One style is the same as `style`.
 pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> MoryResult<String> {
     let presets = styles
@@ -1661,46 +1696,55 @@ pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> Mory
     if mode == MixMode::Layers {
         return presets.iter().try_fold(text.to_string(), |acc, preset| style(preset.id, &acc, p));
     }
-    let k = f32::from(p.intensity.min(100)) / 100.0;
-    let mut rng = Rng::new(p.seed, "mix");
-    let mut last = usize::MAX;
-    let mut piece = |piece: &str, rng: &mut Rng| -> String {
-        // Never the same style twice in a row: neighbours must differ to read as a mix.
-        let mut i = rng.below(presets.len());
-        if i == last {
-            i = (i + 1 + rng.below(presets.len() - 1)) % presets.len();
-        }
-        last = i;
-        let preset = presets[i];
-        let latin = match p.latin {
-            Latin::Auto => preset.latin,
-            Latin::Always => true,
-            Latin::Never => false,
-        };
-        let piece = if latin { translit(piece) } else { piece.to_string() };
-        styled_line(preset.id, &piece, rng, k)
+    // One alphabet for the whole mix: Cyrillic next to Latin inside a word looks broken.
+    let latin = match p.latin {
+        Latin::Auto => presets.iter().any(|p| p.latin),
+        Latin::Always => true,
+        Latin::Never => false,
     };
     let text = text.replace("\r\n", "\n");
+    let text = if latin { translit(&text) } else { text };
+    let k = f32::from(p.intensity.min(100)) / 100.0;
+    let mut rng = Rng::new(p.seed, "mix");
+    // Never the same style twice in a row: neighbours must differ to read as a mix.
+    let mut last = usize::MAX;
+    let mut next = |from: &[usize], rng: &mut Rng| -> usize {
+        let choices: Vec<usize> = from.iter().copied().filter(|&i| i != last).collect();
+        let i = if choices.is_empty() { from[0] } else { *rng.pick(&choices) };
+        last = i;
+        i
+    };
+    let all: Vec<usize> = (0..presets.len()).collect();
     let mut lines = Vec::new();
     for line in text.split('\n') {
         let mut out = String::new();
-        if mode == MixMode::Words {
-            for (i, word) in line.split(' ').enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
-                if !word.is_empty() {
-                    out.push_str(&piece(word, &mut rng));
-                }
+        for (w, word) in line.split(' ').enumerate() {
+            if w > 0 {
+                out.push(' ');
             }
-        } else {
-            let mut buf = [0u8; 4];
-            for c in line.chars() {
-                if c.is_whitespace() {
-                    out.push(c);
-                } else {
-                    out.push_str(&piece(c.encode_utf8(&mut buf), &mut rng));
-                }
+            if word.is_empty() {
+                continue;
+            }
+            let forms: Vec<Option<Vec<String>>> = if mode == MixMode::Blend {
+                presets.iter().map(|preset| per_letter(preset.id, word, &mut rng, k)).collect()
+            } else {
+                Vec::new()
+            };
+            let blendable: Vec<usize> = (0..forms.len()).filter(|&i| forms[i].is_some()).collect();
+            if blendable.len() < 2 {
+                let i = next(&all, &mut rng);
+                out.push_str(&styled_line(presets[i].id, word, &mut rng, k));
+                continue;
+            }
+            // Runs of one to three letters, each in another style.
+            let n = word.chars().count();
+            let mut at = 0;
+            while at < n {
+                let run = (1 + rng.below(3)).min(n - at);
+                let i = next(&blendable, &mut rng);
+                let letters = forms[i].as_ref().expect("blendable");
+                out.extend(letters[at..at + run].iter().map(String::as_str));
+                at += run;
             }
         }
         lines.push(out);
@@ -1841,13 +1885,29 @@ mod tests {
             parts.iter().zip(text.split(' ')).map(|(w, src)| *w == s("fraktur", src)).collect();
         assert!(kinds.windows(2).all(|k| k[0] != k[1]));
         assert_eq!(words, mix(text, &ids(&["fraktur", "circled"]), MixMode::Words, &p).unwrap());
-        // By letters.
-        let letters = mix("abcd", &ids(&["fraktur", "bold"]), MixMode::Letters, &p).unwrap();
-        assert_eq!(letters.chars().count(), 4);
-        assert!(letters.chars().zip("abcd".chars()).all(|(c, src)| {
-            let src = src.to_string();
-            c.to_string() == s("fraktur", &src) || c.to_string() == s("bold", &src)
-        }));
+        // Blend: inside a word the letters come from both styles, in place.
+        let word = "abcdefghijkl";
+        let blend = mix(word, &ids(&["fraktur", "bold"]), MixMode::Blend, &p).unwrap();
+        let (fr, bo) = (clusters(&s("fraktur", word)), clusters(&s("bold", word)));
+        let got = clusters(&blend);
+        assert_eq!(got.len(), word.len());
+        assert!(got.iter().enumerate().all(|(i, c)| *c == fr[i] || *c == bo[i]), "{blend}");
+        assert!(
+            got.iter().enumerate().any(|(i, c)| *c == fr[i])
+                && got.iter().enumerate().any(|(i, c)| *c == bo[i])
+        );
+        // Letters keep their marks; Sigil's seals stay out of a blended word; one alphabet.
+        let dark = mix("астрал гидре", &ids(&["sigil", "cursed", "zalgo"]), MixMode::Blend, &p).unwrap();
+        assert_eq!(dark.split(' ').count(), 2, "{dark}");
+        assert!(dark.chars().all(|c| !('а'..='я').contains(&c)), "{dark}");
+        let ru = mix(
+            "астрал",
+            &ids(&["cursed", "doom"]),
+            MixMode::Blend,
+            &TextParams { latin: Latin::Never, ..p.clone() },
+        )
+        .unwrap();
+        assert_eq!(clusters(&ru).len(), 6, "{ru}");
         // Layers: one over the other.
         assert_eq!(
             mix("ab", &ids(&["fraktur", "strike"]), MixMode::Layers, &p).unwrap(),

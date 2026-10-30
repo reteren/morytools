@@ -11,8 +11,8 @@
   transparent or on a colour) is drawn in Rust too, with the system fonts, and
   shown here as it will be saved.
 
-  Mix: several styles in one text (a style per word, per letter, or one over
-  another). Ctrl+click or the + on a card adds a style; Auto mix picks three
+  Mix: several styles in one text (blended inside every word, a style per
+  word, or one over another). Ctrl+click or the + on a card adds a style; Auto mix picks three
   that look alike (one "mood"), keeping the chosen style when it fits.
 -->
 <script lang="ts">
@@ -44,7 +44,7 @@
     pictureWidth: number | null
     pictureHeight: number | null
     mix: string[]
-    mixMode: TextMixMode
+    mixBy: TextMixMode
   }
 
   const saved = load()
@@ -61,7 +61,7 @@
   let pictureWidth = $state<number | null>(saved.pictureWidth)
   let pictureHeight = $state<number | null>(saved.pictureHeight)
   let mix = $state<string[]>(saved.mix)
-  let mixMode = $state<TextMixMode>(saved.mixMode)
+  let mixMode = $state<TextMixMode>(saved.mixBy)
   let mixResult = $state('')
   let mixRequest = 0
   let picture = $state<StagedResult | null>(null)
@@ -98,7 +98,7 @@
       pictureWidth: null,
       pictureHeight: null,
       mix: [],
-      mixMode: 'words',
+      mixBy: 'blend',
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
@@ -122,7 +122,7 @@
         pictureWidth,
         pictureHeight,
         mix,
-        mixMode,
+        mixBy: mixMode,
       }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
@@ -435,7 +435,7 @@
       <div class="opt">
         <span class="small">{t('text.mix.mode')}</span>
         <div class="segmented" role="group" aria-label={t('text.mix.mode')}>
-          {#each ['words', 'letters', 'layers'] as const as option (option)}
+          {#each ['blend', 'words', 'layers'] as const as option (option)}
             <button class:on={mixMode === option} title={t(`text.mix.mode.${option}Tip`)} onclick={() => setMixMode(option)}
               >{t(`text.mix.mode.${option}`)}</button
             >
