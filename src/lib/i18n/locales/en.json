@@ -392,6 +392,8 @@
   "ico.realSize": "Real size, as in Explorer and on the taskbar. Drop a PNG onto a size to use your own picture for it.",
   "ico.hotspotTip": "Click where the cursor points (the hotspot).",
   "ico.resultSize": "{n} sizes · {size}",
+  "ico.saveIncludesPngs": "Save includes this file and a separate PNG for every size shown above.",
+  "ico.savedBundle": "Saved {n} files beside {name}.",
   "ico.images": "{n} images inside",
   "ico.pickImage": "Images inside the icon. Click one to save it as PNG.",
   "ico.entry": "{w} × {h} · {storage}",

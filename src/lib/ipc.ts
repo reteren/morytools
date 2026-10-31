@@ -107,6 +107,15 @@ export const textureRip = (jobId: string, input: string, params: RipParams) =>
 export const icoGenerate = (jobId: string, input: string, params: IcoParams) =>
   invoke<IcoResult>('ico_generate', { jobId, input, params })
 
+/** The generated file and one PNG for each size, saved together. */
+export const saveIcoBundle = (args: {
+  staged: string
+  source: string
+  previews: IcoResult['previews']
+  dest: string | null
+  overwrite: boolean
+}) => invoke<SaveOutcome>('save_ico_bundle', args)
+
 /** Every image inside an .ico / .cur, each as a staged PNG. */
 export const icoEntries = (path: string) => invoke<IcoEntry[]>('ico_entries', { path })
 

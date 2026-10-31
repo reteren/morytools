@@ -298,7 +298,30 @@
     }
   }
 
+  async function saveGenerated(item: Item, result: IcoResult, dest: string | null, quiet = false): Promise<string | null> {
+    if (item.result?.path !== result.path || item.dirty || item.busy) return null
+    const args = { staged: result.path, source: item.info.path, previews: result.previews, dest, overwrite: false }
+    try {
+      let outcome = await ipc.saveIcoBundle(args)
+      if (outcome.kind === 'exists') {
+        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        if (!yes) return null
+        outcome = await ipc.saveIcoBundle({ ...args, overwrite: true })
+      }
+      if (item.result?.path === result.path && !item.dirty) item.savedPath = outcome.path
+      if (!quiet) toast(t('ico.savedBundle', { n: result.previews.length + 1, name: fileName(outcome.path) }))
+      return outcome.path
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+      return null
+    }
+  }
+
   async function saveItem(item: Item, quiet = false): Promise<string | null> {
+    if (!item.icon) {
+      const result = item.busy ? null : item.result
+      return result ? saveGenerated(item, result, null, quiet) : null
+    }
     const file = item.busy ? null : staged(item)
     return file ? saveFile(item, file, quiet) : null
   }
@@ -306,11 +329,16 @@
   async function saveAs(item: Item): Promise<void> {
     const file = item.busy ? null : staged(item)
     if (!file) return
+    const generated = item.icon ? null : item.result
     const ext = file.path.split('.').pop() ?? 'ico'
     const stem = item.info.name.replace(/\.[^.]+$/, '')
     const name = item.icon ? `${stem}_${file.size}.${ext}` : output === 'favicon' ? `${stem}_favicon.zip` : `${stem}.${ext}`
     const dest = await save({ defaultPath: name, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
     if (!dest) return
+    if (!item.icon) {
+      if (generated) await saveGenerated(item, generated, dest)
+      return
+    }
     try {
       const path = await ipc.saveResultTo(file.path, dest)
       item.savedPath = path
@@ -601,6 +629,7 @@
       {#if current.result}
         <div class="result">
           <span>{t('ico.resultSize', { n: current.result.previews.length, size: formatBytes(current.result.bytes) })}</span>
+          <span class="small muted">{t('ico.saveIncludesPngs')}</span>
           <div class="actions">
             <button class="btn primary" disabled={current.busy || current.dirty} onclick={() => saveItem(current)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
             <button class="btn" disabled={current.busy || current.dirty} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>

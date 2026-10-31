@@ -28,7 +28,7 @@ use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceP
 use mory_tools::text_styler::{self, MixMode, Preset, Styled, TextImageParams, TextParams};
 use mory_tools::texture_ripper::{self, RipParams};
 use mory_tools::upscale::{self, UpscaleModel, UpscaleParams};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::events;
@@ -306,12 +306,81 @@ pub async fn texture_rip(
 // ICO generator
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IcoPreview {
     pub size: u32,
     /// The drawn size as a staged PNG, shown at its real size.
     pub path: String,
+}
+
+/// Save the generated icon and every size preview beside it. All destinations
+/// are resolved before copying so an "ask" conflict cannot leave half a set.
+#[tauri::command]
+pub fn save_ico_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    staged: String,
+    source: String,
+    previews: Vec<IcoPreview>,
+    dest: Option<String>,
+    overwrite: bool,
+) -> Result<SaveOutcome, MoryError> {
+    let staged = PathBuf::from(staged);
+    if !state.staging.contains(&staged) || !staged.is_file() || previews.is_empty() {
+        return Err(MoryError::InvalidParams("not a generated icon".into()));
+    }
+    let mut sizes = std::collections::HashSet::new();
+    let mut images = Vec::with_capacity(previews.len());
+    for preview in previews {
+        let path = PathBuf::from(preview.path);
+        if !state.staging.contains(&path)
+            || !path.is_file()
+            || media::extension(&path) != "png"
+            || !sizes.insert(preview.size)
+        {
+            return Err(MoryError::InvalidParams("invalid icon size preview".into()));
+        }
+        images.push((preview.size, path));
+    }
+
+    let settings = state.settings();
+    let policy = if overwrite { naming::ConflictPolicy::Overwrite } else { settings.output.conflict };
+    let primary = if let Some(dest) = dest {
+        PathBuf::from(dest)
+    } else {
+        let source = PathBuf::from(source);
+        let side = images.iter().map(|(size, _)| *size).max();
+        let target =
+            OutputTarget { source: Some(&source), tool: ToolId::IcoGenerator, width: side, height: side };
+        match output_path(&app, &state, &settings, &staged, &target, policy)? {
+            Resolved::Write(path) => path,
+            Resolved::NeedsAnswer(path) => {
+                return Ok(SaveOutcome::Exists { path: path.to_string_lossy().into_owned() });
+            }
+        }
+    };
+    let dir = primary.parent().ok_or_else(|| MoryError::InvalidParams("icon has no output folder".into()))?;
+    let stem = primary
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| MoryError::InvalidParams("icon has no file name".into()))?;
+    let mut copies = Vec::with_capacity(images.len() + 1);
+    copies.push((staged, primary.clone()));
+    for (size, path) in images {
+        let name = format!("{stem}_{size}x{size}");
+        match naming::resolve_conflict(dir, &name, "png", policy, |candidate| candidate.exists()) {
+            Resolved::Write(dest) => copies.push((path, dest)),
+            Resolved::NeedsAnswer(path) => {
+                return Ok(SaveOutcome::Exists { path: path.to_string_lossy().into_owned() });
+            }
+        }
+    }
+    fs::create_dir_all(dir)?;
+    for (source, dest) in copies {
+        fs::copy(source, dest)?;
+    }
+    Ok(SaveOutcome::Saved { path: primary.to_string_lossy().into_owned() })
 }
 
 #[derive(Debug, Serialize)]

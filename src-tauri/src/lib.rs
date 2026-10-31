@@ -102,6 +102,7 @@ pub fn run() {
             commands::compress_defaults,
             commands::texture_rip,
             commands::ico_generate,
+            commands::save_ico_bundle,
             commands::ico_entries,
             commands::metadata_read,
             commands::color_palette,
