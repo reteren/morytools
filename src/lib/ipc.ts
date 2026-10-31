@@ -126,7 +126,6 @@ export const textStyles = () => invoke<TextPreset[]>('text_styles')
 export const styleText = (text: string, params: TextParams) => invoke<TextStyled[]>('style_text', { text, params })
 export const styleMix = (text: string, styles: string[], mode: TextMixMode, params: TextParams) =>
   invoke<string>('style_mix', { text, styles, mode, params })
-export const textAutoMix = (anchor: string | null, seed: number) => invoke<string[]>('text_auto_mix', { anchor, seed })
 
 /** Styled text drawn into a staged PNG. */
 export const textRender = (text: string, params: TextImageParams) =>

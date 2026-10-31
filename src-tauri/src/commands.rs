@@ -499,12 +499,6 @@ pub fn style_mix(
     text_styler::mix(&text, &styles, mode, &params)
 }
 
-/// Three styles that look alike, keeping `anchor` when it fits.
-#[tauri::command]
-pub fn text_auto_mix(anchor: Option<String>, seed: u32) -> Vec<&'static str> {
-    text_styler::auto_mix(anchor.as_deref(), seed)
-}
-
 /// Styled text drawn into a staged PNG (transparent or on a colour).
 #[tauri::command]
 pub async fn text_render(

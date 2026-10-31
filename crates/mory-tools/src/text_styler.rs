@@ -1608,44 +1608,6 @@ pub enum MixMode {
     Layers,
 }
 
-/// Styles that look alike: "Auto mix" takes its picks from one of these, so
-/// the mix reads as one look rather than a random heap.
-pub const MOODS: &[&[&str]] = &[
-    // Occult, dark.
-    &["sigil", "cursed", "doom", "witch-house", "runic", "ogham", "fraktur", "chant", "zalgo"],
-    // Broken.
-    &[
-        "corrupt",
-        "zalgo",
-        "cursed",
-        "mojibake-latin",
-        "mojibake-cyrillic",
-        "mojibake-japanese",
-        "equation",
-        "scramble",
-        "slashed",
-        "strike",
-    ],
-    // Soft, aesthetic.
-    &[
-        "vaporwave",
-        "fullwidth",
-        "script",
-        "small-caps",
-        "circled",
-        "tilde",
-        "double-struck",
-        "overline",
-        "underline",
-    ],
-    // Machine.
-    &["cyber", "monospace", "leet", "binary", "squared", "negative", "bold", "morse", "braille"],
-    // Foreign scripts.
-    &["syllabic", "cjk", "ethiopic", "greek", "ogham", "runic", "small-caps"],
-    // Playful.
-    &["sponge", "upside-down", "mirror", "leet", "circled", "squared", "scramble", "tilde"],
-];
-
 /// Styles that move letters around: they never blend inside a word, only take whole words.
 const WHOLE_WORDS: &[&str] = &["upside-down", "mirror", "scramble", "equation", "chaos"];
 
@@ -1750,26 +1712,6 @@ pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> Mory
         lines.push(out);
     }
     Ok(lines.join("\n"))
-}
-
-/// Three styles that look alike, for "Auto mix". With `anchor` (a style the
-/// user already chose) the picks come from a mood it belongs to and keep it.
-pub fn auto_mix(anchor: Option<&str>, seed: u32) -> Vec<&'static str> {
-    let mut rng = Rng::new(seed, "auto-mix");
-    let anchor = anchor.and_then(preset).map(|p| p.id);
-    let moods: Vec<&[&str]> = match anchor {
-        Some(id) if MOODS.iter().any(|m| m.contains(&id)) => {
-            MOODS.iter().copied().filter(|m| m.contains(&id)).collect()
-        }
-        _ => MOODS.to_vec(),
-    };
-    let mood = *rng.pick(&moods);
-    let mut out: Vec<&'static str> = anchor.filter(|id| mood.contains(id)).into_iter().collect();
-    let mut rest: Vec<&'static str> = mood.iter().copied().filter(|id| !out.contains(id)).collect();
-    while out.len() < 3 && !rest.is_empty() {
-        out.push(rest.remove(rng.below(rest.len())));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -1917,21 +1859,6 @@ mod tests {
         assert_eq!(mix(text, &ids(&["bold"]), MixMode::Words, &p).unwrap(), s("bold", text));
         assert!(mix(text, &[], MixMode::Words, &p).is_err());
         assert!(mix(text, &ids(&["bold", "nope"]), MixMode::Words, &p).is_err());
-    }
-
-    #[test]
-    fn auto_mix_picks_alike_styles() {
-        for mood in MOODS {
-            assert!(mood.iter().all(|id| preset(id).is_some()), "{mood:?}");
-        }
-        for seed in 0..50 {
-            let picked = auto_mix(None, seed);
-            assert_eq!(picked.len(), 3);
-            assert!(MOODS.iter().any(|m| picked.iter().all(|id| m.contains(id))), "{picked:?}");
-            let kept = auto_mix(Some("zalgo"), seed);
-            assert_eq!(kept[0], "zalgo");
-            assert!(MOODS.iter().any(|m| kept.iter().all(|id| m.contains(id))), "{kept:?}");
-        }
     }
 
     #[test]

@@ -12,8 +12,7 @@
   shown here as it will be saved.
 
   Mix: several styles in one text (blended inside every word, a style per
-  word, or one over another). Ctrl+click or the + on a card adds a style; Auto mix picks three
-  that look alike (one "mood"), keeping the chosen style when it fits.
+  word, or one over another). Ctrl+click or the + on a card adds a style.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -165,18 +164,6 @@
     selected = MIX
     remember()
     void remix()
-  }
-
-  async function autoMix(): Promise<void> {
-    const anchor = isMix ? (mix[0] ?? null) : selected
-    try {
-      mix = await ipc.textAutoMix(anchor, randomSeed())
-      selected = MIX
-      remember()
-      await remix()
-    } catch (e) {
-      toast(errorText(ipc.asMoryError(e)))
-    }
   }
 
   function setMixMode(mode: TextMixMode): void {
@@ -365,7 +352,6 @@
     <section>
       <div class="group-head">
         <h3 class="small muted">{t('text.group.mix')}</h3>
-        <button class="btn ghost small" onclick={() => void autoMix()} title={t('text.mix.autoTip')}>{t('text.mix.auto')}</button>
       </div>
       <button class="card mix-card" class:active={isMix} onclick={() => (selected = MIX, remember())} ondblclick={() => copy(mixResult)}>
         <span class="name small">
@@ -444,7 +430,6 @@
       </div>
 
       <div class="buttons">
-        <button class="btn" onclick={() => void autoMix()} title={t('text.mix.autoTip')}>{t('text.mix.auto')}</button>
         <button class="btn" disabled={mix.length === 0} onclick={() => { mix = []; remember(); void remix() }}>{t('text.mix.clear')}</button>
       </div>
     {:else if chosen}
