@@ -48,7 +48,7 @@
 - [x] `npm run tauri dev` → открывается окно с сеткой из 13 тулов
 - [x] `npm run check` (svelte-check) без ошибок
 - [x] Первый push → CI зелёный (`.github/workflows/build.yml`)
-- [ ] Заменить иконки Rebuffer на свои: `npm run tauri icon path/to/icon.png`
+- [x] Заменить иконки Rebuffer на свои: иконки автора из `morytools128.ico` установлены для окна приложения, EXE и NSIS (0.7.1; проверено в окне и извлечением ресурсов Windows)
 
 **Каркас (написан, ждёт проверки)**
 - [x] Cargo workspace: `mory-core`, `mory-tools`, `mory-sidecar`, `mory-shell`, `mory-cli`, `src-tauri` (`docs/ARCHITECTURE.md`)
