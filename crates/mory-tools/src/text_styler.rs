@@ -28,7 +28,7 @@ pub const MAX_CHARS: usize = 20_000;
 #[serde(rename_all = "camelCase")]
 pub struct Preset {
     pub id: &'static str,
-    /// UI group: examples, glitch, scripts, fancy, twists, marks, codes.
+    /// UI group: examples, glitch, scripts, fancy, twists, marks, symbols, codes.
     pub group: &'static str,
     /// Transliterates Cyrillic into Latin by default.
     pub latin: bool,
@@ -90,6 +90,10 @@ pub const PRESETS: &[Preset] = &[
     p("underline", "marks", false, false, false),
     p("strike", "marks", false, false, false),
     p("slashed", "marks", false, false, false),
+    // Symbols, not letters: in place of look-alike letters, after words, around the line.
+    p("symbol-letters", "symbols", false, true, true),
+    p("word-ends", "symbols", false, true, true),
+    p("frames", "symbols", false, false, true),
     // Real encodings.
     p("braille", "codes", false, false, false),
     p("morse", "codes", false, false, false),
@@ -341,6 +345,126 @@ const SIGIL: Table = &[
     ('x', &["χ", "×", "x"]),
     ('y', &["ɣ", "¥", "ʏ"]),
     ('z', &["ʐ", "ƶ", "ʑ"]),
+];
+
+/// Symbols (no letters) that pass for a letter: ☾ for C, ⊙ for O, † for T.
+/// Latin and Cyrillic both, so the style needs no transliteration.
+const SYMBOL_LETTERS: Table = &[
+    ('a', &["△", "∆", "∀", "⍲"]),
+    ('b', &["♭"]),
+    ('c', &["☾", "⊂", "©"]),
+    ('d', &["◗", "∂"]),
+    ('e', &["∈", "€", "∊"]),
+    ('f', &["⨍"]),
+    ('g', &["❡", "₲"]),
+    ('h', &["♄", "ℏ", "♓"]),
+    ('i', &["!", "¡", "|"]),
+    ('j', &["⌡"]),
+    ('k', &["₭"]),
+    ('l', &["⌊", "∟", "£"]),
+    ('m', &["♏", "₥"]),
+    ('n', &["∩", "₦"]),
+    ('o', &["⊙", "◎", "☯", "○", "❂", "⊗", "⊕"]),
+    ('p', &["℗", "♇", "₱"]),
+    ('q', &["℺"]),
+    ('r', &["®", "℞"]),
+    ('s', &["§", "$", "∫"]),
+    ('t', &["†", "✝", "⊤", "☨", "⸸", "₮"]),
+    ('u', &["∪", "⊔", "⋃"]),
+    ('v', &["√", "✓", "∨", "▽"]),
+    ('w', &["₩", "⍵"]),
+    ('x', &["✗", "✘", "☓", "✕", "⨯"]),
+    ('y', &["¥", "⅄"]),
+    ('z', &["ℤ"]),
+    ('а', &["△", "∆", "∀", "⍲"]),
+    ('б', &["6"]),
+    ('в', &["♭"]),
+    ('г', &["⌈"]),
+    ('д', &["∆"]),
+    ('е', &["∈", "€", "∊"]),
+    ('ж', &["⋇", "※"]),
+    ('з', &["3"]),
+    ('к', &["₭"]),
+    ('л', &["∧", "⋀"]),
+    ('м', &["♏", "₥"]),
+    ('н', &["♓", "╫"]),
+    ('о', &["⊙", "◎", "☯", "○", "❂", "⊗", "⊕"]),
+    ('п', &["∏", "⊓", "∩"]),
+    ('р', &["℗", "♇", "₱"]),
+    ('с', &["☾", "⊂", "©"]),
+    ('т', &["†", "✝", "⊤", "☨", "⸸", "₮"]),
+    ('у', &["¥"]),
+    ('ф', &["⌽", "⏀"]),
+    ('х', &["✗", "✘", "☓", "✕", "⨯"]),
+    ('ч', &["4"]),
+    ('ш', &["⧢"]),
+    ('э', &["∋"]),
+];
+
+/// A symbol to put right after a word.
+const WORD_ENDS: &[&str] = &[
+    "✧",
+    "✦",
+    "★",
+    "☆",
+    "✩",
+    "✶",
+    "✮",
+    "⋆",
+    "⋆˚",
+    "˚⊹",
+    "✧･ﾟ",
+    "⊹",
+    "☾",
+    "☽",
+    "☼",
+    "☁",
+    "❄",
+    "☄",
+    "♡",
+    "♥",
+    "❥",
+    "❦",
+    "✿",
+    "❀",
+    "⚡",
+    "☠",
+    "⛧",
+    "⸸",
+    "✞",
+    "†",
+    "♱",
+    "∞",
+    "⁂",
+    "※",
+    "⚔",
+    "☯",
+    "♛",
+    "♪",
+    "♫",
+    "⌁",
+    "⟡",
+];
+
+/// What goes around a line: before, after.
+const FRAMES: &[(&str, &str)] = &[
+    ("꧁", "꧂"),
+    ("꧁༺ ", " ༻꧂"),
+    ("༺ ", " ༻"),
+    ("★彡 ", " 彡★"),
+    ("⋆｡°✩ ", " ✩°｡⋆"),
+    ("✧･ﾟ: ", " :･ﾟ✧"),
+    ("☾ ", " ☽"),
+    ("⛧ ", " ⛧"),
+    ("⸸ ", " ⸸"),
+    ("✞ ", " ✞"),
+    ("【", "】"),
+    ("『", "』"),
+    ("✿ ", " ✿"),
+    ("⚡ ", " ⚡"),
+    ("•°¯`•• ", " ••´¯°•"),
+    ("▄︻デ ", " ══━一"),
+    ("(っ◔◡◔)っ ♥ ", " ♥"),
 ];
 
 const SIGIL_MARKS: &[&str] = &["⌁", "⊗", "⍾", "⌖", "⎈", "⌘", "⋄", "∷", "⟡", "⌬", "⏣", "⍟", "✶", "☍"];
@@ -1088,6 +1212,38 @@ fn zalgo(line: &str, rng: &mut Rng, k: f32) -> String {
     out
 }
 
+/// A symbol for the end of a word, or None, more often with `k`.
+fn word_end(rng: &mut Rng, k: f32) -> Option<&'static str> {
+    rng.chance(0.35 + 0.65 * k).then(|| *rng.pick(WORD_ENDS))
+}
+
+/// A symbol after words (the last one always gets one).
+fn word_ends(line: &str, rng: &mut Rng, k: f32) -> String {
+    let words: Vec<&str> = line.split(' ').collect();
+    let last = words.iter().rposition(|w| !w.is_empty());
+    let mut out = String::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(w);
+        if !w.is_empty() {
+            let end = if Some(i) == last { Some(*rng.pick(WORD_ENDS)) } else { word_end(rng, k) };
+            out.extend(end);
+        }
+    }
+    out
+}
+
+/// The line between a pair of symbols.
+fn frame(line: &str, rng: &mut Rng) -> String {
+    if line.trim().is_empty() {
+        return line.to_string();
+    }
+    let (open, close) = rng.pick(FRAMES);
+    format!("{open}{line}{close}")
+}
+
 /// Every word through one of the glyph presets, picked at random.
 fn chaos(line: &str, rng: &mut Rng, k: f32) -> String {
     const MIX: &[&str] =
@@ -1389,6 +1545,9 @@ fn styled_line(id: &str, line: &str, rng: &mut Rng, k: f32) -> String {
         "underline" => marks(line, '\u{332}', true, " "),
         "strike" => marks(line, '\u{336}', true, " "),
         "slashed" => marks(line, '\u{338}', false, " "),
+        "symbol-letters" => swap(line, SYMBOL_LETTERS, rng, 0.3 + 0.7 * k),
+        "word-ends" => word_ends(line, rng, k),
+        "frames" => frame(line, rng),
         "braille" => braille(line),
         "morse" => morse(line),
         "binary" => binary(line),
@@ -1608,6 +1767,10 @@ pub enum MixMode {
     Layers,
 }
 
+/// Styles that add symbols around words instead of changing letters: in a
+/// mix they go over the result (a symbol after words, a frame around lines).
+const DECOR: &[&str] = &["word-ends", "frames"];
+
 /// Styles that move letters around: they never blend inside a word, only take whole words.
 const WHOLE_WORDS: &[&str] = &["upside-down", "mirror", "scramble", "equation", "chaos"];
 
@@ -1642,6 +1805,8 @@ fn per_letter(id: &str, word: &str, rng: &mut Rng, k: f32) -> Option<Vec<String>
 }
 
 /// `text` with several styles mixed. One style is the same as `style`.
+/// Symbol styles that add rather than change (word ends, frames) go over the
+/// mixed words.
 pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> MoryResult<String> {
     let presets = styles
         .iter()
@@ -1658,6 +1823,9 @@ pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> Mory
     if mode == MixMode::Layers {
         return presets.iter().try_fold(text.to_string(), |acc, preset| style(preset.id, &acc, p));
     }
+    let ends = presets.iter().any(|p| p.id == "word-ends");
+    let frames = presets.iter().any(|p| p.id == "frames");
+    let presets: Vec<&Preset> = presets.into_iter().filter(|p| !DECOR.contains(&p.id)).collect();
     // One alphabet for the whole mix: Cyrillic next to Latin inside a word looks broken.
     let latin = match p.latin {
         Latin::Auto => presets.iter().any(|p| p.latin),
@@ -1668,15 +1836,7 @@ pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> Mory
     let text = if latin { translit(&text) } else { text };
     let k = f32::from(p.intensity.min(100)) / 100.0;
     let mut rng = Rng::new(p.seed, "mix");
-    // Never the same style twice in a row: neighbours must differ to read as a mix.
-    let mut last = usize::MAX;
-    let mut next = |from: &[usize], rng: &mut Rng| -> usize {
-        let choices: Vec<usize> = from.iter().copied().filter(|&i| i != last).collect();
-        let i = if choices.is_empty() { from[0] } else { *rng.pick(&choices) };
-        last = i;
-        i
-    };
-    let all: Vec<usize> = (0..presets.len()).collect();
+    let mut words = Mixer { presets: &presets, mode, k, last: usize::MAX };
     let mut lines = Vec::new();
     for line in text.split('\n') {
         let mut out = String::new();
@@ -1687,31 +1847,63 @@ pub fn mix(text: &str, styles: &[String], mode: MixMode, p: &TextParams) -> Mory
             if word.is_empty() {
                 continue;
             }
-            let forms: Vec<Option<Vec<String>>> = if mode == MixMode::Blend {
-                presets.iter().map(|preset| per_letter(preset.id, word, &mut rng, k)).collect()
-            } else {
-                Vec::new()
-            };
-            let blendable: Vec<usize> = (0..forms.len()).filter(|&i| forms[i].is_some()).collect();
-            if blendable.len() < 2 {
-                let i = next(&all, &mut rng);
-                out.push_str(&styled_line(presets[i].id, word, &mut rng, k));
-                continue;
-            }
-            // Runs of one to three letters, each in another style.
-            let n = word.chars().count();
-            let mut at = 0;
-            while at < n {
-                let run = (1 + rng.below(3)).min(n - at);
-                let i = next(&blendable, &mut rng);
-                let letters = forms[i].as_ref().expect("blendable");
-                out.extend(letters[at..at + run].iter().map(String::as_str));
-                at += run;
+            words.word(&mut out, word, &mut rng);
+            if ends {
+                out.extend(word_end(&mut rng, k));
             }
         }
-        lines.push(out);
+        lines.push(if frames { frame(&out, &mut rng) } else { out });
     }
     Ok(lines.join("\n"))
+}
+
+/// Words in the mixed letter styles.
+struct Mixer<'a> {
+    presets: &'a [&'static Preset],
+    mode: MixMode,
+    k: f32,
+    /// The style used last: neighbours must differ to read as a mix.
+    last: usize,
+}
+
+impl Mixer<'_> {
+    fn next(&mut self, from: &[usize], rng: &mut Rng) -> usize {
+        let choices: Vec<usize> = from.iter().copied().filter(|&i| i != self.last).collect();
+        let i = if choices.is_empty() { from[0] } else { *rng.pick(&choices) };
+        self.last = i;
+        i
+    }
+
+    /// `word` appended to `out`; as is when only symbol styles are mixed.
+    fn word(&mut self, out: &mut String, word: &str, rng: &mut Rng) {
+        let n_styles = self.presets.len();
+        if n_styles == 0 {
+            out.push_str(word);
+            return;
+        }
+        let forms: Vec<Option<Vec<String>>> = if self.mode == MixMode::Blend {
+            self.presets.iter().map(|preset| per_letter(preset.id, word, rng, self.k)).collect()
+        } else {
+            Vec::new()
+        };
+        let blendable: Vec<usize> = (0..forms.len()).filter(|&i| forms[i].is_some()).collect();
+        if blendable.len() < 2 {
+            let all: Vec<usize> = (0..n_styles).collect();
+            let i = self.next(&all, rng);
+            out.push_str(&styled_line(self.presets[i].id, word, rng, self.k));
+            return;
+        }
+        // Runs of one to three letters, each in another style.
+        let n = word.chars().count();
+        let mut at = 0;
+        while at < n {
+            let run = (1 + rng.below(3)).min(n - at);
+            let i = self.next(&blendable, rng);
+            let letters = forms[i].as_ref().expect("blendable");
+            out.extend(letters[at..at + run].iter().map(String::as_str));
+            at += run;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1859,6 +2051,29 @@ mod tests {
         assert_eq!(mix(text, &ids(&["bold"]), MixMode::Words, &p).unwrap(), s("bold", text));
         assert!(mix(text, &[], MixMode::Words, &p).is_err());
         assert!(mix(text, &ids(&["bold", "nope"]), MixMode::Words, &p).is_err());
+    }
+
+    #[test]
+    fn symbols() {
+        let full = TextParams { intensity: 100, ..Default::default() };
+        // Look-alike symbols, one per letter, Cyrillic as is: С becomes a crescent or the like.
+        let sym = style("symbol-letters", "Сон cot", &full).unwrap();
+        assert_eq!(sym.chars().count(), 7, "{sym}");
+        assert!(sym.chars().all(|c| !c.is_alphabetic() || c == ' '), "{sym}");
+        // A symbol after the last word, a pair around the line.
+        let ends = s("word-ends", "сон под луной");
+        assert!(ends.starts_with("сон") && !ends.ends_with("луной"), "{ends}");
+        let framed = s("frames", "сон");
+        assert!(framed.contains("сон") && framed != "сон", "{framed}");
+        assert_eq!(s("frames", ""), "");
+        // In a mix the symbols go after the mixed words and around the line.
+        let p = TextParams { intensity: 100, ..Default::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mixed =
+            mix("dark moon", &ids(&["fraktur", "symbol-letters", "word-ends"]), MixMode::Blend, &p).unwrap();
+        assert!(!mixed.contains("dark") && !mixed.ends_with('n'), "{mixed}");
+        let only = mix("сон", &ids(&["word-ends", "frames"]), MixMode::Blend, &p).unwrap();
+        assert!(only.contains("сон") && only.len() > "сон".len() + 4, "{only}");
     }
 
     #[test]
