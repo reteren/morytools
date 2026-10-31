@@ -61,7 +61,6 @@
   let output = $state<IcoOutput>('ico')
   let checked = $state<number[]>([...PRESETS.windows])
   let filter = $state<ResampleFilter>('nearest')
-  let allPng = $state(false)
   let redrawTimer: ReturnType<typeof setTimeout> | null = null
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   const cancelledJobIds = new Set<string>()
@@ -207,7 +206,7 @@
     return {
       output,
       sizes: sizes.map((size) => ({ size, filter, source: item.own[size] ?? null })),
-      storage: allPng ? 'png' : 'auto',
+      storage: 'auto',
       hotspot: output === 'cur' ? item.hotspot : null,
     }
   }
@@ -611,11 +610,6 @@
           </div>
         {/each}
       </div>
-
-      <label class="check">
-        <input type="checkbox" bind:checked={allPng} onchange={changed} />
-        {t('ico.allPng')}
-      </label>
 
       {#if activeJob}
         <JobProgress fileName={activeJob.info.name} fraction={activeJob.progress} cancelling={activeJob.cancelling} onCancel={cancelJobs} />
