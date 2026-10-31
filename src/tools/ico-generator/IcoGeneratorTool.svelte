@@ -60,7 +60,7 @@
   let selected = $state(0)
   let output = $state<IcoOutput>('ico')
   let checked = $state<number[]>([...PRESETS.windows])
-  let filters = $state<Record<number, ResampleFilter>>({})
+  let filter = $state<ResampleFilter>('nearest')
   let allPng = $state(false)
   let redrawTimer: ReturnType<typeof setTimeout> | null = null
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
@@ -92,7 +92,6 @@
       setOwn(item, Number(target.dataset.icoSize), files[0]!.path)
       return
     }
-    const first = items.length === 0
     for (const info of files) {
       if (!opens(info)) {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
@@ -106,8 +105,6 @@
       items.push(item)
       if (icon) void readEntries(items[items.length - 1]!)
     }
-    // Pixel art keeps hard edges at every size.
-    if (first && items[0]?.info.pixelArtHint) for (const s of SIZES) filters[s] = 'nearest'
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
     scheduleRedraw()
   }
@@ -168,8 +165,8 @@
     changed()
   }
 
-  function setFilter(size: number, filter: ResampleFilter): void {
-    filters[size] = filter
+  function setFilter(value: ResampleFilter): void {
+    filter = value
     changed()
   }
 
@@ -209,7 +206,7 @@
     const sizes = output === 'favicon' ? FAVICON_SIZES : checked
     return {
       output,
-      sizes: sizes.map((size) => ({ size, filter: filters[size] ?? 'lanczos', source: item.own[size] ?? null })),
+      sizes: sizes.map((size) => ({ size, filter, source: item.own[size] ?? null })),
       storage: allPng ? 'png' : 'auto',
       hotspot: output === 'cur' ? item.hotspot : null,
     }
@@ -578,6 +575,11 @@
         />
       </div>
 
+      <div class="field-row">
+        <span class="label">{t('ico.filter')}</span>
+        <Dropdown label={t('ico.filter')} value={filter} disabled={busy} options={filterOptions} onChange={setFilter} />
+      </div>
+
       {#if output === 'favicon'}
         <p class="small muted">{t('ico.faviconTip')}</p>
       {:else}
@@ -600,12 +602,11 @@
                 {size}
               </label>
             {/if}
-            <Dropdown label={t('ico.filter', { size })} value={filters[size] ?? 'lanczos'} options={filterOptions} onChange={(f) => setFilter(size, f)} />
             {#if current.own[size]}
               <span class="own" title={current.own[size]}>{fileName(current.own[size]!)}</span>
               <button class="btn ghost x" title={t('ico.ownClear')} onclick={() => setOwn(current, size, null)}>×</button>
             {:else}
-              <button class="btn ghost" title={t('ico.ownTip')} onclick={() => pickOwn(size)}>{t('ico.own')}</button>
+              <button class="btn ghost own-picker" title={t('ico.ownTip')} onclick={() => pickOwn(size)}>{t('ico.own')}</button>
             {/if}
           </div>
         {/each}
@@ -860,9 +861,15 @@
 
   .size-row {
     display: grid;
-    grid-template-columns: 64px 1fr auto auto;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
     align-items: center;
     gap: 6px;
+  }
+
+  .own-picker {
+    grid-column: 2 / -1;
+    justify-self: end;
+    min-width: 96px;
   }
 
   .size-label {
@@ -870,7 +877,7 @@
   }
 
   .own {
-    max-width: 80px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

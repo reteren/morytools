@@ -379,7 +379,7 @@
   "ico.preset.windows": "Windows",
   "ico.preset.favicon": "Favicon",
   "ico.preset.all": "All",
-  "ico.filter": "Filter for {size} px",
+  "ico.filter": "Resampling filter",
   "ico.filter.lanczos": "Lanczos",
   "ico.filter.nearest": "Nearest",
   "ico.own": "Own…",
