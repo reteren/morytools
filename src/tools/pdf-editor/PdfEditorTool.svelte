@@ -12,7 +12,10 @@
   Every action writes a new version of the document; Ctrl+Z steps back
   through them. Page edits in the grid (order, turns, deletions, inserted
   pages) are a plan first and become a version on Apply (or before any other
-  action). Split and Protect give a file next to the document instead.
+  action). Protect gives a file next to the document instead.
+
+  Organize is no button: it is what the editor shows with no action chosen
+  (clicking the chosen action again goes back to it).
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -43,7 +46,6 @@
     PdfNumberParams,
     PdfOp,
     PdfPage,
-    PdfSplitMode,
     PdfWatermarkParams,
   } from '../../lib/types'
   import CompareView from './CompareView.svelte'
@@ -66,8 +68,6 @@
 
   type Action =
     | 'organize'
-    | 'merge'
-    | 'split'
     | 'repair'
     | 'pdfA'
     | 'ocr'
@@ -82,7 +82,6 @@
     | 'compare'
 
   const GROUPS: { id: string; actions: Action[] }[] = [
-    { id: 'pages', actions: ['organize', 'merge', 'split'] },
     { id: 'edit', actions: ['pageNumbers', 'watermark', 'crop', 'edit', 'sign', 'redact'] },
     { id: 'optimize', actions: ['repair', 'pdfA', 'ocr'] },
     { id: 'security', actions: ['protect', 'unlock', 'compare'] },
@@ -91,7 +90,6 @@
   function offered(a: Action, d: Doc | undefined): boolean {
     if (!d) return true
     switch (a) {
-      case 'merge':
       case 'compare':
         return docs.length > 1
       case 'repair':
@@ -151,8 +149,8 @@
     plan: PlanEntry[]
     marks: PdfMark[]
     areas: PdfArea[]
-    /** Split's zip or a protected copy: a file beside the document. */
-    exported: { path: string; bytes: number; parts: number; kind: 'split' | 'protect' } | null
+    /** A protected copy: a file beside the document. */
+    exported: { path: string; bytes: number } | null
     savedPath: string | null
     exportSavedPath: string | null
     error: MoryError | null
@@ -197,9 +195,6 @@
   let initials = $state('')
 
   // Options of the other actions.
-  let splitMode = $state<PdfSplitMode>('ranges')
-  let splitRanges = $state('1-2')
-  let splitEvery = $state(1)
   let languages = $state<OcrLanguage[]>([])
   let chosenLanguages = $state<string[]>(['eng'])
   let numbers = $state<PdfNumberParams>({ position: 'bottom', margin: 28, template: '{n}', size: 11, color: [0, 0, 0], font: 'sans', start: 1, range: { from: 1, to: null } })
@@ -447,7 +442,7 @@
   // ---- running -------------------------------------------------------------------
 
   /** Runs `op` for `d`: a new version, or a file beside it (`exported`). */
-  async function runOp(d: Doc, op: PdfOp, as: 'version' | 'split' | 'protect'): Promise<boolean> {
+  async function runOp(d: Doc, op: PdfOp, as: 'version' | 'protect'): Promise<boolean> {
     if (busy) return false
     d.busy = true
     d.cancelling = false
@@ -469,11 +464,11 @@
         })
         pagesByPath[res.path] = res.pages
         d.savedPath = null
-        // A split or protected copy was of the version before.
+        // A protected copy was of the version before.
         d.exported = null
         void ensureThumbs(res.path)
       } else {
-        d.exported = { path: res.path, bytes: res.bytes, parts: res.parts, kind: as }
+        d.exported = { path: res.path, bytes: res.bytes }
         d.exportSavedPath = null
       }
       return true
@@ -502,7 +497,7 @@
   }
 
   /** Applies the grid plan, then builds the op from the version it left. */
-  async function run(build: (input: string, d: Doc) => PdfOp | null, as: 'version' | 'split' | 'protect' = 'version'): Promise<boolean> {
+  async function run(build: (input: string, d: Doc) => PdfOp | null, as: 'version' | 'protect' = 'version'): Promise<boolean> {
     const d = doc
     if (!d || busy || d.locked) return false
     if (!(await applyPlan(d))) return false
@@ -676,46 +671,7 @@
     unlockPassword = ''
   }
 
-  // ---- Merge, Split, Compare ----------------------------------------------------
-
-  async function merge(): Promise<void> {
-    if (busy || docs.length < 2 || docs.some((d) => d.locked || d.unknown)) return
-    const pages = docs.flatMap((d) => d.plan.map((e) => $state.snapshot(e.source)))
-    const first = docs[0]!
-    const d: Doc = {
-      ...structuredClone($state.snapshot(first)),
-      id: ++docId,
-      name: t('pdf.merge.fileName'),
-      made: true,
-      fromPictures: docs.every((d) => d.fromPictures),
-      repaired: false,
-      encrypted: false,
-      hasText: docs.some((d) => d.hasText),
-      versions: [{ path: first.versions[first.at]!.path, pages: [] }],
-      at: 0,
-      plan: [],
-      marks: [],
-      areas: [],
-      exported: null,
-      savedPath: null,
-      exportSavedPath: null,
-      error: null,
-    }
-    histories.set(d.id, new History())
-    docs.push(d)
-    const added = docs[docs.length - 1]!
-    selected = docs.length - 1
-    if (await runOp(added, { op: 'assemble', pages }, 'version')) {
-      // The merged file is the document's start: no undo back to the first file.
-      added.versions.splice(0, added.at)
-      added.at = 0
-      histories.get(added.id)?.clear()
-      action = 'organize'
-    } else {
-      docs.pop()
-      selected = Math.max(0, docs.length - 1)
-    }
-  }
+  // ---- Compare ----------------------------------------------------
 
   async function compare(): Promise<void> {
     const a = doc
@@ -1317,7 +1273,7 @@
           <span class="small muted">{t(`pdf.group.${g.id}`)}</span>
           <div class="actions-grid">
             {#each g.actions as a (a)}
-              <button class="btn chip" class:primary={a === action} disabled={busy} onclick={() => setAction(a)}>{t(`pdf.action.${a}`)}</button>
+              <button class="btn chip" class:primary={a === action} disabled={busy} onclick={() => setAction(a === action ? 'organize' : a)}>{t(`pdf.action.${a}`)}</button>
             {/each}
           </div>
         </div>
@@ -1337,40 +1293,6 @@
           <button class="btn ghost" disabled={busy} onclick={selectAll}>{t('pdf.selectAll')} <kbd>Ctrl+A</kbd></button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
           {@render button(t('pdf.apply'), () => void applyPlan(doc), !planDirty)}
-        {:else if action === 'merge'}
-          {#if docs.length < 2}
-            <p class="small">{t('pdf.merge.needTwo')}</p>
-          {:else}
-            <ol class="order small">
-              {#each docs as d, i (d.id)}
-                <li>
-                  <span class="fname">{d.name}</span>
-                  <span class="updown">
-                    <button class="btn ghost" disabled={busy || i === 0} onclick={() => docs.splice(i - 1, 0, ...docs.splice(i, 1))}>↑</button>
-                    <button class="btn ghost" disabled={busy || i === docs.length - 1} onclick={() => docs.splice(i + 1, 0, ...docs.splice(i, 1))}>↓</button>
-                  </span>
-                </li>
-              {/each}
-            </ol>
-          {/if}
-          {@render button(t('pdf.merge.run', { n: docs.length }), () => void merge(), docs.length < 2 || docs.some((d) => d.locked || d.unknown))}
-        {:else if action === 'split'}
-          <Dropdown
-            label={t('pdf.split.mode')}
-            value={splitMode}
-            disabled={busy}
-            options={(['ranges', 'every', 'each'] as PdfSplitMode[]).map((m) => ({ value: m, label: t(`pdf.split.${m}`) }))}
-            onChange={(v) => (splitMode = v)}
-          />
-          {#if splitMode === 'ranges'}
-            <label class="field-row">
-              <span class="small">{t('pdf.split.rangesLabel')}</span>
-              <input class="field" type="text" bind:value={splitRanges} placeholder="1-3, 5, 8-" disabled={busy} />
-            </label>
-          {:else if splitMode === 'every'}
-            {@render number(t('pdf.split.everyLabel'), splitEvery, 1, 10000, (v) => (splitEvery = Math.round(v)))}
-          {/if}
-          {@render button(t('pdf.split.run'), () => void run((input) => ({ op: 'split', input, mode: splitMode, ranges: splitRanges, every: splitEvery }), 'split'))}
         {:else if action === 'repair'}
           {@render button(t('pdf.repair.run'), () => void repair())}
         {:else if action === 'pdfA'}
@@ -1604,7 +1526,7 @@
       {#if doc.exported}
         {@const ex = doc.exported}
         <div class="result">
-          <span class="small">{ex.kind === 'split' ? t('pdf.split.result', { n: ex.parts, size: formatBytes(ex.bytes) }) : t('pdf.protect.result', { size: formatBytes(ex.bytes) })}</span>
+          <span class="small">{t('pdf.protect.result', { size: formatBytes(ex.bytes) })}</span>
           <div class="actions">
             <button class="btn primary" disabled={busy} onclick={() => saveFile(ex.path, doc, (p) => (doc.exportSavedPath = p))}>{t('action.save')}</button>
             <button class="btn" disabled={busy} onclick={() => saveAsFile(ex.path, doc, (p) => (doc.exportSavedPath = p))}>{t('action.saveAs')}</button>
@@ -1953,31 +1875,6 @@
 
   details summary {
     cursor: pointer;
-  }
-
-  .order {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding-inline-start: 20px;
-  }
-
-  .order li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  .updown {
-    display: flex;
-    flex: none;
-  }
-
-  .updown .btn {
-    height: 24px;
-    padding: 0 6px;
   }
 
   .changes {
