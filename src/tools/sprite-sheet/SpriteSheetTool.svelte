@@ -450,7 +450,7 @@
 
 <div class="tool">
   <!-- files -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => select(i)}>
@@ -471,7 +471,7 @@
   </aside>
 
   <!-- sheet -->
-  <main class="stage">
+  <main class="stage well">
     {#if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else if mode === 'pack' && packed}
@@ -512,7 +512,7 @@
   </main>
 
   <!-- settings -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     <div class="tabs" role="tablist">
       <button class="btn" class:primary={mode === 'slice'} role="tab" aria-selected={mode === 'slice'} onclick={() => setMode('slice')}>{t('sprite.mode.slice')}</button>
       <button class="btn" class:primary={mode === 'pack'} role="tab" aria-selected={mode === 'pack'} onclick={() => setMode('pack')}>{t('sprite.mode.pack')}</button>
@@ -650,21 +650,19 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
     display: flex;
     align-items: center;
     margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
   }
 
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -686,8 +684,7 @@
     width: 40px;
     height: 40px;
     object-fit: contain;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
   }
 
   .thumb {
@@ -753,8 +750,6 @@
     gap: 12px;
     overflow: auto;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   .panel > :global(*) {
@@ -799,9 +794,8 @@
   .preview {
     width: 160px;
     height: 160px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-sm);
-    background: var(--bg-0);
+    box-shadow: var(--sunken);
+    background: var(--well-0);
     image-rendering: pixelated;
   }
 
@@ -810,7 +804,7 @@
     max-height: 160px;
     align-self: flex-start;
     image-rendering: pixelated;
-    background: var(--bg-0);
+    background: var(--well-0);
   }
 
   .small {
@@ -823,7 +817,7 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .actions {

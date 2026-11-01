@@ -113,15 +113,47 @@
   }
 
   .glyph {
+    animation: backlight var(--dur-slow) steps(4);
     display: inline-grid;
     color: var(--hazard);
   }
 
+  /* On open the readout is printed onto the display left to right, one
+     cell at a time, and the glyph's backlight flickers on. */
   .title {
+    animation: readout 200ms steps(10, end);
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     font-size: var(--fs-sm);
+  }
+
+  @keyframes readout {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  @keyframes backlight {
+    0% {
+      opacity: 0.2;
+    }
+    40% {
+      opacity: 1;
+    }
+    60% {
+      opacity: 0.5;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .title,
+    .glyph {
+      animation: none;
+    }
   }
 
   .badge {

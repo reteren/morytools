@@ -506,7 +506,7 @@
 
 <div class="tool">
   <!-- queue -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selectedFile}>
         <button class="pick" disabled={busy} onclick={() => pickFile(i)}>
@@ -523,7 +523,7 @@
   </aside>
 
   <!-- canvas -->
-  <main class="stage" bind:this={stage}>
+  <main class="stage well" bind:this={stage}>
     {#if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else}
@@ -591,8 +591,8 @@
   </main>
 
   <!-- live preview + RIP -->
-  <aside class="side">
-    <div class="previews">
+  <aside class="side plate rusted beam-l">
+    <div class="previews well">
       {#if current && current.regions.length > 0}
         {#each current.regions as r, i (i)}
           {@const v = preview(current, i)}
@@ -620,7 +620,7 @@
       {/if}
     </div>
     <p class="muted small hint">{t('rip.hint')}</p>
-    <button class="rip" disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
+    <button class="rip btn primary" disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
       {busy ? t('rip.ripping') : t('rip.run')}
     </button>
   </aside>
@@ -636,8 +636,7 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
@@ -645,13 +644,12 @@
     display: flex;
     align-items: center;
     margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
   }
 
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -673,8 +671,7 @@
     width: 40px;
     height: 40px;
     object-fit: cover;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
   }
 
   .meta {
@@ -763,10 +760,8 @@
     position: absolute;
     width: 120px;
     height: 120px;
-    border: 1px solid var(--accent);
-    border-radius: var(--r-md);
-    background: var(--bg-0);
-    box-shadow: 0 0 0 1px var(--scrim-1);
+    background: var(--well-0);
+    box-shadow: var(--sunken), 0 0 0 1px var(--hazard);
     pointer-events: none;
   }
 
@@ -776,8 +771,6 @@
     gap: 12px;
     min-height: 0;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   .previews {
@@ -788,6 +781,7 @@
     gap: 14px;
     min-height: 0;
     overflow: auto;
+    padding: 8px;
   }
 
   .piece {
@@ -797,14 +791,15 @@
     align-items: center;
     gap: 6px;
     padding: 6px;
-    border: 1px solid transparent;
-    border-radius: var(--r-md);
+    border: 0;
     background: none;
+    color: inherit;
     cursor: pointer;
   }
 
   .piece.selected {
-    border-color: var(--accent);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
   }
 
   .box {
@@ -852,22 +847,7 @@
   .rip {
     flex: none;
     height: 96px;
-    border: 0;
-    border-radius: var(--r-md);
-    background: var(--accent);
-    color: var(--on-accent);
     font-size: 2rem;
-    font-weight: 800;
     letter-spacing: 0.12em;
-    cursor: pointer;
-  }
-
-  .rip:hover:not(:disabled) {
-    background: var(--accent-strong);
-  }
-
-  .rip:disabled {
-    opacity: 0.45;
-    cursor: default;
   }
 </style>

@@ -18,6 +18,9 @@
   import ToolPage from './routes/ToolPage.svelte'
 
   let dragging = $state(false)
+  /** A page reached from the keyboard (Esc, Ctrl+,) appears without the swap: keys repeat, motion would lag them. */
+  let keyNav = $state(false)
+  const routeKey = $derived(app.route.name === 'tool' ? `tool:${app.route.tool}` : app.route.name)
   /** Where the mouse last was: Ctrl+V lands there, like a drop. */
   let pointer: { x: number; y: number } | undefined
 
@@ -113,9 +116,11 @@
         void paste()
         break
       case 'settings':
+        keyNav = true
         navigate({ name: 'settings' })
         break
       case 'back':
+        keyNav = true
         if (app.route.name !== 'home') navigate({ name: 'home' })
         break
       default:
@@ -133,6 +138,7 @@
 
 <svelte:window
   onkeydown={onKey}
+  onpointerdown={() => (keyNav = false)}
   oncontextmenu={onContextMenu}
   onpointermove={(e) => (pointer = { x: e.clientX, y: e.clientY })}
   onpointerleave={() => (pointer = undefined)}
@@ -143,15 +149,19 @@
   <div class="beam-h" aria-hidden="true"></div>
 
   <div class="page">
-    {#if app.route.name === 'home'}
-      <Home />
-    {:else if app.route.name === 'tool'}
-      {#key app.route.tool}
-        <ToolPage tool={app.route.tool} />
-      {/key}
-    {:else}
-      <Settings />
-    {/if}
+    {#key routeKey}
+      <div class="swap" class:instant={keyNav}>
+        {#if app.route.name === 'home'}
+          <Home />
+        {:else if app.route.name === 'tool'}
+          {#key app.route.tool}
+            <ToolPage tool={app.route.tool} />
+          {/key}
+        {:else}
+          <Settings />
+        {/if}
+      </div>
+    {/key}
   </div>
 
   {#if dragging && !app.ownDropVeil}
@@ -175,6 +185,32 @@
     position: relative;
     flex: 1;
     min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Plate swap: the old page is gone at once, the new one drops into its
+     slot from just above and clunks home. No fade: a plate is either there
+     or it is not. No fill mode, so no transform stays behind to trap
+     position: fixed menus once it has landed. */
+  .swap {
+    height: 100%;
+    animation: plate-drop 180ms var(--ease-clunk);
+  }
+
+  .swap.instant {
+    animation: none;
+  }
+
+  @keyframes plate-drop {
+    from {
+      transform: translateY(-10px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .swap {
+      animation: none;
+    }
   }
 
   /* A loading bay: hazard stripes frame the window while files hover over it. */

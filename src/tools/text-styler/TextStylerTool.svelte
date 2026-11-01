@@ -335,9 +335,10 @@
 
 <div class="tool">
   <!-- the text -->
-  <aside class="input">
+  <aside class="input well beam-r">
     <label class="label" for="text-styler-input">{t('text.input')}</label>
     <textarea
+      class="field"
       id="text-styler-input"
       placeholder={t('text.placeholder')}
       bind:value={text}
@@ -348,7 +349,7 @@
   </aside>
 
   <!-- every style -->
-  <main class="styles">
+  <main class="styles well">
     <section>
       <div class="group-head">
         <h3 class="small muted">{t('text.group.mix')}</h3>
@@ -383,8 +384,9 @@
                 <span class="glyphs">{results[p.id] ?? ''}</span>
               </button>
               <button
-                class="to-mix"
+                class="to-mix btn"
                 class:on={inMix >= 0}
+                class:primary={inMix >= 0}
                 title={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
                 aria-label={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
                 onclick={() => toggleMix(p.id)}>{inMix >= 0 ? inMix + 1 : '+'}</button
@@ -397,17 +399,17 @@
   </main>
 
   <!-- the chosen style -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if isMix}
       <div>
-        <h2>{t('text.mix')}</h2>
+        <h2 class="stamp">{t('text.mix')}</h2>
         <p class="small muted">{t('text.mix.about')}</p>
       </div>
 
       {#if mix.length > 0}
         <div class="chips">
           {#each mix as id, i (id)}
-            <span class="chip small">
+            <span class="chip well small">
               <span class="muted">{i + 1}</span>
               {t(`text.preset.${id}`)}
               <button class="btn ghost x" title={t('text.mix.remove')} aria-label={t('text.mix.remove')} onclick={() => toggleMix(id)}>×</button>
@@ -422,7 +424,7 @@
         <span class="small">{t('text.mix.mode')}</span>
         <div class="segmented" role="group" aria-label={t('text.mix.mode')}>
           {#each ['blend', 'words', 'layers'] as const as option (option)}
-            <button class:on={mixMode === option} title={t(`text.mix.mode.${option}Tip`)} onclick={() => setMixMode(option)}
+            <button class="btn" aria-pressed={mixMode === option} title={t(`text.mix.mode.${option}Tip`)} onclick={() => setMixMode(option)}
               >{t(`text.mix.mode.${option}`)}</button
             >
           {/each}
@@ -434,7 +436,7 @@
       </div>
     {:else if chosen}
       <div>
-        <h2>{t(`text.preset.${chosen.id}`)}</h2>
+        <h2 class="stamp">{t(`text.preset.${chosen.id}`)}</h2>
         <p class="small muted">{t(`text.about.${chosen.id}`)}</p>
       </div>
     {/if}
@@ -466,7 +468,8 @@
         <div class="segmented" role="group" aria-label={t('text.latin')}>
           {#each ['auto', 'always', 'never'] as const as option (option)}
             <button
-              class:on={latin === option}
+              class="btn"
+              aria-pressed={latin === option}
               onclick={() => {
                 latin = option
                 changed()
@@ -478,7 +481,7 @@
 
       <div class="opt grow">
         <span class="small">{t('text.result')}</span>
-        <textarea class="glyphs result" readonly value={result}></textarea>
+        <textarea class="glyphs result field" readonly value={result}></textarea>
       </div>
 
       {#if error}<p class="small error">{error}</p>{/if}
@@ -488,7 +491,7 @@
       </button>
 
       <section class="picture">
-        <span class="label">{t('text.picture')}</span>
+        <span class="label stamp">{t('text.picture')}</span>
         <label class="opt">
           <span class="row-head small">{t('text.fontSize')} <span class="mono">{fontSize}</span></span>
           <input
@@ -559,7 +562,8 @@
           <div class="segmented" role="group" aria-label={t('text.background')}>
             {#each ['none', 'color'] as const as option (option)}
               <button
-                class:on={background === option}
+                class="btn"
+                aria-pressed={background === option}
                 onclick={() => {
                   background = option
                   remember()
@@ -605,7 +609,6 @@
     gap: 6px;
     min-height: 0;
     padding: 16px;
-    border-inline-end: 1px solid var(--border-1);
   }
 
   .input textarea {
@@ -615,11 +618,8 @@
   }
 
   textarea {
+    height: auto;
     padding: 10px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-md);
-    background: var(--input-bg);
-    color: inherit;
     font: inherit;
     font-size: var(--fs-lg);
   }
@@ -652,16 +652,16 @@
     gap: 6px;
     min-width: 0;
     padding: 10px 12px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--card-radius);
-    background: var(--panel);
+    border: 0;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
     color: inherit;
     text-align: start;
     cursor: pointer;
   }
 
   .card:hover {
-    background: var(--hover);
+    background: var(--well-2);
   }
 
   .cell {
@@ -675,8 +675,7 @@
   }
 
   .card.mixed {
-    border-style: dashed;
-    border-color: var(--accent);
+    box-shadow: var(--sunken), inset 0 -2px 0 var(--hazard);
   }
 
   .mix-card {
@@ -691,13 +690,7 @@
     min-width: 22px;
     height: 22px;
     padding: 0 6px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-pill);
-    background: var(--panel);
-    color: var(--text-2);
-    font: inherit;
     font-size: var(--fs-xs);
-    cursor: pointer;
     opacity: 0;
   }
 
@@ -705,12 +698,6 @@
   .to-mix:focus-visible,
   .to-mix.on {
     opacity: 1;
-  }
-
-  .to-mix.on {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--text-bright);
   }
 
   .group-head {
@@ -735,8 +722,6 @@
     align-items: center;
     gap: 6px;
     padding: 2px 2px 2px 10px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-pill);
   }
 
   .chip .x {
@@ -745,8 +730,8 @@
   }
 
   .card.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
   }
 
   .name {
@@ -777,8 +762,6 @@
     min-height: 0;
     overflow: auto;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   .panel > :global(*) {
@@ -821,19 +804,7 @@
 
   .segmented button {
     flex: 1;
-    padding: 6px 8px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
-    background: none;
-    color: inherit;
-    font: inherit;
-    font-size: var(--fs-sm);
-    cursor: pointer;
-  }
-
-  .segmented button.on {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    min-width: 0;
   }
 
   .small {
@@ -845,7 +816,7 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .label {
@@ -894,9 +865,8 @@
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
-    background: none;
+    border: 0;
+    box-shadow: var(--raised);
     cursor: pointer;
   }
 
@@ -906,8 +876,7 @@
     max-height: 220px;
     overflow: hidden;
     padding: 8px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-md);
+    box-shadow: var(--sunken);
   }
 
   /* Transparent pictures over a checkerboard, as in the other tools. */

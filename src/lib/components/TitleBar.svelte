@@ -149,6 +149,16 @@
     shape-rendering: crispEdges;
   }
 
+  /* Keys light and heat in two hard steps, never a soft fade; the press
+     itself (below) is instant, a key does not ease down. */
+  .tb-btn {
+    transition: background-color var(--dur-fast) steps(2);
+  }
+
+  .tb-btn:active {
+    transition: none;
+  }
+
   .tb-btn:hover {
     background: var(--steel-4);
   }

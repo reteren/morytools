@@ -108,6 +108,7 @@
   <ul
     bind:this={list}
     class="menu"
+    class:up={place.bottom !== null}
     role="listbox"
     tabindex="-1"
     aria-label={label}
@@ -203,8 +204,7 @@
     box-shadow: inset 0 0 0 1px var(--steel-0), inset 1px 1px 0 1px var(--well-2), var(--shadow-3);
     color: var(--lcd-text);
     outline: none;
-    transform-origin: top;
-    animation: appear var(--dur-med) var(--ease-clunk);
+    animation: shutter var(--dur-med) var(--ease-out);
   }
 
   li {
@@ -229,11 +229,28 @@
     box-shadow: inset 3px 0 0 var(--hazard);
   }
 
-  @keyframes appear {
+  /* A shutter rolls down from the field (up, when the list opens above it).
+     A clip, not a scale: the text never stretches. */
+  @keyframes shutter {
     from {
-      opacity: 0;
-      transform: scaleY(0.6);
+      clip-path: inset(0 0 100% 0);
     }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  @keyframes shutter-up {
+    from {
+      clip-path: inset(100% 0 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  .menu.up {
+    animation-name: shutter-up;
   }
 
   @media (prefers-reduced-motion: reduce) {

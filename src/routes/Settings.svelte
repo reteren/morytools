@@ -244,7 +244,9 @@
     filter: drop-shadow(0 1px 0 var(--ink-emboss));
   }
 
+  /* The readout is printed onto the display once, cell by cell. */
   .display {
+    animation: readout 200ms steps(10, end);
     display: inline-flex;
     align-items: center;
     height: 28px;
@@ -255,6 +257,21 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+  }
+
+  @keyframes readout {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .display {
+      animation: none;
+    }
   }
 
   .vent {

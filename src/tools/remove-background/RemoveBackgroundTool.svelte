@@ -534,7 +534,7 @@
 
 <div class="tool">
   <!-- file list -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
@@ -560,7 +560,7 @@
   </aside>
 
   <!-- preview -->
-  <main class="preview">
+  <main class="preview well">
     {#if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else}
@@ -579,7 +579,7 @@
   </main>
 
   <!-- settings -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if ready === false}
       <p class="small">{t('nobg.needsPacks')}</p>
       {#each PACKS as id (id)}
@@ -595,7 +595,7 @@
       <span class="label">{t('nobg.brush')}</span>
       <div class="segments">
         {#each ['pan', 'keep', 'remove'] as const as b (b)}
-          <button class="btn" class:primary={brush === b} title={t(`nobg.brush.${b}Tip`)} onclick={() => (brush = b)}>
+          <button class="btn" aria-pressed={brush === b} title={t(`nobg.brush.${b}Tip`)} onclick={() => (brush = b)}>
             {t(`nobg.brush.${b}`)}
           </button>
         {/each}
@@ -664,8 +664,7 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
@@ -673,13 +672,12 @@
     display: flex;
     align-items: center;
     margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
   }
 
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -701,8 +699,7 @@
     width: 40px;
     height: 40px;
     object-fit: cover;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
   }
 
   .meta {
@@ -728,7 +725,7 @@
     right: 6px;
     bottom: 2px;
     height: 2px;
-    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
   }
 
   .x {
@@ -789,8 +786,6 @@
     gap: 12px;
     overflow: auto;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   /* A long panel scrolls; its rows must not shrink to fit instead. */
@@ -826,7 +821,7 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .actions {

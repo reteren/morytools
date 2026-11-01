@@ -1,6 +1,8 @@
 <!--
   Empty state of a tool's work area: how to bring files in, plus a button
-  for the file picker (the same as Ctrl+O).
+  for the file picker (the same as Ctrl+O). Drawn as an idle display in a
+  hazard-marked loading slot: a dark lamp, a "no input" readout and a
+  blinking cursor waiting for the first file.
 -->
 <script lang="ts">
   import { t } from '../i18n/index.svelte'
@@ -8,7 +10,14 @@
 </script>
 
 <div class="intake">
-  <p class="muted">{t('files.empty')}</p>
+  <div class="slot">
+    <div class="readout">
+      <span class="led" aria-hidden="true"></span>
+      <span class="status">{t('files.noInput')}</span>
+      <span class="cursor" aria-hidden="true"></span>
+    </div>
+    <p class="muted">{t('files.empty')}</p>
+  </div>
   <button class="btn primary" onclick={() => void openFilesDialog()}>{t('files.open')}</button>
 </div>
 
@@ -17,12 +26,61 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
-    max-width: 280px;
+    gap: 14px;
+    max-width: 300px;
     text-align: center;
+  }
+
+  /* The loading slot, edged with thin hazard stripes. */
+  .slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 22px;
+    border: 4px solid transparent;
+    border-image: repeating-linear-gradient(-45deg, var(--hazard) 0 5px, var(--hazard-ink) 5px 10px) 4;
+    background: color-mix(in srgb, var(--well-0) 70%, transparent);
+    box-shadow: var(--sunken);
+  }
+
+  .readout {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--hazard);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .status {
+    text-shadow: 0 0 6px color-mix(in srgb, var(--hazard) 45%, transparent);
+  }
+
+  /* A block cursor that blinks hard, on/off, like an old terminal. */
+  .cursor {
+    width: 8px;
+    height: 13px;
+    background: var(--hazard);
+    animation: blink 1060ms steps(1, end) infinite;
+  }
+
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
   }
 
   p {
     margin: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cursor {
+      animation: none;
+    }
   }
 </style>

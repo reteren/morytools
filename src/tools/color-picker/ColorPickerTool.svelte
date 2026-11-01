@@ -17,6 +17,7 @@
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
+  import SawSpinner from '../../lib/components/SawSpinner.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
@@ -415,7 +416,7 @@
 
 <div class="tool">
   <!-- files -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => select(i)}>
@@ -432,7 +433,7 @@
   </aside>
 
   <!-- picture -->
-  <main class="stage" bind:this={stage}>
+  <main class="stage well" bind:this={stage}>
     {#if !current}
       <div class="empty">
         <EmptyIntake />
@@ -467,7 +468,7 @@
   </main>
 
   <!-- colour, contrast, history, palette -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     <button class="btn" disabled={capturing} onclick={pickFromScreen} title={`${t('color.fromScreenTip')} (S)`}>{t('color.fromScreen')}</button>
 
     {#if color}
@@ -492,7 +493,7 @@
           <span class="label">{t('color.similar')}</span>
           <div class="segments" role="group" aria-label={t('color.similar')}>
             {#each SIMILAR_COUNTS as n (n)}
-              <button class="btn" class:primary={similarCount === n} onclick={() => setSimilarCount(n)}>{n}</button>
+              <button class="btn" aria-pressed={similarCount === n} onclick={() => setSimilarCount(n)}>{n}</button>
             {/each}
           </div>
         </div>
@@ -553,7 +554,7 @@
           <input type="range" min="2" max="32" step="1" value={count} oninput={(e) => { count = e.currentTarget.valueAsNumber; paletteChanged() }} />
         </label>
         {#if paletteBusy && !current.palette}
-          <p class="small muted">{t('color.extracting')}</p>
+          <p class="small muted working"><SawSpinner size={16} spill={12} />{t('color.extracting')}</p>
         {:else if current.paletteError}
           <p class="small error-text">{current.paletteError}</p>
         {/if}
@@ -608,21 +609,19 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
     display: flex;
     align-items: center;
     margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
   }
 
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -643,8 +642,7 @@
     width: 40px;
     height: 40px;
     object-fit: cover;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
   }
 
   .meta {
@@ -701,11 +699,9 @@
     position: absolute;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--accent);
-    border-radius: var(--r-md);
     overflow: hidden;
-    background: var(--bg-0);
-    box-shadow: 0 0 0 1px var(--scrim-1);
+    background: var(--well-0);
+    box-shadow: var(--sunken), 0 0 0 1px var(--hazard);
     pointer-events: none;
   }
 
@@ -731,8 +727,6 @@
     gap: 14px;
     overflow: auto;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   .panel > :global(*) {
@@ -744,7 +738,7 @@
     flex-direction: column;
     gap: 8px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .palette label {
@@ -763,8 +757,7 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
+    box-shadow: 0 0 0 1px var(--steel-0);
   }
 
   .swatch.big {
@@ -910,8 +903,7 @@
 
   .chip-big {
     height: 28px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
+    box-shadow: 0 0 0 1px var(--steel-0);
   }
 
   .check {
@@ -929,5 +921,11 @@
   .small {
     margin: 0;
     font-size: var(--fs-sm);
+  }
+
+  .working {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
 </style>
