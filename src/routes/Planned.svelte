@@ -8,7 +8,7 @@
   let { tool }: { tool: ToolId } = $props()
 </script>
 
-<div class="planned">
+<div class="planned well">
   <span class="icon"><Icon d={TOOL_META[tool].icon} size={40} /></span>
   <h2>{t('planned.title', { phase: toolInfo(tool)?.phase ?? '?' })}</h2>
   <p class="muted">{t(`tool.${tool}.desc`)}</p>
@@ -27,12 +27,16 @@
   }
 
   .icon {
-    color: var(--text-3);
+    color: var(--hazard);
+    opacity: 0.6;
     margin-bottom: 8px;
   }
 
   h2 {
     margin: 0;
+    font-size: var(--fs-lg);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
   p {

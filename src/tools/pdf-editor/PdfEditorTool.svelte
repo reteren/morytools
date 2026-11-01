@@ -1129,7 +1129,7 @@
 
 <div class="tool">
   <!-- documents -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each docs as d, i (d.id)}
       {@const v = d.versions[d.at]!}
       <div
@@ -1178,21 +1178,21 @@
   </aside>
 
   <!-- pages -->
-  <main class="center" bind:this={centerEl}>
+  <main class="center well" bind:this={centerEl}>
     {#if dropZone === 'open' && doc}
       <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.into', { name: doc.name })}</span></div>
     {:else if dropZone === 'new' && docs.length === 0}
       <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.new')}</span></div>
     {/if}
     {#if !hasMupdf}
-      <div class="card">
+      <div class="card plate">
         <p class="small">{t('pdf.needsMupdf')}</p>
         <PackCard id="mupdf" onChange={() => void packsChanged()} />
       </div>
     {:else if !doc}
       <div class="empty"><EmptyIntake /></div>
     {:else if doc.locked}
-      <div class="card">
+      <div class="card plate">
         <p class="big">{t('pdf.locked')}</p>
         <p class="small">{t('pdf.lockedTip')}</p>
       </div>
@@ -1206,7 +1206,7 @@
         focus={compareFocus}
       />
     {:else if pageMode && viewPage}
-      <div class="pagebar">
+      <div class="pagebar plate beam-b">
         <button class="btn ghost" disabled={pageIndex <= 0} onclick={() => goPage(pageIndex - 1)} title="PageUp">‹</button>
         <span class="small mono">{t('pdf.pageOf', { n: pageIndex + 1, total: pageCount })}</span>
         <button class="btn ghost" disabled={pageIndex >= pageCount - 1} onclick={() => goPage(pageIndex + 1)} title="PageDown">›</button>
@@ -1252,7 +1252,7 @@
       </div>
     {/if}
     {#if menu}
-      <div class="menu" style:left="{menu.x}px" style:top="{menu.y}px" role="menu">
+      <div class="menu well" style:left="{menu.x}px" style:top="{menu.y}px" role="menu">
         <button role="menuitem" onclick={() => menuAction('open')}>{t('pdf.menu.open')}</button>
         <button role="menuitem" onclick={() => menuAction('left')}>{t('pdf.rotateLeft')}</button>
         <button role="menuitem" onclick={() => menuAction('right')}>{t('pdf.rotateRight')}</button>
@@ -1264,7 +1264,7 @@
   </main>
 
   <!-- action -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if !doc}
       <p class="small muted">{t('pdf.intro')}</p>
     {:else if doc.locked}
@@ -1281,7 +1281,7 @@
           <span class="small muted">{t(`pdf.group.${g.id}`)}</span>
           <div class="actions-grid">
             {#each g.actions as a (a)}
-              <button class="btn chip" class:primary={a === action} disabled={busy} onclick={() => setAction(a === action ? 'organize' : a)}>{t(`pdf.action.${a}`)}</button>
+              <button class="btn chip" aria-pressed={a === action} disabled={busy} onclick={() => setAction(a === action ? 'organize' : a)}>{t(`pdf.action.${a}`)}</button>
             {/each}
           </div>
         </div>
@@ -1415,7 +1415,7 @@
         {:else if action === 'edit'}
           <div class="tools">
             {#each (['select', 'text', 'rect', 'ellipse', 'line', 'ink'] as PageTool[]) as tool (tool)}
-              <button class="btn chip" class:primary={pageTool === tool} disabled={busy} onclick={() => setPageTool(tool)}>{t(`pdf.tool.${tool}`)}</button>
+              <button class="btn chip" aria-pressed={pageTool === tool} disabled={busy} onclick={() => setPageTool(tool)}>{t(`pdf.tool.${tool}`)}</button>
             {/each}
             <button class="btn chip" disabled={busy} onclick={placeImage}>{t('pdf.tool.image')}</button>
           </div>
@@ -1465,12 +1465,12 @@
             <button class="btn" disabled={busy} onclick={async () => (signImage = await pickImage())}>{signImage ? signImage.path.split(/[\\/]/).pop() : t('pdf.chooseImage')}</button>
           {/if}
           {@render color(t('pdf.color'), signColor, (c) => (signColor = c))}
-          <button class="btn" class:primary={placing === 'signature' || placing === null} disabled={busy} onclick={() => { placing = 'signature'; pageTool = 'place' }}>{t('pdf.sign.place')}</button>
+          <button class="btn" aria-pressed={placing === 'signature' || placing === null} disabled={busy} onclick={() => { placing = 'signature'; pageTool = 'place' }}>{t('pdf.sign.place')}</button>
           <div class="row">
-            <button class="btn" class:primary={placing === 'date'} disabled={busy} onclick={() => { placing = 'date'; pageTool = 'place' }}>{t('pdf.sign.date')}</button>
+            <button class="btn" aria-pressed={placing === 'date'} disabled={busy} onclick={() => { placing = 'date'; pageTool = 'place' }}>{t('pdf.sign.date')}</button>
             <input class="field" type="text" bind:value={initials} placeholder={t('pdf.sign.initials')} disabled={busy} onfocus={() => { placing = 'initials'; pageTool = 'place' }} />
           </div>
-          <button class="btn ghost" class:primary={pageTool === 'select'} disabled={busy} onclick={() => (pageTool = pageTool === 'select' ? 'place' : 'select')}>{t('pdf.tool.select')}</button>
+          <button class="btn" aria-pressed={pageTool === 'select'} disabled={busy} onclick={() => (pageTool = pageTool === 'select' ? 'place' : 'select')}>{t('pdf.tool.select')}</button>
           {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
           <p class="small muted">{t('pdf.sign.tip')}</p>
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
@@ -1511,7 +1511,7 @@
             {@render button(t('pdf.compare.run'), () => void compare(), compareWith === null)}
             {#if comparison && comparison.a === doc.id}
               <p class="small">{t('pdf.compare.summary', { removed: comparison.result.removed.length, added: comparison.result.added.length })}</p>
-              <ul class="changes small">
+              <ul class="changes small well">
                 {#each comparison.result.removed as c, k (k)}
                   <li><button class="change removed" onclick={() => (compareFocus = { side: 'a', change: c })}>− {c.page + 1}: {c.line.text}</button></li>
                 {/each}
@@ -1577,8 +1577,7 @@
     display: grid;
     place-items: end center;
     padding-bottom: 24px;
-    border: 2px dashed var(--accent);
-    border-radius: var(--r-lg);
+    border: 2px dashed var(--hazard);
     background: var(--accent-soft);
     pointer-events: none;
   }
@@ -1586,8 +1585,9 @@
   .drop-veil span {
     max-width: 90%;
     padding: 6px 12px;
-    border-radius: var(--r-md);
-    background: var(--surface-3);
+    background: var(--well-0);
+    box-shadow: var(--sunken);
+    color: var(--lcd-text);
     font-size: var(--fs-sm);
     overflow-wrap: anywhere;
     text-align: center;
@@ -1596,22 +1596,23 @@
   .files {
     position: relative;
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
     position: relative;
     display: flex;
     align-items: center;
-    margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
+    margin-bottom: 2px;
+    outline: 1px dashed transparent;
+    outline-offset: -1px;
   }
 
+  /* The playing track of a 2000s playlist: brighter row, lit marker. */
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .file.dragging {
@@ -1619,8 +1620,7 @@
   }
 
   .file.target {
-    border-color: var(--accent);
-    border-style: dashed;
+    outline-color: var(--hazard);
   }
 
   .pick {
@@ -1645,8 +1645,8 @@
     width: 40px;
     height: 40px;
     overflow: hidden;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
+    box-shadow: var(--sunken);
     font-size: var(--fs-2xs);
     color: var(--text-2);
   }
@@ -1680,7 +1680,7 @@
     right: 6px;
     bottom: 2px;
     height: 2px;
-    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
   }
 
   .x {
@@ -1706,8 +1706,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--border-1);
+    padding: 4px 12px;
+    box-shadow: none;
   }
 
   .view {
@@ -1736,14 +1736,16 @@
     max-width: 420px;
     margin: auto;
     padding: 24px 32px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-lg);
-    background: var(--surface-1);
     text-align: center;
   }
 
+  /* Stamped into the plate. */
   .big {
     font-size: var(--fs-xl);
+    font-weight: 700;
+    letter-spacing: var(--track-stamp);
+    text-transform: uppercase;
+    text-shadow: var(--stamp-shadow);
   }
 
   .menu {
@@ -1752,17 +1754,14 @@
     display: flex;
     flex-direction: column;
     min-width: 180px;
-    padding: 4px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-md);
-    background: var(--surface-1);
-    box-shadow: var(--pdf-paper-shadow);
+    padding: 3px;
+    background-color: var(--well-0);
+    box-shadow: var(--sunken), 0 0 0 1px var(--steel-0), var(--shadow-3);
   }
 
   .menu button {
-    padding: 6px 10px;
+    padding: 5px 10px;
     border: 0;
-    border-radius: var(--r-sm);
     background: none;
     color: var(--text-1);
     text-align: start;
@@ -1770,7 +1769,9 @@
   }
 
   .menu button:hover {
-    background: var(--hover);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .menu .danger {
@@ -1782,9 +1783,8 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
+    /* clear of the rust that creeps in from the plate\'s edge */
+    padding: 24px 20px 20px;
   }
 
   .panel > :global(*) {
@@ -1801,7 +1801,7 @@
   .tools {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    gap: 2px;
   }
 
   .chip {
@@ -1809,12 +1809,18 @@
     font-size: var(--fs-sm);
   }
 
+  /* The chosen key stays down with a lit strip along its bottom. */
+  .btn[aria-pressed='true'] {
+    box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
+  }
+
   .options {
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    /* an engraved groove across the plate */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .row {
@@ -1858,9 +1864,9 @@
     width: 28px;
     height: 22px;
     padding: 0;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-xs);
-    background: none;
+    border: 0;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .signature {
@@ -1891,7 +1897,7 @@
     gap: 2px;
     max-height: 260px;
     margin: 0;
-    padding: 0;
+    padding: 3px;
     overflow: auto;
     list-style: none;
   }
@@ -1901,7 +1907,6 @@
     overflow: hidden;
     padding: 3px 6px;
     border: 0;
-    border-radius: var(--r-xs);
     color: var(--text-1);
     text-align: start;
     text-overflow: ellipsis;
@@ -1922,6 +1927,12 @@
     font-size: var(--fs-sm);
   }
 
+  /* Red would not read on the plate: stamp it dark. */
+  .panel .error-text {
+    color: var(--rust-0);
+    font-weight: 700;
+  }
+
   .run {
     margin-top: 4px;
   }
@@ -1931,7 +1942,8 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    /* an engraved groove across the plate */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .actions {

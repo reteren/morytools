@@ -103,7 +103,7 @@ textarea {
   position: absolute;
   inset: 0;
   border: 16px solid transparent;
-  border-image: var(--tx-frame) 16 / 32px round;
+  border-image: var(--tx-frame) 16 / 20px round;
   pointer-events: none;
   z-index: 0;
 }
@@ -350,9 +350,20 @@ fieldset.engraved legend {
   box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard);
 }
 
+/* A native select with the skin's drop key drawn at its right end. */
 select.field {
-  padding-right: 6px;
+  appearance: none;
+  padding-right: 24px;
   cursor: pointer;
+  background:
+    var(--chevron-mask) right 5px center / 8px 5px no-repeat,
+    linear-gradient(var(--steel-3), var(--steel-3)) right 2px top 2px / 14px calc(100% - 4px) no-repeat,
+    var(--well-0);
+}
+
+select.field option {
+  background: var(--well-0);
+  color: var(--lcd-text);
 }
 
 input[type='checkbox'],
@@ -412,12 +423,25 @@ input[type='range']:active::-webkit-slider-thumb {
   color: var(--text-2);
 }
 
+/* On a plate a caption is lettering pressed into the steel. */
+.plate .label {
+  font-weight: 700;
+  color: var(--ink-plate);
+  text-shadow: var(--stamp-shadow);
+}
+
 .muted {
   color: var(--text-2);
 }
 
 .error-text {
   color: var(--danger);
+}
+
+/* Signal colours are for wells; pressed into a plate they would vanish. */
+.plate .error-text {
+  color: var(--rust-0);
+  font-weight: 700;
 }
 
 /* ---- lamps and vents --------------------------------------------------- */

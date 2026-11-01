@@ -38,9 +38,8 @@
     gap: 3px;
     padding: 4px;
     width: max-content;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .cell {
@@ -50,13 +49,12 @@
     height: 22px;
     padding: 0;
     border: 0;
-    border-radius: var(--r-xs);
     background: none;
     cursor: pointer;
   }
 
   .cell:hover:not(:disabled) {
-    background: var(--hover);
+    background: var(--well-2);
   }
 
   .cell.off {
@@ -66,11 +64,12 @@
   .dot {
     width: 8px;
     height: 8px;
-    border-radius: var(--r-pill);
-    background: var(--border-2);
+    background: var(--well-2);
   }
 
+  /* The chosen corner is a lit lamp. */
   .cell.on .dot {
-    background: var(--accent);
+    background: var(--hazard);
+    box-shadow: 0 0 5px color-mix(in srgb, var(--hazard) 70%, transparent);
   }
 </style>

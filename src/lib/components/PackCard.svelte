@@ -89,9 +89,10 @@
   }
 </script>
 
-<div class="pack">
+<div class="pack plate">
   <div class="head">
-    <strong>{name}</strong>
+    <span class="led" class:on={!!info?.installed} aria-hidden="true"></span>
+    <strong class="stamp">{name}</strong>
     <span class="muted small">
       {#if info?.installed}
         {t('pack.installed', { version: info.installed.version, size: formatBytes(info.installed.size) })}
@@ -130,17 +131,31 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-md);
+    padding: 12px 18px;
+  }
+
+  /* Bolted to the cabinet: a rivet in each corner. */
+  .pack::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    pointer-events: none;
+    background:
+      var(--tx-rivet) left top / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right top / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) left bottom / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right bottom / var(--rivet) var(--rivet) no-repeat;
   }
 
   .head {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
+    align-items: center;
     gap: 8px;
+  }
+
+  .head .small {
+    margin-inline-start: auto;
   }
 
   .actions {

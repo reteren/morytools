@@ -85,7 +85,8 @@
     grid-template-columns: 1fr 1fr;
     gap: 16px;
     padding: 10px 0;
-    background: var(--bg);
+    /* sticky: pages scroll under it, so it needs the well's own colour */
+    background: var(--well-1);
   }
 
   .name {

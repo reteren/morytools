@@ -1323,7 +1323,7 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
+    padding: 24px 20px 20px;
   }
 
   /* A long panel scrolls; its rows must not shrink to fit instead. */

@@ -68,9 +68,9 @@
   .pad {
     width: 100%;
     aspect-ratio: 260 / 110;
-    border: 1px dashed var(--border-2);
-    border-radius: var(--r-sm);
+    border: 0;
     background: var(--pdf-paper);
+    box-shadow: var(--sunken);
     cursor: crosshair;
     touch-action: none;
   }

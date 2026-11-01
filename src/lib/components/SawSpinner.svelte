@@ -51,13 +51,13 @@
       // Where the teeth bite: low on the trailing (left) side of the blade.
       const ox = w / 2 - size * 0.32
       const oy = h / 2 + size * 0.22
-      carry += dt * 70
+      carry += dt * 120
       while (carry >= 1) {
         carry -= 1
-        const a = ((throwAngle + (Math.random() - 0.5) * 70) * Math.PI) / 180
-        const v = 60 + Math.random() * 140
-        const max = 0.25 + Math.random() * 0.45
-        sparks.push({ x: ox + (Math.random() - 0.5) * 4, y: oy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: max, max })
+        const a = ((throwAngle + (Math.random() - 0.5) * 80) * Math.PI) / 180
+        const v = 90 + Math.random() * 190
+        const max = 0.3 + Math.random() * 0.55
+        sparks.push({ x: ox + (Math.random() - 0.5) * 4, y: oy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 70, life: max, max })
       }
       for (let i = sparks.length - 1; i >= 0; i--) {
         const s = sparks[i]!
@@ -73,13 +73,13 @@
         const k = s.life / s.max
         ctx.fillStyle = k > 0.7 ? core : k > 0.35 ? spark : hot
         ctx.globalAlpha = Math.min(1, k * 1.6)
-        const px = k > 0.5 ? 2 : 1
+        const px = k > 0.75 ? 3 : k > 0.35 ? 2 : 1
         // Snap to the 2 px grid: sparks are part of the low-res world.
         ctx.fillRect(Math.round(s.x / 2) * 2, Math.round(s.y / 2) * 2, px, px)
         // A short streak behind fast sparks.
         if (k > 0.5) {
           ctx.globalAlpha *= 0.5
-          ctx.fillRect(Math.round((s.x - s.vx * 0.012) / 2) * 2, Math.round((s.y - s.vy * 0.012) / 2) * 2, 1, 1)
+          ctx.fillRect(Math.round((s.x - s.vx * 0.02) / 2) * 2, Math.round((s.y - s.vy * 0.02) / 2) * 2, 2, 2)
         }
       }
       ctx.globalAlpha = 1

@@ -281,7 +281,7 @@
     max-width: 1100px;
   }
 
-  fieldset {
+  .cabinet fieldset {
     display: flex;
     flex-direction: column;
     gap: 10px;

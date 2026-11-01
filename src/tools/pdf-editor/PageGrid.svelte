@@ -202,19 +202,20 @@
     align-items: center;
     gap: 6px;
     padding: 8px;
-    border: 1px solid transparent;
-    border-radius: var(--r-md);
+    border: 0;
     cursor: grab;
     touch-action: none;
   }
 
   .card:hover {
-    background: var(--surface-1);
+    background: var(--well-2);
   }
 
+  /* Selected like a lit playlist row: brighter slot, hazard frame. */
   .card.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 0 0 0 2px var(--hazard);
+    color: var(--text-bright);
   }
 
   .card.dragging {
@@ -255,8 +256,7 @@
     place-items: center;
     width: 70%;
     height: 90%;
-    border: 1px dashed var(--border-2);
-    border-radius: var(--r-md);
+    border: 1px dashed var(--well-3);
     font-size: var(--fs-xl);
   }
 
@@ -265,7 +265,7 @@
   }
 
   .add:hover:not(:disabled) .plus {
-    border-color: var(--accent);
+    border-color: var(--hazard);
   }
 
   .num {
@@ -281,8 +281,7 @@
     top: 8px;
     bottom: 8px;
     width: 3px;
-    border-radius: 2px;
-    background: var(--accent);
+    background: var(--hazard);
   }
 
   .drop.before {

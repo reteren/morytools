@@ -175,6 +175,7 @@
       linear-gradient(var(--ink-plate), var(--ink-plate)) center / 7px 4px no-repeat,
       var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
     -webkit-mask: none;
+    mask: none;
     box-shadow: var(--raised-soft), inset 0 0 0 1px var(--steel-0);
     position: relative;
   }

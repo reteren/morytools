@@ -430,7 +430,7 @@
 
 <div class="tool">
   <!-- files -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
@@ -462,14 +462,14 @@
   </aside>
 
   <!-- original or result -->
-  <main class="preview">
+  <main class="preview well">
     {#if !current || !shown}
       <div class="empty"><EmptyIntake /></div>
     {:else}
       {#if current.result}
         <div class="switch" role="group">
-          <button class="btn" class:primary={!showResult} onclick={() => (showResult = false)}>{t('convert.original')}</button>
-          <button class="btn" class:primary={showResult} onclick={() => (showResult = true)}>{t('convert.result')}</button>
+          <button class="btn" aria-pressed={!showResult} onclick={() => (showResult = false)}>{t('convert.original')}</button>
+          <button class="btn" aria-pressed={showResult} onclick={() => (showResult = true)}>{t('convert.result')}</button>
         </div>
       {/if}
       {#key shown.path}
@@ -481,12 +481,12 @@
         {:else if PAGES.includes(shown.ext)}
           <iframe class="picture page" src={ipc.fileUrl(shown.path)} title={current.info.name}></iframe>
         {:else if SOUNDS.includes(shown.ext)}
-          <div class="card">
+          <div class="card plate">
             <span class="big">{shown.ext.toUpperCase()}</span>
             <audio src={ipc.fileUrl(shown.path)} controls></audio>
           </div>
         {:else}
-          <div class="card">
+          <div class="card plate">
             <span class="big">{shown.ext.toUpperCase()}</span>
             <span class="muted small">{t('convert.noPreview')}</span>
           </div>
@@ -496,7 +496,7 @@
   </main>
 
   <!-- target and options -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if current}
       <span class="label">{t('convert.to')}</span>
       {#each groups as g (g.group)}
@@ -504,7 +504,7 @@
           <span class="small muted">{t(`convert.group.${g.group}`)}</span>
           <div class="formats">
             {#each g.formats as f (f)}
-              <button class="btn chip" class:primary={f === target} disabled={busy} onclick={() => setTarget(f)}>{f === 'zip' ? t('convert.framesChip') : f.toUpperCase()}</button>
+              <button class="btn chip" aria-pressed={f === target} disabled={busy} onclick={() => setTarget(f)}>{f === 'zip' ? t('convert.framesChip') : f.toUpperCase()}</button>
             {/each}
           </div>
         </div>
@@ -669,22 +669,21 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
     position: relative;
     display: flex;
     align-items: center;
-    margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
+    margin-bottom: 2px;
   }
 
+  /* The playing track of a 2000s playlist: brighter row, lit marker. */
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -707,8 +706,8 @@
     width: 40px;
     height: 40px;
     object-fit: cover;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .thumb {
@@ -741,7 +740,7 @@
     right: 6px;
     bottom: 2px;
     height: 2px;
-    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
   }
 
   .x {
@@ -767,7 +766,7 @@
 
   .switch {
     display: flex;
-    gap: 6px;
+    gap: 2px;
   }
 
   .picture {
@@ -779,9 +778,9 @@
 
   .picture.page {
     width: 100%;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-sm);
-    background: var(--bg-0);
+    border: 0;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .card {
@@ -791,14 +790,14 @@
     gap: 12px;
     margin: auto;
     padding: 32px 40px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-lg);
-    background: var(--surface-1);
   }
 
+  /* The format stamped into the plate. */
   .big {
     font-size: var(--fs-xl);
-    font-weight: 600;
+    font-weight: 700;
+    letter-spacing: var(--track-stamp);
+    text-shadow: var(--stamp-shadow);
   }
 
   .panel {
@@ -806,9 +805,8 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
+    /* clear of the rust that creeps in from the plate\'s edge */
+    padding: 24px 20px 20px;
   }
 
   .panel > :global(*) {
@@ -824,12 +822,17 @@
   .formats {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
+    gap: 2px;
   }
 
   .chip {
     padding: 0 6px;
     font-size: var(--fs-sm);
+  }
+
+  /* The chosen key stays down with a lit strip along its bottom. */
+  .btn[aria-pressed='true'] {
+    box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
   }
 
   .row {
@@ -869,9 +872,9 @@
     width: 28px;
     height: 22px;
     padding: 0;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-xs);
-    background: none;
+    border: 0;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .small {
@@ -879,12 +882,19 @@
     font-size: var(--fs-sm);
   }
 
+  /* Red would not read on the plate: stamp it dark. */
+  .panel .error-text {
+    color: var(--rust-0);
+    font-weight: 700;
+  }
+
   .result {
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    /* an engraved groove across the plate */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .actions {

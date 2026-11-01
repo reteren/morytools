@@ -74,10 +74,16 @@
     white-space: nowrap;
   }
 
+  /* A tiny inset readout, legible on a plate and in a well alike. */
   .percent {
+    min-width: 44px;
+    padding: 2px 6px;
     font-family: var(--font-mono);
     color: var(--hazard);
+    text-align: end;
     font-variant-numeric: tabular-nums;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .cut {

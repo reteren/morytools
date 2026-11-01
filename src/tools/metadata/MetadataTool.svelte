@@ -352,7 +352,7 @@
 
 <div class="tool">
   <!-- file list -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => select(i)}>
@@ -383,14 +383,14 @@
   </aside>
 
   <!-- fields -->
-  <main class="view">
+  <main class="view well">
     {#if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else if shown}
       {#if current.after}
         <div class="switch" role="group">
-          <button class="btn" class:primary={!showAfter} onclick={() => (showAfter = false)}>{t('metadata.view.before')}</button>
-          <button class="btn" class:primary={showAfter} onclick={() => (showAfter = true)}>{t('metadata.view.after')}</button>
+          <button class="btn" aria-pressed={!showAfter} onclick={() => (showAfter = false)}>{t('metadata.view.before')}</button>
+          <button class="btn" aria-pressed={showAfter} onclick={() => (showAfter = true)}>{t('metadata.view.after')}</button>
         </div>
       {/if}
       {#if fieldCount(shown) === 0}
@@ -421,7 +421,7 @@
   </main>
 
   <!-- what to remove -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if ffmpegMissing}
       <p class="small">{t('metadata.needsPack')}</p>
       <PackCard id="ffmpeg" onChange={reloadAll} />
@@ -484,22 +484,21 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
     position: relative;
     display: flex;
     align-items: center;
-    margin-bottom: 6px;
-    border-radius: var(--r-md);
-    border: 1px solid transparent;
+    margin-bottom: 2px;
   }
 
+  /* The playing track of a 2000s playlist: brighter row, lit marker. */
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -522,8 +521,8 @@
     width: 40px;
     height: 40px;
     object-fit: cover;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .thumb {
@@ -560,7 +559,7 @@
     right: 6px;
     bottom: 2px;
     height: 2px;
-    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
   }
 
   .x {
@@ -586,13 +585,23 @@
 
   .switch {
     display: flex;
-    gap: 6px;
+    gap: 2px;
   }
 
+  /* The chosen key stays down with a lit strip along its bottom. */
+  .btn[aria-pressed='true'] {
+    box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
+  }
+
+  /* A display inside the display: a darker sunken block per group. */
   .group {
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-md);
-    background: var(--surface-1);
+    flex: none;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
+  }
+
+  .group[open] summary {
+    box-shadow: inset 0 -1px 0 var(--well-2);
   }
 
   summary {
@@ -620,7 +629,7 @@
     grid-template-columns: minmax(140px, 30%) 1fr;
     gap: 12px;
     padding: 3px 0;
-    border-top: 1px solid var(--border-1);
+    border-top: 1px dotted var(--well-2);
     font-size: var(--fs-sm);
   }
 
@@ -651,6 +660,7 @@
 
   .badge {
     font-size: var(--fs-2xs);
+    letter-spacing: var(--track-stamp);
     text-transform: uppercase;
   }
 
@@ -659,9 +669,8 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
+    /* clear of the rust that creeps in from the plate\'s edge */
+    padding: 24px 20px 20px;
   }
 
   .panel > :global(*) {
@@ -672,9 +681,6 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin: 0;
-    padding: 0;
-    border: 0;
   }
 
   label.check {
@@ -693,7 +699,8 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    /* an engraved groove across the plate */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .actions {
