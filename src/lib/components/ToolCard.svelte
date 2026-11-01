@@ -39,7 +39,6 @@
   style={rustStyle(seedOf(id))}
   style:--i={index}
   onclick={() => onopen(id)}
-  title={t(`tool.${id}.desc`)}
 >
   <span class="rivet tl" aria-hidden="true"></span>
   <span class="rivet tr" aria-hidden="true"></span>
