@@ -587,6 +587,12 @@ export interface PdfPage {
 export interface PdfInfo {
   pages: PdfPage[]
   needsPassword: boolean
+  /** MuPDF had to rebuild a broken structure to open it. */
+  repaired?: boolean
+  /** A password or restrictions. */
+  encrypted?: boolean
+  /** Some text on the first pages; scans and pictures have none. */
+  hasText?: boolean
 }
 
 export type PdfPageSource =

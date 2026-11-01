@@ -400,6 +400,25 @@ fn protect_unlock_compress_repair_round_trip() {
     assert_eq!(page_text(&open.path)[1], "Page 2 text");
     let repaired = go(PdfOp::Repair { input: path_arg(&open.path) }, dir.path(), "rp.pdf");
     assert_eq!(repaired.pages.len(), 2);
+    // What the editor offers: Unlock for an encrypted file, Repair for a broken one, OCR without text.
+    let look = |p: &Path, password: Option<&str>| info(&mutool, p, password, &dir.path().join("i")).unwrap();
+    let opened = look(&locked.path, Some("секрет"));
+    assert!(opened.encrypted && opened.has_text && !opened.repaired);
+    let plain = look(&open.path, None);
+    assert!(!plain.encrypted && plain.has_text && !plain.repaired);
+    let bytes = fs::read(&open.path).unwrap();
+    let cut = bytes.len() - 200;
+    let broken = dir.path().join("broken.pdf");
+    fs::write(&broken, &bytes[..cut]).unwrap();
+    assert!(look(&broken, None).repaired);
+    let fixed = go(PdfOp::Repair { input: path_arg(&broken) }, dir.path(), "fixed.pdf");
+    assert!(!look(&fixed.path, None).repaired);
+    let blank = go(
+        PdfOp::Assemble { pages: vec![PageSource::Blank { width: 100.0, height: 100.0 }] },
+        dir.path(),
+        "blank.pdf",
+    );
+    assert!(!look(&blank.path, None).has_text);
 }
 
 #[test]

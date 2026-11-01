@@ -38,10 +38,28 @@ function pageInfo(doc, i) {
   return { width: b[2] - b[0], height: b[3] - b[1], rotation: rot };
 }
 
+// Pages checked for text: enough to tell a scan from a text PDF.
+var TEXT_PAGES = 30;
+
 function infoOf(doc) {
   var pages = [];
-  for (var i = 0; i < doc.countPages(); i++) pages.push(pageInfo(doc, i));
-  return { pages: pages };
+  var n = doc.countPages();
+  for (var i = 0; i < n; i++) pages.push(pageInfo(doc, i));
+  var encrypt = doc.getTrailer().get("Encrypt");
+  var text = false;
+  for (var j = 0; j < Math.min(n, TEXT_PAGES) && !text; j++) {
+    try {
+      text = /\S/.test(doc.loadPage(j).toStructuredText().asText());
+    } catch (e) {
+      // A page MuPDF cannot read has no text worth searching.
+    }
+  }
+  return {
+    pages: pages,
+    repaired: doc.wasRepaired(),
+    encrypted: !!encrypt && !encrypt.isNull(),
+    hasText: text,
+  };
 }
 
 /// Inverse of an affine matrix [a b c d e f].

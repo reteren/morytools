@@ -47,6 +47,15 @@ pub struct PdfInfo {
     pub pages: Vec<PageInfo>,
     /// Encrypted with a user password that was not given (or was wrong).
     pub needs_password: bool,
+    /// MuPDF had to rebuild a broken structure to open it: worth a Repair.
+    #[serde(default)]
+    pub repaired: bool,
+    /// Encrypted (a password or restrictions): worth an Unlock.
+    #[serde(default)]
+    pub encrypted: bool,
+    /// Some text on the first pages; without it (scans, pictures) OCR helps.
+    #[serde(default)]
+    pub has_text: bool,
 }
 
 /// One page of an assembled document.

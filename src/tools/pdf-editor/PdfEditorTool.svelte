@@ -38,7 +38,6 @@
     PdfArea,
     PdfComparison,
     PdfChange,
-    PdfCompressLevel,
     PdfFont,
     PdfMark,
     PdfNumberParams,
@@ -69,7 +68,6 @@
     | 'organize'
     | 'merge'
     | 'split'
-    | 'compress'
     | 'repair'
     | 'pdfA'
     | 'ocr'
@@ -86,9 +84,30 @@
   const GROUPS: { id: string; actions: Action[] }[] = [
     { id: 'pages', actions: ['organize', 'merge', 'split'] },
     { id: 'edit', actions: ['pageNumbers', 'watermark', 'crop', 'edit', 'sign', 'redact'] },
-    { id: 'optimize', actions: ['compress', 'repair', 'pdfA', 'ocr'] },
+    { id: 'optimize', actions: ['repair', 'pdfA', 'ocr'] },
     { id: 'security', actions: ['protect', 'unlock', 'compare'] },
   ]
+  /** Only where they make sense: Repair for a damaged file, OCR without text… */
+  function offered(a: Action, d: Doc | undefined): boolean {
+    if (!d) return true
+    switch (a) {
+      case 'merge':
+      case 'compare':
+        return docs.length > 1
+      case 'repair':
+        return d.repaired || (!!d.error && d.error.code !== 'packMissing')
+      case 'unlock':
+        return d.encrypted
+      case 'ocr':
+        return !d.hasText
+      // Archiving a PDF made of pictures here is not what it is for.
+      case 'pdfA':
+        return !d.fromPictures
+      default:
+        return true
+    }
+  }
+
   /** Actions that work on one page, large. */
   const PAGE_ACTIONS: Action[] = ['crop', 'edit', 'sign', 'redact']
   const THUMB_DPI = 36
@@ -119,6 +138,14 @@
     unknown: boolean
     /** Made here (Merge): its first version is a result to save. */
     made: boolean
+    /** Made of pictures dropped here. */
+    fromPictures: boolean
+    /** Opened only after MuPDF rebuilt its structure. */
+    repaired: boolean
+    /** A password or restrictions. */
+    encrypted: boolean
+    /** Has text (not a scan or pictures). */
+    hasText: boolean
     versions: Version[]
     at: number
     plan: PlanEntry[]
@@ -173,7 +200,6 @@
   let splitMode = $state<PdfSplitMode>('ranges')
   let splitRanges = $state('1-2')
   let splitEvery = $state(1)
-  let compressLevel = $state<PdfCompressLevel>('recommended')
   let languages = $state<OcrLanguage[]>([])
   let chosenLanguages = $state<string[]>(['eng'])
   let numbers = $state<PdfNumberParams>({ position: 'bottom', margin: 28, template: '{n}', size: 11, color: [0, 0, 0], font: 'sans', start: 1, range: { from: 1, to: null } })
@@ -191,6 +217,11 @@
   const activeJob = $derived(docs.find((d) => d.busy))
   const hasMupdf = $derived(installed?.has('mupdf') ?? true)
   const pageMode = $derived(PAGE_ACTIONS.includes(action))
+  const shownGroups = $derived(GROUPS.map((g) => ({ ...g, actions: g.actions.filter((a) => offered(a, doc)) })).filter((g) => g.actions.length > 0))
+  // An action that is no longer offered (another file chosen, the damage repaired…) falls back to Organize.
+  $effect(() => {
+    if (!busy && !offered(action, doc)) setAction('organize')
+  })
   const planDirty = $derived(!!doc && !!version && !planIsIdentity(doc.plan, version.path, version.pages.length))
   const modified = $derived(!!doc && (doc.at > 0 || doc.made || planDirty))
   const pending = $derived(!!doc && (doc.marks.length > 0 || doc.areas.length > 0))
@@ -235,6 +266,10 @@
         locked: false,
         unknown: true,
         made: false,
+        fromPictures: false,
+        repaired: false,
+        encrypted: false,
+        hasText: true,
         versions: [{ path: info.path, pages: [] }],
         at: 0,
         plan: [],
@@ -267,6 +302,10 @@
       locked: false,
       unknown: false,
       made: true,
+      fromPictures: true,
+      repaired: false,
+      encrypted: false,
+      hasText: false,
       versions: [{ path: first.path, pages: [] }],
       at: 0,
       plan: [],
@@ -299,6 +338,9 @@
       const info = await ipc.pdfInfo(d.versions[0]!.path)
       d.unknown = false
       d.locked = info.needsPassword
+      d.repaired = info.repaired ?? false
+      d.encrypted = info.encrypted ?? false
+      d.hasText = info.hasText ?? true
       if (!info.needsPassword) setPages(d, 0, info.pages)
     } catch (e) {
       const err = ipc.asMoryError(e)
@@ -460,12 +502,21 @@
   }
 
   /** Applies the grid plan, then builds the op from the version it left. */
-  async function run(build: (input: string, d: Doc) => PdfOp | null, as: 'version' | 'split' | 'protect' = 'version'): Promise<void> {
+  async function run(build: (input: string, d: Doc) => PdfOp | null, as: 'version' | 'split' | 'protect' = 'version'): Promise<boolean> {
     const d = doc
-    if (!d || busy || d.locked) return
-    if (!(await applyPlan(d))) return
+    if (!d || busy || d.locked) return false
+    if (!(await applyPlan(d))) return false
     const op = build(d.versions[d.at]!.path, d)
-    if (op) await runOp(d, op, as)
+    return op ? await runOp(d, op, as) : false
+  }
+
+  /** Repaired: the button goes away, its job is done. */
+  async function repair(): Promise<void> {
+    const d = doc
+    if (d && (await run((input) => ({ op: 'repair', input })))) {
+      d.repaired = false
+      d.error = null
+    }
   }
 
   function cancelJobs(): void {
@@ -636,6 +687,10 @@
       id: ++docId,
       name: t('pdf.merge.fileName'),
       made: true,
+      fromPictures: docs.every((d) => d.fromPictures),
+      repaired: false,
+      encrypted: false,
+      hasText: docs.some((d) => d.hasText),
       versions: [{ path: first.versions[first.at]!.path, pages: [] }],
       at: 0,
       plan: [],
@@ -1257,7 +1312,7 @@
       {@render button(t('pdf.unlock.run'), () => void unlockLocked(doc), !unlockPassword)}
       {#if doc.error}<p class="error-text small">{errorText(doc.error)}</p>{/if}
     {:else}
-      {#each GROUPS as g (g.id)}
+      {#each shownGroups as g (g.id)}
         <div class="group">
           <span class="small muted">{t(`pdf.group.${g.id}`)}</span>
           <div class="actions-grid">
@@ -1316,17 +1371,8 @@
             {@render number(t('pdf.split.everyLabel'), splitEvery, 1, 10000, (v) => (splitEvery = Math.round(v)))}
           {/if}
           {@render button(t('pdf.split.run'), () => void run((input) => ({ op: 'split', input, mode: splitMode, ranges: splitRanges, every: splitEvery }), 'split'))}
-        {:else if action === 'compress'}
-          <Dropdown
-            label={t('pdf.compress.level')}
-            value={compressLevel}
-            disabled={busy}
-            options={(['low', 'recommended', 'extreme'] as PdfCompressLevel[]).map((l) => ({ value: l, label: t(`pdf.compress.${l}`) }))}
-            onChange={(v) => (compressLevel = v)}
-          />
-          {@render button(t('pdf.compress.run'), () => void run((input) => ({ op: 'compress', input, level: compressLevel })))}
         {:else if action === 'repair'}
-          {@render button(t('pdf.repair.run'), () => void run((input) => ({ op: 'repair', input })))}
+          {@render button(t('pdf.repair.run'), () => void repair())}
         {:else if action === 'pdfA'}
           {#if installed && !installed.has('ghostscript')}
             <PackCard id="ghostscript" onChange={() => void loadPacks()} />
@@ -1520,7 +1566,7 @@
             <span class="small">{t('pdf.password')}</span>
             <input class="field" type="password" bind:value={unlockPassword} disabled={busy} />
           </label>
-          {@render button(t('pdf.unlock.run'), () => void run((input) => ({ op: 'unlock', input, password: unlockPassword })))}
+          {@render button(t('pdf.unlock.run'), () => void run((input) => ({ op: 'unlock', input, password: unlockPassword })).then((ok) => { if (ok && doc) doc.encrypted = false }))}
         {:else if action === 'compare'}
           {#if docs.length < 2}
             <p class="small">{t('pdf.compare.needTwo')}</p>
