@@ -39,7 +39,7 @@
       aria-valuenow={known ? percent : undefined}
       aria-label={t('progress.label', { name: fileName })}
     >
-      <div class="fill" class:indeterminate={!known} style:width="{known ? clamped * 100 : 100}%"></div>
+      <div class="fill" class:indeterminate={!known} style:--p="{known ? clamped * 100 : 100}%"></div>
       {#if known}
         <div class="rider" style:left="{clamped * 100}%">
           <SawSpinner size={30} spinning={!cancelling} />
@@ -102,11 +102,12 @@
 
   .fill {
     position: absolute;
-    inset: 2px auto 2px 2px;
-    max-width: calc(100% - 4px);
+    inset: 2px;
+    /* Revealed by a clip, not resized: no layout work per progress tick. */
+    clip-path: inset(0 calc(100% - var(--p)) 0 0);
     background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 0 6px color-mix(in srgb, var(--hot) 60%, transparent);
-    transition: width var(--dur-med) linear;
+    transition: clip-path var(--dur-med) linear;
   }
 
   /* Unknown length: the stripes travel instead. */

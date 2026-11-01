@@ -29,16 +29,15 @@
 
   .fill {
     position: absolute;
-    inset: 1px auto 1px 1px;
-    width: var(--p);
-    max-width: calc(100% - 2px);
+    inset: 1px;
+    /* Revealed by a clip, not resized: no layout work per progress tick. */
+    clip-path: inset(0 calc(100% - var(--p)) 0 0);
     background: var(--hot);
-    box-shadow: 0 0 4px var(--hot);
-    transition: width var(--dur-med) linear;
+    transition: clip-path var(--dur-med) linear;
   }
 
   .fill.indeterminate {
-    width: 100%;
+    clip-path: none;
     background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
     animation: stripes 0.6s linear infinite;
   }
