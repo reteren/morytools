@@ -74,6 +74,9 @@
     text-align: start;
     cursor: pointer;
     font-size: var(--fs-sm);
+    /* Each module is cut from a different part of the sheet, so the rust
+       spots do not repeat card after card. */
+    background-position: calc(var(--i) * 74px) calc(var(--i) * 46px);
     animation: bolt-in var(--dur-slow) var(--ease-clunk) backwards;
     animation-delay: calc(var(--i) * 30ms);
     transition:
