@@ -1,6 +1,7 @@
 <!--
-  The tool grid (answer 18: grid first, iloveimg-style). Files dropped here
-  light up the tools that accept them; clicking a card opens it with them.
+  The tool grid (answer 18: grid first, iloveimg-style), as a rack of bolted
+  modules. Files dropped here light up the tools that accept them; clicking a
+  module opens it with them.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -26,70 +27,122 @@
 </script>
 
 <section class="home">
-  <header>
-    <h1>{t('app.name')}</h1>
-    <p class="muted">{t('app.tagline')}</p>
+  <header class="plate rusted">
+    <div class="brand">
+      <h1 class="stamp">{t('app.name')}</h1>
+      <div class="vent" aria-hidden="true"></div>
+    </div>
+    <div class="display well">
+      {#if app.pending.length > 0}
+        <span class="led on" aria-hidden="true"></span>
+        <span class="line">{t('home.pending', { count: app.pending.length })}</span>
+        <button class="btn" onclick={() => (app.pending = [])}>{t('home.pendingClear')}</button>
+      {:else}
+        <span class="led" aria-hidden="true"></span>
+        <span class="line marquee"><span>{t('app.tagline')} &nbsp;·&nbsp; {t('home.dropHint')}</span></span>
+      {/if}
+    </div>
   </header>
 
-  {#if app.pending.length > 0}
-    <div class="pending">
-      <span>{t('home.pending', { count: app.pending.length })}</span>
-      <button class="btn ghost" onclick={() => (app.pending = [])}>{t('home.pendingClear')}</button>
+  <div class="beam-h"></div>
+
+  <div class="rack">
+    <div class="grid">
+      {#each TOOL_ORDER as id, i (id)}
+        <ToolCard
+          {id}
+          index={i}
+          info={toolInfo(id)}
+          highlighted={app.pending.length > 0 && fits(id)}
+          dimmed={app.pending.length > 0 && !fits(id)}
+          onopen={open}
+        />
+      {/each}
     </div>
-  {/if}
-
-  <div class="grid">
-    {#each TOOL_ORDER as id (id)}
-      <ToolCard
-        {id}
-        info={toolInfo(id)}
-        highlighted={app.pending.length > 0 && fits(id)}
-        dimmed={app.pending.length > 0 && !fits(id)}
-        onopen={open}
-      />
-    {/each}
   </div>
-
-  <p class="hint muted">{t('home.dropHint')}</p>
 </section>
 
 <style>
   .home {
+    display: flex;
+    flex-direction: column;
     height: 100%;
-    overflow: auto;
-    padding: 28px 32px 40px;
   }
 
-  header h1 {
+  header {
+    display: flex;
+    align-items: stretch;
+    gap: 16px;
+    padding: 14px 18px;
+    box-shadow: none;
+  }
+
+  .brand {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  h1 {
     margin: 0;
-    font-size: 26px;
-    letter-spacing: -0.01em;
+    font-size: 22px;
+    letter-spacing: 0.22em;
+    line-height: 1;
   }
 
-  header p {
-    margin: 4px 0 22px;
+  .brand .vent {
+    width: 112px;
+    height: 10px;
+    opacity: 0.9;
+  }
+
+  .display {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    min-height: 40px;
+  }
+
+  .line {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-md);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  /* The scrolling title of a 2000s player display. */
+  .marquee span {
+    display: inline-block;
+    padding-left: 100%;
+    animation: marquee 22s linear infinite;
+  }
+
+  @keyframes marquee {
+    to {
+      transform: translateX(-100%);
+    }
+  }
+
+  /* The cabinet the modules are bolted into: a dark recess, so every plate
+     stands out like the separate windows of the reference skin. */
+  .rack {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 16px 18px 20px;
+    background: var(--tx-noise) 0 0 / 128px 128px, var(--steel-0);
+    box-shadow: inset 0 3px 0 rgb(0 0 0 / 0.4);
   }
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 14px;
-  }
-
-  .pending {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 14px;
-    padding: 8px 8px 8px 14px;
-    border: 1px solid var(--accent);
-    border-radius: var(--r-md);
-    background: var(--accent-soft);
-  }
-
-  .hint {
-    margin-top: 22px;
-    font-size: var(--fs-sm);
-    text-align: center;
+    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+    gap: 16px;
   }
 </style>

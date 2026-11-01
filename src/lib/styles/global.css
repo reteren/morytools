@@ -1,6 +1,13 @@
-/* Base styles. Every color, radius and duration comes from tokens.css and the
-   theme files (docs/THEMES.md). The real design pass comes later; this keeps
-   the scaffold readable in all 11 themes. */
+/* Foundry base and primitives (docs/FOUNDRY.md). Every colour, size and
+   duration comes from tokens.css.
+
+   Vocabulary:
+     .plate   steel panel, the frame of the machine; only stamps and buttons on it
+     .well    dark inset display where work and light text live
+     .beam-h / .beam-v   10 px girder between zones
+     .stamp   lettering pressed into a plate
+     .btn     steel push button        .field  inset input
+     .led     square indicator lamp    .vent   strip of grille holes        */
 
 *,
 *::before,
@@ -19,9 +26,17 @@ body {
   font-family: var(--font-ui);
   font-size: var(--fs-md);
   color: var(--text-1);
-  /* A normal decorated window: solid backdrop under the theme's wash. */
-  background: var(--window-wash), var(--bg-0);
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  image-rendering: pixelated;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Textures are pixelated; user content and text are not. */
+img,
+video,
+canvas,
+svg {
+  image-rendering: auto;
 }
 
 #app {
@@ -37,87 +52,359 @@ textarea {
 }
 
 ::selection {
-  background: var(--accent-soft);
+  background: var(--hazard);
+  color: var(--hazard-ink);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 1px dotted var(--hazard);
+  outline-offset: 2px;
 }
 
+/* ---- scrollbars: a steel slider in a sunken slot ----------------------- */
+
 ::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--well-0);
+  box-shadow: inset 1px 1px 0 var(--steel-0), inset -1px -1px 0 var(--well-2);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border-2);
-  border: 3px solid transparent;
-  border-radius: var(--r-pill);
-  background-clip: padding-box;
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  box-shadow: var(--raised-soft), inset 0 0 0 1px var(--steel-0);
+  min-height: 28px;
 }
 
-/* ---- shared controls ----------------------------------------------------- */
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--steel-4);
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--well-0);
+}
+
+/* ---- plate ------------------------------------------------------------- */
+
+.plate {
+  position: relative;
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  box-shadow: var(--raised);
+  color: var(--ink-plate);
+}
+
+/* Rust creeping in from the edges: a nine-slice drawn over the plate, under
+   its content. Opt-in, because small plates (buttons) stay clean. */
+.plate.rusted::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 16px solid transparent;
+  border-image: var(--tx-frame) 16 / 32px round;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Zero specificity: a child that positions itself (a rivet) still wins. */
+:where(.plate.rusted > *) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---- well -------------------------------------------------------------- */
+
+.well {
+  background: var(--tx-well) 0 0 / 128px 128px var(--well-1);
+  box-shadow: var(--sunken);
+  color: var(--lcd-text);
+}
+
+/* ---- girders ----------------------------------------------------------- */
+/* A 10 px steel bar with a rivet every 96 px. The rivets are a second layer
+   masked to short runs, so the spacing does not depend on the tile size. */
+
+.beam-h,
+.beam-v {
+  flex: none;
+  position: relative;
+  background-color: var(--steel-2);
+}
+
+.beam-h {
+  height: var(--beam);
+  background-image: var(--tx-beam-h);
+  background-size: 128px var(--beam);
+  background-repeat: repeat-x;
+}
+
+.beam-v {
+  width: var(--beam);
+  background-image: var(--tx-beam-v);
+  background-size: var(--beam) 128px;
+  background-repeat: repeat-y;
+}
+
+.beam-h::after,
+.beam-v::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background-image: var(--tx-rivet);
+  background-size: var(--rivet) var(--rivet);
+}
+
+.beam-h::after {
+  inset: 1px 0;
+  background-repeat: repeat-x;
+  background-position: 20px 0;
+  -webkit-mask: repeating-linear-gradient(90deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
+  mask: repeating-linear-gradient(90deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
+}
+
+.beam-v::after {
+  inset: 0 1px;
+  background-repeat: repeat-y;
+  background-position: 0 20px;
+  -webkit-mask: repeating-linear-gradient(180deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
+  mask: repeating-linear-gradient(180deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
+}
+
+/* Girder on one side of any block, drawn as a border so it follows the
+   block's own size: <aside class="well beam-r">. */
+.beam-l,
+.beam-r,
+.beam-t,
+.beam-b {
+  border: 0 solid transparent;
+}
+.beam-l {
+  border-inline-start-width: var(--beam);
+  border-image: var(--tx-beam-v) 0 0 0 5 / 0 0 0 var(--beam) repeat;
+}
+.beam-r {
+  border-inline-end-width: var(--beam);
+  border-image: var(--tx-beam-v) 0 5 0 0 / 0 var(--beam) 0 0 repeat;
+}
+.beam-t {
+  border-top-width: var(--beam);
+  border-image: var(--tx-beam-h) 5 0 0 0 / var(--beam) 0 0 0 repeat;
+}
+.beam-b {
+  border-bottom-width: var(--beam);
+  border-image: var(--tx-beam-h) 0 0 5 0 / 0 0 var(--beam) 0 repeat;
+}
+
+/* ---- text by surface ----------------------------------------------------
+   Older components read --text-1/2/3. On a plate those become dark stamped
+   ink, inside a well they are the pale display text again, so a component
+   reads correctly on whichever surface it is mounted. */
+.plate {
+  --text-1: var(--ink-plate);
+  --text-2: #3b3834;
+  --text-3: var(--steel-1);
+  --border-1: var(--steel-1);
+  --border-2: var(--steel-1);
+  --border-3: var(--steel-0);
+  --overlay-1: rgb(0 0 0 / 0.08);
+}
+.well {
+  --text-1: var(--lcd-text);
+  --text-2: var(--lcd-dim);
+  --text-3: var(--lcd-faint);
+  --border-1: var(--steel-0);
+  --border-2: var(--well-2);
+  --border-3: var(--steel-2);
+  --overlay-1: rgb(255 255 255 / 0.07);
+}
+
+/* Engraved group on a plate: a sunken outline with a stamped caption. */
+.plate fieldset,
+fieldset.engraved {
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  box-shadow: inset 1px 1px 0 var(--steel-1), inset -1px -1px 0 var(--steel-4), 1px 1px 0 var(--steel-4),
+    -1px -1px 0 var(--steel-1);
+}
+.plate legend,
+fieldset.engraved legend {
+  padding: 0 4px;
+  font-family: var(--font-stamp);
+  font-weight: 700;
+  font-size: var(--fs-2xs);
+  text-transform: uppercase;
+  letter-spacing: var(--track-stamp);
+  color: var(--ink-plate);
+  text-shadow: var(--stamp-shadow);
+}
+
+/* ---- stamped lettering ------------------------------------------------- */
+
+.stamp {
+  font-family: var(--font-stamp);
+  font-weight: 700;
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: var(--track-stamp);
+  color: var(--ink-plate);
+  text-shadow: var(--stamp-shadow);
+}
+
+/* ---- buttons ----------------------------------------------------------- */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  color: var(--text-1);
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  box-shadow: var(--raised);
+  color: var(--ink-plate);
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  text-shadow: var(--stamp-shadow);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  user-select: none;
+  transition: filter var(--dur-fast) var(--ease-out);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--surface-4);
-  border-color: var(--border-3);
+  filter: brightness(1.08);
+}
+
+.btn:active:not(:disabled),
+.btn[aria-pressed='true'] {
+  box-shadow: var(--pressed);
+  filter: brightness(0.93);
+}
+
+/* The 1 px sink of a real key. */
+.btn:active:not(:disabled) {
+  padding-top: 2px;
 }
 
 .btn:disabled {
-  opacity: 0.45;
+  color: var(--steel-1);
+  text-shadow: var(--stamp-shadow);
+  filter: saturate(0.6);
   cursor: default;
 }
 
+/* Primary: a hazard-striped lip and a lit yellow face. */
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
+  background: var(--tx-noise) 0 0 / 128px 128px, var(--hazard);
+  box-shadow: inset 1px 1px 0 #fff0a8, inset -1px -1px 0 #9a7810, 0 0 0 1px var(--steel-0);
+  color: var(--hazard-ink);
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.35);
 }
 
-.btn.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+.btn.primary:active:not(:disabled) {
+  box-shadow: inset 1px 1px 0 #6e5408, inset -1px -1px 0 #ffe27a, 0 0 0 1px var(--steel-0);
 }
 
+.btn.primary:disabled {
+  background: var(--tx-noise) 0 0 / 128px 128px, #9c8c58;
+  color: #5a5236;
+}
+
+/* Ghost: an unbolted control inside a well, no plate of its own. */
 .btn.ghost {
   background: transparent;
-  border-color: transparent;
+  box-shadow: none;
+  color: inherit;
+  text-shadow: none;
+  font-weight: 400;
 }
 
 .btn.ghost:hover:not(:disabled) {
   background: var(--overlay-1);
-  border-color: transparent;
+  filter: none;
 }
 
+.btn.ghost:active:not(:disabled) {
+  box-shadow: var(--sunken);
+}
+
+/* ---- fields ------------------------------------------------------------ */
+
 .field {
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--r-sm);
-  background: var(--input-bg);
-  color: var(--text-1);
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: var(--well-0);
+  box-shadow: var(--sunken);
+  color: var(--lcd-text);
 }
 
 .field:focus {
-  border-color: var(--accent);
   outline: none;
+  box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard);
+}
+
+select.field {
+  padding-right: 6px;
+  cursor: pointer;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  flex: none;
+  background: var(--well-0);
+  box-shadow: var(--sunken);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--dur-fast) steps(2);
+}
+
+input[type='radio'] {
+  border-radius: 50%;
+}
+
+/* Checked = a lit lamp. */
+input[type='checkbox']:checked,
+input[type='radio']:checked {
+  background: radial-gradient(circle at 40% 35%, var(--spark-core) 0 1px, var(--hazard) 2px, #b88a12 100%);
+  box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 6px color-mix(in srgb, var(--hazard) 70%, transparent);
+  animation: lamp-on var(--dur-slow) steps(4);
+}
+
+input[type='range'] {
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  background: var(--well-0);
+  box-shadow: var(--sunken);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 16px;
+  margin-top: -5px;
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  box-shadow: var(--raised), inset 0 7px 0 -6px var(--steel-1);
+}
+
+input[type='range']:active::-webkit-slider-thumb {
+  filter: brightness(1.1);
 }
 
 .label {
@@ -131,6 +418,48 @@ textarea {
 
 .error-text {
   color: var(--danger);
+}
+
+/* ---- lamps and vents --------------------------------------------------- */
+
+.led {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  background: var(--well-0);
+  box-shadow: var(--sunken);
+}
+
+.led.on {
+  background: radial-gradient(circle at 40% 35%, var(--spark-core) 0 1px, var(--hazard) 2px, #b88a12 100%);
+  box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 6px color-mix(in srgb, var(--hazard) 70%, transparent);
+  animation: lamp-on var(--dur-slow) steps(4);
+}
+
+.led.hot.on {
+  background: radial-gradient(circle at 40% 35%, var(--spark-core) 0 1px, var(--hot) 2px, var(--rust-2) 100%);
+  box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 6px color-mix(in srgb, var(--hot) 70%, transparent);
+}
+
+.vent {
+  background: var(--tx-grille) 0 0 / 16px 16px;
+}
+
+/* A lamp does not fade in, it flickers on. */
+@keyframes lamp-on {
+  0% {
+    filter: brightness(0.4);
+  }
+  30% {
+    filter: brightness(1.3);
+  }
+  55% {
+    filter: brightness(0.7);
+  }
+  100% {
+    filter: none;
+  }
 }
 
 .reduced-motion *,

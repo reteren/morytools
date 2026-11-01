@@ -1,3 +1,8 @@
+<!--
+  One tool on the home rack: a riveted plate with the tool's glyph behind a
+  small inset window, its name stamped below and a status lamp. Pressing it
+  sinks the plate like a real key.
+-->
 <script lang="ts">
   import Icon from './Icon.svelte'
   import { t } from '../i18n/index.svelte'
@@ -6,12 +11,14 @@
 
   let {
     id,
+    index = 0,
     info,
     dimmed = false,
     highlighted = false,
     onopen,
   }: {
     id: ToolId
+    index?: number
     info: ToolInfo | undefined
     dimmed?: boolean
     highlighted?: boolean
@@ -19,97 +26,177 @@
   } = $props()
 
   const status = $derived(info?.status ?? 'planned')
+  /** Module number etched in the corner, like a part number. */
+  const serial = $derived(String(index + 1).padStart(2, '0'))
 </script>
 
 <button
-  class="card"
+  class="card plate rusted"
   class:dimmed
   class:highlighted
   class:planned={status === 'planned'}
+  style:--i={index}
   onclick={() => onopen(id)}
   title={t(`tool.${id}.desc`)}
 >
-  <span class="icon"><Icon d={TOOL_META[id].icon} size={26} /></span>
-  <span class="name">{t(`tool.${id}.name`)}</span>
+  <span class="rivet tl" aria-hidden="true"></span>
+  <span class="rivet tr" aria-hidden="true"></span>
+  <span class="rivet bl" aria-hidden="true"></span>
+  <span class="rivet br" aria-hidden="true"></span>
+
+  <span class="top">
+    <span class="window well"><Icon d={TOOL_META[id].icon} size={24} /></span>
+    <span class="meta">
+      <span class="serial">{serial}</span>
+      <span class="lamp-row">
+        <span class="led" class:on={highlighted || status === 'ready' || status === 'preview'} aria-hidden="true"></span>
+        {#if status === 'preview'}
+          <span class="badge">{t('badge.preview')}</span>
+        {:else if status === 'planned'}
+          <span class="badge">{t('badge.planned', { phase: info?.phase ?? '?' })}</span>
+        {/if}
+      </span>
+    </span>
+  </span>
+  <span class="name stamp">{t(`tool.${id}.name`)}</span>
   <span class="desc">{t(`tool.${id}.desc`)}</span>
-  {#if status === 'preview'}
-    <span class="badge preview">{t('badge.preview')}</span>
-  {:else if status === 'planned'}
-    <span class="badge">{t('badge.planned', { phase: info?.phase ?? '?' })}</span>
-  {/if}
 </button>
 
 <style>
   .card {
-    position: relative;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    min-height: 132px;
-    padding: 16px;
+    align-items: stretch;
+    gap: 8px;
+    min-height: 146px;
+    padding: 14px 16px 16px;
+    border: 0;
     text-align: start;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-lg);
-    background: var(--surface-1);
     cursor: pointer;
+    font-size: var(--fs-sm);
+    animation: bolt-in var(--dur-slow) var(--ease-clunk) backwards;
+    animation-delay: calc(var(--i) * 30ms);
     transition:
-      transform var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
+      filter var(--dur-fast) var(--ease-out),
       opacity var(--dur-med) var(--ease-out);
   }
 
+  /* Modules are bolted on in order when the rack appears. */
+  @keyframes bolt-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+
   .card:hover {
-    border-color: var(--border-3);
-    transform: translateY(-1px);
+    filter: brightness(1.07);
+  }
+
+  .card:active {
+    box-shadow: var(--pressed);
+    transform: translateY(1px);
   }
 
   .card.highlighted {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent-soft);
+    box-shadow: var(--raised), 0 0 0 2px var(--hazard);
   }
 
   .card.dimmed {
-    opacity: 0.35;
+    opacity: 0.4;
+    filter: grayscale(0.6);
   }
 
-  .card.planned .icon {
-    color: var(--text-3);
+  .rivet {
+    position: absolute;
+    width: var(--rivet);
+    height: var(--rivet);
+    background: var(--tx-rivet) 0 0 / 100% 100%;
+    z-index: 2;
+  }
+  .tl {
+    top: 5px;
+    left: 5px;
+  }
+  .tr {
+    top: 5px;
+    right: 5px;
+  }
+  .bl {
+    bottom: 5px;
+    left: 5px;
+  }
+  .br {
+    bottom: 5px;
+    right: 5px;
   }
 
-  .icon {
+  .top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .window {
     display: grid;
     place-items: center;
-    width: 42px;
-    height: 42px;
-    border-radius: var(--r-md);
-    background: var(--accent-soft);
-    color: var(--accent);
+    width: 46px;
+    height: 46px;
+    color: var(--lcd-dim);
+    transition:
+      color var(--dur-med) steps(3),
+      filter var(--dur-med) steps(3);
   }
 
-  .name {
-    font-size: var(--fs-lg);
-    font-weight: 600;
+  /* Hover lights the glyph like a backlit display. */
+  .card:hover .window,
+  .card.highlighted .window {
+    color: var(--hazard);
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--hazard) 55%, transparent));
   }
 
-  .desc {
-    font-size: var(--fs-sm);
-    color: var(--text-2);
-    line-height: 1.35;
+  .card.planned .window {
+    color: var(--lcd-faint);
+  }
+
+  .meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    padding-right: 10px;
+  }
+
+  .serial {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--steel-1);
+    text-shadow: var(--stamp-shadow);
+  }
+
+  .lamp-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .badge {
-    position: absolute;
-    top: 12px;
-    inset-inline-end: 12px;
-    padding: 2px 8px;
-    border-radius: var(--r-pill);
     font-size: var(--fs-2xs);
-    color: var(--text-2);
-    background: var(--overlay-1);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--steel-1);
+    text-shadow: var(--stamp-shadow);
   }
 
-  .badge.preview {
-    color: var(--warn);
+  .name {
+    font-size: var(--fs-md);
+    margin-top: 2px;
+  }
+
+  .desc {
+    color: var(--ink-plate);
+    opacity: 0.85;
+    line-height: 1.35;
   }
 </style>

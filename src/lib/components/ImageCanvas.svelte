@@ -238,7 +238,7 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg-0);
+    background: transparent;
     touch-action: none;
     outline: none;
   }

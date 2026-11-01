@@ -1,5 +1,11 @@
+<!--
+  Progress of one job: a slot cut into the plate, filled with hot hazard
+  stripe as the work advances, and the saw riding the leading edge, spinning
+  and throwing sparks back over what it has already cut.
+-->
 <script lang="ts">
   import { t } from '../i18n/index.svelte'
+  import SawSpinner from './SawSpinner.svelte'
 
   let {
     fileName,
@@ -13,27 +19,107 @@
     onCancel: () => void
   } = $props()
 
-  const percent = $derived(Number.isFinite(fraction) ? Math.round(Math.min(1, Math.max(0, fraction)) * 100) : 0)
+  const known = $derived(Number.isFinite(fraction))
+  const clamped = $derived(known ? Math.min(1, Math.max(0, fraction)) : 0)
+  const percent = $derived(Math.round(clamped * 100))
 </script>
 
 <div class="job-progress">
-  <span>{t('progress.file', { name: fileName })}</span>
-  <progress max="100" value={percent} aria-label={t('progress.label', { name: fileName })}></progress>
-  <span>{t('progress.percent', { percent })}</span>
-  <button class="btn" disabled={cancelling} onclick={onCancel}>
-    {cancelling ? t('progress.cancelling') : t('action.cancel')}
-  </button>
+  <div class="head">
+    <span class="led hot on" aria-hidden="true"></span>
+    <span class="name">{t('progress.file', { name: fileName })}</span>
+    <span class="percent">{t('progress.percent', { percent })}</span>
+  </div>
+  <div class="cut">
+    <div
+      class="slot well"
+      role="progressbar"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow={known ? percent : undefined}
+      aria-label={t('progress.label', { name: fileName })}
+    >
+      <div class="fill" class:indeterminate={!known} style:width="{known ? clamped * 100 : 100}%"></div>
+      {#if known}
+        <div class="rider" style:left="{clamped * 100}%">
+          <SawSpinner size={30} spinning={!cancelling} />
+        </div>
+      {/if}
+    </div>
+    <button class="btn" disabled={cancelling} onclick={onCancel}>
+      {cancelling ? t('progress.cancelling') : t('action.cancel')}
+    </button>
+  </div>
 </div>
 
 <style>
   .job-progress {
     display: grid;
-    gap: var(--grid-gap);
+    gap: 8px;
     font-size: var(--fs-sm);
   }
 
-  progress {
-    width: 100%;
-    accent-color: var(--accent);
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .percent {
+    font-family: var(--font-mono);
+    color: var(--hazard);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cut {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .slot {
+    position: relative;
+    flex: 1;
+    height: 12px;
+    /* the saw overhangs the slot; leave it room to the right */
+    margin-right: 15px;
+  }
+
+  .fill {
+    position: absolute;
+    inset: 2px auto 2px 2px;
+    max-width: calc(100% - 4px);
+    background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 0 6px color-mix(in srgb, var(--hot) 60%, transparent);
+    transition: width var(--dur-med) linear;
+  }
+
+  /* Unknown length: the stripes travel instead. */
+  .indeterminate {
+    animation: stripes 0.6s linear infinite;
+    opacity: 0.8;
+  }
+
+  .rider {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -62%);
+    transition: left var(--dur-med) linear;
+    z-index: 1;
+  }
+
+  @keyframes stripes {
+    to {
+      background-position: 16px 0;
+    }
   }
 </style>

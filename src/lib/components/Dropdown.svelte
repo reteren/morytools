@@ -139,24 +139,22 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    height: 32px;
+    height: 26px;
     min-width: 76px;
-    padding: 0 10px 0 12px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-sm);
-    background: var(--input-bg);
-    color: var(--text-1);
+    padding: 0 6px 0 8px;
+    border: 0;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
+    color: var(--lcd-text);
     cursor: pointer;
-    transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
   }
 
   .trigger:hover:not(:disabled) {
-    border-color: var(--border-3);
-    background: var(--surface-3);
+    background: var(--well-1);
   }
 
   .trigger.open {
-    border-color: var(--accent);
+    box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard);
   }
 
   .trigger:disabled {
@@ -168,38 +166,51 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* A small steel key with a pressed arrow, like a skin's drop button. */
   .chevron {
-    width: 10px;
-    height: 6px;
-    background: var(--text-2);
-    mask: var(--chevron-mask) center / contain no-repeat;
-    transition: transform var(--dur-fast) var(--ease-out);
+    width: 14px;
+    height: 16px;
+    flex: none;
+    background:
+      linear-gradient(var(--ink-plate), var(--ink-plate)) center / 7px 4px no-repeat,
+      var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+    -webkit-mask: none;
+    box-shadow: var(--raised-soft), inset 0 0 0 1px var(--steel-0);
+    position: relative;
+  }
+  .chevron::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--ink-plate);
+    -webkit-mask: var(--chevron-mask) center / 8px 5px no-repeat;
+    mask: var(--chevron-mask) center / 8px 5px no-repeat;
   }
 
   .trigger.open .chevron {
-    transform: rotate(180deg);
+    box-shadow: var(--pressed);
   }
 
   .menu {
     position: fixed;
     z-index: 50;
     margin: 0;
-    padding: 4px;
+    padding: 3px;
     list-style: none;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-md);
-    background: var(--surface-2);
-    box-shadow: var(--shadow-2);
+    border: 0;
+    background: var(--tx-well) 0 0 / 128px 128px var(--well-0);
+    box-shadow: inset 0 0 0 1px var(--steel-0), inset 1px 1px 0 1px var(--well-2), var(--shadow-3);
+    color: var(--lcd-text);
     outline: none;
-    animation: appear var(--dur-fast) var(--ease-out);
+    transform-origin: top;
+    animation: appear var(--dur-med) var(--ease-clunk);
   }
 
   li {
     display: flex;
     align-items: center;
-    height: 28px;
+    height: 22px;
     padding: 0 10px;
-    border-radius: var(--r-xs);
     font-size: var(--fs-sm);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -207,18 +218,20 @@
   }
 
   li.highlighted {
-    background: var(--overlay-1);
+    background: var(--well-3);
+    color: var(--text-bright);
   }
 
   li.selected {
-    color: var(--accent);
-    font-weight: 600;
+    color: var(--hazard);
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--hazard);
   }
 
   @keyframes appear {
     from {
       opacity: 0;
-      transform: translateY(-2px);
+      transform: scaleY(0.6);
     }
   }
 

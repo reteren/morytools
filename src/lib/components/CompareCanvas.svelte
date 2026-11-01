@@ -154,7 +154,7 @@
      (as ImageCanvas's does on the viewport); otherwise the source shows
      through the transparent parts of the result. */
   .after-layer.checker {
-    background-color: var(--bg-0);
+    background-color: var(--well-0);
     background-image:
       linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
       linear-gradient(45deg, var(--overlay-1) 25%, transparent 25%, transparent 75%, var(--overlay-1) 75%),
@@ -182,10 +182,10 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 2px;
-    margin-left: -1px;
-    background: var(--accent);
-    box-shadow: 0 0 0 1px var(--scrim-1);
+    width: 4px;
+    margin-left: -2px;
+    background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
+    box-shadow: 0 0 0 1px var(--hazard-ink);
     pointer-events: none;
   }
 
@@ -199,10 +199,13 @@
     position: absolute;
     top: 10px;
     padding: 2px 8px;
-    border-radius: var(--r-pill);
-    font-size: var(--fs-xs);
-    color: var(--text-bright);
-    background: var(--scrim-2);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    letter-spacing: var(--track-stamp);
+    text-transform: uppercase;
+    color: var(--lcd-text);
+    background: var(--well-0);
+    box-shadow: inset 0 0 0 1px var(--steel-0), var(--shadow-2);
     pointer-events: none;
   }
 

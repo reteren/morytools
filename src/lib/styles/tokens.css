@@ -1,45 +1,112 @@
-/* Theme files first: CSS ignores @import unless it precedes every other rule,
-   which is why putting these at the bottom silently dropped all six themes
-   from the build. Order does not decide the winner here — :root[data-theme]
-   outranks a bare :root on specificity, so the overrides apply wherever the
-   imports sit. */
-@import './themes/darkblue.css';
-@import './themes/black.css';
-@import './themes/light.css';
-@import './themes/grey.css';
-@import './themes/skyblue.css';
-@import './themes/dark-green.css';
-@import './themes/dark-purple.css';
-@import './themes/ember.css';
-@import './themes/paper.css';
-@import './themes/ocean.css';
-@import './themes/wine.css';
-
-/* Design tokens (ported from Rebuffer).
-   Every component reads tokens; nothing hardcodes a color, radius or duration.
-   --accent is overridden at runtime from settings — reference it everywhere. */
+/* Foundry design tokens (docs/FOUNDRY.md).
+   One design: rusted steel plates bolted to girders, dark inset wells for the
+   work, hazard yellow and hot sparks as the only bright colours. Change a
+   colour here and the whole app follows; nothing hardcodes one. */
 
 :root {
   color-scheme: dark;
 
+  /* ---- steel ---------------------------------------------------------- */
+  --steel-0: #2b2a28; /* outline, deepest shadow */
+  --steel-1: #4a4844; /* bevel shadow */
+  --steel-2: #6e6b66;
+  --steel-3: #86827c; /* plate */
+  --steel-4: #a8a49d; /* bevel light */
+  --steel-5: #cfcbc3; /* specular edge */
 
-  /* ---- aliases used by the two window shells ------------------------- */
-  /* These were referenced with hard dark literals as fallbacks and defined
-     nowhere, so no theme could reach the window background, the panels or the
-     inputs — a light theme stayed dark exactly where it mattered most. Derived
-     from each theme's own surfaces, so no theme file has to define them. */
-  --bg: var(--bg-1);
-  --panel: var(--surface-1);
-  --input-bg: var(--surface-2);
+  /* ---- rust ----------------------------------------------------------- */
+  --rust-0: #3d1d0e;
+  --rust-1: #6b3318;
+  --rust-2: #9a4a22;
+  --rust-3: #c06a32;
+
+  /* ---- wells: the dark inset displays where work and light text live -- */
+  --well-0: #2e2e2b;
+  --well-1: #3f3f3b;
+  --well-2: #55554f;
+  --well-3: #66665f; /* hover / selected row inside a well */
+
+  /* ---- ink ------------------------------------------------------------ */
+  --ink-plate: #24221f; /* text stamped into a plate */
+  --ink-emboss: rgb(214 210 202 / 0.45); /* the lit lower lip of a stamp */
+  --lcd-text: #e6e3da; /* text inside a well */
+  --lcd-dim: #a9a69d;
+  --lcd-faint: #7f7d76;
+
+  /* ---- signal --------------------------------------------------------- */
+  --hazard: #f0c02a;
+  --hazard-ink: #1a1712;
+  --hot: #ff7a1a;
+  --spark: #ffc35c;
+  --spark-core: #fff3c4;
+
+  /* ---- status --------------------------------------------------------- */
+  --danger: #d8553a;
+  --ok: #8fc06a;
+  --warn: #f0c02a;
+
+  /* ---- textures (1 texel = 2 px) --------------------------------------- */
+  --tx-plate: url('../../assets/foundry/plate.png');
+  --tx-frame: url('../../assets/foundry/plate-frame.png');
+  --tx-well: url('../../assets/foundry/well.png');
+  --tx-beam-h: url('../../assets/foundry/beam-h.png');
+  --tx-beam-v: url('../../assets/foundry/beam-v.png');
+  --tx-rivet: url('../../assets/foundry/rivet.png');
+  --tx-hazard: url('../../assets/foundry/hazard.png');
+  --tx-grille: url('../../assets/foundry/grille.png');
+  --tx-noise: url('../../assets/foundry/noise.png');
+
+  /* ---- structure ------------------------------------------------------ */
+  --beam: 10px; /* girder between zones */
+  --rivet: 8px;
+  --frame: 32px; /* rust nine-slice border, 16 texels */
+  --bevel: 1px;
+
+  /* Hard bevels, never blurred: raised = lit top-left, dark bottom-right. */
+  --raised: inset 1px 1px 0 var(--steel-5), inset -1px -1px 0 var(--steel-1), 0 0 0 1px var(--steel-0);
+  --raised-soft: inset 1px 1px 0 var(--steel-4), inset -1px -1px 0 var(--steel-1);
+  --sunken: inset 1px 1px 0 var(--steel-0), inset 2px 2px 0 rgb(0 0 0 / 0.35), inset -1px -1px 0 var(--steel-4);
+  --pressed: inset 1px 1px 0 var(--steel-0), inset 2px 2px 0 var(--steel-1), inset -1px -1px 0 var(--steel-4);
+  --stamp-shadow: 0 1px 0 var(--ink-emboss);
+
+  /* ---- legacy aliases: components not yet rebuilt still read these ---- */
+  --bg-0: var(--steel-2);
+  --bg-1: var(--steel-3);
+  --surface-1: var(--well-1);
+  --surface-2: var(--well-0);
+  --surface-3: var(--well-2);
+  --surface-4: var(--well-3);
+  --swatch-empty: var(--well-0);
+  --window-wash: none;
+  --overlay-1: rgb(255 255 255 / 0.07);
+  --scrim-1: rgb(0 0 0 / 0.45);
+  --scrim-2: rgb(0 0 0 / 0.7);
+  --border-1: var(--steel-0);
+  --border-2: var(--well-2);
+  --border-3: var(--steel-2);
+  --window-border: var(--steel-0);
+  --border-media-1: var(--steel-0);
+  --border-media-2: var(--well-2);
+  --text-1: var(--lcd-text);
+  --text-2: var(--lcd-dim);
+  --text-3: var(--lcd-faint);
+  --text-bright: #ffffff;
+  --accent: var(--hazard);
+  --on-accent: var(--hazard-ink);
+  --ext-1: #d98c4a;
+  --ext-2: #c9b44a;
+  --ext-3: #8fb05e;
+  --ext-4: #5fa8a0;
+  --ext-5: #7c93c4;
+  --ext-6: #b07cc4;
+  --ext-7: #c4707c;
+  --shadow-1: 0 1px 0 var(--steel-0);
+  --shadow-2: 2px 2px 0 rgb(0 0 0 / 0.45);
+  --shadow-3: 3px 3px 0 rgb(0 0 0 / 0.5);
+  --bg: var(--steel-3);
+  --panel: var(--well-1);
+  --input-bg: var(--well-0);
   --hover: var(--overlay-1);
-
-
-
-
-  /* ---- accent (overridden at runtime from settings) ------------------ */
-
-
-  /* ---- ext palette (file-extension accent hues, kept off --accent) --- */
 
   /* ---- ICO Generator preview: Explorer's light and dark, not themed --- */
   --ico-preview-light: #f3f3f3;
@@ -49,63 +116,54 @@
 
   /* ---- PDF Editor: the document's own colours, not themed ------------- */
   --pdf-paper: #ffffff;
-  --pdf-paper-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  --pdf-paper-shadow: 2px 2px 0 rgb(0 0 0 / 0.5);
   /* Redaction comes out black in the file; the preview shows it so. */
   --pdf-redact: rgb(0 0 0 / 0.75);
   --pdf-removed: rgb(229 72 77 / 0.32);
   --pdf-added: rgb(48 164 108 / 0.32);
 
-  /* ---- status -------------------------------------------------------- */
-
-
-  /* ---- radii --------------------------------------------------------- */
-  --r-xs: 4px;
-  --r-sm: 7px;
-  --r-md: 10px;
-  --r-lg: 14px;
+  /* ---- radii: machined edges are square -------------------------------- */
+  --r-xs: 0;
+  --r-sm: 0;
+  --r-md: 0;
+  --r-lg: 0;
   --r-pill: 999px;
-  --card-radius: var(--r-md);
+  --card-radius: 0;
 
-  /* ---- type ---------------------------------------------------------- */
-  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  /* ---- type ----------------------------------------------------------- */
+  --font-ui: Tahoma, Verdana, "Segoe UI", sans-serif;
+  --font-stamp: Tahoma, Verdana, sans-serif; /* bold, uppercase, tracked */
+  --font-mono: "Lucida Console", "Cascadia Mono", Consolas, monospace;
   /* Text Styler: fonts Windows ships for runes, Ogham, Ethiopic, syllabics, math letters. */
   --font-glyphs: "Segoe UI", "Segoe UI Symbol", "Segoe UI Historic", "Cambria Math", Ebrima, Gadugi, "Yu Gothic UI",
     "Microsoft YaHei UI", "Segoe UI Emoji", sans-serif;
   --fs-2xs: 10px;
   --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-md: 13px;
-  --fs-lg: 15px;
-  --fs-xl: 19px;
+  --fs-sm: 11px;
+  --fs-md: 12px;
+  --fs-lg: 14px;
+  --fs-xl: 18px;
+  --track-stamp: 0.12em;
 
-  /* ---- motion -------------------------------------------------------- */
-  --dur-fast: 90ms;
-  --dur-med: 160ms;
-  --dur-slow: 280ms;
+  /* ---- motion: mechanical, short, a little clunk ---------------------- */
+  --dur-fast: 80ms;
+  --dur-med: 150ms;
+  --dur-slow: 260ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-clunk: cubic-bezier(0.3, 1.6, 0.5, 1); /* overshoots, settles */
 
-  /* ---- grid ---------------------------------------------------------- */
+  /* ---- grid ----------------------------------------------------------- */
   --grid-gap: 10px;
-  --grid-pad: 16px;
-  --group-header-h: 32px;
+  --grid-pad: 14px;
+  --group-header-h: 28px;
 
-  /* ---- masks --------------------------------------------------------- */
-  --chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E");
+  /* ---- masks ---------------------------------------------------------- */
+  --chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h10L5 6z' fill='black'/%3E%3C/svg%3E");
 
-  /* ---- glass --------------------------------------------------------- */
-  --glass-blur: 18px;
-}
+  --glass-blur: 0px;
 
-/* Derived from --accent and --danger. Declared for [data-theme] as well as
-   :root because a custom property's var() is resolved on the element that
-   DECLARES it: left on :root alone, a preview tile painted in another theme
-   would inherit the root theme's soft and strong accents while using its own
-   base one. */
-:root,
-[data-theme] {
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --accent-strong: color-mix(in srgb, var(--accent) 90%, #ffffff);
-  --danger-soft: color-mix(in srgb, var(--danger) 16%, transparent);
+  --accent-soft: color-mix(in srgb, var(--hazard) 18%, transparent);
+  --accent-strong: #ffd65a;
+  --danger-soft: color-mix(in srgb, var(--danger) 18%, transparent);
 }

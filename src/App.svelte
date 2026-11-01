@@ -12,6 +12,7 @@
   import { actionFor, isEditable } from './lib/keys'
   import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
+  import TitleBar from './lib/components/TitleBar.svelte'
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
   import ToolPage from './routes/ToolPage.svelte'
@@ -138,16 +139,20 @@
 />
 
 <div class="shell">
-  {#if app.route.name === 'home'}
-    <Home />
-    <button class="btn ghost settings" onclick={() => navigate({ name: 'settings' })} title="Ctrl+,">⚙</button>
-  {:else if app.route.name === 'tool'}
-    {#key app.route.tool}
-      <ToolPage tool={app.route.tool} />
-    {/key}
-  {:else}
-    <Settings />
-  {/if}
+  <TitleBar />
+  <div class="beam-h" aria-hidden="true"></div>
+
+  <div class="page">
+    {#if app.route.name === 'home'}
+      <Home />
+    {:else if app.route.name === 'tool'}
+      {#key app.route.tool}
+        <ToolPage tool={app.route.tool} />
+      {/key}
+    {:else}
+      <Settings />
+    {/if}
+  </div>
 
   {#if dragging && !app.ownDropVeil}
     <div class="drop-veil" aria-hidden="true"></div>
@@ -161,23 +166,34 @@
 <style>
   .shell {
     position: relative;
+    display: flex;
+    flex-direction: column;
     height: 100%;
   }
 
-  .settings {
-    position: absolute;
-    top: 16px;
-    inset-inline-end: 16px;
-    font-size: 18px;
+  .page {
+    position: relative;
+    flex: 1;
+    min-height: 0;
   }
 
+  /* A loading bay: hazard stripes frame the window while files hover over it. */
   .drop-veil {
     position: absolute;
-    inset: 8px;
-    border: 2px dashed var(--accent);
-    border-radius: var(--r-lg);
-    background: var(--accent-soft);
+    inset: 6px;
+    border: 10px solid transparent;
+    border-image: var(--tx-hazard) 8 / 10px repeat;
+    background: color-mix(in srgb, var(--hazard) 8%, transparent);
+    box-shadow: inset 0 0 0 1px var(--hazard-ink);
     pointer-events: none;
+    animation: bay var(--dur-med) var(--ease-clunk);
+  }
+
+  @keyframes bay {
+    from {
+      opacity: 0;
+      inset: 14px;
+    }
   }
 
   .toast {
@@ -186,12 +202,20 @@
     bottom: 18px;
     transform: translateX(-50%);
     max-width: min(640px, 90%);
-    padding: 8px 14px;
-    border: 1px solid var(--border-2);
-    border-radius: var(--r-md);
-    background: var(--surface-3);
-    box-shadow: var(--shadow-2);
+    padding: 8px 14px 8px 12px;
+    border: 0;
+    background: var(--tx-well) 0 0 / 128px 128px var(--well-0);
+    box-shadow: inset 0 0 0 1px var(--steel-0), inset 3px 0 0 var(--hazard), var(--shadow-3);
+    color: var(--lcd-text);
     font-size: var(--fs-sm);
     overflow-wrap: anywhere;
+    animation: toast-in var(--dur-slow) var(--ease-clunk);
+  }
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 12px);
+    }
   }
 </style>

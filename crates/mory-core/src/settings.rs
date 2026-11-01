@@ -63,20 +63,12 @@ impl Default for GeneralSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Foundry is the only design (D-047). Files from before 0.7.9 still carry
+/// `theme` and `accent`; serde skips them as unknown fields.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppearanceSettings {
-    /// One of the 11 themes ported from Rebuffer (docs/THEMES.md).
-    pub theme: String,
-    /// `None` follows the theme's accent.
-    pub accent: Option<String>,
     pub reduced_motion: bool,
-}
-
-impl Default for AppearanceSettings {
-    fn default() -> Self {
-        Self { theme: "darkblue".into(), accent: None, reduced_motion: false }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -237,9 +229,14 @@ mod tests {
     fn partial_file_fills_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        fs::write(&path, r#"{ "appearance": { "theme": "wine" }, "futureField": 1 }"#).unwrap();
+        // A pre-Foundry file: `theme` and `accent` were retired (D-047).
+        fs::write(
+            &path,
+            r##"{ "appearance": { "theme": "wine", "accent": "#ff0000", "reducedMotion": true }, "futureField": 1 }"##,
+        )
+        .unwrap();
         let s = load(&path);
-        assert_eq!(s.appearance.theme, "wine");
+        assert!(s.appearance.reduced_motion);
         assert!(s.privacy.strip_metadata);
         assert_eq!(s.output.name_template, DEFAULT_TEMPLATE);
     }

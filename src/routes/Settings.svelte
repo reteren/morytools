@@ -12,19 +12,6 @@
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import type { ConflictPolicy, ToolId } from '../lib/types'
 
-  const THEMES = [
-    'darkblue',
-    'black',
-    'grey',
-    'light',
-    'skyblue',
-    'dark-green',
-    'dark-purple',
-    'ember',
-    'ocean',
-    'wine',
-    'paper',
-  ]
   const CONFLICTS: ConflictPolicy[] = ['add-number', 'overwrite', 'ask']
 
   let defaultFolder = $state('')
@@ -76,15 +63,20 @@
 </script>
 
 <div class="page">
-  <header>
-    <button class="btn ghost" onclick={() => navigate({ name: 'home' })}>← {t('nav.home')}</button>
-    <h2>{t('settings.title')}</h2>
+  <header class="plate">
+    <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">
+      <span class="arrow" aria-hidden="true"></span>{t('nav.home')}
+    </button>
+    <h2 class="display well">{t('settings.title')}</h2>
+    <span class="vent" aria-hidden="true"></span>
   </header>
+  <div class="beam-h"></div>
 
   {#if s}
-    <div class="body">
-      <section>
-        <h3>{t('settings.output')}</h3>
+    <div class="body plate rusted">
+      <div class="cabinet">
+      <fieldset>
+        <legend>{t('settings.output')}</legend>
         <div class="radio">
           <label>
             <input type="radio" value="folder" bind:group={s.output.location} onchange={saveSettingsSoon} />
@@ -131,10 +123,10 @@
           <input type="checkbox" bind:checked={s.output.openFolderAfterSaveAll} onchange={saveSettingsSoon} />
           {t('settings.output.openAfterSaveAll')}
         </label>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.privacy')}</h3>
+      <fieldset>
+        <legend>{t('settings.privacy')}</legend>
         <label class="check">
           <input type="checkbox" bind:checked={s.privacy.stripMetadata} onchange={saveSettingsSoon} />
           {t('settings.privacy.strip')}
@@ -143,10 +135,10 @@
           <input type="checkbox" bind:checked={s.privacy.allowNetwork} onchange={saveSettingsSoon} />
           {t('settings.privacy.network')}
         </label>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.packs')}</h3>
+      <fieldset>
+        <legend>{t('settings.packs')}</legend>
         <p class="muted small">{t('settings.packs.note')}</p>
         <PackCard id="ffmpeg" />
         <PackCard id="realesrgan" />
@@ -168,36 +160,28 @@
         <p class="muted small">{t('settings.upscale.modelsNote')}</p>
         <PackCard id="onnxruntime" />
         <PackCard id="birefnet" />
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.appearance')}</h3>
-        <label class="stack">
-          <span class="label">{t('settings.appearance.theme')}</span>
-          <select class="field" bind:value={s.appearance.theme} onchange={saveSettingsSoon}>
-            {#each THEMES as th (th)}
-              <option value={th}>{t(`theme.${th}`)}</option>
-            {/each}
-          </select>
-        </label>
+      <fieldset>
+        <legend>{t('settings.appearance')}</legend>
         <label class="check">
           <input type="checkbox" bind:checked={s.appearance.reducedMotion} onchange={saveSettingsSoon} />
           {t('settings.appearance.reducedMotion')}
         </label>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.language')}</h3>
+      <fieldset>
+        <legend>{t('settings.language')}</legend>
         <select class="field" bind:value={s.general.language} onchange={saveSettingsSoon}>
           <option value="system">{t('settings.language.system')}</option>
           {#each Object.entries(LANGUAGE_NAMES) as [code, name] (code)}
             <option value={code}>{name}</option>
           {/each}
         </select>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.explorer')}</h3>
+      <fieldset>
+        <legend>{t('settings.explorer')}</legend>
         <label class="check">
           <input type="checkbox" bind:checked={s.shell.contextMenu} onchange={saveSettingsSoon} />
           {t('settings.explorer.enable')}
@@ -212,20 +196,21 @@
           {/each}
         {/if}
         <p class="muted small">{t('settings.explorer.note')}</p>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.updates')}</h3>
+      <fieldset>
+        <legend>{t('settings.updates')}</legend>
         <label class="check">
           <input type="checkbox" bind:checked={s.updates.checkOnStart} onchange={saveSettingsSoon} />
           {t('settings.updates.check')}
         </label>
-      </section>
+      </fieldset>
 
-      <section>
-        <h3>{t('settings.about')}</h3>
+      <fieldset>
+        <legend>{t('settings.about')}</legend>
         <p class="muted">{t('settings.about.version', { version: __APP_VERSION__ })}</p>
-      </section>
+      </fieldset>
+      </div>
     </div>
   {/if}
 </div>
@@ -233,45 +218,76 @@
 <style>
   .page {
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     height: 100%;
   }
 
+  /* Same strip as a tool's header (ToolPage.svelte). */
   header {
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 48px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border-1);
-    background: var(--panel);
+    height: 44px;
+    padding: 0 10px;
+    box-shadow: none;
   }
 
-  h2 {
+  .back {
+    gap: 8px;
+  }
+
+  .arrow {
+    width: 0;
+    height: 0;
+    border-block: 4px solid transparent;
+    border-inline-end: 6px solid var(--ink-plate);
+    filter: drop-shadow(0 1px 0 var(--ink-emboss));
+  }
+
+  .display {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    min-width: 220px;
     margin: 0;
-    font-size: var(--fs-lg);
+    padding: 0 12px;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .vent {
+    flex: 1;
+    align-self: center;
+    height: 16px;
+    max-width: 180px;
+    margin-inline-start: auto;
+    opacity: 0.85;
   }
 
   .body {
+    min-height: 0;
     overflow: auto;
-    padding: 8px 32px 40px;
-    max-width: 760px;
+    box-shadow: none;
   }
 
-  section {
+  /* A cabinet of engraved groups; columns so the tall Packs group does not
+     leave holes next to it. */
+  .cabinet {
+    columns: 2 380px;
+    column-gap: 24px;
+    padding: 28px 32px 40px;
+    max-width: 1100px;
+  }
+
+  fieldset {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 18px 0;
-    border-bottom: 1px solid var(--border-1);
-  }
-
-  h3 {
-    margin: 0 0 4px;
-    font-size: var(--fs-md);
-    color: var(--text-2);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    margin-bottom: 24px;
+    padding: 14px 14px 16px;
+    break-inside: avoid;
   }
 
   .radio {
@@ -279,13 +295,20 @@
     gap: 18px;
   }
 
+  .radio label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .inline {
     display: flex;
-    gap: 8px;
+    gap: 6px;
   }
 
   .grow {
     flex: 1;
+    min-width: 0;
   }
 
   .stack {
@@ -303,5 +326,9 @@
   .small {
     margin: 0;
     font-size: var(--fs-sm);
+  }
+
+  p {
+    margin: 0;
   }
 </style>

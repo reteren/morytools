@@ -75,7 +75,7 @@ export type OutputLocation = 'folder' | 'next-to-original'
 export interface Settings {
   version: number
   general: { language: string }
-  appearance: { theme: string; accent: string | null; reducedMotion: boolean }
+  appearance: { reducedMotion: boolean }
   output: {
     location: OutputLocation
     folder: string | null

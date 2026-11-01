@@ -26,3 +26,6 @@ packs/
 
 # Windows shell folder-view state
 desktop.ini
+
+# design review captures (impeccable)
+.impeccable/review/

@@ -54,10 +54,10 @@
     top: 0;
     bottom: 0;
     left: var(--pos);
-    width: 2px;
-    margin-left: -1px;
-    background: var(--accent);
-    box-shadow: 0 0 0 1px var(--scrim-1);
+    width: 4px;
+    margin-left: -2px;
+    background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
+    box-shadow: 0 0 0 1px var(--hazard-ink);
     pointer-events: none;
   }
 
@@ -65,10 +65,13 @@
     position: absolute;
     top: 10px;
     padding: 2px 8px;
-    border-radius: var(--r-pill);
-    font-size: var(--fs-xs);
-    color: var(--text-bright);
-    background: var(--scrim-2);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    letter-spacing: var(--track-stamp);
+    text-transform: uppercase;
+    color: var(--lcd-text);
+    background: var(--well-0);
+    box-shadow: inset 0 0 0 1px var(--steel-0), var(--shadow-2);
     pointer-events: none;
   }
 

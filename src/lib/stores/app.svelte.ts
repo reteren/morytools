@@ -43,9 +43,6 @@ export function toast(message: string): void {
 
 export function applyAppearance(s: Settings): void {
   const root = document.documentElement
-  root.dataset.theme = s.appearance.theme
-  if (s.appearance.accent) root.style.setProperty('--accent', s.appearance.accent)
-  else root.style.removeProperty('--accent')
   root.classList.toggle('reduced-motion', s.appearance.reducedMotion)
   setLanguage(s.general.language)
 }

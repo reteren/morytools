@@ -13,6 +13,6 @@
   .btn.add {
     width: 100%;
     justify-content: center;
-    border: 1px dashed var(--border-2);
+    margin-top: 4px;
   }
 </style>

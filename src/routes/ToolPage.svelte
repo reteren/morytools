@@ -28,13 +28,20 @@
 </script>
 
 <div class="page">
-  <header>
-    <button class="btn ghost" onclick={() => navigate({ name: 'home' })} title="Esc">
-      ← {t('nav.home')}
+  <header class="plate">
+    <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">
+      <span class="arrow" aria-hidden="true"></span>{t('nav.home')}
     </button>
-    <span class="title"><Icon d={TOOL_META[tool].icon} size={18} /> {t(`tool.${tool}.name`)}</span>
-    {#if status === 'preview'}<span class="badge">{t('badge.preview')}</span>{/if}
+    <span class="display well">
+      <span class="glyph"><Icon d={TOOL_META[tool].icon} size={16} /></span>
+      <span class="title">{t(`tool.${tool}.name`)}</span>
+    </span>
+    {#if status === 'preview'}
+      <span class="badge"><span class="led on" aria-hidden="true"></span><span class="stamp">{t('badge.preview')}</span></span>
+    {/if}
+    <span class="vent" aria-hidden="true"></span>
   </header>
+  <div class="beam-h"></div>
 
   <div class="body">
     {#if tool === 'crop-stretch'}
@@ -70,7 +77,7 @@
 <style>
   .page {
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     height: 100%;
   }
 
@@ -78,22 +85,62 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 48px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--border-1);
-    background: var(--panel);
+    height: 44px;
+    padding: 0 10px;
+    box-shadow: none;
   }
 
-  .title {
+  .back {
+    gap: 8px;
+  }
+
+  /* A small pressed triangle instead of a text arrow. */
+  .arrow {
+    width: 0;
+    height: 0;
+    border-block: 4px solid transparent;
+    border-inline-end: 6px solid var(--ink-plate);
+    filter: drop-shadow(0 1px 0 var(--ink-emboss));
+  }
+
+  .display {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-weight: 600;
+    height: 28px;
+    min-width: 220px;
+    padding: 0 12px 0 8px;
+  }
+
+  .glyph {
+    display: inline-grid;
+    color: var(--hazard);
+  }
+
+  .title {
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-size: var(--fs-sm);
   }
 
   .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .badge .stamp {
     font-size: var(--fs-2xs);
-    color: var(--warn);
+  }
+
+  .vent {
+    flex: 1;
+    align-self: center;
+    height: 16px;
+    max-width: 180px;
+    margin-inline-start: auto;
+    opacity: 0.85;
   }
 
   .body {

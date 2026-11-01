@@ -853,7 +853,7 @@
 
 <div class="tool">
   <!-- queue -->
-  <aside class="files">
+  <aside class="files well beam-r">
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" disabled={busy} onclick={() => (selected = i)}>
@@ -872,7 +872,7 @@
   </aside>
 
   <!-- canvas + timeline -->
-  <main class="stage">
+  <main class="stage well">
     {#if !current || !shownRect}
       <div class="empty"><EmptyIntake /></div>
     {:else if isAudio(current)}
@@ -987,7 +987,7 @@
   </main>
 
   <!-- parameters -->
-  <aside class="panel">
+  <aside class="panel plate rusted beam-l">
     {#if current}
       {#if isAudio(current)}
         <p class="muted small">{mediaLine(current)}</p>
@@ -1184,8 +1184,7 @@
 
   .files {
     overflow: auto;
-    padding: 10px;
-    border-inline-end: 1px solid var(--border-1);
+    padding: 6px;
   }
 
   .file {
@@ -1197,9 +1196,11 @@
     border: 1px solid transparent;
   }
 
+  /* The playing track of a 2000s playlist: brighter row, lit marker. */
   .file.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--well-3);
+    box-shadow: inset 3px 0 0 var(--hazard);
+    color: var(--text-bright);
   }
 
   .pick {
@@ -1237,7 +1238,7 @@
     right: 6px;
     bottom: 2px;
     height: 2px;
-    background: linear-gradient(to right, var(--accent) var(--p), var(--border-1) var(--p));
+    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
   }
 
   .x {
@@ -1304,6 +1305,7 @@
     position: absolute;
     box-sizing: border-box;
     background: var(--accent);
+    box-shadow: 0 0 0 1px var(--hazard-ink);
     transform: translate(-50%, -50%);
   }
 
@@ -1322,8 +1324,6 @@
     gap: 12px;
     overflow: auto;
     padding: 16px;
-    border-inline-start: 1px solid var(--border-1);
-    background: var(--panel);
   }
 
   /* A long panel scrolls; its rows must not shrink to fit instead. */
@@ -1357,7 +1357,8 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid var(--border-1);
+    /* an engraved groove across the plate */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .thumb {
@@ -1410,10 +1411,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin: 0;
-    padding: 10px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--r-md);
   }
 
   .check {

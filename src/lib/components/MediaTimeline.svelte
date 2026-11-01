@@ -405,7 +405,7 @@
 </div>
 
 <style>
-  .timeline { display: grid; gap: var(--grid-gap); padding: var(--grid-gap); border-top: 1px solid var(--border-1); }
+  .timeline { --text-1: var(--ink-plate); --text-2: #3b3834; --text-3: var(--steel-1); display: grid; gap: var(--grid-gap); padding: var(--grid-gap); color: var(--ink-plate); background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3); border-top: var(--beam) solid transparent; border-image: var(--tx-beam-h) 5 0 0 0 / var(--beam) 0 0 0 repeat; }
   .timeline:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--grid-gap); font-size: var(--fs-sm); }
   .stretch-toggle { margin-left: auto; }
@@ -423,9 +423,9 @@
     top: 0;
     transform: translateX(-50%);
     padding: 0 6px;
-    border-radius: var(--r-pill);
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--well-0);
+    box-shadow: inset 0 0 0 1px var(--steel-0);
+    color: var(--hazard);
     font-size: var(--fs-xs);
     font-weight: 600;
     line-height: 16px;
@@ -433,16 +433,16 @@
     white-space: nowrap;
     pointer-events: none;
   }
-  .track { position: relative; height: 36px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--r-xs); cursor: pointer; }
-  .track.active { border-color: var(--accent); }
+  .track { position: relative; height: 36px; overflow: hidden; background: var(--tx-well) 0 0 / 128px 128px var(--well-0); border: 0; box-shadow: var(--sunken); cursor: pointer; }
+  .track.active { box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard); }
   .track.off { opacity: 0.35; }
   .strip { position: absolute; inset-block: 0; left: 0; display: flex; pointer-events: none; }
   .thumb { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
   .shade { position: absolute; inset-block: 0; background: var(--scrim-1); pointer-events: none; }
-  .selection { position: absolute; inset-block: 0; box-sizing: border-box; border: 2px solid var(--accent); border-radius: var(--r-xs); pointer-events: none; }
+  .selection { position: absolute; inset-block: 0; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; }
   .track.locked .selection { border-style: dashed; }
   .playhead { position: absolute; inset-block: 0; width: 2px; background: var(--text-1); pointer-events: none; }
-  .handle { position: absolute; top: 0; height: 100%; width: 10px; transform: translateX(-50%); padding: 0; border: 0; border-radius: var(--r-xs); background: var(--accent); cursor: ew-resize; touch-action: none; }
+  .handle { position: absolute; top: 0; height: 100%; width: 10px; transform: translateX(-50%); padding: 0; border: 0; background: var(--hazard); box-shadow: inset 1px 1px 0 #fff0a8, inset -1px -1px 0 #9a7810, 0 0 0 1px var(--hazard-ink); cursor: ew-resize; touch-action: none; }
   /* Stretch mode: round handles, as on the canvas. */
   .stretching .handle { top: 50%; width: 14px; height: 14px; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--surface-1); }
 </style>
