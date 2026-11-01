@@ -19,6 +19,7 @@
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
+  import Icon from '../../lib/components/Icon.svelte'
   import SawSpinner from '../../lib/components/SawSpinner.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -60,6 +61,8 @@
   // A dragged corner follows the mouse at a third of its speed, for precise placement.
   const CORNER_GAIN = 1 / 3
   const PREVIEW_W = 236 // px: column 300 − padding − piece frame
+  const ROTATE_ICON = 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5'
+  const FLIP_ICON = 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z'
 
   let items = $state<Item[]>([])
   let selectedFile = $state(0)
@@ -168,6 +171,20 @@
     const r = item.regions[index]
     if (!r) return
     setRegions(item, [...item.regions, { ...r, corners: moveQuad(r.corners, 20, 20) }], item.regions.length)
+  }
+
+  function turnPiece(i: number): void {
+    const r = current?.regions[i]
+    if (!current || !r) return
+    selected = i
+    updateRegion(current, i, { rotate: (r.rotate + 1) % 4 })
+  }
+
+  function flipPiece(i: number): void {
+    const r = current?.regions[i]
+    if (!current || !r) return
+    selected = i
+    updateRegion(current, i, { flip: !r.flip })
   }
 
   /** Size of the flat result, after its quarter turns. */
@@ -600,23 +617,30 @@
         {#each current.regions as r, i (i)}
           {@const v = preview(current, i)}
           {@const size = outSize(current, r)}
-          <button class="piece" class:selected={i === selected} onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
-            <span class="box" style:width="{v.boxW}px" style:height="{v.boxH}px">
-              <span class="turn" style:width="{v.w}px" style:height="{v.h}px" style:transform={v.turn}>
-                {#if v.matrix}
-                  <img
-                    src={ipc.fileUrl(current.info.path)}
-                    alt=""
-                    draggable="false"
-                    style:width="{current.info.width}px"
-                    style:height="{current.info.height}px"
-                    style:transform={v.matrix}
-                  />
-                {/if}
-              </span>
+          <div class="piece" class:selected={i === selected}>
+            <!-- turn and flip by click, the same as R and F -->
+            <span class="piece-tools" style:width="{v.boxW}px">
+              <button class="btn tiny" title={t('rip.rotate')} aria-label={t('rip.rotate')} disabled={busy} onclick={() => turnPiece(i)}><Icon d={ROTATE_ICON} size={14} /></button>
+              <button class="btn tiny" class:on={r.flip} title={t('rip.flip')} aria-label={t('rip.flip')} aria-pressed={r.flip} disabled={busy} onclick={() => flipPiece(i)}><Icon d={FLIP_ICON} size={14} /></button>
             </span>
-            <span class="caption small">#{i + 1} · {size.width} × {size.height}</span>
-          </button>
+            <button class="pick" onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
+              <span class="box" style:width="{v.boxW}px" style:height="{v.boxH}px">
+                <span class="turn" style:width="{v.w}px" style:height="{v.h}px" style:transform={v.turn}>
+                  {#if v.matrix}
+                    <img
+                      src={ipc.fileUrl(current.info.path)}
+                      alt=""
+                      draggable="false"
+                      style:width="{current.info.width}px"
+                      style:height="{current.info.height}px"
+                      style:transform={v.matrix}
+                    />
+                  {/if}
+                </span>
+              </span>
+              <span class="caption small">#{i + 1} · {size.width} × {size.height}</span>
+            </button>
+          </div>
         {/each}
       {:else if current}
         <p class="muted small">{t('rip.empty')}</p>
@@ -796,6 +820,31 @@
     align-items: center;
     gap: 6px;
     padding: 6px;
+    border: 0;
+  }
+
+  .piece-tools {
+    display: flex;
+    gap: 4px;
+  }
+
+  .piece-tools .btn.tiny {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+  }
+
+  .piece-tools .btn.on {
+    box-shadow: var(--pressed);
+    color: var(--hazard);
+  }
+
+  .pick {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
     border: 0;
     background: none;
     color: inherit;
