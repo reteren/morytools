@@ -30,10 +30,11 @@
   import {
     at,
     autoSize,
+    clampPoint,
     cornersNear,
     flattenTransform,
     insideQuad,
-    moveQuad,
+    moveQuadInside,
     polygonPoints,
     rectQuad,
     snapPoint,
@@ -170,7 +171,7 @@
   function duplicateRegion(item: Item, index: number): void {
     const r = item.regions[index]
     if (!r) return
-    setRegions(item, [...item.regions, { ...r, corners: moveQuad(r.corners, 20, 20) }], item.regions.length)
+    setRegions(item, [...item.regions, { ...r, corners: moveQuadInside(r.corners, 20, 20, item.info.width ?? Infinity, item.info.height ?? Infinity) }], item.regions.length)
   }
 
   function turnPiece(i: number): void {
@@ -196,8 +197,15 @@
 
   // ---- canvas gestures -----------------------------------------------------------
 
+  /** Picture size, for keeping corners on it. */
+  function bounds(): { w: number; h: number } {
+    return { w: current?.info.width ?? Infinity, h: current?.info.height ?? Infinity }
+  }
+
+  /** The pointer in picture pixels, kept on the picture. */
   function imagePoint(e: PointerEvent): RipPoint {
-    return canvas?.clientToImage(e.clientX, e.clientY) ?? { x: 0, y: 0 }
+    const { w, h } = bounds()
+    return clampPoint(canvas?.clientToImage(e.clientX, e.clientY) ?? { x: 0, y: 0 }, w, h)
   }
 
   function quads(item: Item): Quad[] {
@@ -241,11 +249,13 @@
     if (g.kind === 'draw') {
       draft = { quads: new Map(), fresh: rectQuad(g.origin, snapped(current, p, null)) }
     } else if (g.kind === 'move' && g.region !== null) {
-      draft = { quads: new Map([[g.region, moveQuad(g.from, p.x - g.origin.x, p.y - g.origin.y)]]), fresh: null }
+      const { w, h } = bounds()
+      draft = { quads: new Map([[g.region, moveQuadInside(g.from, p.x - g.origin.x, p.y - g.origin.y, w, h)]]), fresh: null }
     } else if (typeof g.kind === 'number' && g.region !== null) {
       // Corners riding along must not attract the corner they follow.
       const start = at(g.from, g.kind)
-      const slow = { x: start.x + (p.x - g.origin.x) * CORNER_GAIN, y: start.y + (p.y - g.origin.y) * CORNER_GAIN }
+      const { w, h } = bounds()
+      const slow = clampPoint({ x: start.x + (p.x - g.origin.x) * CORNER_GAIN, y: start.y + (p.y - g.origin.y) * CORNER_GAIN }, w, h)
       const point = snapped(current, slow, g.region, g.linked)
       const own = withCorner(g.from, g.kind, point)
       const moved = at(own, g.kind)

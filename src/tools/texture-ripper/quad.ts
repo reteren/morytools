@@ -74,6 +74,20 @@ export function moveQuad(q: Quad, dx: number, dy: number): Quad {
   return q.map((p) => ({ x: p.x + dx, y: p.y + dy })) as Quad
 }
 
+/** `p`, kept on the picture: a corner past its edge would rip empty, transparent pixels. */
+export function clampPoint(p: RipPoint, width: number, height: number): RipPoint {
+  return { x: Math.min(Math.max(p.x, 0), width), y: Math.min(Math.max(p.y, 0), height) }
+}
+
+/** `q` moved by up to (dx, dy), stopping where a corner would leave the picture. */
+export function moveQuadInside(q: Quad, dx: number, dy: number, width: number, height: number): Quad {
+  const xs = q.map((p) => p.x)
+  const ys = q.map((p) => p.y)
+  const x = Math.min(Math.max(dx, -Math.min(...xs)), width - Math.max(...xs))
+  const y = Math.min(Math.max(dy, -Math.min(...ys)), height - Math.max(...ys))
+  return moveQuad(q, x, y)
+}
+
 export function withCorner(q: Quad, i: number, p: RipPoint): Quad {
   return q.map((c, j) => (j === i ? p : c)) as Quad
 }
