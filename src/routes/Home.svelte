@@ -47,7 +47,7 @@
 
   <div class="beam-h"></div>
 
-  <div class="rack tread">
+  <div class="rack plate rusted" style={rustStyle(seedOf('rack'))}>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -130,14 +130,13 @@
     }
   }
 
-  /* The cabinet the modules are bolted into: a dark recess, so every plate
-     stands out like the separate windows of the reference skin. */
+  /* The cabinet the modules are bolted onto: one big rusted plate, the same
+     material as Settings (trial, the author may go back to the tread recess). */
   .rack {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 16px 18px 20px;
-    box-shadow: inset 0 3px 0 rgb(0 0 0 / 0.4);
+    padding: 24px 20px 20px;
   }
 
   .grid {
