@@ -54,18 +54,22 @@ class PeriodicNoise:
         return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
-def plate() -> Image.Image:
+def plate(base: int = 1100, anchors: tuple[tuple[int, int, int], ...] = ((13, 23, 3), (81, 37, 4), (104, 83, 3), (38, 108, 2))) -> Image.Image:
     size = 128
     image = Image.new("RGB", (size, size))
     pixels = image.load()
-    broad = PeriodicNoise(size, size, 32, 1101)
-    medium = PeriodicNoise(size, size, 16, 1102)
-    brush = PeriodicNoise(size, size, 8, 1103)
-    smudge_shape = PeriodicNoise(size, size, 16, 1107)
-    rng = random.Random(1104)
+    broad = PeriodicNoise(size, size, 32, base + 1)
+    medium = PeriodicNoise(size, size, 16, base + 2)
+    brush = PeriodicNoise(size, size, 8, base + 3)
+    smudge_shape = PeriodicNoise(size, size, 16, base + 7)
+    rng = random.Random(base + 4)
     row_offsets = [rng.uniform(-1.1, 1.1) for _ in range(size)]
-    smudges = ((21, 31, 25, 16, 9.5, -0.25), (96, 76, 30, 21, 10.0, 0.35),
-               (42, 115, 20, 13, 7.0, 0.15))
+    smudge_rng = random.Random(base + 8)
+    smudges = tuple(
+        (smudge_rng.uniform(0, size), smudge_rng.uniform(0, size), smudge_rng.uniform(16, 32),
+         smudge_rng.uniform(10, 22), smudge_rng.uniform(6, 11), smudge_rng.uniform(-0.4, 0.4))
+        for _ in range(3)
+    )
     for y in range(size):
         for x in range(size):
             mottle = 9.0 * broad.at(x, y) + 3.4 * medium.at(x, y)
@@ -82,8 +86,7 @@ def plate() -> Image.Image:
             pixels[x, y] = shade(STEEL, mottle + streak + grain + max(-13, grime))
 
     # Small connected stains with dark cores and thin, low-opacity ochre halos.
-    stains = random.Random(1105)
-    anchors = ((13, 23, 3), (81, 37, 4), (104, 83, 3), (38, 108, 2))
+    stains = random.Random(base + 5)
     for anchor_x, anchor_y, count in anchors:
         for _ in range(count):
             cx = anchor_x + stains.uniform(-12, 12)
@@ -120,7 +123,7 @@ def plate() -> Image.Image:
                         opacity = 0.17 * (1.7 - distance) / 0.7
                     pixels[px, py] = blend(pixels[px, py], color, opacity)
 
-    for _ in range(22):
+    for _ in range(22 if anchors else 0):
         anchor_x, anchor_y, _ = stains.choice(anchors)
         if stains.random() < 0.75:
             x = (anchor_x + stains.randrange(-17, 18)) % size
@@ -129,81 +132,161 @@ def plate() -> Image.Image:
             x, y = stains.randrange(size), stains.randrange(size)
         pixels[x, y] = blend(pixels[x, y], RUST[1], stains.uniform(0.35, 0.58))
 
-    grime = random.Random(1106)
-    for _ in range(48):
+    grime = random.Random(base + 6)
+    for _ in range(20):
         x, y = grime.randrange(size), grime.randrange(size)
         pixels[x, y] = blend(pixels[x, y], (56, 54, 51), grime.uniform(0.25, 0.52))
     return image
 
 
-def plate_frame() -> Image.Image:
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+# Rust palettes: (edge, body, mid, highlight). Different ages of corrosion.
+OLD_RUST = ((52, 25, 12), (92, 45, 22), (128, 62, 30), (170, 92, 44))
+FRESH_RUST = ((78, 34, 14), (139, 63, 25), (186, 92, 38), (224, 128, 58))
+OCHRE_RUST = ((66, 40, 18), (120, 76, 34), (158, 108, 52), (196, 146, 76))
+SCALE = ((34, 28, 24), (62, 44, 34), (96, 58, 36), (138, 84, 46))
+
+FRAME_SIZE = 128
+FRAME_BORDER = 16
+
+
+def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: float, gaps: float,
+                runnels: int, blisters: float) -> Image.Image:
+    """A nine-slice rust border. The middle strip of every side (96 texels) tiles along its
+    length, so the noise along an edge is periodic over that span.
+
+    depth    typical reach of the crust from the edge, in texels
+    gaps     0..1, how much of the edge is clean steel between rust patches
+    runnels  drips running down from the top edge and the sides
+    blisters 0..1, bright flaking spots inside the crust
+    """
+    size, border = FRAME_SIZE, FRAME_BORDER
+    middle = size - 2 * border
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     pixels = image.load()
-    top = PeriodicNoise(32, 32, 8, 2201)
-    bottom = PeriodicNoise(32, 32, 8, 2202)
-    left = PeriodicNoise(32, 32, 8, 2203)
-    right = PeriodicNoise(32, 32, 8, 2204)
-    detail = PeriodicNoise(32, 32, 4, 2205)
-    crust = PeriodicNoise(32, 32, 2, 2206)
-    for y in range(64):
-        for x in range(64):
-            if 16 <= x < 48 and 16 <= y < 48:
+    rng = random.Random(seed)
+    sides = [PeriodicNoise(middle, 8, 12, seed + i) for i in range(4)]
+    patch = [PeriodicNoise(middle, 8, 24, seed + 10 + i) for i in range(4)]
+    detail = PeriodicNoise(middle, middle, 4, seed + 20)
+    crust = PeriodicNoise(middle, middle, 2, seed + 21)
+
+    def reach_at(side: int, along: float, corner: bool) -> float:
+        u = along - border  # periodic over the middle strip, continuous through the corners
+        reach = depth + 3.0 * sides[side].at(u, 0) + 2.2 * detail.at(u, side * 7)
+        coverage = patch[side].at(u, 0) * 0.5 + 0.5
+        if coverage < gaps:
+            # a clean stretch: only a thin dark seam remains at the very edge
+            reach = min(reach, 1.0 + 2.5 * (coverage / max(gaps, 0.01)))
+        if corner:
+            reach += 3.0
+        return max(0.6, min(15.5, reach))
+
+    for y in range(size):
+        for x in range(size):
+            if border <= x < size - border and border <= y < size - border:
                 continue
-            corner = (x < 16 or x >= 48) and (y < 16 or y >= 48)
-            edges = []
-            if y < 16:
-                edges.append((y, top.at(x, 0), x))
-            if y >= 48:
-                edges.append((63 - y, bottom.at(x, 0), x))
-            if x < 16:
-                edges.append((x, left.at(y, 0), y))
-            if x >= 48:
-                edges.append((63 - x, right.at(y, 0), y))
-            strength = 0.0
-            depth_position = 0.0
-            for distance, variation, along in edges:
-                reach = 10.5 + 2.4 * variation + 3.4 * detail.at(along, 0)
-                reach += 2.0 * crust.at(along, 0)
-                reach += 2.7 if corner else 0
-                reach = max(6.0, min(16.0, reach))
-                local = max(0.0, min(1.0, (reach - distance) / 3.2))
-                if local > strength:
-                    strength, depth_position = local, distance
-            # Thick oxidation, with a jagged inner boundary and a softened last few texels.
-            if strength <= 0:
+            corner = (x < border or x >= size - border) and (y < border or y >= size - border)
+            best, depth_here = 0.0, 0.0
+            for side, distance, along in (
+                (0, y, x), (1, size - 1 - y, x), (2, x, y), (3, size - 1 - x, y),
+            ):
+                if distance >= border:
+                    continue
+                reach = reach_at(side, along, corner)
+                local = max(0.0, min(1.0, (reach - distance) / 2.6))
+                if local > best:
+                    best, depth_here = local, distance
+            if best <= 0:
                 continue
-            texture = 0.88 + 0.18 * detail.at(x, y) + 0.12 * crust.at(x, y)
-            alpha = clamp((230 if depth_position < 2 else 205) * strength * texture)
-            if alpha < 3:
+            u, v = (x - border) % middle, (y - border) % middle
+            fleck = 0.7 * detail.at(u, v) + 0.3 * crust.at(u, v)
+            alpha = clamp((235 if depth_here < 1.5 else 200) * best * (0.86 + 0.2 * fleck))
+            if alpha < 4:
                 continue
-            fleck = 0.7 * detail.at(x, y) + 0.3 * crust.at(x, y)
-            if depth_position < 2:
-                color = RUST[0] if fleck < 0.25 else RUST[1]
-            elif fleck < -0.35:
-                color = RUST[0] if depth_position < 6 else RUST[1]
-            elif fleck > 0.42 and depth_position >= 5:
-                color = RUST[3]
-            elif depth_position < 6 or fleck < 0.15:
-                color = RUST[1]
+            if depth_here < 1.5:
+                color = palette[0] if fleck < 0.3 else palette[1]
+            elif fleck < -0.3:
+                color = palette[0]
+            elif fleck > 0.62 - blisters * 0.4 and depth_here >= 3:
+                color = palette[3]
+            elif fleck < 0.1:
+                color = palette[1]
             else:
-                color = RUST[2]
+                color = palette[2]
             pixels[x, y] = (*color, alpha)
 
-    # Runnels extend from the top crust; two more travel down the side strips.
-    for center, length, width in ((7, 13, 2), (24, 14, 1), (42, 9, 2), (57, 12, 1)):
-        for y in range(4, min(16, length + 1)):
-            drift = round(0.75 * math.sin(y * 0.62 + center))
+    # Drips: top ones stay inside the border band, side streaks run down the side strips.
+    for _ in range(runnels):
+        if rng.random() < 0.35:
+            x0 = rng.choice((rng.randrange(2, 7), size - 1 - rng.randrange(2, 7)))
+            y0 = rng.randrange(border, size - border - 20)
+            length = rng.randrange(8, 20)
+        else:
+            x0 = rng.randrange(border, size - border)
+            y0 = rng.randrange(2, 6)
+            length = rng.randrange(5, border - y0)
+        width = rng.choice((1, 1, 2))
+        phase = rng.uniform(0, math.tau)
+        for step in range(length):
+            yy = y0 + step
+            if yy >= size:
+                break
             for offset in range(width):
-                x = center + drift + offset
-                old = pixels[x, y]
-                alpha = clamp(173 - 4.5 * y - 22 * offset)
-                pixels[x, y] = (*(RUST[1] if y < 8 else RUST[2]), max(old[3], alpha))
-    for x, start, length in ((8, 21, 13), (55, 29, 15)):
-        for y in range(start, start + length):
-            px = x + round(0.6 * math.sin(y * 0.51))
-            old = pixels[px, y]
-            alpha = clamp(165 - 2.5 * (y - start))
-            pixels[px, y] = (*(RUST[1] if y < start + 6 else RUST[2]), max(old[3], alpha))
+                xx = x0 + offset + round(0.7 * math.sin(step * 0.55 + phase))
+                if not 0 <= xx < size:
+                    continue
+                if border <= xx < size - border and border <= yy < size - border:
+                    continue
+                old = pixels[xx, yy]
+                fade = 1 - step / length
+                alpha = clamp(70 + 120 * fade - 20 * offset)
+                color = palette[1] if step < length * 0.4 else palette[2]
+                if alpha > old[3]:
+                    pixels[xx, yy] = (*color, alpha)
+    return image
+
+
+FRAMES = {
+    # name: (seed, palette, depth, gaps, runnels, blisters); shipped as rust-<n>-{t,b,l,r}.png
+    "plate-frame.png": (2200, OLD_RUST, 10.0, 0.18, 5, 0.3),     # thick old crust
+    "plate-frame-2.png": (2300, FRESH_RUST, 7.5, 0.35, 3, 0.6),  # fresh orange, patchy
+    "plate-frame-3.png": (2400, OCHRE_RUST, 6.0, 0.55, 7, 0.2),  # ochre stains and streaks
+    "plate-frame-4.png": (2500, SCALE, 8.5, 0.25, 2, 0.5),       # dark mill scale, flaking
+    "plate-frame-5.png": (2600, OLD_RUST, 4.5, 0.62, 4, 0.4),    # mostly clean, rust in spots
+}
+
+
+def tread() -> Image.Image:
+    """Dark iron checker (diamond) plate for recesses: short raised bars, alternating
+    direction in a checkerboard, each with a lit upper edge and a cast shadow."""
+    size = 16
+    base = (56, 54, 50)
+    image = Image.new("RGB", (size, size))
+    pixels = image.load()
+    broad = PeriodicNoise(size, size, 8, 7701)
+    rng = random.Random(7702)
+    for y in range(size):
+        for x in range(size):
+            pixels[x, y] = shade(base, 3 * broad.at(x, y) + rng.uniform(-1.2, 1.2))
+
+    def put(x: int, y: int, amount: float) -> None:
+        x, y = x % size, y % size
+        pixels[x, y] = shade(pixels[x, y], amount)
+
+    for x0, y0, rising in ((1, 1, True), (9, 9, True), (9, 1, False), (1, 9, False)):
+        for i in range(5):
+            if rising:  # "/"
+                x, y = x0 + i, y0 + 4 - i
+                put(x, y, 30)          # lit ridge
+                put(x + 1, y, 14)      # body
+                put(x + 1, y + 1, -14)  # shadow
+            else:  # "\"
+                x, y = x0 + i, y0 + i
+                put(x + 1, y, 30)
+                put(x, y, 14)
+                put(x + 1, y + 1, -14)
+    for _ in range(4):
+        x, y = rng.randrange(size), rng.randrange(size)
+        pixels[x, y] = blend(pixels[x, y], OLD_RUST[1], rng.uniform(0.3, 0.55))
     return image
 
 
@@ -305,72 +388,62 @@ def dust_noise() -> Image.Image:
     return image
 
 
-def mock_panel(plate_image: Image.Image, frame: Image.Image) -> Image.Image:
-    width, height, border = 320, 160, 16
-    panel = Image.new("RGB", (width, height))
+def mock_panel(plate_image: Image.Image, frame: Image.Image, width: int = 300, height: int = 140) -> Image.Image:
+    """Composite a plate with a frame the way CSS border-image: round lays it out."""
+    border, size = FRAME_BORDER, frame.width
+    middle = size - 2 * border
+    panel = Image.new("RGBA", (width, height))
     for y in range(0, height, plate_image.height):
         for x in range(0, width, plate_image.width):
-            panel.paste(plate_image, (x, y))
-    panel = panel.convert("RGBA")
-
-    # Tile the 32-texel edge strips exactly as CSS border-image: round does here.
-    for x in range(border, width - border, 32):
-        panel.alpha_composite(frame.crop((16, 0, 48, 16)), (x, 0))
-        panel.alpha_composite(frame.crop((16, 48, 48, 64)), (x, height - border))
-    for y in range(border, height - border, 32):
-        panel.alpha_composite(frame.crop((0, 16, 16, 48)), (0, y))
-        panel.alpha_composite(frame.crop((48, 16, 64, 48)), (width - border, y))
+            panel.paste(plate_image.convert("RGBA"), (x, y))
+    for x in range(border, width - border, middle):
+        panel.alpha_composite(frame.crop((border, 0, size - border, border)), (x, 0))
+        panel.alpha_composite(frame.crop((border, size - border, size - border, size)), (x, height - border))
+    for y in range(border, height - border, middle):
+        panel.alpha_composite(frame.crop((0, border, border, size - border)), (0, y))
+        panel.alpha_composite(frame.crop((size - border, border, size, size - border)), (width - border, y))
     for source, destination in (
-        ((0, 0, 16, 16), (0, 0)),
-        ((48, 0, 64, 16), (width - border, 0)),
-        ((0, 48, 16, 64), (0, height - border)),
-        ((48, 48, 64, 64), (width - border, height - border)),
+        ((0, 0, border, border), (0, 0)),
+        ((size - border, 0, size, border), (width - border, 0)),
+        ((0, size - border, border, size), (0, height - border)),
+        ((size - border, size - border, size, size), (width - border, height - border)),
     ):
         panel.alpha_composite(frame.crop(source), destination)
     return panel
 
 
 def preview(images: dict[str, Image.Image]) -> Image.Image:
-    canvas = Image.new("RGB", (1240, 1490), (34, 33, 31))
-    draw = ImageDraw.Draw(canvas)
-    font = ImageFont.load_default(size=16)
-
-    def tile(name: str, x: int, y: int, repeat: bool = True, base: Image.Image | None = None) -> None:
-        source = images[name]
-        factor = 3 if repeat else 1
-        cell = Image.new("RGBA", (source.width * factor, source.height * factor), (94, 91, 86, 255))
-        if base is not None:
-            cell.alpha_composite(base.convert("RGBA"))
-        for row in range(factor):
-            for column in range(factor):
-                cell.alpha_composite(source.convert("RGBA"), (column * source.width, row * source.height))
-        scaled = cell.resize((cell.width * 2, cell.height * 2), Image.Resampling.NEAREST)
-        canvas.paste(scaled.convert("RGB"), (x, y))
-        draw.text((x, y - 23), name + ("  3x3" if repeat else ""), fill=(225, 219, 207), font=font)
-
-    tile("plate.png", 20, 45)
-    tile("well.png", 815, 45)
-    tile("noise.png", 815, 490)
-    # Show the transparent frame over the actual plate material.
-    tile("plate-frame.png", 815, 950, repeat=False, base=images["plate.png"].crop((0, 0, 64, 64)))
-    tile("beam-h.png", 20, 860)
-    tile("beam-v.png", 450, 860)
-    tile("hazard.png", 600, 860)
-    tile("grille.png", 750, 860)
-    tile("rivet.png", 900, 860, repeat=False)
-    panel = mock_panel(images["plate.png"], images["plate-frame.png"])
-    panel = panel.resize((panel.width * 2, panel.height * 2), Image.Resampling.NEAREST)
-    canvas.paste(panel.convert("RGB"), (520, 1130))
-    draw.text((520, 1107), "mock panel  320x160 texels", fill=(225, 219, 207), font=font)
-    return canvas
+    """Review sheet (not shipped): every frame on a plate, over the tread recess, at 2x."""
+    plates = [images["plate.png"], images["plate-2.png"], images["plate-3.png"]]
+    frames = [name for name in images if name.startswith("plate-frame")]
+    tread_tile = images["tread.png"]
+    cols, pw, ph, gap = 3, 140, 70, 8
+    rows = math.ceil(len(frames) / cols)
+    sheet = Image.new("RGB", (cols * (pw + gap) + gap, rows * (ph + gap) + gap))
+    for y in range(0, sheet.height, tread_tile.height):
+        for x in range(0, sheet.width, tread_tile.width):
+            sheet.paste(tread_tile, (x, y))
+    for i, name in enumerate(frames):
+        panel = mock_panel(plates[i % 3], images[name], pw, ph)
+        sheet.paste(panel.convert("RGB"), (gap + (i % cols) * (pw + gap), gap + (i // cols) * (ph + gap)))
+    sheet = sheet.resize((sheet.width * 2, sheet.height * 2), Image.Resampling.NEAREST)
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(size=14)
+    for i, name in enumerate(frames):
+        draw.text((2 * (gap + (i % cols) * (pw + gap)) + 40, 2 * (gap + (i // cols) * (ph + gap)) + 60),
+                  name, fill=(30, 28, 26), font=font)
+    return sheet
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     horizontal = beam_h()
     images = {
-        "plate.png": plate(),
-        "plate-frame.png": plate_frame(),
+        # Clean steel: rust lives on the edges (the rust strips), never as dots over the plate.
+        "plate.png": plate(1100, ()),
+        "plate-2.png": plate(1200, ()),
+        "plate-3.png": plate(1300, ()),
+        "tread.png": tread(),
         "well.png": well(),
         "beam-h.png": horizontal,
         "beam-v.png": horizontal.transpose(Image.Transpose.ROTATE_90),
@@ -379,9 +452,19 @@ def main() -> None:
         "grille.png": grille(),
         "noise.png": dust_noise(),
     }
+    frames = {name: plate_frame(*params) for name, params in FRAMES.items()}
+    border = FRAME_BORDER
+    inner = FRAME_SIZE - border
+    for index, frame in enumerate(frames.values(), start=1):
+        images[f"rust-{index}-t.png"] = frame.crop((border, 0, inner, border))
+        images[f"rust-{index}-b.png"] = frame.crop((border, inner, inner, FRAME_SIZE))
+        images[f"rust-{index}-l.png"] = frame.crop((0, border, border, inner))
+        images[f"rust-{index}-r.png"] = frame.crop((inner, border, FRAME_SIZE, inner))
+    for stale in OUT.glob("plate-frame*.png"):
+        stale.unlink()
     for name, image in images.items():
         image.save(OUT / name, optimize=True)
-    preview(images).save(OUT / "preview.png", optimize=True)
+    preview({**images, **frames}).save(OUT / "preview.png", optimize=True)
 
 
 if __name__ == "__main__":

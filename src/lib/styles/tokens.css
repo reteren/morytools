@@ -47,7 +47,9 @@
 
   /* ---- textures (1 texel = 2 px) --------------------------------------- */
   --tx-plate: url('../../assets/foundry/plate.png');
-  --tx-frame: url('../../assets/foundry/plate-frame.png');
+  --tx-plate-2: url('../../assets/foundry/plate-2.png');
+  --tx-plate-3: url('../../assets/foundry/plate-3.png');
+  --tx-tread: url('../../assets/foundry/tread.png');
   --tx-well: url('../../assets/foundry/well.png');
   --tx-beam-h: url('../../assets/foundry/beam-h.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');

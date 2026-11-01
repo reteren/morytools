@@ -73,7 +73,7 @@
   <div class="beam-h"></div>
 
   {#if s}
-    <div class="body plate rusted">
+    <div class="body plate rusted" data-rust="5">
       <div class="cabinet">
       <fieldset>
         <legend>{t('settings.output')}</legend>

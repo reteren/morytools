@@ -27,7 +27,7 @@
 </script>
 
 <section class="home">
-  <header class="plate rusted">
+  <header class="plate rusted" data-rust="4">
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
       <div class="vent" aria-hidden="true"></div>
@@ -46,7 +46,7 @@
 
   <div class="beam-h"></div>
 
-  <div class="rack">
+  <div class="rack tread">
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -136,7 +136,6 @@
     min-height: 0;
     overflow: auto;
     padding: 16px 18px 20px;
-    background: var(--tx-noise) 0 0 / 128px 128px, var(--steel-0);
     box-shadow: inset 0 3px 0 rgb(0 0 0 / 0.4);
   }
 

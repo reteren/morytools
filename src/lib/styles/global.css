@@ -121,22 +121,62 @@ a {
   color: var(--ink-plate);
 }
 
-/* Rust creeping in from the edges: a nine-slice drawn over the plate, under
-   its content. Opt-in, because small plates (buttons) stay clean. */
-.plate.rusted::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 16px solid transparent;
-  border-image: var(--tx-frame) 16 / 20px round;
-  pointer-events: none;
-  z-index: 0;
+/* Rust creeping in from the edges: four edge strips drawn as background
+   layers, overlapping into heavier corners. Backgrounds of a scrolling box stay
+   put while its content scrolls, so a long panel keeps its rust on its edges.
+   Opt-in, because small plates (buttons) stay clean. Five kinds of rust: pick
+   one with data-rust="1".."5" on the plate or any ancestor. */
+.plate.rusted {
+  background:
+    var(--rust-t) left top / 192px 32px repeat-x,
+    var(--rust-b) left bottom / 192px 32px repeat-x,
+    var(--rust-l) left top / 32px 192px repeat-y,
+    var(--rust-r) right top / 32px 192px repeat-y,
+    var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
+    var(--steel-3);
 }
 
-/* Zero specificity: a child that positions itself (a rivet) still wins. */
-:where(.plate.rusted > *) {
-  position: relative;
-  z-index: 1;
+/* Which rust and which sheet of steel. Declared on the attribute so a whole
+   tool page can choose for every plate inside it. */
+:root,
+[data-rust='1'] {
+  --rust-t: url('../../assets/foundry/rust-1-t.png');
+  --rust-b: url('../../assets/foundry/rust-1-b.png');
+  --rust-l: url('../../assets/foundry/rust-1-l.png');
+  --rust-r: url('../../assets/foundry/rust-1-r.png');
+}
+[data-rust='2'] {
+  --rust-t: url('../../assets/foundry/rust-2-t.png');
+  --rust-b: url('../../assets/foundry/rust-2-b.png');
+  --rust-l: url('../../assets/foundry/rust-2-l.png');
+  --rust-r: url('../../assets/foundry/rust-2-r.png');
+  --plate-tx: var(--tx-plate-2);
+}
+[data-rust='3'] {
+  --rust-t: url('../../assets/foundry/rust-3-t.png');
+  --rust-b: url('../../assets/foundry/rust-3-b.png');
+  --rust-l: url('../../assets/foundry/rust-3-l.png');
+  --rust-r: url('../../assets/foundry/rust-3-r.png');
+  --plate-tx: var(--tx-plate-3);
+}
+[data-rust='4'] {
+  --rust-t: url('../../assets/foundry/rust-4-t.png');
+  --rust-b: url('../../assets/foundry/rust-4-b.png');
+  --rust-l: url('../../assets/foundry/rust-4-l.png');
+  --rust-r: url('../../assets/foundry/rust-4-r.png');
+  --plate-tx: var(--tx-plate-2);
+}
+[data-rust='5'] {
+  --rust-t: url('../../assets/foundry/rust-5-t.png');
+  --rust-b: url('../../assets/foundry/rust-5-b.png');
+  --rust-l: url('../../assets/foundry/rust-5-l.png');
+  --rust-r: url('../../assets/foundry/rust-5-r.png');
+  --plate-tx: var(--tx-plate-3);
+}
+
+/* A recess the plates are bolted into: dark iron checker plate. */
+.tread {
+  background: var(--tx-tread) 0 0 / 32px 32px var(--steel-0);
 }
 
 /* ---- well -------------------------------------------------------------- */
