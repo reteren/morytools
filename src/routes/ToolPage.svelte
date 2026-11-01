@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte'
+  import { rustStyle, seedOf } from '../lib/rust'
   import { t } from '../lib/i18n/index.svelte'
   import { navigate, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
@@ -25,8 +26,6 @@
 
   let { tool }: { tool: ToolId } = $props()
   const status = $derived(toolInfo(tool)?.status ?? 'planned')
-  /** Every tool gets its own kind of rust, the same one each visit. */
-  const rust = $derived(([...tool].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) >>> 0) % 5 + 1)
 </script>
 
 <div class="page">
@@ -45,7 +44,7 @@
   </header>
   <div class="beam-h"></div>
 
-  <div class="body" data-rust={rust}>
+  <div class="body" style={rustStyle(seedOf(tool))}>
     {#if tool === 'crop-stretch'}
       <CropStretchTool />
     {:else if tool === 'compress'}

@@ -8,6 +8,7 @@
 
   import { LANGUAGE_NAMES, t } from '../lib/i18n/index.svelte'
   import PackCard from '../lib/components/PackCard.svelte'
+  import { rustStyle, seedOf } from '../lib/rust'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import type { ConflictPolicy, ToolId } from '../lib/types'
@@ -73,7 +74,7 @@
   <div class="beam-h"></div>
 
   {#if s}
-    <div class="body plate rusted" data-rust="5">
+    <div class="body plate rusted" style={rustStyle(seedOf('settings'))}>
       <div class="cabinet">
       <fieldset>
         <legend>{t('settings.output')}</legend>

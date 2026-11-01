@@ -173,12 +173,15 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
         u = along - border  # periodic over the middle strip, continuous through the corners
         reach = depth + 3.0 * sides[side].at(u, 0) + 2.2 * detail.at(u, side * 7)
         coverage = patch[side].at(u, 0) * 0.5 + 0.5
-        if coverage < gaps:
-            # a clean stretch: only a thin dark seam remains at the very edge
-            reach = min(reach, 1.0 + 2.5 * (coverage / max(gaps, 0.01)))
+        # Clean stretches fade in and out over a long run of the edge instead of
+        # switching at a threshold, so a crust thins out rather than stopping dead.
+        t = max(0.0, min(1.0, (coverage - (gaps - 0.22)) / 0.44))
+        t = t * t * (3 - 2 * t)
+        reach = 1.2 + (reach - 1.2) * t
         if corner:
             reach += 3.0
-        return max(0.6, min(15.5, reach))
+        # Never reach the inner edge of the 16-texel strip: that edge is a hard cut.
+        return max(0.6, min(12.5, reach))
 
     for y in range(size):
         for x in range(size):
@@ -192,14 +195,16 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
                 if distance >= border:
                     continue
                 reach = reach_at(side, along, corner)
-                local = max(0.0, min(1.0, (reach - distance) / 2.6))
+                local = max(0.0, min(1.0, (reach - distance) / 3.4))
                 if local > best:
                     best, depth_here = local, distance
             if best <= 0:
                 continue
             u, v = (x - border) % middle, (y - border) % middle
             fleck = 0.7 * detail.at(u, v) + 0.3 * crust.at(u, v)
-            alpha = clamp((235 if depth_here < 1.5 else 200) * best * (0.86 + 0.2 * fleck))
+            # fade out before the strip's inner boundary (texel 16)
+            inner_fade = max(0.0, min(1.0, (15.0 - depth_here) / 4.0))
+            alpha = clamp((235 if depth_here < 1.5 else 200) * best * inner_fade * (0.86 + 0.2 * fleck))
             if alpha < 4:
                 continue
             if depth_here < 1.5:

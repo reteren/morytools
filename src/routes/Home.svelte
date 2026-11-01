@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import ToolCard from '../lib/components/ToolCard.svelte'
+  import { rustStyle, seedOf } from '../lib/rust'
   import { t } from '../lib/i18n/index.svelte'
   import { app, onFiles, openTool, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_ORDER, accepts } from '../lib/tools/registry'
@@ -27,7 +28,7 @@
 </script>
 
 <section class="home">
-  <header class="plate rusted" data-rust="4">
+  <header class="plate rusted" style={rustStyle(seedOf('home'))}>
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
       <div class="vent" aria-hidden="true"></div>

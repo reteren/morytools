@@ -124,53 +124,78 @@ a {
 /* Rust creeping in from the edges: four edge strips drawn as background
    layers, overlapping into heavier corners. Backgrounds of a scrolling box stay
    put while its content scrolls, so a long panel keeps its rust on its edges.
-   Opt-in, because small plates (buttons) stay clean. Five kinds of rust: pick
-   one with data-rust="1".."5" on the plate or any ancestor. */
+   Opt-in, because small plates (buttons) stay clean.
+
+   Every side picks its own kind of rust (--rust-t/b/l/r) and its own offset
+   along the edge (--rust-ot/ob/ol/or): src/lib/rust.ts deals a combination per
+   plate, so no two plates share a frame. data-rust="1".."5" is the simple
+   form: one kind on all four sides. */
 .plate.rusted {
   background:
-    var(--rust-t) left top / 192px 32px repeat-x,
-    var(--rust-b) left bottom / 192px 32px repeat-x,
-    var(--rust-l) left top / 32px 192px repeat-y,
-    var(--rust-r) right top / 32px 192px repeat-y,
+    var(--rust-t) var(--rust-ot, 0px) top / 192px 32px repeat-x,
+    var(--rust-b) var(--rust-ob, 0px) bottom / 192px 32px repeat-x,
+    var(--rust-l) left var(--rust-ol, 0px) / 32px 192px repeat-y,
+    var(--rust-r) right var(--rust-or, 0px) / 32px 192px repeat-y,
     var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
     var(--steel-3);
 }
 
-/* Which rust and which sheet of steel. Declared on the attribute so a whole
-   tool page can choose for every plate inside it. */
+:root {
+  --rust-1-t: url('../../assets/foundry/rust-1-t.png');
+  --rust-1-b: url('../../assets/foundry/rust-1-b.png');
+  --rust-1-l: url('../../assets/foundry/rust-1-l.png');
+  --rust-1-r: url('../../assets/foundry/rust-1-r.png');
+  --rust-2-t: url('../../assets/foundry/rust-2-t.png');
+  --rust-2-b: url('../../assets/foundry/rust-2-b.png');
+  --rust-2-l: url('../../assets/foundry/rust-2-l.png');
+  --rust-2-r: url('../../assets/foundry/rust-2-r.png');
+  --rust-3-t: url('../../assets/foundry/rust-3-t.png');
+  --rust-3-b: url('../../assets/foundry/rust-3-b.png');
+  --rust-3-l: url('../../assets/foundry/rust-3-l.png');
+  --rust-3-r: url('../../assets/foundry/rust-3-r.png');
+  --rust-4-t: url('../../assets/foundry/rust-4-t.png');
+  --rust-4-b: url('../../assets/foundry/rust-4-b.png');
+  --rust-4-l: url('../../assets/foundry/rust-4-l.png');
+  --rust-4-r: url('../../assets/foundry/rust-4-r.png');
+  --rust-5-t: url('../../assets/foundry/rust-5-t.png');
+  --rust-5-b: url('../../assets/foundry/rust-5-b.png');
+  --rust-5-l: url('../../assets/foundry/rust-5-l.png');
+  --rust-5-r: url('../../assets/foundry/rust-5-r.png');
+}
+
 :root,
 [data-rust='1'] {
-  --rust-t: url('../../assets/foundry/rust-1-t.png');
-  --rust-b: url('../../assets/foundry/rust-1-b.png');
-  --rust-l: url('../../assets/foundry/rust-1-l.png');
-  --rust-r: url('../../assets/foundry/rust-1-r.png');
+  --rust-t: var(--rust-1-t);
+  --rust-b: var(--rust-1-b);
+  --rust-l: var(--rust-1-l);
+  --rust-r: var(--rust-1-r);
 }
 [data-rust='2'] {
-  --rust-t: url('../../assets/foundry/rust-2-t.png');
-  --rust-b: url('../../assets/foundry/rust-2-b.png');
-  --rust-l: url('../../assets/foundry/rust-2-l.png');
-  --rust-r: url('../../assets/foundry/rust-2-r.png');
-  --plate-tx: var(--tx-plate-2);
-}
-[data-rust='3'] {
-  --rust-t: url('../../assets/foundry/rust-3-t.png');
-  --rust-b: url('../../assets/foundry/rust-3-b.png');
-  --rust-l: url('../../assets/foundry/rust-3-l.png');
-  --rust-r: url('../../assets/foundry/rust-3-r.png');
+  --rust-t: var(--rust-2-t);
+  --rust-b: var(--rust-2-b);
+  --rust-l: var(--rust-2-l);
+  --rust-r: var(--rust-2-r);
   --plate-tx: var(--tx-plate-3);
 }
+[data-rust='3'] {
+  --rust-t: var(--rust-3-t);
+  --rust-b: var(--rust-3-b);
+  --rust-l: var(--rust-3-l);
+  --rust-r: var(--rust-3-r);
+  --plate-tx: var(--tx-plate);
+}
 [data-rust='4'] {
-  --rust-t: url('../../assets/foundry/rust-4-t.png');
-  --rust-b: url('../../assets/foundry/rust-4-b.png');
-  --rust-l: url('../../assets/foundry/rust-4-l.png');
-  --rust-r: url('../../assets/foundry/rust-4-r.png');
+  --rust-t: var(--rust-4-t);
+  --rust-b: var(--rust-4-b);
+  --rust-l: var(--rust-4-l);
+  --rust-r: var(--rust-4-r);
   --plate-tx: var(--tx-plate-2);
 }
 [data-rust='5'] {
-  --rust-t: url('../../assets/foundry/rust-5-t.png');
-  --rust-b: url('../../assets/foundry/rust-5-b.png');
-  --rust-l: url('../../assets/foundry/rust-5-l.png');
-  --rust-r: url('../../assets/foundry/rust-5-r.png');
+  --rust-t: var(--rust-5-t);
+  --rust-b: var(--rust-5-b);
+  --rust-l: var(--rust-5-l);
+  --rust-r: var(--rust-5-r);
   --plate-tx: var(--tx-plate-3);
 }
 
