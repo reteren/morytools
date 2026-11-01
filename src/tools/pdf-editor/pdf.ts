@@ -94,6 +94,72 @@ export function bounds(m: PdfMark): { x: number; y: number; width: number; heigh
   }
 }
 
+/** The point turned back by the mark's rotation, into the mark's unturned space. */
+function unturn(m: PdfMark, p: [number, number]): [number, number] {
+  if (!('rotation' in m) || !m.rotation) return p
+  const b = bounds(m)
+  const [cx, cy] = m.kind === 'text' ? [m.x, m.y] : [b.x + b.width / 2, b.y + b.height / 2]
+  const a = (-m.rotation * Math.PI) / 180
+  const dx = p[0] - cx
+  const dy = p[1] - cy
+  return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)]
+}
+
+function toSegment(p: [number, number], a: [number, number], b: [number, number]): number {
+  const vx = b[0] - a[0]
+  const vy = b[1] - a[1]
+  const len = vx * vx + vy * vy
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / len))
+  return Math.hypot(p[0] - (a[0] + t * vx), p[1] - (a[1] + t * vy))
+}
+
+/** Distance from `p` to the box (0 inside), padded by `pad`. */
+export function toBox(m: PdfMark, p: [number, number], pad = 0): number {
+  const b = bounds(m)
+  const q = unturn(m, p)
+  const dx = Math.max(b.x - pad - q[0], 0, q[0] - (b.x + b.width + pad))
+  const dy = Math.max(b.y - pad - q[1], 0, q[1] - (b.y + b.height + pad))
+  return Math.hypot(dx, dy)
+}
+
+/**
+ * Distance from `p` to what is drawn: the line itself for lines, strokes and
+ * unfilled shapes (their outline), the whole box for text, pictures and
+ * filled shapes. Picks the object the pointer is nearest to.
+ */
+export function distanceTo(m: PdfMark, p: [number, number]): number {
+  const q = unturn(m, p)
+  switch (m.kind) {
+    case 'line':
+      return Math.max(0, toSegment(q, [m.x1, m.y1], [m.x2, m.y2]) - m.lineWidth / 2)
+    case 'ink': {
+      let best = Infinity
+      for (const s of m.strokes) {
+        if (s.length === 1) best = Math.min(best, Math.hypot(q[0] - s[0]![0], q[1] - s[0]![1]))
+        for (let i = 1; i < s.length; i++) best = Math.min(best, toSegment(q, s[i - 1]!, s[i]!))
+      }
+      return Math.max(0, best - m.lineWidth / 2)
+    }
+    case 'rect':
+    case 'ellipse': {
+      if (m.fill) return toBox(m, p)
+      const half = (m.lineWidth ?? 1) / 2
+      if (m.kind === 'rect') {
+        const { x, y, width: w, height: h } = m
+        const corners: [number, number][] = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+        return Math.max(0, Math.min(...corners.map((c, i) => toSegment(q, c, corners[(i + 1) % 4]!))) - half)
+      }
+      const rx = Math.max(m.width / 2, 0.01)
+      const ry = Math.max(m.height / 2, 0.01)
+      const nx = (q[0] - (m.x + rx)) / rx
+      const ny = (q[1] - (m.y + ry)) / ry
+      return Math.max(0, Math.abs(Math.hypot(nx, ny) - 1) * Math.min(rx, ry) - half)
+    }
+    default:
+      return toBox(m, p)
+  }
+}
+
 /** The mark moved by (dx, dy). */
 export function moved(m: PdfMark, dx: number, dy: number): PdfMark {
   switch (m.kind) {

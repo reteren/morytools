@@ -426,17 +426,18 @@
     d.plan = copy.plan
     d.marks = copy.marks
     d.areas = copy.areas
-    selectedMark = null
+    // A change keeps the chosen object; undo that takes it away drops it.
+    if (selectedMark !== null && !d.marks[selectedMark]) selectedMark = null
     const v = d.versions[d.at]
     if (v) void ensureThumbs(v.path)
   }
 
   /** Runs `change` on `d` as one undo step. */
-  function commit(d: Doc, change: () => void): void {
+  function commit(d: Doc, change: () => void, key?: string): void {
     const before = snap(d)
     change()
     const after = snap(d)
-    histories.get(d.id)?.execute({ do: () => restore(d, after), undo: () => restore(d, before) })
+    histories.get(d.id)?.execute({ do: () => restore(d, after), undo: () => restore(d, before), key })
   }
 
   // ---- running -------------------------------------------------------------------
@@ -732,7 +733,9 @@
     const d = doc
     if (!d) return
     commit(d, () => d.marks.push(m))
-    selectedMark = d.marks.length - 1
+    // Lines and drawings are left as drawn (Select picks them later); the
+    // rest stays chosen, to move or edit right away.
+    selectedMark = m.kind === 'line' || m.kind === 'ink' ? null : d.marks.length - 1
     if (m.kind === 'text') {
       pageTool = 'select'
       // After the click's mousedown, which focuses the canvas.
@@ -745,17 +748,24 @@
     if (placing === 'date' || placing === 'initials') placing = null
   }
 
-  function changeMark(i: number, m: PdfMark): void {
+  function changeMark(i: number, m: PdfMark, key?: string): void {
     const d = doc
     if (!d) return
-    commit(d, () => (d.marks[i] = m))
+    commit(d, () => (d.marks[i] = m), key)
   }
 
-  function editMark(patch: Partial<PdfMark>): void {
+  /** `key`: edits in a row with it are one undo step (typing). */
+  function editMark(patch: Partial<PdfMark>, key?: string): void {
     const d = doc
     if (!d || selectedMark === null || !d.marks[selectedMark]) return
     const i = selectedMark
-    changeMark(i, { ...$state.snapshot(d.marks[i]!), ...patch } as PdfMark)
+    changeMark(i, { ...$state.snapshot(d.marks[i]!), ...patch } as PdfMark, key && `${key}:${i}`)
+  }
+
+  /** Another drawing tool leaves the chosen object; Select keeps it. */
+  function setPageTool(tool: PageTool): void {
+    if (tool !== 'select') selectedMark = null
+    pageTool = tool
   }
 
   function deleteMark(): void {
@@ -818,21 +828,19 @@
     return { path: picked, aspect: img.naturalHeight / Math.max(1, img.naturalWidth) }
   }
 
+  /** Picture: chosen in a dialog, put in the middle of the page, chosen to move. */
   async function placeImage(): Promise<void> {
     const pic = await pickImage()
-    if (!pic) return
-    signImageForEdit = pic
-    pageTool = 'place'
-  }
-  let signImageForEdit = $state<{ path: string; aspect: number } | null>(null)
-
-  function placeForEdit(x: number, y: number): PdfMark | null {
-    if (!signImageForEdit) return null
-    const w = Math.min(200, (viewPage?.width ?? 400) / 2)
-    const h = w * signImageForEdit.aspect
-    const m: PdfMark = { kind: 'image', page: pageIndex, x: x - w / 2, y: y - h / 2, width: w, height: h, path: signImageForEdit.path, opacity: style.opacity, rotation: 0 }
+    const page = viewPage
+    if (!pic || !page) return
+    let w = Math.min(200, page.width / 2)
+    let h = w * pic.aspect
+    if (h > page.height / 2) {
+      h = page.height / 2
+      w = h / pic.aspect
+    }
     pageTool = 'select'
-    return m
+    addMark({ kind: 'image', page: pageIndex, x: (page.width - w) / 2, y: (page.height - h) / 2, width: w, height: h, path: pic.path, opacity: style.opacity, rotation: 0 })
   }
 
   function goPage(n: number): void {
@@ -1216,7 +1224,7 @@
             bind:crop
             bind:selectedMark
             {newMark}
-            place={action === 'sign' ? placeOnPage : placeForEdit}
+            place={action === 'sign' ? placeOnPage : null}
             onAddMark={addMark}
             onChangeMark={changeMark}
             onAddArea={addArea}
@@ -1407,15 +1415,15 @@
         {:else if action === 'edit'}
           <div class="tools">
             {#each (['select', 'text', 'rect', 'ellipse', 'line', 'ink'] as PageTool[]) as tool (tool)}
-              <button class="btn chip" class:primary={pageTool === tool} disabled={busy} onclick={() => (pageTool = tool)}>{t(`pdf.tool.${tool}`)}</button>
+              <button class="btn chip" class:primary={pageTool === tool} disabled={busy} onclick={() => setPageTool(tool)}>{t(`pdf.tool.${tool}`)}</button>
             {/each}
-            <button class="btn chip" class:primary={pageTool === 'place'} disabled={busy} onclick={placeImage}>{t('pdf.tool.image')}</button>
+            <button class="btn chip" disabled={busy} onclick={placeImage}>{t('pdf.tool.image')}</button>
           </div>
           {#if mark}
             {#if mark.kind === 'text'}
               <label class="field-row">
                 <span class="small">{t('pdf.edit.text')}</span>
-                <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value })}></textarea>
+                <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value }, 'text')}></textarea>
               </label>
               <div class="row">
                 {@render number(t('pdf.size'), mark.size, 4, 400, (v) => editMark({ size: v }))}

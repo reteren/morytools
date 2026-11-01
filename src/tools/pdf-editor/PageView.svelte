@@ -7,7 +7,7 @@
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import * as ipc from '../../lib/ipc'
   import type { PdfArea, PdfMark, PdfPage } from '../../lib/types'
-  import { bounds, css, fontFamily, moved, type PageTool } from './pdf'
+  import { bounds, css, distanceTo, fontFamily, moved, toBox, type PageTool } from './pdf'
 
   let {
     image,
@@ -52,8 +52,11 @@
   type Gesture =
     | { kind: 'box'; pointerId: number; a: [number, number]; b: [number, number] }
     | { kind: 'ink'; pointerId: number; points: [number, number][] }
-    | { kind: 'move'; pointerId: number; mark: number; from: [number, number]; original: PdfMark; dx: number; dy: number }
+    /** `cycle`: a click without a drag steps to the next object under the pointer. */
+    | { kind: 'move'; pointerId: number; mark: number; from: [number, number]; original: PdfMark; dx: number; dy: number; cycle: boolean }
   let gesture = $state<Gesture | null>(null)
+  /** Gap between a mark and its selection frame, in points. */
+  const FRAME = 3
 
   const onPage = $derived(marks.map((m, i) => ({ m, i })).filter(({ m }) => m.page === index))
   const pageAreas = $derived(areas.map((a, i) => ({ a, i })).filter(({ a }) => a.page === index))
@@ -67,14 +70,48 @@
     return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]) }
   }
 
+  /** How far from an object a press still takes it, in screen pixels. */
+  const REACH = 8
+
+  /** Marks of this page under `p`, nearest first (the topmost on a tie). */
+  function under(p: [number, number]): number[] {
+    const reach = REACH / scale
+    // Inside a closed shape counts too, behind anything nearer.
+    const inside = (m: PdfMark) => (m.kind === 'rect' || m.kind === 'ellipse') && toBox(m, p) === 0
+    return onPage
+      .map(({ m, i }) => ({ i, d: distanceTo(m, p), m }))
+      .filter(({ d, m }) => d <= reach || inside(m))
+      .sort((x, y) => x.d - y.d || y.i - x.i)
+      .map(({ i }) => i)
+  }
+
+  /** The press is inside the selection frame of the chosen mark: it moves it. */
+  function inSelected(p: [number, number]): boolean {
+    if (selectedMark === null) return false
+    const m = marks[selectedMark]
+    return !!m && m.page === index && toBox(m, p, FRAME + REACH / scale) === 0
+  }
+
   function down(e: PointerEvent): void {
     // Middle button and Space-drag pan the canvas.
     if (e.button !== 0) return
     const p = point(e)
-    const target = (e.currentTarget as SVGSVGElement)
+    const target = e.currentTarget as SVGSVGElement
+    // The chosen object moves from anywhere inside its frame, with any tool.
+    const grab = (i: number, cycle: boolean) => {
+      target.setPointerCapture(e.pointerId)
+      gesture = { kind: 'move', pointerId: e.pointerId, mark: i, from: p, original: marks[i]!, dx: 0, dy: 0, cycle }
+      e.stopPropagation()
+    }
+    if (inSelected(p)) return grab(selectedMark!, tool === 'select')
     if (tool === 'select') {
-      selectedMark = null
-      return
+      const hits = under(p)
+      if (hits.length === 0) {
+        selectedMark = null
+        return
+      }
+      selectedMark = hits[0]!
+      return grab(hits[0]!, false)
     }
     if (tool === 'place') {
       const m = place?.(p[0], p[1])
@@ -84,21 +121,18 @@
     // Text goes in on release: the click's mousedown would otherwise focus
     // the canvas after the text field took the focus.
     if (tool === 'text') e.preventDefault()
+    selectedMark = null
     target.setPointerCapture(e.pointerId)
     gesture = tool === 'ink' ? { kind: 'ink', pointerId: e.pointerId, points: [p] } : { kind: 'box', pointerId: e.pointerId, a: p, b: p }
     e.stopPropagation()
   }
 
-  function grabMark(e: PointerEvent, i: number): void {
-    if (e.button !== 0 || tool !== 'select') return
-    e.stopPropagation()
-    selectedMark = i
-    ;(e.currentTarget as Element).closest('svg')!.setPointerCapture(e.pointerId)
-    gesture = { kind: 'move', pointerId: e.pointerId, mark: i, from: point(e), original: marks[i]!, dx: 0, dy: 0 }
-  }
-
   function moveGesture(e: PointerEvent): void {
-    if (!gesture || e.pointerId !== gesture.pointerId) return
+    if (!gesture) {
+      hover(e)
+      return
+    }
+    if (e.pointerId !== gesture.pointerId) return
     const p = point(e)
     if (gesture.kind === 'box') gesture.b = p
     else if (gesture.kind === 'ink') gesture.points.push(p)
@@ -108,12 +142,32 @@
     }
   }
 
+  /** The move cursor wherever a press would move something. */
+  let movable = $state(false)
+  function hover(e: PointerEvent): void {
+    if (!canvas || !(e.target instanceof Element) || !e.target.closest('.overlay')) {
+      movable = false
+      return
+    }
+    const p = point(e)
+    movable = inSelected(p) || (tool === 'select' && under(p).length > 0)
+  }
+
   function end(e: PointerEvent): void {
     if (!gesture || e.pointerId !== gesture.pointerId) return
     const g = gesture
     gesture = null
     if (g.kind === 'move') {
-      if (g.dx !== 0 || g.dy !== 0) onChangeMark(g.mark, moved(g.original, g.dx, g.dy))
+      const still = Math.hypot(g.dx, g.dy) * scale < 2
+      if (!still) {
+        onChangeMark(g.mark, moved(g.original, g.dx, g.dy))
+      } else if (g.cycle) {
+        // A second click on the chosen object picks the next one under the pointer.
+        const hits = under(g.from)
+        const at = hits.indexOf(g.mark)
+        const next = hits.length > 0 ? hits[(at + 1) % hits.length]! : g.mark
+        selectedMark = next
+      }
       return
     }
     if (g.kind === 'ink') {
@@ -124,7 +178,7 @@
       return
     }
     const box = boxOf(g.a, g.b)
-    const tiny = box.width < 3 && box.height < 3
+    const tiny = (box.width < 3 && box.height < 3) || (box.width * scale < 4 && box.height * scale < 4)
     if (tool === 'redact') {
       if (!tiny) onAddArea({ page: index, ...box })
     } else if (tool === 'crop') {
@@ -164,6 +218,7 @@
   <svg
     class="overlay"
     class:select={tool === 'select'}
+    class:movable={movable || gesture?.kind === 'move'}
     viewBox="0 0 {page.width} {page.height}"
     style:--line="{1.5 / scale}px"
     role="presentation"
@@ -198,8 +253,6 @@
         class:selected={selectedMark === i}
         opacity={m.opacity}
         transform={turn(m)}
-        role="presentation"
-        onpointerdown={(e) => grabMark(e, i)}
       >
         {#if m.kind === 'text'}
           <text
@@ -225,12 +278,7 @@
         {/if}
         {#if selectedMark === i}
           {@const b = bounds(m)}
-          <rect class="outline" x={b.x - 3} y={b.y - 3} width={b.width + 6} height={b.height + 6} />
-        {/if}
-        <!-- Something to grab for thin lines and text. -->
-        {#if tool === 'select'}
-          {@const b = bounds(m)}
-          <rect class="hit" x={b.x - 4} y={b.y - 4} width={b.width + 8} height={b.height + 8} />
+          <rect class="outline" x={b.x - FRAME} y={b.y - FRAME} width={b.width + FRAME * 2} height={b.height + FRAME * 2} />
         {/if}
       </g>
     {/each}
@@ -264,13 +312,13 @@
     cursor: default;
   }
 
+  /* Picking is done by distance in the script, not by what is under the pointer. */
   .mark {
-    cursor: move;
+    pointer-events: none;
   }
 
-  .hit {
-    fill: transparent;
-    stroke: none;
+  .overlay.movable {
+    cursor: move;
   }
 
   .outline {

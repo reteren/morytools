@@ -2,6 +2,11 @@
 export interface HistoryCommand {
   do(): void
   undo(): void
+  /**
+   * Commands with the same key in a row are one step (typing a text: one
+   * undo takes back the whole edit, not a letter).
+   */
+  key?: string
 }
 
 export class History {
@@ -10,6 +15,11 @@ export class History {
 
   execute(command: HistoryCommand): void {
     command.do()
+    const last = this.undoStack.at(-1)
+    if (command.key && last?.key === command.key && this.redoStack.length === 0) {
+      this.undoStack[this.undoStack.length - 1] = { key: command.key, do: command.do, undo: last.undo }
+      return
+    }
     this.undoStack.push(command)
     this.redoStack.length = 0
   }
