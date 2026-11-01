@@ -1450,10 +1450,10 @@ pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<Stri
 
 /// Begins an OLE file drag while the pointer is held on a staged result.
 #[tauri::command]
-pub fn begin_drag(state: State<'_, AppState>, path: String) -> Result<(), MoryError> {
+pub fn begin_drag(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), MoryError> {
     let path = PathBuf::from(path);
     if !state.staging.contains(&path) || !path.is_file() {
         return Err(MoryError::InvalidParams("not a staged result".into()));
     }
-    crate::shell::begin_drag(&path)
+    crate::shell::begin_drag(&app, &path)
 }

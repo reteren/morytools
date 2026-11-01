@@ -188,15 +188,14 @@ impl IDropSource_Impl for DragDropSource_Impl {
     }
 }
 
-/// Starts a copy-only drag on a dedicated STA thread. OLE blocks there until
-/// the user releases the pointer, leaving the WebView responsive.
-pub fn begin_drag(path: &Path) -> MoryResult<()> {
+/// Starts a copy-only drag on the window's own UI thread. Windows gives mouse
+/// capture only to the thread whose window took the button press, so a drag
+/// started on a spare thread never sees the held button and ends at once.
+/// DoDragDrop runs its own message loop there, so the window keeps painting.
+pub fn begin_drag(app: &tauri::AppHandle, path: &Path) -> MoryResult<()> {
     let buffer = build_cf_hdrop(&[path.to_path_buf()])?;
-    std::thread::Builder::new()
-        .name("morytools-ole-drag".into())
-        .spawn(move || run_drag(buffer))
-        .map_err(|e| MoryError::Other(format!("could not start drag: {e}")))?;
-    Ok(())
+    app.run_on_main_thread(move || run_drag(buffer))
+        .map_err(|e| MoryError::Other(format!("could not start drag: {e}")))
 }
 
 fn run_drag(buffer: Vec<u8>) {
