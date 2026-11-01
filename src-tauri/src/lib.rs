@@ -80,6 +80,7 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             clipboard::cleanup_old_files();
+            set_taskbar_icon(app.handle());
             // The window starts hidden (tauri.conf.json) so a quick action
             // from Explorer never flashes it.
             if !request.quick {
@@ -155,6 +156,48 @@ pub fn run() {
         }
     });
 }
+
+/// Tauri sets only the window's small icon (title bar). Without a big one the
+/// taskbar and Alt+Tab take the icon Explorer cached for this exe path, which
+/// stays the old picture after an update. The big icon comes from the exe's
+/// own icon resource, the one tauri-build embeds from `icons/icon.ico`.
+#[cfg(windows)]
+fn set_taskbar_icon(app: &tauri::AppHandle) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON,
+        SM_CYICON, WM_SETICON,
+    };
+    /// `tauri_utils::platform::WINDOWS_APP_ICON_RESOURCE_ID`.
+    const APP_ICON: usize = 32512;
+    let Some(w) = app.get_webview_window("main") else { return };
+    let Ok(hwnd) = w.hwnd() else { return };
+    unsafe {
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        let size = (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
+        let Ok(icon) = LoadImageW(
+            Some(module.into()),
+            PCWSTR(APP_ICON as *const u16),
+            IMAGE_ICON,
+            size.0,
+            size.1,
+            LR_DEFAULTCOLOR,
+        ) else {
+            return;
+        };
+        SendMessageW(
+            HWND(hwnd.0),
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn set_taskbar_icon(_: &tauri::AppHandle) {}
 
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
