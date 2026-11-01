@@ -145,14 +145,15 @@ FRESH_RUST = ((78, 34, 14), (139, 63, 25), (186, 92, 38), (224, 128, 58))
 OCHRE_RUST = ((66, 40, 18), (120, 76, 34), (158, 108, 52), (196, 146, 76))
 SCALE = ((34, 28, 24), (62, 44, 34), (96, 58, 36), (138, 84, 46))
 
-FRAME_SIZE = 128
+FRAME_SIZE = 416
 FRAME_BORDER = 16
 
 
 def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: float, gaps: float,
                 runnels: int, blisters: float) -> Image.Image:
-    """A nine-slice rust border. The middle strip of every side (96 texels) tiles along its
-    length, so the noise along an edge is periodic over that span.
+    """A nine-slice rust border. The middle strip of every side (384 texels, 768 px on
+    screen) tiles along its length, so the noise along an edge is periodic over that span:
+    long enough that a tall scrolling plate does not show the same dent every few rows.
 
     depth    typical reach of the crust from the edge, in texels
     gaps     0..1, how much of the edge is clean steel between rust patches
@@ -168,10 +169,12 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
     patch = [PeriodicNoise(middle, 8, 24, seed + 10 + i) for i in range(4)]
     detail = PeriodicNoise(middle, middle, 4, seed + 20)
     crust = PeriodicNoise(middle, middle, 2, seed + 21)
+    # a slow swell along each edge: long thick stretches and long thin ones
+    swell = [PeriodicNoise(middle, 8, 96, seed + 30 + i) for i in range(4)]
 
     def reach_at(side: int, along: float, corner: bool) -> float:
         u = along - border  # periodic over the middle strip, continuous through the corners
-        reach = depth + 3.0 * sides[side].at(u, 0) + 2.2 * detail.at(u, side * 7)
+        reach = depth + 3.0 * sides[side].at(u, 0) + 2.2 * detail.at(u, side * 7) + 3.5 * swell[side].at(u, 0)
         coverage = patch[side].at(u, 0) * 0.5 + 0.5
         # Clean stretches fade in and out over a long run of the edge instead of
         # switching at a threshold, so a crust thins out rather than stopping dead.
@@ -220,7 +223,7 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
             pixels[x, y] = (*color, alpha)
 
     # Drips: top ones stay inside the border band, side streaks run down the side strips.
-    for _ in range(runnels):
+    for _ in range(runnels * middle // 96):
         if rng.random() < 0.35:
             x0 = rng.choice((rng.randrange(2, 7), size - 1 - rng.randrange(2, 7)))
             y0 = rng.randrange(border, size - border - 20)

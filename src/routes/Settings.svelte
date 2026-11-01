@@ -74,7 +74,7 @@
   <div class="beam-h"></div>
 
   {#if s}
-    <div class="body plate rusted" style={rustStyle(seedOf('settings'))}>
+    <div class="body plate rusted" style={rustStyle(seedOf('settings'), 2)}>
       <div class="cabinet">
       <fieldset>
         <legend>{t('settings.output')}</legend>

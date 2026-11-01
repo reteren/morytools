@@ -46,7 +46,7 @@
 
   <div class="beam-h"></div>
 
-  <div class="rack plate rusted" style={rustStyle(seedOf('rack'))}>
+  <div class="rack plate rusted" style={rustStyle(seedOf('rack'), 2)}>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard

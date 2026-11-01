@@ -44,7 +44,7 @@
   </header>
   <div class="beam-h"></div>
 
-  <div class="body" style={rustStyle(seedOf(tool))}>
+  <div class="body" style={rustStyle(seedOf(tool), 2)}>
     {#if tool === 'crop-stretch'}
       <CropStretchTool />
     {:else if tool === 'compress'}

@@ -3,12 +3,13 @@
  * kind of rust (1..5) and its own offset along the edge, and the plate its own
  * sheet of steel and offset, so no two plates on screen share a frame. The
  * same seed always deals the same frame, so a plate keeps its look between
- * visits. Returns an inline style string of CSS custom properties read by
+ * visits. Large plates ask for two layers: a second kind under the first on
+ * every side, so long edges mix two crusts. Returns an inline style string of CSS custom properties read by
  * `.plate.rusted` in global.css.
  */
 
 const KINDS = 5
-const STRIP = 192 // px, one repeat of an edge strip
+const STRIP = 768 // px, one repeat of an edge strip
 const SHEETS = ['--tx-plate', '--tx-plate-2', '--tx-plate-3']
 
 /** mulberry32: tiny, good enough to scatter a few choices. */
@@ -30,7 +31,7 @@ export function seedOf(text: string): number {
   return h >>> 0
 }
 
-export function rustStyle(seed: number): string {
+export function rustStyle(seed: number, layers: 1 | 2 = 1): string {
   const next = random(seed)
   const pick = (n: number) => Math.floor(next() * n)
   const parts: string[] = []
@@ -42,6 +43,12 @@ export function rustStyle(seed: number): string {
     previous = kind
     parts.push(`--rust-${side}: var(--rust-${kind + 1}-${side})`)
     parts.push(`--rust-o${side}: ${-pick(STRIP / 2) * 2}px`)
+    if (layers === 2) {
+      // A second crust of another kind under the first, shifted along the edge.
+      const second = (kind + 1 + pick(KINDS - 1)) % KINDS
+      parts.push(`--rust-${side}2: var(--rust-${second + 1}-${side})`)
+      parts.push(`--rust-o${side}2: ${-pick(STRIP / 2) * 2}px`)
+    }
   }
   parts.push(`--plate-tx: var(${SHEETS[pick(SHEETS.length)]})`)
   parts.push(`--plate-at: ${-pick(128) * 2}px ${-pick(128) * 2}px`)
