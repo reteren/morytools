@@ -458,7 +458,7 @@
       {/if}
 
       {#if isMix || chosen?.random}
-        <button class="btn" onclick={reroll} title={t('text.rerollTip')}>{t('text.reroll')} <kbd>R</kbd></button>
+        <button class="btn" onclick={reroll} title={`${t('text.rerollTip')} (R)`}>{t('text.reroll')}</button>
       {/if}
 
       <div class="opt">

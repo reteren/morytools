@@ -436,7 +436,7 @@
     {#if !current}
       <div class="empty">
         <EmptyIntake />
-        <button class="btn" disabled={capturing} onclick={pickFromScreen}>{t('color.fromScreen')} <kbd>S</kbd></button>
+        <button class="btn" disabled={capturing} onclick={pickFromScreen} title="S">{t('color.fromScreen')}</button>
       </div>
     {:else}
       {#key current.info.path}
@@ -468,7 +468,7 @@
 
   <!-- colour, contrast, history, palette -->
   <aside class="panel">
-    <button class="btn" disabled={capturing} onclick={pickFromScreen} title={t('color.fromScreenTip')}>{t('color.fromScreen')} <kbd>S</kbd></button>
+    <button class="btn" disabled={capturing} onclick={pickFromScreen} title={`${t('color.fromScreenTip')} (S)`}>{t('color.fromScreen')}</button>
 
     {#if color}
       <section class="picked">

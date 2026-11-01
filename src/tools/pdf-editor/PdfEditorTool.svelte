@@ -1286,11 +1286,11 @@
           <div class="row">
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↻ {t('pdf.rotateLeft')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↺ {t('pdf.rotateRight')}</button>
-            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()}>{t('pdf.delete')} <kbd>Del</kbd></button>
+            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()} title="Del">{t('pdf.delete')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
           </div>
-          <button class="btn ghost" disabled={busy} onclick={selectAll}>{t('pdf.selectAll')} <kbd>Ctrl+A</kbd></button>
+          <button class="btn ghost" disabled={busy} onclick={selectAll} title="Ctrl+A">{t('pdf.selectAll')}</button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
           {@render button(t('pdf.apply'), () => void applyPlan(doc), !planDirty)}
         {:else if action === 'repair'}
@@ -1428,7 +1428,7 @@
               <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(mark.opacity * 100)}%</span></span>
               <input type="range" min="5" max="100" value={Math.round(mark.opacity * 100)} disabled={busy} onchange={(e) => editMark({ opacity: e.currentTarget.valueAsNumber / 100 })} />
             </label>
-            <button class="btn" disabled={busy} onclick={deleteMark}>{t('pdf.edit.deleteMark')} <kbd>Del</kbd></button>
+            <button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>
           {:else}
             {@render color(t('pdf.color'), style.color, (c) => (style.color = c))}
             <div class="row">
@@ -1463,7 +1463,7 @@
             <input class="field" type="text" bind:value={initials} placeholder={t('pdf.sign.initials')} disabled={busy} onfocus={() => { placing = 'initials'; pageTool = 'place' }} />
           </div>
           <button class="btn ghost" class:primary={pageTool === 'select'} disabled={busy} onclick={() => (pageTool = pageTool === 'select' ? 'place' : 'select')}>{t('pdf.tool.select')}</button>
-          {#if mark}<button class="btn" disabled={busy} onclick={deleteMark}>{t('pdf.edit.deleteMark')} <kbd>Del</kbd></button>{/if}
+          {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
           <p class="small muted">{t('pdf.sign.tip')}</p>
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
         {:else if action === 'redact'}
@@ -1541,11 +1541,11 @@
             {t('pdf.pageCount', { n: doc.plan.length }) + (planDirty ? '' : ` · ${t('pdf.version', { n: doc.at })}`)}
           </span>
           <div class="actions">
-            <button class="btn primary" disabled={busy || pending} onclick={() => saveDoc(doc)}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
+            <button class="btn primary" disabled={busy || pending} onclick={() => saveDoc(doc)} title="Ctrl+S">{t('action.save')}</button>
             <button class="btn" disabled={busy || pending} onclick={() => saveDocAs(doc)}>{t('action.saveAs')}</button>
-            <button class="btn" disabled={busy || pending} onclick={() => copyDoc(doc)}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
+            <button class="btn" disabled={busy || pending} onclick={() => copyDoc(doc)} title="Ctrl+C">{t('action.copy')}</button>
             {#if doc.savedPath}<button class="btn" onclick={() => showInFolder(doc.savedPath!)}>{t('action.showInFolder')}</button>{/if}
-            {#if docs.length > 1}<button class="btn" disabled={busy} onclick={saveAll}>{t('action.saveAll')} <kbd>Ctrl+Alt+S</kbd></button>{/if}
+            {#if docs.length > 1}<button class="btn" disabled={busy} onclick={saveAll} title="Ctrl+Alt+S">{t('action.saveAll')}</button>{/if}
           </div>
           {#if pending}<p class="small muted">{t('pdf.applyFirst')}</p>{/if}
         </div>

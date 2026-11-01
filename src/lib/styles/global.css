@@ -133,15 +133,6 @@ textarea {
   color: var(--danger);
 }
 
-kbd {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  padding: 1px 5px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--r-xs);
-  color: var(--text-2);
-}
-
 .reduced-motion *,
 .reduced-motion *::before,
 .reduced-motion *::after {

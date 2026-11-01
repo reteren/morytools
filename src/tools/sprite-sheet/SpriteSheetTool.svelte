@@ -438,9 +438,9 @@
 
 {#snippet resultActions(path: string, savedPath: string | null)}
   <div class="actions">
-    <button class="btn primary" disabled={busy} onclick={saveResult}>{t('action.save')} <kbd>Ctrl+S</kbd></button>
+    <button class="btn primary" disabled={busy} onclick={saveResult} title="Ctrl+S">{t('action.save')}</button>
     <button class="btn" disabled={busy} onclick={saveAs}>{t('action.saveAs')}</button>
-    <button class="btn" disabled={busy} onclick={copy}>{t('action.copy')} <kbd>Ctrl+C</kbd></button>
+    <button class="btn" disabled={busy} onclick={copy} title="Ctrl+C">{t('action.copy')}</button>
     <button class="btn drag-file" disabled={busy} onpointerdown={(e) => startDrag(e, path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
     {#if savedPath}
       <button class="btn" onclick={() => showInFolder(savedPath)}>{t('action.showInFolder')}</button>
@@ -574,7 +574,7 @@
         ]}
         onChange={(v) => { output = v; sliced = null }}
       />
-      <button class="btn primary" disabled={busy || rects.length === 0 || current?.kind === 'video'} onclick={run}>{t('sprite.slice')} <kbd>Enter</kbd></button>
+      <button class="btn primary" disabled={busy || rects.length === 0 || current?.kind === 'video'} onclick={run} title="Enter">{t('sprite.slice')}</button>
     {:else}
       <Dropdown
         label={t('sprite.layout')}
@@ -613,7 +613,7 @@
           onChange={(v) => (jsonFormat = v)}
         />
       </div>
-      <button class="btn primary" disabled={busy || items.length === 0} onclick={run}>{t('sprite.pack', { n: items.length })} <kbd>Enter</kbd></button>
+      <button class="btn primary" disabled={busy || items.length === 0} onclick={run} title="Enter">{t('sprite.pack', { n: items.length })}</button>
     {/if}
 
     {#if busy}
