@@ -18,6 +18,7 @@
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import SawBar from '../../lib/components/SawBar.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
@@ -499,7 +500,7 @@
               {/if}
             </span>
           </span>
-          {#if item.busy}<span class="bar" style="--p: {item.progress * 100}%"></span>{/if}
+          {#if item.busy}<SawBar fraction={item.progress} />{/if}
         </button>
         <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeItem(i)}>×</button>
       </div>
@@ -708,14 +709,6 @@
     font-size: var(--fs-sm);
   }
 
-  .bar {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 2px;
-    height: 2px;
-    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
-  }
 
   .x {
     height: 26px;

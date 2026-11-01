@@ -19,6 +19,7 @@
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
+  import SawSpinner from '../../lib/components/SawSpinner.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -621,6 +622,7 @@
     </div>
     <p class="muted small hint">{t('rip.hint')}</p>
     <button class="rip btn primary" disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
+      {#if busy}<SawSpinner size={16} spill={8} throwAngle={205} />{/if}
       {busy ? t('rip.ripping') : t('rip.run')}
     </button>
   </aside>

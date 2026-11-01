@@ -5,6 +5,7 @@
   click to open the page, right click for the page menu.
 -->
 <script lang="ts">
+  import SawSpinner from '../../lib/components/SawSpinner.svelte'
   import { t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import type { PdfPage } from '../../lib/types'
@@ -171,7 +172,7 @@
             style:transform="rotate({rotate}deg)"
           />
         {:else}
-          <span class="loading small muted">…</span>
+          <span class="loading"><SawSpinner size={16} spill={10} throwAngle={205} /></span>
         {/if}
       </div>
       <span class="num small">

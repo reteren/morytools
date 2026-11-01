@@ -26,6 +26,8 @@
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import SawBar from '../../lib/components/SawBar.svelte'
+  import SawSpinner from '../../lib/components/SawSpinner.svelte'
   import PackCard from '../../lib/components/PackCard.svelte'
   import { formatBytes } from '../../lib/format'
   import { History } from '../../lib/history'
@@ -1166,7 +1168,7 @@
               {/if}
             </span>
           </span>
-          {#if d.busy}<span class="bar" style="--p: {d.progress * 100}%"></span>{/if}
+          {#if d.busy}<SawBar fraction={d.progress} />{/if}
         </button>
         <button class="btn ghost x" title={t('files.remove')} disabled={busy} onclick={() => removeDoc(i)}>×</button>
       </div>
@@ -1231,7 +1233,7 @@
             onRemoveArea={removeArea}
           />
         {:else}
-          <p class="small muted loading">…</p>
+          <p class="loading"><SawSpinner size={18} spill={12} throwAngle={205} /></p>
         {/if}
       </div>
     {:else}
@@ -1674,14 +1676,6 @@
     font-size: var(--fs-sm);
   }
 
-  .bar {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 2px;
-    height: 2px;
-    background: linear-gradient(to right, var(--hot) var(--p), var(--well-0) var(--p));
-  }
 
   .x {
     height: 26px;
