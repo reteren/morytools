@@ -31,7 +31,6 @@
   <header class="plate rusted" style={rustStyle(seedOf('home'))}>
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
-      <div class="vent" aria-hidden="true"></div>
     </div>
     <div class="display well">
       {#if app.pending.length > 0}
@@ -85,17 +84,20 @@
     gap: 6px;
   }
 
-  h1 {
-    margin: 0;
-    font-size: 22px;
-    letter-spacing: 0.22em;
-    line-height: 1;
+  /* The name on the home header only, in the author's chosen face. */
+  @font-face {
+    font-family: 'Roman Grid Caps';
+    src: url('../assets/fonts/RomanGridCaps.ttf') format('truetype');
+    font-display: block;
   }
 
-  .brand .vent {
-    width: 112px;
-    height: 10px;
-    opacity: 0.9;
+  h1 {
+    margin: 0;
+    font-family: 'Roman Grid Caps', var(--font-stamp);
+    font-weight: 400;
+    font-size: 26px;
+    letter-spacing: 0.16em;
+    line-height: 1;
   }
 
   .display {

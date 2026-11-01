@@ -87,3 +87,5 @@
 Крейты Фазы 6: `zip` (MIT), `sha2` (MIT / Apache-2.0), `ureq` с `rustls` и `webpki-roots` (MIT / Apache-2.0 / ISC / MPL-2.0 для корней сертификатов) — всё совместимо с GPL-3.0. Пакет `realesrgan` ставится из оригинального архива `realesrgan-ncnn-vulkan-20220424-windows.zip` (релиз v0.2.5.0 репозитория xinntao/Real-ESRGAN); тексты лицензий MIT и BSD-3 кладутся в папку пакета при установке (`crates/mory-sidecar/licenses/`).
 
 Фаза 7: крейты `ort` 2.0.0-rc.13 и `ort-sys` (MIT / Apache-2.0), `half` (MIT / Apache-2.0), `libloading` (ISC) — совместимы с GPL-3.0. ONNX Runtime в exe не линкуется: `onnxruntime.dll` грузится из пакета (D-026). Модель качается с исходного места (закреплённый коммит Hugging Face) и проверяется по SHA-256; в пакет кладётся текст MIT (BiRefNet), а из колеса ORT — его LICENSE и ThirdPartyNotices.
+
+Шрифт названия на главном экране: **RomanGridCaps** (© M. Klein, 2004), `src/assets/fonts/RomanGridCaps.ttf`, дал автор. В файле шрифта нет текста лицензии, только копирайт; перед публичным релизом проверить условия у автора шрифта.
