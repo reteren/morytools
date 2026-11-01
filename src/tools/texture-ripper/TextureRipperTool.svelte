@@ -372,7 +372,9 @@
       w: w * k,
       h: h * k,
       matrix: flattenTransform(q, w * k, h * k),
-      turn: `rotate(${(r.rotate % 4) * 90}deg) scaleX(${r.flip ? -1 : 1})`,
+      // centred on the box by hand: a grid cell narrower than the unturned piece
+      // pushed a quarter-turned piece out of view
+      turn: `translate(-50%, -50%) rotate(${(r.rotate % 4) * 90}deg) scaleX(${r.flip ? -1 : 1})`,
     }
   }
 
@@ -807,8 +809,7 @@
 
   .box {
     position: relative;
-    display: grid;
-    place-items: center;
+    display: block;
     overflow: hidden;
     background-color: var(--surface-2);
     background-image:
@@ -819,8 +820,9 @@
   }
 
   .turn {
-    position: relative;
-    flex: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
     overflow: hidden;
   }
 
