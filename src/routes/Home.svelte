@@ -84,19 +84,10 @@
     gap: 6px;
   }
 
-  /* The name on the home header only, in the author's chosen face. */
-  @font-face {
-    font-family: 'Roman Grid Caps';
-    src: url('../assets/fonts/RomanGridCaps.ttf') format('truetype');
-    font-display: block;
-  }
-
   h1 {
     margin: 0;
-    font-family: 'Roman Grid Caps', var(--font-stamp);
-    font-weight: 400;
-    font-size: 26px;
-    letter-spacing: 0.16em;
+    font-size: 22px;
+    letter-spacing: 0.22em;
     line-height: 1;
   }
 
