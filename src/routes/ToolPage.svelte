@@ -128,15 +128,6 @@
     font-size: var(--fs-sm);
   }
 
-  @keyframes readout {
-    from {
-      clip-path: inset(0 100% 0 0);
-    }
-    to {
-      clip-path: inset(0 0 0 0);
-    }
-  }
-
   @keyframes backlight {
     0% {
       opacity: 0.2;

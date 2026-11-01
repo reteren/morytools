@@ -56,6 +56,31 @@ textarea {
   color: var(--hazard-ink);
 }
 
+/* A desktop window, not a page: the chrome does not select like text and
+   its pictures do not drag out as browser ghosts. Fields, and text a user
+   may want to copy (values, errors, code), opt back in. */
+body {
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable],
+.selectable,
+.error-text,
+dd,
+pre,
+code,
+output {
+  user-select: text;
+}
+
+img,
+svg,
+a {
+  -webkit-user-drag: none;
+}
+
 :focus-visible {
   outline: 1px dotted var(--hazard);
   outline-offset: 2px;
@@ -350,6 +375,77 @@ fieldset.engraved legend {
   box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard);
 }
 
+.field::placeholder {
+  color: var(--lcd-faint);
+  opacity: 1;
+}
+
+.field,
+textarea {
+  caret-color: var(--hazard);
+}
+
+textarea.field {
+  height: auto;
+  padding: 6px 8px;
+  line-height: 1.4;
+}
+
+/* A switched-off display: the well stays, the readout dims. */
+.field:disabled {
+  color: var(--lcd-faint);
+  cursor: default;
+}
+
+/* Saved passwords and form history must not paint the field white-blue. */
+.field:-webkit-autofill,
+.field:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--lcd-text);
+  box-shadow: var(--sunken), inset 0 0 0 100px var(--well-0);
+  caret-color: var(--hazard);
+}
+
+/* Number fields, should one appear: no spinner arrows, the skin has none. */
+input[type='number'] {
+  appearance: textfield;
+}
+
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+/* Colour wells: the chosen colour fills a sunken square, no native bezel. */
+input[type='color'] {
+  appearance: none;
+  padding: 2px;
+  border: 0;
+  border-radius: 0;
+  background: var(--well-0);
+  box-shadow: var(--sunken);
+  cursor: pointer;
+}
+
+input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+input[type='color']:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 /* A native select with the skin's drop key drawn at its right end. */
 select.field {
   appearance: none;
@@ -418,6 +514,48 @@ input[type='range']:active::-webkit-slider-thumb {
   filter: brightness(1.1);
 }
 
+/* A dead lamp, a jammed slider: still there, plainly out of reach. */
+input[type='checkbox']:disabled,
+input[type='radio']:disabled,
+input[type='range']:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+input[type='range']:disabled::-webkit-slider-thumb {
+  filter: grayscale(1);
+}
+
+input[type='range']:focus-visible {
+  outline-offset: 3px;
+}
+
+/* <details> summaries: the skin's triangle, not the browser's marker. */
+summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin-inline-end: 6px;
+  vertical-align: 1px;
+  border-block: 4px solid transparent;
+  border-inline-start: 6px solid currentColor;
+  transition: transform var(--dur-fast) steps(2);
+}
+
+details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
 .label {
   font-size: var(--fs-sm);
   color: var(--text-2);
@@ -471,6 +609,23 @@ input[type='range']:active::-webkit-slider-thumb {
 }
 
 /* A lamp does not fade in, it flickers on. */
+/* A thin hazard-striped edge around a slot or a loading bay. */
+.hazard-edge {
+  border: 4px solid transparent;
+  border-image: repeating-linear-gradient(-45deg, var(--hazard) 0 5px, var(--hazard-ink) 5px 10px) 4;
+}
+
+/* An LCD readout printed left to right, one cell at a time. Use with
+   steps(): animation: readout 200ms steps(10, end). */
+@keyframes readout {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
 @keyframes lamp-on {
   0% {
     filter: brightness(0.4);

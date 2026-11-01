@@ -149,10 +149,9 @@
     pointer-events: none;
   }
 
-  /* The same checkerboard as ImageCanvas, so "after" hides the source. Most
-     themes have a translucent --surface-2, so it sits on the opaque --bg-0
-     (as ImageCanvas's does on the viewport); otherwise the source shows
-     through the transparent parts of the result. */
+  /* The same checkerboard as ImageCanvas, so "after" hides the source. It
+     sits on an opaque well colour; otherwise the source would show through
+     the transparent parts of the result. */
   .after-layer.checker {
     background-color: var(--well-0);
     background-image:

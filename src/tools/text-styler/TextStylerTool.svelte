@@ -484,7 +484,7 @@
         <textarea class="glyphs result field" readonly value={result}></textarea>
       </div>
 
-      {#if error}<p class="small error">{error}</p>{/if}
+      {#if error}<p class="small error-text">{error}</p>{/if}
 
       <button class="btn primary" disabled={!result} onclick={() => copy(result)} title={t('text.copyTip')}>
         {t('text.copy')}
@@ -898,9 +898,5 @@
 
   .buttons .btn {
     flex: 1;
-  }
-
-  .error {
-    color: var(--danger);
   }
 </style>

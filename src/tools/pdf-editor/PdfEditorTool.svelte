@@ -1921,12 +1921,6 @@
     font-size: var(--fs-sm);
   }
 
-  /* Red would not read on the plate: stamp it dark. */
-  .panel .error-text {
-    color: var(--rust-0);
-    font-weight: 700;
-  }
-
   .run {
     margin-top: 4px;
   }

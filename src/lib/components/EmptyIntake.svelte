@@ -10,7 +10,7 @@
 </script>
 
 <div class="intake">
-  <div class="slot">
+  <div class="slot hazard-edge">
     <div class="readout">
       <span class="led" aria-hidden="true"></span>
       <span class="status">{t('files.noInput')}</span>
@@ -38,8 +38,6 @@
     align-items: center;
     gap: 10px;
     padding: 18px 22px;
-    border: 4px solid transparent;
-    border-image: repeating-linear-gradient(-45deg, var(--hazard) 0 5px, var(--hazard-ink) 5px 10px) 4;
     background: color-mix(in srgb, var(--well-0) 70%, transparent);
     box-shadow: var(--sunken);
   }

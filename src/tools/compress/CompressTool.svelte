@@ -920,14 +920,9 @@
     color: var(--hazard);
   }
 
-  /* On the plate yellow and red would not read: stamp them dark instead. */
+  /* On the plate yellow would not read: stamp it dark instead. */
   .panel .gain {
     color: var(--ink-plate);
-    font-weight: 700;
-  }
-
-  .panel .error-text {
-    color: var(--rust-0);
     font-weight: 700;
   }
 

@@ -441,7 +441,8 @@
   .shade { position: absolute; inset-block: 0; background: var(--scrim-1); pointer-events: none; }
   .selection { position: absolute; inset-block: 0; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; }
   .track.locked .selection { border-style: dashed; }
-  .playhead { position: absolute; inset-block: 0; width: 2px; background: var(--text-1); pointer-events: none; }
+  /* The timeline is a plate (dark ink), the track a well: the playhead reads as a pale needle there. */
+  .playhead { position: absolute; inset-block: 0; width: 2px; background: var(--lcd-text); box-shadow: 0 0 0 1px var(--steel-0); pointer-events: none; }
   .handle { position: absolute; top: 0; height: 100%; width: 10px; transform: translateX(-50%); padding: 0; border: 0; background: var(--hazard); box-shadow: inset 1px 1px 0 #fff0a8, inset -1px -1px 0 #9a7810, 0 0 0 1px var(--hazard-ink); cursor: ew-resize; touch-action: none; }
   /* Stretch mode: round handles, as on the canvas. */
   .stretching .handle { top: 50%; width: 14px; height: 14px; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--surface-1); }

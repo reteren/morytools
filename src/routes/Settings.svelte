@@ -259,15 +259,6 @@
     text-transform: uppercase;
   }
 
-  @keyframes readout {
-    from {
-      clip-path: inset(0 100% 0 0);
-    }
-    to {
-      clip-path: inset(0 0 0 0);
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .display {
       animation: none;
