@@ -10,16 +10,17 @@
 <span class="saw-bar" style:--p="{clamped * 100}%" aria-hidden="true">
   <span class="fill" class:indeterminate={!known}></span>
   <span class="rider" style:left={known ? `clamp(8px, ${clamped * 100}%, calc(100% - 8px))` : '50%'}>
-    <SawSpinner {size} spill={8} throwAngle={205} />
+    <SawSpinner {size} spill={8} throwAngle={190} />
   </span>
 </span>
 
 <style>
   .saw-bar {
     position: absolute;
-    left: 6px;
+    /* 6px row inset + 40px thumbnail + 8px gap. */
+    left: 54px;
     right: 6px;
-    bottom: 12px;
+    bottom: 2px;
     height: 4px;
     background: var(--well-0);
     box-shadow: var(--sunken);
@@ -46,7 +47,8 @@
     position: absolute;
     top: 50%;
     z-index: 1;
-    transform: translate(-50%, -50%);
+    /* Raise the blade into the row's spare space, clear of the status line. */
+    transform: translate(-50%, -75%);
     transition: left var(--dur-med) linear;
   }
 

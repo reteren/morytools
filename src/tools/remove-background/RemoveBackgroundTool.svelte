@@ -688,7 +688,7 @@
     gap: 8px;
     flex: 1;
     min-width: 0;
-    padding: 6px;
+    padding: 6px 6px 12px;
     border: 0;
     background: none;
     text-align: start;
@@ -778,7 +778,8 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
+    /* clear of the rust that creeps in from the plate's edge */
+    padding: 24px 20px 20px;
   }
 
   /* A long panel scrolls; its rows must not shrink to fit instead. */

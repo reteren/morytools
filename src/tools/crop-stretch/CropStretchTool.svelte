@@ -1211,7 +1211,7 @@
     gap: 8px;
     flex: 1;
     min-width: 0;
-    padding: 6px;
+    padding: 6px 6px 12px;
     border: 0;
     background: none;
     text-align: start;

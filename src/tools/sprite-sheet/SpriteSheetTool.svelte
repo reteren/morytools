@@ -749,7 +749,8 @@
     flex-direction: column;
     gap: 12px;
     overflow: auto;
-    padding: 16px;
+    /* clear of the rust that creeps in from the plate's edge */
+    padding: 24px 20px 20px;
   }
 
   .panel > :global(*) {
