@@ -6,8 +6,10 @@
     file list (left) · the original or the result (center) · target format and its options (right)
 
   The formats a file converts into, and the pack each needs, come from Rust
-  (`convert_targets`), so the panel only offers real pairs. Many files → one
-  format: "Convert all"; a file that cannot become it is left as it is.
+  (`convert_targets`), so the panel only offers real pairs, and only those of
+  the selected file: a picture is never offered audio formats because an MP3
+  sits in the list too (author, 2026-11-01). Many files → one format:
+  "Convert all"; a file that cannot become it is left as it is.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -102,11 +104,12 @@
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
   const busy = $derived(activeJob !== undefined)
-  /** Groups of formats any file in the list converts into, in Rust's order. */
+  /** Groups of formats the selected file converts into, in Rust's order. */
   const groups = $derived.by(() => {
     const out: { group: string; formats: string[] }[] = []
+    if (!current) return out
     for (const { format, group } of order) {
-      if (!items.some((i) => i.targets.some((x) => x.format === format))) continue
+      if (!current.targets.some((x) => x.format === format)) continue
       const g = out.find((x) => x.group === group) ?? out[out.push({ group, formats: [] }) - 1]!
       g.formats.push(format)
     }
@@ -143,9 +146,16 @@
       items.push({ info, targets, result: null, savedPath: null, error: null, busy: false, cancelling: false, jobId: null, progress: 0 })
     }
     if (items.length > 0 && selected >= items.length) selected = items.length - 1
-    const first = order.find((f) => items.some((i) => i.targets.some((x) => x.format === f.format)))
-    if (first && !items.some((i) => i.targets.some((x) => x.format === target))) target = first.format
   }
+
+  // Selecting a file that cannot become the chosen format switches to the
+  // first format it can; a format it shares with the previous file stays.
+  $effect(() => {
+    const file = current
+    if (!file || file.targets.some((x) => x.format === target)) return
+    const first = order.find((f) => file.targets.some((x) => x.format === f.format))
+    if (first) target = first.format
+  })
 
   async function loadPacks(): Promise<void> {
     try {
