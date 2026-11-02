@@ -123,19 +123,58 @@ export function line(a: [number, number], b: [number, number]): [number, number]
   return out
 }
 
-/** The most used opaque colours, most used first. */
+/**
+ * Up to `count` clearly different colours of the picture, the most used kinds
+ * first. Colours are ranked by how much of the picture their neighbourhood
+ * covers (16 levels per channel), each neighbourhood is shown by its most
+ * used real colour, and one too close to a colour already taken is skipped —
+ * so a photo-like picture gives its reds, creams and greens instead of
+ * fourteen shades of its biggest area. A tight palette (Limit colors) keeps
+ * every colour.
+ */
 export function topColors(img: ImageData, count: number): Rgb[] {
-  const counts = new Map<number, number>()
   const d = img.data
+  const exact = new Map<number, number>()
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3] !== 255) continue
     const key = (d[i]! << 16) | (d[i + 1]! << 8) | d[i + 2]!
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    exact.set(key, (exact.get(key) ?? 0) + 1)
   }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, count)
-    .map(([k]) => [(k >> 16) & 255, (k >> 8) & 255, k & 255])
+  const groups = new Map<number, { total: number; best: number; bestCount: number }>()
+  for (const [key, n] of exact) {
+    const g = ((key >> 20) & 0xf) << 8 | ((key >> 12) & 0xf) << 4 | ((key >> 4) & 0xf)
+    const group = groups.get(g)
+    if (!group) groups.set(g, { total: n, best: key, bestCount: n })
+    else {
+      group.total += n
+      if (n > group.bestCount) {
+        group.best = key
+        group.bestCount = n
+      }
+    }
+  }
+  const ranked: Rgb[] = [...groups.values()]
+    .sort((a, b) => b.total - a.total)
+    .map(({ best: k }) => [(k >> 16) & 255, (k >> 8) & 255, k & 255])
+  const picked: Rgb[] = []
+  // Loosen the spacing until the row is full or every colour is in.
+  for (let spacing = 64; picked.length < count && spacing >= 1; spacing /= 2) {
+    for (const c of ranked) {
+      if (picked.length >= count) break
+      if (picked.some((p) => distance(p, c) < spacing)) continue
+      picked.push(c)
+    }
+  }
+  return picked
+}
+
+/** "Redmean" colour distance: cheap and close enough to how far apart colours look. */
+function distance(a: Rgb, b: Rgb): number {
+  const r = (a[0] + b[0]) / 2
+  const dr = a[0] - b[0]
+  const dg = a[1] - b[1]
+  const db = a[2] - b[2]
+  return Math.sqrt((2 + r / 256) * dr * dr + 4 * dg * dg + (2 + (255 - r) / 256) * db * db)
 }
 
 export function toHex([r, g, b]: Rgb): string {
