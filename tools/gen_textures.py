@@ -284,8 +284,9 @@ def rust_sheet(seed: int = 4100) -> Image.Image:
     for y in range(size):
         for x in range(size):
             cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
-            # About two thirds of the face is crust; the edge of a patch dissolves.
-            edge = cover + 0.16 + rng.uniform(-0.09, 0.09)
+            # Most of the face is crust (author: more rust), steel shows in islands;
+            # the edge of a patch dissolves.
+            edge = cover + 0.34 + rng.uniform(-0.09, 0.09)
             px = steel[x, y]
             if edge > 0:
                 f = 0.65 * fleck.at(x, y) + 0.35 * small.at(x * 2, y * 2) + rng.uniform(-0.25, 0.25)
