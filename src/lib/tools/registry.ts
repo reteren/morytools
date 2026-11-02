@@ -60,6 +60,10 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: ['image'],
     icon: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
   },
+  repix: {
+    accepts: ['image'],
+    icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM17 17h3v3h-3z',
+  },
   // Typed text, no files.
   'text-styler': {
     accepts: [],
@@ -74,6 +78,7 @@ export const TOOL_ORDER: ToolId[] = [
   'converter',
   'upscale',
   'remove-background',
+  'repix',
   'texture-ripper',
   'ico-generator',
   'metadata',

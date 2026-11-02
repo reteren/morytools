@@ -23,10 +23,11 @@ pub enum ToolId {
     PdfEditor,
     Editor,
     TextStyler,
+    Repix,
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 13] = [
+    pub const ALL: [ToolId; 14] = [
         ToolId::Compress,
         ToolId::CropStretch,
         ToolId::Converter,
@@ -40,6 +41,7 @@ impl ToolId {
         ToolId::PdfEditor,
         ToolId::Editor,
         ToolId::TextStyler,
+        ToolId::Repix,
     ];
 
     /// The kebab-case id, as used in file names (`{tool}` in the name
@@ -59,6 +61,7 @@ impl ToolId {
             ToolId::PdfEditor => "pdf-editor",
             ToolId::Editor => "editor",
             ToolId::TextStyler => "text-styler",
+            ToolId::Repix => "repix",
         }
     }
 
@@ -88,6 +91,7 @@ impl ToolId {
             ToolId::Editor => &[Image],
             // Typed or pasted text, no files.
             ToolId::TextStyler => &[],
+            ToolId::Repix => &[Image],
         }
     }
 
@@ -113,6 +117,7 @@ impl ToolId {
             ToolId::PdfEditor => "edited",
             ToolId::Editor => "edited",
             ToolId::TextStyler => "styled",
+            ToolId::Repix => "pixel",
         }
     }
 }

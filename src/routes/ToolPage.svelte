@@ -18,6 +18,7 @@
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
   import PdfEditorTool from '../tools/pdf-editor/PdfEditorTool.svelte'
   import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
+  import RepixTool from '../tools/repix/RepixTool.svelte'
   import SpriteSheetTool from '../tools/sprite-sheet/SpriteSheetTool.svelte'
   import TextStylerTool from '../tools/text-styler/TextStylerTool.svelte'
   import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
@@ -55,6 +56,8 @@
       <UpscaleTool />
     {:else if tool === 'remove-background'}
       <RemoveBackgroundTool />
+    {:else if tool === 'repix'}
+      <RepixTool />
     {:else if tool === 'ico-generator'}
       <IcoGeneratorTool />
     {:else if tool === 'metadata'}

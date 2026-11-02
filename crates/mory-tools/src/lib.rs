@@ -20,6 +20,7 @@ pub mod metadata;
 pub mod pdf_editor;
 pub mod pixel_art;
 pub mod remove_bg;
+pub mod repix;
 pub mod sprite_sheet;
 pub mod text_styler;
 pub mod texture_ripper;
@@ -44,6 +45,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(TextStyler, ToolStatus::Preview, 9),
         entry(Converter, ToolStatus::Preview, 10),
         entry(PdfEditor, ToolStatus::Preview, 11),
+        entry(Repix, ToolStatus::Preview, 9),
         entry(Editor, ToolStatus::Planned, 14),
     ]
 }
@@ -59,7 +61,9 @@ pub fn opens(tool: ToolId, ext: &str) -> bool {
     match tool {
         ToolId::Compress => compress::EXTENSIONS.contains(&ext.as_str()) || needs_ffmpeg(&ext),
         ToolId::CropStretch => RASTER.contains(&ext.as_str()) || needs_ffmpeg(&ext),
-        ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground => RASTER.contains(&ext.as_str()),
+        ToolId::TextureRipper | ToolId::Upscale | ToolId::RemoveBackground | ToolId::Repix => {
+            RASTER.contains(&ext.as_str())
+        }
         // Cursors are read back by the tool itself; SVG is drawn at each size.
         ToolId::IcoGenerator => RASTER.contains(&ext.as_str()) || matches!(ext.as_str(), "cur" | "svg"),
         ToolId::ColorPicker => RASTER.contains(&ext.as_str()),

@@ -137,6 +137,8 @@ pub fn run() {
             commands::upscale_image,
             commands::remove_bg_mask,
             commands::remove_bg_render,
+            commands::repix_render,
+            commands::repix_edit,
             commands::probe_animation,
             commands::probe_media,
             commands::video_frame,

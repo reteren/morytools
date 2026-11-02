@@ -22,6 +22,9 @@ import {
   type UpscaleParams,
   type NobgMask,
   type NobgParams,
+  type RepixEdit,
+  type RepixParams,
+  type RepixResult,
   type RipParams,
   type TextImageParams,
   type TextParams,
@@ -193,6 +196,11 @@ export const removeBgMask = (jobId: string, input: string) =>
 
 export const removeBgRender = (jobId: string, input: string, mask: string, params: NobgParams) =>
   invoke<StagedResult>('remove_bg_render', { jobId, input, mask, params })
+
+export const repixRender = (jobId: string, input: string, mask: string | null, params: RepixParams) =>
+  invoke<RepixResult>('repix_render', { jobId, input, mask, params })
+
+export const repixEdit = (base: string, edits: RepixEdit[]) => invoke<StagedResult>('repix_edit', { base, edits })
 
 export const probeAnimation = (path: string) => invoke<AnimationInfo | null>('probe_animation', { path })
 export const probeMedia = (path: string) => invoke<MediaInfo>('probe_media', { path })

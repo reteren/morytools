@@ -16,6 +16,7 @@ export type ToolId =
   | 'pdf-editor'
   | 'editor'
   | 'text-styler'
+  | 'repix'
 
 export type ToolStatus = 'ready' | 'preview' | 'planned'
 
@@ -710,3 +711,45 @@ export interface OcrLanguage {
   code: string
   installed: boolean
 }
+
+// ---- Repix (mirrors `mory_tools::repix`) ------------------------------------------
+
+/** Mirrors `repix::RepixParams`. */
+export interface RepixParams {
+  size: number
+  removeBg: boolean
+  threshold: number
+  flood: boolean
+  limitColors: boolean
+  colors: number
+  dither: boolean
+}
+
+export type RepixBackground = 'none' | 'neural' | 'hybrid'
+
+/** Mirrors `commands::RepixResult`: the sprite before hand edits. */
+export interface RepixResult {
+  path: string
+  width: number
+  height: number
+  bytes: number
+  background: RepixBackground
+  palette: [number, number, number][]
+}
+
+/** Inclusive `[x0, y0, x1, y1]`. */
+export type RepixRect = [number, number, number, number]
+
+/** Mirrors `repix::Edit`. */
+export type RepixEdit =
+  | { kind: 'pixels'; color: [number, number, number] | null; pixels: [number, number][] }
+  | {
+      kind: 'fill'
+      x: number
+      y: number
+      color: [number, number, number]
+      tolerance: number
+      global: boolean
+      selection: RepixRect | null
+    }
+  | { kind: 'clear'; rect: RepixRect }

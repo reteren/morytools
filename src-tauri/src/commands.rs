@@ -24,6 +24,7 @@ use mory_tools::ico_generator::{self, EntryInfo, IcoParams};
 use mory_tools::metadata::{self, MetadataReport, StripParams};
 use mory_tools::pdf_editor::{self, Comparison, PageInfo, PdfInfo, PdfOp, PdfTools};
 use mory_tools::remove_bg::{self, MaskOutcome, RemoveBgParams};
+use mory_tools::repix::{self, Edit, RepixOutcome, RepixParams};
 use mory_tools::sprite_sheet::{self, Atlas, JsonFormat, PackParams, Rect, SliceParams};
 use mory_tools::text_styler::{self, MixMode, Preset, Styled, TextImageParams, TextParams};
 use mory_tools::texture_ripper::{self, RipParams};
@@ -1191,6 +1192,63 @@ pub async fn remove_bg_render(
         bytes: outcome.bytes,
         width: Some(outcome.width),
         height: Some(outcome.height),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// repix
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepixResult {
+    /// The sprite in staging, before hand edits.
+    pub path: String,
+    #[serde(flatten)]
+    pub outcome: RepixOutcome,
+}
+
+/// The sprite of `input`. `mask` comes from `remove_bg_mask` (the same model
+/// and packs as Remove background) and is needed when `params.removeBg`.
+#[tauri::command]
+pub async fn repix_render(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    mask: Option<String>,
+    params: RepixParams,
+) -> Result<RepixResult, MoryError> {
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&format!("{}_{}px", stem_of(&input), params.size), "png");
+    let out = output.clone();
+    let outcome = run_job(&app, &state, &job_id, move |ctx| {
+        repix::run(&input, mask.as_deref().map(Path::new), &out, &params, ctx)
+    })
+    .await?;
+    Ok(RepixResult { path: output.to_string_lossy().into_owned(), outcome })
+}
+
+/// The sprite from `repix_render` with the hand edits on top: what Save and
+/// Copy take. Small pictures, so no job and no progress.
+#[tauri::command]
+pub async fn repix_edit(
+    state: State<'_, AppState>,
+    base: String,
+    edits: Vec<Edit>,
+) -> Result<StagedResult, MoryError> {
+    let base = PathBuf::from(base);
+    let output = state.staging.new_file(&format!("{}_edited", stem_of(&base)), "png");
+    let out = output.clone();
+    let (width, height, bytes) =
+        tauri::async_runtime::spawn_blocking(move || repix::apply_edits(&base, &edits, &out))
+            .await
+            .map_err(|e| MoryError::Other(e.to_string()))??;
+    Ok(StagedResult {
+        path: output.to_string_lossy().into_owned(),
+        bytes,
+        width: Some(width),
+        height: Some(height),
     })
 }
 
