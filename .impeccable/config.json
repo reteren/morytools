@@ -26,6 +26,15 @@
         ],
         "createdAt": "2026-11-01T17:18:34.615Z",
         "reason": "false positive: global.css L551 is a CSS-border triangle for the summary marker (border-block transparent + border-inline-start), not a coloured side tab"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/routes/Settings.svelte"
+        ],
+        "createdAt": "2026-11-02T17:27:55.541Z",
+        "reason": "agent triage: L246 is the .arrow CSS triangle of the Back button (border-block transparent + border-inline-end), not a side-tab accent on a card"
       }
     ]
   }
