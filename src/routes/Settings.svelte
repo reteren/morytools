@@ -74,7 +74,8 @@
   <div class="beam-h"></div>
 
   {#if s}
-    <div class="body plate rusted" style={rustStyle(seedOf('settings'), 2)}>
+    <div class="body plate rusted rust-over" style={rustStyle(seedOf('settings'), 2)}>
+      <div class="scroll">
       <div class="cabinet">
       <fieldset>
         <legend>{t('settings.output')}</legend>
@@ -212,6 +213,7 @@
         <p class="muted">{t('settings.about.version', { version: __APP_VERSION__ })}</p>
       </fieldset>
       </div>
+      </div>
     </div>
   {/if}
 </div>
@@ -277,7 +279,6 @@
 
   .body {
     min-height: 0;
-    overflow: auto;
     box-shadow: none;
   }
 

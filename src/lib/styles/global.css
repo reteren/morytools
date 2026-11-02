@@ -132,7 +132,7 @@ a {
    on every side (--rust-t2.. / --rust-ot2..), so long edges mix two crusts. data-rust="1".."5" is the simple
    form: one kind on all four sides. */
 .plate.rusted {
-  background:
+  --rust-layers:
     var(--rust-t2, none) var(--rust-ot2, 0px) top / 768px 32px repeat-x,
     var(--rust-b2, none) var(--rust-ob2, 0px) bottom / 768px 32px repeat-x,
     var(--rust-l2, none) left var(--rust-ol2, 0px) / 32px 768px repeat-y,
@@ -140,9 +140,35 @@ a {
     var(--rust-t) var(--rust-ot, 0px) top / 768px 32px repeat-x,
     var(--rust-b) var(--rust-ob, 0px) bottom / 768px 32px repeat-x,
     var(--rust-l) left var(--rust-ol, 0px) / 32px 768px repeat-y,
-    var(--rust-r) right var(--rust-or, 0px) / 32px 768px repeat-y,
+    var(--rust-r) right var(--rust-or, 0px) / 32px 768px repeat-y;
+  background:
+    var(--rust-layers),
     var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
     var(--steel-3);
+}
+
+/* A frame around a scrolling area (Settings): the rust is bolted on top of the
+   content, so text and buttons slide under the crust instead of riding over
+   it. The plate itself does not scroll; its only child does, and keeps a
+   scrollbar gutter that the rust stays clear of. */
+.plate.rusted.rust-over {
+  overflow: hidden;
+  background: var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px var(--steel-3);
+}
+
+.plate.rusted.rust-over::after {
+  content: '';
+  position: absolute;
+  inset: 0 14px 0 0; /* clear of the scrollbar (::-webkit-scrollbar width) */
+  z-index: 1;
+  background: var(--rust-layers);
+  pointer-events: none;
+}
+
+.plate.rusted.rust-over > .scroll {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 :root {
