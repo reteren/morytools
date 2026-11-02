@@ -173,7 +173,7 @@
   // ---- running ----------------------------------------------------------------
 
   function params(): RepixParams {
-    return { size, removeBg, threshold, flood: true, limitColors, colors, dither }
+    return { size, removeBg, threshold, limitColors, colors, dither }
   }
 
   async function process(item: Item): Promise<void> {
@@ -790,9 +790,6 @@
           <span class="label">{t('repix.threshold', { value: threshold.toFixed(2) })}</span>
           <input type="range" min="0" max="1" step="0.01" bind:value={threshold} onchange={optionsChanged} />
         </label>
-        {#if current?.base && current.base.background !== 'none'}
-          <p class="small muted">{t(`repix.background.${current.base.background}`)}</p>
-        {/if}
       {/if}
     {/if}
 

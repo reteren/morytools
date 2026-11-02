@@ -719,13 +719,10 @@ export interface RepixParams {
   size: number
   removeBg: boolean
   threshold: number
-  flood: boolean
   limitColors: boolean
   colors: number
   dither: boolean
 }
-
-export type RepixBackground = 'none' | 'neural' | 'hybrid'
 
 /** Mirrors `commands::RepixResult`: the sprite before hand edits. */
 export interface RepixResult {
@@ -733,7 +730,6 @@ export interface RepixResult {
   width: number
   height: number
   bytes: number
-  background: RepixBackground
   palette: [number, number, number][]
 }
 
