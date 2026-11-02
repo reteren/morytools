@@ -6,6 +6,12 @@
   //
   // Time stretch mode (button or held Ctrl): the handles change the speed
   // instead of the cut, and the selection shows the length that comes out.
+  //
+  // Zoom, as in an NLE: the wheel over the timeline zooms all tracks around
+  // the cursor, Shift+wheel or the middle button scrolls; the ruler on top
+  // re-ticks for the zoom and scrubs on click/drag. The view is kept as a
+  // share of the bar (`viewStart`, `zoom`), so stretch mode growing the bar
+  // does not throw it off.
   import { onMount } from 'svelte'
 
   import Dropdown from './Dropdown.svelte'
@@ -75,6 +81,13 @@
     button: HTMLButtonElement
   } | null>(null)
   let draft = $state<{ track: Track; start: number; end: number; speed: number; left: number } | null>(null)
+  /** Visible part of the bar: from `viewStart` (share of the bar), `1 / zoom` of it wide. */
+  let zoom = $state(1)
+  let viewStart = $state(0)
+  let ruler: HTMLDivElement | undefined = $state()
+  let rulerWidth = $state(600)
+  let scrub: number | null = null
+  let pan: { pointerId: number; x: number; start: number } | null = null
 
   const duration = $derived(Math.max(1, durationMs))
   // Audio files have one row, labelled audio but edited as the main track.
@@ -113,6 +126,115 @@
     return `${(ms / scale) * 100}%`
   }
 
+  /** Where `ms` sits across the visible part of a lane, 0..1 inside the view. */
+  function viewShare(ms: number): number {
+    return (ms / scale - viewStart) * zoom
+  }
+
+  /** The shortest view: a fifth of a second, or the whole bar if shorter. */
+  const maxZoom = $derived(Math.max(1, scale / 200))
+
+  function clampView(start: number, z: number): number {
+    return Math.max(0, Math.min(1 - 1 / z, start))
+  }
+
+  // A new file starts zoomed out; a shorter bar may need less zoom.
+  $effect(() => {
+    void durationMs
+    zoom = 1
+    viewStart = 0
+  })
+  $effect(() => {
+    if (zoom > maxZoom) {
+      zoom = maxZoom
+      viewStart = clampView(viewStart, zoom)
+    }
+  })
+
+  /** Wheel zooms around the cursor; Shift (or a sideways wheel) scrolls. */
+  function onWheel(event: WheelEvent): void {
+    if (!ruler || (event.target as Element).closest('.side, .controls')) return
+    event.preventDefault()
+    const rect = ruler.getBoundingClientRect()
+    const sideways = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)
+    if (sideways) {
+      const delta = event.shiftKey ? event.deltaY || event.deltaX : event.deltaX
+      viewStart = clampView(viewStart + delta / rect.width / zoom, zoom)
+      return
+    }
+    const f = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+    const anchor = viewStart + f / zoom
+    const next = Math.max(1, Math.min(maxZoom, zoom * Math.exp(-event.deltaY * 0.0015)))
+    zoom = next
+    viewStart = clampView(anchor - f / next, next)
+  }
+
+  function panDown(event: PointerEvent): void {
+    if (event.button !== 1 || !ruler) return
+    event.preventDefault()
+    ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+    pan = { pointerId: event.pointerId, x: event.clientX, start: viewStart }
+  }
+
+  function panMove(event: PointerEvent): void {
+    if (!pan || pan.pointerId !== event.pointerId || !ruler) return
+    const width = ruler.getBoundingClientRect().width
+    viewStart = clampView(pan.start - (event.clientX - pan.x) / width / zoom, zoom)
+  }
+
+  function panUp(event: PointerEvent): void {
+    if (pan?.pointerId === event.pointerId) pan = null
+  }
+
+  /** Bar position under the pointer on the ruler, ms. */
+  function rulerMs(clientX: number): number {
+    const rect = ruler!.getBoundingClientRect()
+    const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+    return (viewStart + f / zoom) * scale
+  }
+
+  function scrubDown(event: PointerEvent): void {
+    if (event.button !== 0 || stretchActive) return
+    event.preventDefault()
+    root.focus()
+    ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+    scrub = event.pointerId
+    seek(rulerMs(event.clientX))
+  }
+
+  function scrubMove(event: PointerEvent): void {
+    if (scrub === event.pointerId) seek(rulerMs(event.clientX))
+  }
+
+  function scrubUp(event: PointerEvent): void {
+    if (scrub === event.pointerId) scrub = null
+  }
+
+  /** Ruler ticks for the visible part: a label about every 90 px, minor ticks between. */
+  const ticks = $derived.by(() => {
+    const span = scale / zoom
+    const from = viewStart * scale
+    const wanted = (span * 90) / Math.max(100, rulerWidth)
+    const STEPS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000]
+    const step = STEPS.find((s) => s >= wanted) ?? STEPS[STEPS.length - 1]!
+    const minor = step % 5 === 0 ? step / 5 : step / 2
+    const list: { ms: number; major: boolean; share: number }[] = []
+    for (let ms = Math.floor(from / minor) * minor; ms <= from + span; ms += minor) {
+      if (ms < 0) continue
+      const share = viewShare(ms)
+      if (share < -0.001 || share > 1.001) continue
+      list.push({ ms, major: Math.round(ms) % step === 0, share })
+    }
+    return { list, step }
+  })
+
+  function tickLabel(ms: number, step: number): string {
+    const minutes = Math.floor(ms / 60000)
+    const seconds = (ms % 60000) / 1000
+    const digits = step >= 1000 ? 0 : step >= 100 ? 1 : 2
+    return `${minutes}:${seconds.toFixed(digits).padStart(digits ? 3 + digits : 2, '0')}`
+  }
+
   function commit(track: Track, patch: Partial<TimeEdit>): void {
     if (track === 'audio' && hasVideo && !linked) onAudio({ ...editOf('audio'), ...patch })
     else onVideo({ ...video, ...patch })
@@ -136,6 +258,12 @@
         if (playing && el.paused) void el.play().catch(() => (playing = false))
         if (!playing && !el.paused) el.pause()
         currentMs = el.currentTime * 1000
+        // Zoomed in and playing: the view pages along with the playhead.
+        if (playing && zoom > 1 && !pan && scrub === null) {
+          const head = playheadMs(playTrack)
+          const share = viewShare(head)
+          if (share < 0 || share > 1) viewStart = clampView(head / scale - 0.05 / zoom, zoom)
+        }
       }
       frame = requestAnimationFrame(tick)
     }
@@ -258,6 +386,11 @@
     event.stopPropagation()
   }
 
+  // The middle button would start Chromium's autoscroll.
+  function blockAutoscroll(event: MouseEvent): void {
+    if (event.button === 1) event.preventDefault()
+  }
+
   function speedChoice(track: Track): string {
     const speed = editOf(track).speed
     return custom[track] || !(SPEEDS as readonly string[]).includes(String(speed)) ? 'custom' : String(speed)
@@ -314,7 +447,7 @@
 <!-- Keyboard: Space play/pause, I/O set start/end of the active track. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="timeline" class:stretching={stretchActive} role="group" aria-label={t('timeline.label')} tabindex="0" bind:this={root} onkeydown={onKeydown}>
+<div class="timeline" class:stretching={stretchActive} role="group" aria-label={t('timeline.label')} tabindex="0" bind:this={root} onkeydown={onKeydown} onwheel={onWheel} onpointerdowncapture={panDown} onpointermove={panMove} onpointerup={panUp} onpointercancel={panUp} onmousedown={blockAutoscroll}>
   <div class="controls">
     <button class="btn" onclick={() => (playing = !playing)}>{playing ? t('timeline.pause') : t('timeline.play')}</button>
     <span>{t('timeline.position', { current: time(currentMs), duration: time(duration) })}</span>
@@ -329,6 +462,30 @@
     </button>
   </div>
   <div class="tracks">
+    <span></span>
+    <div
+      class="ruler"
+      bind:this={ruler}
+      bind:clientWidth={rulerWidth}
+      role="slider"
+      tabindex="-1"
+      aria-label={t('timeline.ruler')}
+      aria-valuenow={Math.round(currentMs)}
+      onpointerdown={scrubDown}
+      onpointermove={scrubMove}
+      onpointerup={scrubUp}
+      onpointercancel={scrubUp}
+    >
+      {#each ticks.list as tick (tick.ms)}
+        <span class="tick" class:major={tick.major} style:left="{tick.share * 100}%">
+          {#if tick.major}<span class="tick-label">{tickLabel(tick.ms, ticks.step)}</span>{/if}
+        </span>
+      {/each}
+      {#if viewShare(playheadMs(playTrack)) >= 0 && viewShare(playheadMs(playTrack)) <= 1}
+        <span class="ruler-head" style:left="{viewShare(playheadMs(playTrack)) * 100}%"></span>
+      {/if}
+    </div>
+    <span class="zoom muted">{zoom > 1.01 ? `×${zoom < 10 ? zoom.toFixed(1) : Math.round(zoom)}` : ''}</span>
     {#each rows as track (track)}
       {@const on = track === 'video' ? videoOn : audioOn}
       {@const s = span(track)}
@@ -342,7 +499,9 @@
       </label>
       <div class="lane">
         {#if percent}
-          <span class="percent" style:left="{((left + width / 2) / scale) * 100}%">{percent}</span>
+          {#if viewShare(left + width / 2) >= 0 && viewShare(left + width / 2) <= 1}
+            <span class="percent" style:left="{viewShare(left + width / 2) * 100}%">{percent}</span>
+          {/if}
         {/if}
         <!-- Click to seek and pick the track I/O work on. -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -352,7 +511,6 @@
           class:off={!on}
           class:active={track === active && rows.length > 1}
           class:locked={!editable(track)}
-          bind:this={bars[track]}
           onclick={(event) => {
             active = track
             if (!stretchActive && (event.target === bars[track] || (event.target as Element).classList.contains('thumb'))) {
@@ -360,6 +518,7 @@
             }
           }}
         >
+          <div class="content" bind:this={bars[track]} style:width="{zoom * 100}%" style:left="{-viewStart * zoom * 100}%">
           {#if track === 'video' && strip.length > 0}
             <div class="strip" style:width={pct(duration)}>
               {#each strip as src, i (i)}
@@ -385,6 +544,7 @@
               ></button>
             {/each}
           {/if}
+          </div>
         </div>
       </div>
       <div class="side">
@@ -436,6 +596,16 @@
   .track { position: relative; height: 36px; overflow: hidden; background: var(--tx-well) 0 0 / 128px 128px var(--well-0); border: 0; box-shadow: var(--sunken); cursor: pointer; }
   .track.active { box-shadow: var(--sunken), inset 0 0 0 1px var(--hazard); }
   .track.off { opacity: 0.35; }
+  /* Everything on a track lives in the content: the whole bar, scaled by the zoom. */
+  .content { position: absolute; inset-block: 0; }
+  .ruler { position: relative; height: 22px; overflow: hidden; background: var(--tx-well) 0 0 / 128px 128px var(--well-0); box-shadow: var(--sunken); cursor: col-resize; touch-action: none; }
+  .tick { position: absolute; bottom: 0; width: 1px; height: 5px; background: var(--lcd-faint); pointer-events: none; }
+  .tick.major { height: 9px; background: var(--lcd-dim); }
+  .tick-label { position: absolute; bottom: 9px; left: 3px; color: var(--lcd-dim); font-size: var(--fs-2xs); line-height: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* The playhead's flag on the ruler. */
+  .ruler-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hazard); pointer-events: none; }
+  .ruler-head::before { content: ''; position: absolute; top: 0; left: -4px; border-inline: 5px solid transparent; border-top: 6px solid var(--hazard); }
+  .zoom { align-self: center; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
   .strip { position: absolute; inset-block: 0; left: 0; display: flex; pointer-events: none; }
   .thumb { flex: 1; min-width: 0; height: 100%; object-fit: cover; }
   .shade { position: absolute; inset-block: 0; background: var(--scrim-1); pointer-events: none; }
