@@ -109,18 +109,43 @@ pub struct TrackParams {
     /// What to do when the tracks come out of different lengths.
     #[serde(default)]
     pub fit: LengthFit,
-    /// Only the length changes: copy the streams instead of encoding. Cuts
-    /// land on the key frame at or before the start.
+    /// The video track (or the only one) cut into pieces; empty = one piece
+    /// from `startMs` / `endMs` / `speed`. The audio follows them unless it
+    /// has its own `audio`.
     #[serde(default)]
-    pub fast: bool,
+    pub pieces: Vec<Piece>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimeEdit {
     pub start_ms: Option<u64>,
     pub end_ms: Option<u64>,
     pub speed: f64,
+    /// The track cut into pieces; empty = one piece from the fields above.
+    #[serde(default)]
+    pub pieces: Vec<Piece>,
+}
+
+/// One kept piece of a track, in source time. Pieces play one after another
+/// in the order given; what lies between them is cut out.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Piece {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// 0.25–4.
+    pub speed: f64,
+    /// Played backwards.
+    #[serde(default)]
+    pub reverse: bool,
+    /// Loudness of the piece's sound, 0–1 (the picture ignores it).
+    #[serde(default = "full_volume")]
+    pub volume: f64,
+}
+
+fn full_volume() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

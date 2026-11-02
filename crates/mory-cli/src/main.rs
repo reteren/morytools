@@ -6,7 +6,7 @@
 //!                    [--filter lanczos|bicubic|bilinear|nearest]
 //!                    [--start ms] [--end ms] [--speed 2] [--cpu] [-o <output>]
 //!                    [--no-video] [--no-audio] [--audio-start ms] [--audio-end ms]
-//!                    [--audio-speed N] [--record] [--fit pad|shortest|stretch] [--fast]
+//!                    [--audio-speed N] [--record] [--fit pad|shortest|stretch]
 //!                    (video and audio go through the FFmpeg pack)
 //! morytools-cli rip <input> --quad x1,y1,x2,y2,x3,y3,x4,y4 [--quad …] [--size WxH] [-o <output.png>]
 //! morytools-cli ico <input> [--sizes 16,32,48,256|--windows|--favicon|--all] [--cur x,y] [--png]
@@ -90,7 +90,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [--fast] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|a,b,c|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--mode blend|words|layers] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | pdf <op> <input> … | menu-preview <kind|ext> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|a,b,c|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--mode blend|words|layers] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | pdf <op> <input> … | menu-preview <kind|ext> [--all]");
             return ExitCode::from(2);
         }
     };
@@ -209,7 +209,7 @@ fn cmd_crop(args: &[String]) -> Result<(), MoryError> {
 }
 
 /// Video and audio: `--no-video`, `--no-audio`, `--audio-start/--audio-end/--audio-speed`,
-/// `--record`, `--fit pad|shortest|stretch`, `--fast`.
+/// `--record`, `--fit pad|shortest|stretch`.
 fn track_params(args: &[String]) -> Result<mory_tools::crop_stretch::TrackParams, MoryError> {
     use mory_tools::crop_stretch::{LengthFit, TimeEdit, TrackParams};
     let flag = |name: &str| args.iter().any(|a| a == name);
@@ -224,6 +224,7 @@ fn track_params(args: &[String]) -> Result<mory_tools::crop_stretch::TrackParams
         start_ms: audio_start,
         end_ms: audio_end,
         speed: audio_speed.unwrap_or(1.0),
+        pieces: Vec::new(),
     });
     let fit = match flag_value(args, "--fit") {
         None | Some("pad") => LengthFit::Pad,
@@ -237,7 +238,7 @@ fn track_params(args: &[String]) -> Result<mory_tools::crop_stretch::TrackParams
         audio,
         record: flag("--record"),
         fit,
-        fast: flag("--fast"),
+        pieces: Vec::new(),
     })
 }
 

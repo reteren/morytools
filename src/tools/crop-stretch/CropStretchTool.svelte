@@ -79,7 +79,28 @@
   }
 
   const FITS: LengthFit[] = ['pad', 'shortest', 'stretch']
-  const NO_TRACKS: TrackParams = { dropVideo: false, dropAudio: false, audio: null, record: false, fit: 'pad', fast: false }
+  const NO_TRACKS: TrackParams = { dropVideo: false, dropAudio: false, audio: null, record: false, fit: 'pad', pieces: [] }
+
+  /** The key list under the frame tools; `media` rows only for video and audio. */
+  const KEYS: { id: string; media?: boolean }[] = [
+    { id: 'draw' },
+    { id: 'shift' },
+    { id: 'alt' },
+    { id: 'ctrl' },
+    { id: 'arrows' },
+    { id: 'all' },
+    { id: 'enter' },
+    { id: 'esc' },
+    { id: 'zoom' },
+    { id: 'pan' },
+    { id: 'undo' },
+    { id: 'play', media: true },
+    { id: 'inout', media: true },
+    { id: 'cut', media: true },
+    { id: 'delete', media: true },
+    { id: 'menu', media: true },
+    { id: 'timeline', media: true },
+  ]
 
   const MAX_OUTPUT_SIDE = 16384 // mirrors crop_stretch::MAX_OUTPUT_SIDE
   const FILTERS: ResampleFilter[] = ['lanczos', 'bicubic', 'bilinear', 'nearest']
@@ -127,7 +148,6 @@
 
   let items = $state<Item[]>([])
   let selected = $state(0)
-  let preset = $state<RatioPreset>('free')
   let filter = $state<ResampleFilter>('lanczos')
   let stretchMode = $state(false)
   let ctrlHeld = $state(false)
@@ -350,14 +370,28 @@
   }
 
   function setVideoTime(item: Item, edit: TimeEdit): void {
-    change(item, { startMs: edit.startMs, endMs: edit.endMs, speed: edit.speed })
+    change(item, {
+      startMs: edit.startMs,
+      endMs: edit.endMs,
+      speed: edit.speed,
+      tracks: { ...item.tracks, pieces: edit.pieces ?? [] },
+    })
+  }
+
+  /** Some piece of some track plays at another speed (the pitch question). */
+  function speedChanged(item: Item): boolean {
+    const any = (e: TimeEdit | null) => !!e && (e.pieces?.length ? e.pieces.some((p) => p.speed !== 1) : e.speed !== 1)
+    return any({ startMs: item.startMs, endMs: item.endMs, speed: item.speed, pieces: item.tracks.pieces }) || any(item.tracks.audio)
   }
 
   /** Output length of each kept track, ms (null when the track is off or absent). */
   function lengths(item: Item): { video: number | null; audio: number | null } {
     const total = item.media?.durationMs ?? 0
-    const len = (e: TimeEdit) => ((e.endMs ?? total) - (e.startMs ?? 0)) / e.speed
-    const main: TimeEdit = { startMs: item.startMs, endMs: item.endMs, speed: item.speed }
+    const len = (e: TimeEdit) =>
+      e.pieces?.length
+        ? e.pieces.reduce((sum, p) => sum + (p.endMs - p.startMs) / p.speed, 0)
+        : ((e.endMs ?? total) - (e.startMs ?? 0)) / e.speed
+    const main: TimeEdit = { startMs: item.startMs, endMs: item.endMs, speed: item.speed, pieces: item.tracks.pieces }
     const hasVideo = !!item.media?.video && !isAudio(item)
     return {
       video: hasVideo && !item.tracks.dropVideo ? len(main) : null,
@@ -365,17 +399,7 @@
     }
   }
 
-  /** "Fast" copies the streams: only the length may change, the same cut on both tracks. */
-  function fastAllowed(item: Item): boolean {
-    if (!item.media) return false
-    const a = item.tracks.audio
-    const sameCut = !a || item.tracks.dropAudio || item.tracks.dropVideo || (a.startMs === item.startMs && a.endMs === item.endMs)
-    const speeds = item.speed === 1 && (!a || a.speed === 1 || item.tracks.dropAudio)
-    const picture = isAudio(item) || item.tracks.dropVideo || (isFull(item.rect, item.size) && sameStretch(item.stretch, ONE))
-    const audioMain = item.tracks.dropVideo && a ? a : { startMs: item.startMs, endMs: item.endMs }
-    const trimmed = audioMain.startMs !== null || audioMain.endMs !== null
-    return sameCut && speeds && picture && trimmed
-  }
+
 
   function setStretch(item: Item, s: Stretch): void {
     change(item, { stretch: clampStretch(s, item.rect) })
@@ -430,22 +454,27 @@
     if (!Number.isFinite(value)) return
     // Typed in result pixels; the crop lives in source pixels.
     const source = value / (field === 'x' || field === 'width' ? item.stretch.x : item.stretch.y)
-    const rect = { ...item.rect, [field]: source }
-    const ratio = ratioOf(preset, item.size)
-    if (ratio !== null && field === 'width') rect.height = source / ratio
-    if (ratio !== null && field === 'height') rect.width = source * ratio
-    setRect(item, rect)
+    setRect(item, { ...item.rect, [field]: source })
   }
 
+  /**
+   * A preset sets the frame once: the largest frame of that shape centred on
+   * the picture ("Original" is the whole picture). It does not lock the
+   * frame; Shift keeps proportions while dragging.
+   */
   function choosePreset(next: RatioPreset): void {
-    if (next === preset) return
-    const previous = preset
-    history.execute({ do: () => (preset = next), undo: () => (preset = previous) })
-    if (current) setRect(current, fitRatio(current.rect, ratioOf(next, current.size), current.size))
+    if (current) setRect(current, fitRatio(fullRect(current.size), ratioOf(next, current.size), current.size))
+  }
+
+  /** The preset the frame has right now, or '' when it matches none. */
+  function presetOf(item: Item): RatioPreset | '' {
+    if (isFull(item.rect, item.size)) return 'original'
+    const ratio = item.rect.width / item.rect.height
+    return RATIO_PRESETS.find((p) => Math.abs(ratioOf(p, item.size) / ratio - 1) < 0.01) ?? ''
   }
 
   function selectAll(item: Item): void {
-    setRect(item, fitRatio(fullRect(item.size), ratioOf(preset, item.size), item.size))
+    setRect(item, fullRect(item.size))
   }
 
   // ---- frame gestures ------------------------------------------------------------
@@ -594,8 +623,8 @@
     const dx = point.x - gesture.origin.x
     const dy = point.y - gesture.origin.y
     const { from } = gesture
-    // Shift keeps the frame's own proportion when no preset is chosen.
-    const ratio = ratioOf(preset, current.size) ?? (e.shiftKey ? from.width / from.height : null)
+    // Shift keeps the frame's own proportion.
+    const ratio = e.shiftKey ? from.width / from.height : null
     if (gesture.kind === 'move') draft = moveRect(from, dx, dy, current.size)
     else if (gesture.kind === 'draw') draft = drawRect(gesture.origin, point, current.size, ratio, e.altKey)
     else draft = dragHandle(from, gesture.kind, dx, dy, current.size, ratio, e.altKey)
@@ -657,7 +686,7 @@
         startMs: animated ? item.startMs : null,
         endMs: animated ? item.endMs : null,
         speed: animated ? item.speed : 1,
-        tracks: item.media ? { ...item.tracks, fast: item.tracks.fast && fastAllowed(item) } : undefined,
+        tracks: item.media ? item.tracks : undefined,
       })
       if (cancelledJobIds.has(jobId)) {
         item.result = null
@@ -967,7 +996,7 @@
         element={player}
         {hasVideo}
         hasAudio={!!current.media.audio}
-        video={{ startMs: current.startMs, endMs: current.endMs, speed: current.speed }}
+        video={{ startMs: current.startMs, endMs: current.endMs, speed: current.speed, pieces: current.tracks.pieces }}
         audio={current.tracks.audio}
         videoOn={!current.tracks.dropVideo}
         audioOn={!current.tracks.dropAudio}
@@ -1064,7 +1093,8 @@
 
       <label>
         <span class="label">{t('crop.ratio')}</span>
-        <select class="field" value={preset} disabled={busy} onchange={(e) => choosePreset(e.currentTarget.value as RatioPreset)}>
+        <select class="field" value={presetOf(current)} disabled={busy} onchange={(e) => choosePreset(e.currentTarget.value as RatioPreset)}>
+          <option value="" disabled hidden>{t('crop.ratio.custom')}</option>
           {#each RATIO_PRESETS as p (p)}
             <option value={p}>{t(`crop.ratio.${p}`)}</option>
           {/each}
@@ -1072,15 +1102,19 @@
       </label>
 
       <button class="btn" title={t('crop.selectAllTip')} disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')}</button>
-      <p class="muted small">{t('crop.hint')}</p>
+      <dl class="keys small">
+        {#each KEYS.filter((k) => !k.media || current.media) as k (k.id)}
+          <dt><kbd>{t(`crop.keys.${k.id}.key`)}</kbd></dt>
+          <dd>{t(`crop.keys.${k.id}`)}</dd>
+        {/each}
+      </dl>
       {/if}
 
       {#if current.media}
         {@const len = lengths(current)}
-        {@const pitchShown = current.speed !== 1 || (!!current.tracks.audio && current.tracks.audio.speed !== 1)}
+        {@const pitchShown = speedChanged(current)}
         {@const fitShown = len.video !== null && len.audio !== null && Math.abs(len.video - len.audio) > 1}
-        {@const fastShown = fastAllowed(current)}
-        {#if pitchShown || fitShown || fastShown}
+        {#if pitchShown || fitShown}
         <fieldset>
           <legend>{t('crop.av.title')}</legend>
           {#if pitchShown}
@@ -1108,20 +1142,6 @@
                 {/each}
               </select>
             </label>
-          {/if}
-          {#if fastShown}
-            <label class="check" title={t('crop.av.fastTip')}>
-              <input
-                type="checkbox"
-                checked={current.tracks.fast}
-                disabled={busy}
-                onchange={(e) => setTracks(current, { fast: e.currentTarget.checked })}
-              />
-              {t('crop.av.fast')}
-            </label>
-            {#if current.tracks.fast}
-              <p class="muted small">{t('crop.av.fastHint')}</p>
-            {/if}
           {/if}
         </fieldset>
         {/if}
@@ -1338,6 +1358,30 @@
 
   .row .field {
     width: 100%;
+  }
+
+  /* Keys: the key stamped on the left, what it does on the right. */
+  .keys {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 3px 8px;
+    margin: 0;
+    color: var(--text-2);
+  }
+
+  .keys dt,
+  .keys dd {
+    margin: 0;
+  }
+
+  .keys kbd {
+    display: inline-block;
+    padding: 0 4px;
+    font: inherit;
+    font-weight: 700;
+    white-space: nowrap;
+    color: var(--ink-plate);
+    box-shadow: var(--raised-soft);
   }
 
   .small {

@@ -474,6 +474,20 @@ export interface TimeEdit {
   startMs: number | null
   endMs: number | null
   speed: number
+  /** The track cut into pieces; empty / missing = one piece from the fields above. */
+  pieces?: Piece[]
+}
+
+/** One kept piece of a track in source time; mirrors `crop_stretch::Piece`. */
+export interface Piece {
+  startMs: number
+  endMs: number
+  /** 0.25–4. */
+  speed: number
+  /** Played backwards. */
+  reverse: boolean
+  /** Sound volume 0–1. */
+  volume: number
 }
 
 export type LengthFit = 'pad' | 'shortest' | 'stretch'
@@ -486,8 +500,8 @@ export interface TrackParams {
   /** Speed changes the pitch, like a record. */
   record: boolean
   fit: LengthFit
-  /** Copy the streams, cut on key frames (only the length changes). */
-  fast: boolean
+  /** The video track (or the only one) cut into pieces; empty = one piece. */
+  pieces: Piece[]
 }
 
 export interface AnimationInfo {

@@ -12,14 +12,13 @@ export interface Size {
   height: number
 }
 
-export type RatioPreset = 'free' | '1:1' | '4:3' | '3:2' | '16:9' | '9:16' | 'original'
-export const RATIO_PRESETS: RatioPreset[] = ['free', '1:1', '4:3', '3:2', '16:9', '9:16', 'original']
+export type RatioPreset = '1:1' | '4:3' | '3:2' | '16:9' | '9:16' | 'original'
+/** One-shot frame shapes: picking one sets the frame, dragging stays free (Shift keeps proportions). */
+export const RATIO_PRESETS: RatioPreset[] = ['1:1', '4:3', '3:2', '16:9', '9:16', 'original']
 
-/** Width / height for a preset, or null for a free frame. */
-export function ratioOf(preset: RatioPreset, image: Size): number | null {
+/** Width / height for a preset. */
+export function ratioOf(preset: RatioPreset, image: Size): number {
   switch (preset) {
-    case 'free':
-      return null
     case 'original':
       return image.width / image.height
     default: {
