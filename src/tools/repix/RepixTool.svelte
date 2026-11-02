@@ -17,6 +17,7 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
+  import ColorField from '../../lib/components/ColorField.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
@@ -28,7 +29,7 @@
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, NobgMask, RepixEdit, RepixParams, RepixRect, RepixResult, StagedResult } from '../../lib/types'
-  import { applyEdit, applyEdits, fromHex, line, pixelAt, setPixel, toHex, topColors, type Rgb } from './edit'
+  import { applyEdit, applyEdits, line, pixelAt, setPixel, toHex, topColors, type Rgb } from './edit'
 
   interface Item {
     info: FileInfo
@@ -825,9 +826,7 @@
         </label>
       {/if}
       <div class="colors">
-        <label class="swatch-input" title={t('repix.color')}>
-          <input type="color" value={toHex(color)} oninput={(e) => (color = fromHex(e.currentTarget.value))} />
-        </label>
+        <span class="current" style:background={toHex(color)} title={t('repix.color')}></span>
         {#each swatches as c (toHex(c))}
           <button
             class="swatch"
@@ -839,6 +838,7 @@
           ></button>
         {/each}
       </div>
+      <ColorField bind:color />
       <label class="check">
         <input type="checkbox" bind:checked={grid} />
         {t('repix.grid')}
@@ -1058,6 +1058,13 @@
     flex-wrap: wrap;
     gap: 4px;
     align-items: center;
+  }
+
+  /* The drawing color: a bigger chip, sunk like a well. */
+  .current {
+    width: 44px;
+    height: 22px;
+    box-shadow: var(--sunken), inset 0 0 0 1px var(--well-0);
   }
 
   .swatch {

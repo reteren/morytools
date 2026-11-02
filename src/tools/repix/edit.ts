@@ -141,8 +141,3 @@ export function topColors(img: ImageData, count: number): Rgb[] {
 export function toHex([r, g, b]: Rgb): string {
   return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')
 }
-
-export function fromHex(hex: string): Rgb {
-  const n = parseInt(hex.replace('#', ''), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
