@@ -107,3 +107,20 @@ export function variedRustStyle(seed: number, index: number): string {
   parts.push(`--plate-at: ${-pick(128) * 2}px ${-pick(128) * 2}px`)
   return parts.join('; ')
 }
+
+/**
+ * Light rust for a plate that should stay mostly clean (the home title bar):
+ * spots and stains only, one crust per side.
+ */
+export function lightRustStyle(seed: number): string {
+  const next = random(seed)
+  const pick = (n: number) => Math.floor(next() * n)
+  const parts: string[] = []
+  for (const side of ['t', 'r', 'b', 'l']) {
+    parts.push(`--rust-${side}: var(--rust-${LIGHT[pick(LIGHT.length)]}-${side})`)
+    parts.push(`--rust-o${side}: ${-pick(STRIP / 2) * 2}px`)
+  }
+  parts.push(`--plate-tx: var(${SHEETS[pick(SHEETS.length)]})`)
+  parts.push(`--plate-at: ${-pick(128) * 2}px ${-pick(128) * 2}px`)
+  return parts.join('; ')
+}

@@ -49,6 +49,8 @@
   --tx-plate: url('../../assets/foundry/plate.png');
   --tx-plate-2: url('../../assets/foundry/plate-2.png');
   --tx-plate-3: url('../../assets/foundry/plate-3.png');
+  /* Steel eaten by rust over most of its face (the home rack, 2.0.2). */
+  --tx-rust-sheet: url('../../assets/foundry/rust-sheet.png');
   --tx-tread: url('../../assets/foundry/tread.png');
   --tx-well: url('../../assets/foundry/well.png');
   --tx-beam-h: url('../../assets/foundry/beam-h.png');

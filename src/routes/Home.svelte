@@ -6,7 +6,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import ToolCard from '../lib/components/ToolCard.svelte'
-  import { rustStyle, seedOf } from '../lib/rust'
+  import { lightRustStyle, rustStyle, seedOf } from '../lib/rust'
   import { t } from '../lib/i18n/index.svelte'
   import { app, onFiles, openTool, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_ORDER, accepts } from '../lib/tools/registry'
@@ -28,7 +28,7 @@
 </script>
 
 <section class="home">
-  <header class="plate rusted" style={rustStyle(seedOf('home'))}>
+  <header class="plate rusted" style={lightRustStyle(seedOf('home'))}>
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
     </div>
@@ -123,8 +123,16 @@
     }
   }
 
-  /* The cabinet the modules are bolted onto: one big rusted plate, the same
-     material as Settings (trial, the author may go back to the tread recess). */
+  /* The cabinet the modules are bolted onto: steel eaten by rust over most of
+     its face, as the reference's panels (2.0.2). The cards and the title bar
+     stay steel, so only they, their text and their buttons are clean. */
+  .rack.rusted {
+    background:
+      var(--rust-layers),
+      var(--tx-rust-sheet) var(--plate-at, 0 0) / 768px 768px,
+      var(--steel-3);
+  }
+
   .rack {
     flex: 1;
     min-height: 0;

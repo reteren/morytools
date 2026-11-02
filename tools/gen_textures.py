@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = Path(__file__).resolve().parents[1] / "src" / "assets" / "foundry"
 STEEL = (134, 130, 124)
 WELL = (63, 63, 59)
-RUST = ((61, 29, 14), (107, 51, 24), (154, 74, 34), (192, 106, 50))
+# Muted, brown-maroon rust like the Winamp reference skin (2.0.2): low saturation, no orange.
+RUST = ((60, 38, 34), (98, 60, 52), (126, 84, 72), (152, 114, 100))
 
 
 def clamp(value: float) -> int:
@@ -140,10 +141,11 @@ def plate(base: int = 1100, anchors: tuple[tuple[int, int, int], ...] = ((13, 23
 
 
 # Rust palettes: (edge, body, mid, highlight). Different ages of corrosion.
-OLD_RUST = ((52, 25, 12), (92, 45, 22), (128, 62, 30), (170, 92, 44))
-FRESH_RUST = ((78, 34, 14), (139, 63, 25), (186, 92, 38), (224, 128, 58))
-OCHRE_RUST = ((66, 40, 18), (120, 76, 34), (158, 108, 52), (196, 146, 76))
-SCALE = ((34, 28, 24), (62, 44, 34), (96, 58, 36), (138, 84, 46))
+# Muted since 2.0.2 (author: "rust paler, as in the reference"): browns and maroons, little orange.
+OLD_RUST = ((56, 36, 32), (94, 58, 50), (122, 82, 70), (150, 112, 98))
+FRESH_RUST = ((68, 38, 32), (112, 62, 50), (138, 84, 68), (162, 112, 94))
+OCHRE_RUST = ((64, 48, 38), (106, 80, 62), (132, 104, 84), (156, 132, 110))
+SCALE = ((40, 34, 32), (66, 52, 48), (94, 70, 62), (124, 98, 88))
 
 FRAME_SIZE = 416
 FRAME_BORDER = 16
@@ -261,6 +263,65 @@ FRAMES = {
     "plate-frame-4.png": (2500, SCALE, 8.5, 0.25, 2, 0.5),       # dark mill scale, flaking
     "plate-frame-5.png": (2600, OLD_RUST, 4.5, 0.62, 4, 0.4),    # mostly clean, rust in spots
 }
+
+
+def rust_sheet(seed: int = 4100) -> Image.Image:
+    """Steel eaten by rust over most of its face, as the reference's panels:
+    blotchy maroon-brown crust with grey steel showing through, pits, a few
+    drips. Tiles both ways; 384 texels, shown at 768 px (1 texel = 2 px)."""
+    size = 384
+    base = plate(seed, ()).resize((size, size), Image.Resampling.NEAREST)
+    image = Image.new("RGB", (size, size))
+    pixels, steel = image.load(), base.load()
+    big = PeriodicNoise(size, size, 64, seed + 1)
+    mid = PeriodicNoise(size, size, 24, seed + 2)
+    small = PeriodicNoise(size, size, 8, seed + 3)
+    fleck = PeriodicNoise(size, size, 3, seed + 4)
+    tone = PeriodicNoise(size, size, 40, seed + 5)
+    rng = random.Random(seed + 6)
+    # Dirtier than the edge strips: brown going grey, like old paint gone to rust.
+    palette = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(size):
+        for x in range(size):
+            cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
+            # About two thirds of the face is crust; the edge of a patch dissolves.
+            edge = cover + 0.16 + rng.uniform(-0.09, 0.09)
+            px = steel[x, y]
+            if edge > 0:
+                f = 0.65 * fleck.at(x, y) + 0.35 * small.at(x * 2, y * 2) + rng.uniform(-0.25, 0.25)
+                depth = min(1.0, edge / 0.35)
+                if f < -0.45:
+                    color = palette[0]
+                elif f < 0.05:
+                    color = palette[1]
+                elif f < 0.5:
+                    color = palette[2]
+                else:
+                    color = palette[3]
+                # Thin crust near the patch edge lets the steel through, and
+                # grey steel flecks show inside the crust too.
+                opacity = 0.4 + 0.45 * depth
+                if rng.random() < 0.12:
+                    opacity *= 0.35
+                pixels[x, y] = blend(px, color, opacity)
+                # Warmer and colder stretches of the crust, slowly.
+                pixels[x, y] = shade(pixels[x, y], 6 * tone.at(x, y))
+            else:
+                # Bare steel near rust is stained and darker.
+                stain = max(0.0, 1 + edge / 0.12)
+                pixels[x, y] = blend(px, palette[1], 0.25 * stain)
+    # Pits: dark dots all over, denser in the crust.
+    for _ in range(900):
+        x, y = rng.randrange(size), rng.randrange(size)
+        pixels[x, y] = blend(pixels[x, y], palette[0], rng.uniform(0.4, 0.8))
+    # Drips: short dark streaks running down.
+    for _ in range(26):
+        x0, y0 = rng.randrange(size), rng.randrange(size)
+        length = rng.randrange(6, 22)
+        for step in range(length):
+            yy = (y0 + step) % size
+            pixels[x0, yy] = blend(pixels[x0, yy], palette[0], 0.55 * (1 - step / length))
+    return image
 
 
 def tread() -> Image.Image:
@@ -459,6 +520,7 @@ def main() -> None:
         "hazard.png": hazard(),
         "grille.png": grille(),
         "noise.png": dust_noise(),
+        "rust-sheet.png": rust_sheet(),
     }
     frames = {name: plate_frame(*params) for name, params in FRAMES.items()}
     border = FRAME_BORDER
