@@ -54,3 +54,56 @@ export function rustStyle(seed: number, layers: 1 | 2 = 1): string {
   parts.push(`--plate-at: ${-pick(128) * 2}px ${-pick(128) * 2}px`)
   return parts.join('; ')
 }
+
+/**
+ * How rusted each side is: 0 clean, 1 rust in spots, 2 patchy, 3 thick,
+ * 4 crusted (two thick crusts on top of each other). Order: top, right,
+ * bottom, left. Hand-dealt so neighbours on the home grid never look alike:
+ * every card has its own heavy side and its own light (or clean) one.
+ * The top is never crusted (4): the serial number sits in that corner.
+ */
+const PROFILES: [number, number, number, number][] = [
+  [2, 0, 4, 1],
+  [1, 3, 4, 2],
+  [0, 2, 3, 4],
+  [3, 0, 1, 2],
+  [2, 4, 0, 1],
+  [3, 2, 4, 1],
+  [1, 0, 4, 3],
+  [3, 1, 0, 4],
+  [0, 4, 2, 1],
+  [2, 1, 4, 0],
+  [3, 4, 1, 0],
+  [1, 4, 3, 0],
+  [3, 2, 0, 1],
+  [0, 1, 3, 4],
+]
+
+/** Kinds by weight (see tools/gen_textures.py FRAMES): 5 spots, 3 stains, 2 patchy, 1 old crust, 4 mill scale. */
+const LIGHT = [5, 3]
+const HEAVY = [1, 4]
+
+/**
+ * A rust frame for one of many small plates in a row (the home grid): like
+ * {@link rustStyle}, but each side gets its own amount of rust from a profile
+ * picked by `index`, so the plates differ at a glance, not only in the
+ * position of their dents. `seed` still picks kinds and offsets.
+ */
+export function variedRustStyle(seed: number, index: number): string {
+  const next = random(seed)
+  const pick = (n: number) => Math.floor(next() * n)
+  const profile = PROFILES[index % PROFILES.length]!
+  const parts: string[] = []
+  ;(['t', 'r', 'b', 'l'] as const).forEach((side, i) => {
+    const level = profile[i]!
+    const first = level === 0 ? null : level === 1 ? LIGHT[pick(2)]! : level === 2 ? 2 : HEAVY[pick(2)]!
+    const second = level === 4 ? HEAVY.find((k) => k !== first)! : null
+    parts.push(`--rust-${side}: ${first ? `var(--rust-${first}-${side})` : 'none'}`)
+    parts.push(`--rust-o${side}: ${-pick(STRIP / 2) * 2}px`)
+    parts.push(`--rust-${side}2: ${second ? `var(--rust-${second}-${side})` : 'none'}`)
+    parts.push(`--rust-o${side}2: ${-pick(STRIP / 2) * 2}px`)
+  })
+  parts.push(`--plate-tx: var(${SHEETS[pick(SHEETS.length)]})`)
+  parts.push(`--plate-at: ${-pick(128) * 2}px ${-pick(128) * 2}px`)
+  return parts.join('; ')
+}

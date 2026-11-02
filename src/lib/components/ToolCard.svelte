@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import Icon from './Icon.svelte'
-  import { rustStyle, seedOf } from '../rust'
+  import { seedOf, variedRustStyle } from '../rust'
   import { t } from '../i18n/index.svelte'
   import { TOOL_META } from '../tools/registry'
   import type { ToolId, ToolInfo } from '../types'
@@ -36,7 +36,7 @@
   class:dimmed
   class:highlighted
   class:planned={status === 'planned'}
-  style={rustStyle(seedOf(id))}
+  style={variedRustStyle(seedOf(id), index)}
   style:--i={index}
   onclick={() => onopen(id)}
 >
