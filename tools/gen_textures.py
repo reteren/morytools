@@ -265,29 +265,25 @@ FRAMES = {
 }
 
 
-def rust_surface(width: int, height: int, seed: int, density: float) -> Image.Image:
-    """Steel eaten by rust, as the reference's panels: blotchy maroon-brown
-    crust with grey steel showing through, pits, a few drips. Pixel-dithered on
-    purpose (author, 2.0.5: the flat "stylised" try looked cartoonish; the
-    grainy crust is the look). The one recipe for the rack and, since 2.1.0,
-    every girder, so they share their detail. Tiles both ways at 1 texel = 2 px;
-    `width` should be a multiple of 384 so the steel underneath tiles too."""
-    sheet = plate(seed, ()).resize((384, 384), Image.Resampling.NEAREST)
-    base = Image.new("RGB", (width, height))
-    for ox in range(0, width, 384):
-        base.paste(sheet.crop((0, 0, 384, min(384, height))), (ox, 0))
-    image = Image.new("RGB", (width, height))
+def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
+    """Steel eaten by rust over most of its face, as the reference's panels:
+    blotchy maroon-brown crust with grey steel showing through, pits, a few
+    drips. Pixel-dithered on purpose (author, 2.0.5: the flat "stylised" try looked
+    cartoonish; the grainy crust is the look). Tiles both ways; 384 texels, shown at 768 px (1 texel = 2 px)."""
+    size = 384
+    base = plate(seed, ()).resize((size, size), Image.Resampling.NEAREST)
+    image = Image.new("RGB", (size, size))
     pixels, steel = image.load(), base.load()
-    big = PeriodicNoise(width, height, 64, seed + 1)
-    mid = PeriodicNoise(width, height, 24, seed + 2)
-    small = PeriodicNoise(width, height, 8, seed + 3)
-    fleck = PeriodicNoise(width, height, 3, seed + 4)
-    tone = PeriodicNoise(width, height, 40, seed + 5)
+    big = PeriodicNoise(size, size, 64, seed + 1)
+    mid = PeriodicNoise(size, size, 24, seed + 2)
+    small = PeriodicNoise(size, size, 8, seed + 3)
+    fleck = PeriodicNoise(size, size, 3, seed + 4)
+    tone = PeriodicNoise(size, size, 40, seed + 5)
     rng = random.Random(seed + 6)
     # Dirtier than the edge strips: brown going grey, like old paint gone to rust.
     palette = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
-    for y in range(height):
-        for x in range(width):
+    for y in range(size):
+        for x in range(size):
             cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
             # Most of the face is crust (author: more rust), steel shows in islands;
             # the edge of a patch dissolves.
@@ -317,45 +313,16 @@ def rust_surface(width: int, height: int, seed: int, density: float) -> Image.Im
                 stain = max(0.0, 1 + edge / 0.12)
                 pixels[x, y] = blend(px, palette[1], 0.25 * stain)
     # Pits: dark dots all over, denser in the crust.
-    for _ in range(round(900 * width * height / (384 * 384))):
-        x, y = rng.randrange(width), rng.randrange(height)
+    for _ in range(900):
+        x, y = rng.randrange(size), rng.randrange(size)
         pixels[x, y] = blend(pixels[x, y], palette[0], rng.uniform(0.4, 0.8))
     # Drips: short dark streaks running down.
-    for _ in range(26 if height >= 64 else 0):
-        x0, y0 = rng.randrange(width), rng.randrange(height)
+    for _ in range(26):
+        x0, y0 = rng.randrange(size), rng.randrange(size)
         length = rng.randrange(6, 22)
         for step in range(length):
-            yy = (y0 + step) % height
+            yy = (y0 + step) % size
             pixels[x0, yy] = blend(pixels[x0, yy], palette[0], 0.55 * (1 - step / length))
-    return image
-
-
-def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
-    """The rack's face: 384 texels square, shown at 768 px."""
-    return rust_surface(384, 384, seed, density)
-
-
-def girder(depth: int, density: float, seed: int) -> Image.Image:
-    """A girder cut from the same rusted steel as the rack (2.1.0: the
-    girders had their own flat rows and salt-and-pepper rust, which never
-    matched the background). Only light shapes it: a lit top edge, the web,
-    a dark underside and outline. 384 texels long, shown at 768 px."""
-    image = rust_surface(384, depth, seed, density)
-    pixels = image.load()
-    def light(y: int) -> float:
-        if y == 0:
-            return 44
-        if y == 1:
-            return 20
-        if y == depth - 1:
-            return -78
-        if y == depth - 2:
-            return -26
-        # The web: a slight fall of light from top to bottom.
-        return 8 - 18 * (y - 2) / max(1, depth - 4)
-    for y in range(depth):
-        for x in range(384):
-            pixels[x, y] = shade(pixels[x, y], light(y))
     return image
 
 
@@ -414,6 +381,39 @@ def well() -> Image.Image:
     return image
 
 
+def beam_h() -> Image.Image:
+    """A girder, 5 texels high: lit top edge, body, dark underside. Heavily
+    rusted since 2.0.6 (author: "the girders much rustier"): grainy, dithered
+    crust over about two thirds of its length, thicker on the body than on the
+    lit edge. 192 texels long, so the crust does not repeat every few rivets."""
+    width = 192
+    image = Image.new("RGB", (width, 5))
+    pixels = image.load()
+    noise = PeriodicNoise(width, 8, 8, 4401)
+    cover = PeriodicNoise(width, 8, 24, 4403)
+    fine = PeriodicNoise(width, 8, 6, 4404)
+    # Each row gets its own run of crust, so a girder seen end-on is not striped.
+    rowwise = PeriodicNoise(width, 8, 12, 4405)
+    rng = random.Random(4402)
+    rows = ((205, 201, 193), (145, 141, 134), (123, 119, 113), (101, 98, 92), (43, 42, 40))
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(5):
+        for x in range(width):
+            amount = 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4)
+            color = shade(rows[y], amount)
+            # The lit edge flakes less; the underside is mostly crust.
+            bias = (-0.25, 0.1, 0.18, 0.22, 0.05)[y]
+            c = 0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y) + bias + rng.uniform(-0.18, 0.18)
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == 4:
+                    tone = blend(tone, rows[4], 0.45)
+                color = blend(color, tone, min(0.9, 0.5 + c))
+            pixels[x, y] = color
+    return image
+
+
 # The halos use the sheet's own muted palette (author: the brighter, redder
 # try was wrong, "I liked the old colours"): the accent comes from density.
 HALO_RUST = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
@@ -464,6 +464,71 @@ def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
             f = rng.random()
             tone = HALO_RUST[0] if f < 0.2 else HALO_RUST[1] if f < 0.55 else HALO_RUST[2] if f < 0.85 else HALO_RUST[3]
             pixels[x, y] = (*tone, 235)
+    return image
+
+
+def frame_h() -> Image.Image:
+    """The girder round the window (2.0.7): 8 texels deep, shown at 2 px per
+    texel like every other texture, so it is a real heavier girder rather than
+    the 5-texel beam blown up. Lit top, a broad body, dark underside; grainy
+    dithered crust over most of it, each row with its own runs. 192 long."""
+    width, depth = 192, 8
+    image = Image.new("RGB", (width, depth))
+    pixels = image.load()
+    noise = PeriodicNoise(width, 8, 8, 4501)
+    cover = PeriodicNoise(width, 8, 24, 4503)
+    fine = PeriodicNoise(width, 8, 6, 4504)
+    rowwise = PeriodicNoise(width, 8, 12, 4505)
+    rng = random.Random(4502)
+    rows = ((214, 210, 202), (176, 172, 165), (150, 146, 139), (138, 134, 127),
+            (126, 122, 116), (112, 108, 102), (86, 83, 78), (43, 42, 40))
+    bias = (-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05)
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(depth):
+        for x in range(width):
+            color = shade(rows[y], 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
+            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
+                 + bias[y] + rng.uniform(-0.18, 0.18))
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == depth - 1:
+                    tone = blend(tone, rows[-1], 0.45)
+                color = blend(color, tone, min(0.9, 0.5 + c))
+            pixels[x, y] = color
+    return image
+
+
+def frame_top() -> Image.Image:
+    """The top girder of the window, which is also its title bar (2.0.9): 14
+    texels deep (28 px), a lit top edge, a broad flat web the name and the
+    window buttons sit on, a dark underside. Less rust than the other
+    girders, mostly along the edges, so the web stays readable. 192 long."""
+    width, depth = 192, 14
+    image = Image.new("RGB", (width, depth))
+    pixels = image.load()
+    noise = PeriodicNoise(width, 16, 8, 4601)
+    cover = PeriodicNoise(width, 16, 24, 4603)
+    fine = PeriodicNoise(width, 16, 6, 4604)
+    rowwise = PeriodicNoise(width, 16, 12, 4605)
+    rng = random.Random(4602)
+    rows = [(214, 210, 202), (182, 178, 171)]
+    rows += [shade((150, 146, 139), -2.2 * i) for i in range(10)]
+    rows += [(92, 89, 84), (43, 42, 40)]
+    bias = [-0.15, -0.2] + [-0.42] * 3 + [-0.5] * 4 + [-0.38] * 3 + [0.12, 0.0]
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(depth):
+        for x in range(width):
+            color = shade(rows[y], 3.0 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
+            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
+                 + bias[y] + rng.uniform(-0.18, 0.18))
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == depth - 1:
+                    tone = blend(tone, rows[-1], 0.45)
+                color = blend(color, tone, min(0.85, 0.45 + c))
+            pixels[x, y] = color
     return image
 
 
@@ -575,8 +640,7 @@ def preview(images: dict[str, Image.Image]) -> Image.Image:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    # Every girder from the rack's own rusted steel (2.1.0).
-    horizontal = girder(5, 0.2, 4400)
+    horizontal = beam_h()
     images = {
         # Clean steel: rust lives on the edges (the rust strips), never as dots over the plate.
         "plate.png": plate(1100, ()),
@@ -595,9 +659,9 @@ def main() -> None:
         "rust-sheet.png": rust_sheet(density=0.02),
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
-        "frame-h.png": girder(8, 0.3, 4500),
-        "frame-top.png": girder(14, -0.08, 4600),
-        "frame-v.png": girder(8, 0.3, 4500).transpose(Image.Transpose.ROTATE_90),
+        "frame-h.png": frame_h(),
+        "frame-top.png": frame_top(),
+        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
     frames = {name: plate_frame(*params) for name, params in FRAMES.items()}
     border = FRAME_BORDER

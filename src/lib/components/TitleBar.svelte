@@ -90,7 +90,7 @@
     gap: 8px;
     height: 28px; /* 14 texels × 2 px */
     padding: 0 6px 2px;
-    background: var(--tx-frame-top) 0 0 / 768px 28px repeat-x var(--steel-3);
+    background: var(--tx-frame-top) 0 0 / 384px 28px repeat-x var(--steel-3);
     user-select: none;
     -webkit-user-select: none;
   }
