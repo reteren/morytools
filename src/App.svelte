@@ -208,6 +208,13 @@
     background-size: 384px var(--frame);
   }
 
+  /* TEST (2.1.5, author): the window without its side and bottom girders,
+     to see how it looks. To bring them back, delete this rule. */
+  .beam-v.frame,
+  .beam-h.frame {
+    display: none;
+  }
+
   .page {
     position: relative;
     flex: 1;
