@@ -257,14 +257,14 @@ a {
 .beam-h {
   height: var(--beam);
   background-image: var(--tx-beam-h);
-  background-size: 384px var(--beam); /* 192 texels × 2 px */
+  background-size: 768px var(--beam); /* 384 texels × 2 px */
   background-repeat: repeat-x;
 }
 
 .beam-v {
   width: var(--beam);
   background-image: var(--tx-beam-v);
-  background-size: var(--beam) 384px;
+  background-size: var(--beam) 768px;
   background-repeat: repeat-y;
 }
 
