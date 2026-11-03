@@ -3,6 +3,7 @@ Needs Pillow and numpy."""
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from pathlib import Path
@@ -724,6 +725,81 @@ def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
     return to_image(surface(c, light, temperature_map(size, size, seed + 5)), alpha)
 
 
+LAYOUT = Path(__file__).resolve().parent / "home-layout.json"
+
+
+def home_rack(seed: int = 4100) -> Image.Image:
+    """The home rack baked in one piece (2.2.2), for the fixed window: iron,
+    the sheet's own rust patches, rust gathering round every button and in
+    from the frame, all as one corrosion field.
+
+    The author: the rust round the buttons was tied to the buttons, not to the
+    interface: it was a small nine-slice (halo-out) stretched round each card,
+    so it stopped in a straight line where the image ended, showed seams where
+    it repeated and stepped where two halos overlapped. The window has a fixed
+    size now, so the layout is known (tools/home-layout.json, measured by
+    tools/measure_home.mjs) and the rust can simply be painted where it is.
+    Halos join by a soft union (1 - product of what each leaves clean), so
+    where two meet they thicken smoothly instead of stepping.
+
+    Drawn at 1 px per texel and halved like the other surfaces."""
+    layout = json.loads(LAYOUT.read_text(encoding="utf-8"))
+    w, h = round(layout["rack"]["w"]), round(layout["rack"]["h"])
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    light = iron_light(w, h, seed, level=0.46)
+    temp = temperature_map(w, h, seed + 7)
+
+    # The sheet's own patches, as on the old tiled sheet (density 0.02).
+    cover = (0.55 * noise(w, h, 128, seed + 1) + 0.32 * noise(w, h, 48, seed + 2)
+             + 0.18 * noise(w, h, 16, seed + 3) + 0.02)
+    sheet = np.clip((cover + 0.22) / 0.7 + 0.08 * noise(w, h, 6, seed + 4), 0, 1)
+
+    # Irregular reach: the rust front wanders at two scales.
+    wander = 1 + 0.35 * noise(w, h, 40, seed + 9) + 0.15 * noise(w, h, 12, seed + 10)
+    clump = noise(w, h, 32, seed + 11)
+    reach = 40.0  # px: as far as the old halos reached
+    parts = []
+    for card in layout["cards"]:
+        x0, y0 = card["x"], card["y"]
+        x1, y1 = x0 + card["w"], y0 + card["h"]
+        dx = np.maximum(np.maximum(x0 - xx, xx - x1), 0)
+        dy = np.maximum(np.maximum(y0 - yy, yy - y1), 0)
+        d = np.hypot(dx, dy) * wander
+        # Rust gathers in the corners a little.
+        corner = (dx > 0) & (dy > 0)
+        s = np.clip(1 - d / reach, 0, 1) ** 1.5 * np.where(corner, 1.15, 1.0)
+        parts.append(s * (0.8 + 0.3 * clump))
+    # In from the frame, thickest at it, more in the corners.
+    ex = np.minimum(xx, w - 1 - xx) * wander
+    ey = np.minimum(yy, h - 1 - yy) * wander
+    frame = np.clip(np.clip(1 - ex / reach, 0, 1) + np.clip(1 - ey / reach, 0, 1), 0, 1) ** 1.5
+    parts.append(frame * (0.85 + 0.3 * clump))
+    parts.append(sheet)
+    # Smooth maximum: where two halos (or a halo and a patch) meet the rust
+    # is as thick as the thicker one, rounded off, never stepped and never
+    # piled up as a sum (2.2.2 first try: a union crusted every gap).
+    k = 14.0
+    stack = np.clip(np.stack(parts), 0, 1)
+    c = np.log(np.exp(k * stack).sum(0)) / k - np.log(len(parts)) / k * 0.0
+    c = np.clip(c - 0.06, 0, 1)
+    c = np.clip(c + 0.1 * noise(w, h, 6, seed + 12) * smoothstep(c / 0.3) + 0.12 * grain((h, w), seed + 5), 0, 1)
+    # Runs: rust running down out of the thicker patches.
+    rng = random.Random(seed + 6)
+    for _ in range(70):
+        x0, y0 = rng.randrange(w), rng.randrange(h)
+        if c[y0, x0] < 0.5:
+            continue
+        length = rng.randrange(14, 48)
+        for step in range(length):
+            y = y0 + step
+            if y >= h:
+                break
+            for x in (x0, min(w - 1, x0 + 1)):
+                c[y, x] = max(c[y, x], c[y0, x0] - 0.55 * step / length)
+    rust_mottle = 0.12 * grain((h, w), seed + 8) * np.clip(c * 2, 0, 1)
+    return to_image(surface(c, 0.2 + 0.7 * light + rust_mottle, temp))
+
+
 def tread() -> Image.Image:
     """Dark iron checker (diamond) plate for recesses: short raised bars, alternating
     direction in a checkerboard, each with a lit upper edge and a cast shadow."""
@@ -923,6 +999,8 @@ def main() -> None:
         # Lighter in the open (2.0.8): the crust gathers at the frame and round
         # the buttons through the halos below.
         "rust-sheet.png": rust_sheet(density=0.02),
+        # The home rack, baked for the fixed window (2.2.2).
+        "rack-home.png": home_rack(),
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
@@ -934,7 +1012,7 @@ def main() -> None:
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).
-    surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-top", "rust-sheet", "halo-"))]
+    surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-top", "rust-sheet", "halo-", "rack-home"))]
     for name in surfaces:
         images[name] = halved(images[name])
     frames = {name: halved(plate_frame(*params)) for name, params in FRAMES.items()}

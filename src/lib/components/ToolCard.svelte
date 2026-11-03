@@ -33,7 +33,6 @@
 
 <!-- The slot carries the rust that gathers round the button (under all buttons). -->
 <div class="slot">
-<span class="halo" aria-hidden="true"></span>
 <button
   class="card plate rusted"
   class:dimmed
@@ -71,17 +70,6 @@
   .slot {
     position: relative;
     display: grid;
-  }
-
-  /* Rust gathering round the button: thick and saturated at its edge, thinning
-     out in a dithered gradient. Neighbours' halos meet in the gaps. */
-  .halo {
-    position: absolute;
-    inset: -40px;
-    z-index: 0;
-    border: 40px solid transparent;
-    border-image: var(--tx-halo-out) 20 / 40px round;
-    pointer-events: none;
   }
 
   .card {

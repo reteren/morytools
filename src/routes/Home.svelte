@@ -126,36 +126,23 @@
   /* The cabinet the modules are bolted onto: steel eaten by rust over most of
      its face, as the reference's panels (2.0.2). The cards stay steel, so only
      they, their text and their buttons are clean. */
-  /* The rack is its own stacking context: the rust halos (z 0) sit over its
-     face and under every button (z 1). */
   .rack {
     isolation: isolate;
   }
 
-  /* Rust thickest at the frame, thinning towards the open middle. */
-  .rack::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    border: 40px solid transparent;
-    border-image: var(--tx-halo-in) 20 / 40px round;
-    pointer-events: none;
-  }
-
-  /* The halos reach past the grid; clip them close by so they never make the
-     rack scroll. */
   .grid {
     position: relative;
     z-index: 1;
-    overflow: clip;
-    overflow-clip-margin: 12px;
   }
 
+  /* The window has a fixed size (2.2.2), so the rack is one baked picture:
+     iron, its rust patches, rust gathered round every button and in from the
+     frame, painted as one field (tools/gen_textures.py home_rack, layout from
+     tools/home-layout.json). No nine-slice halos: they stopped in straight
+     lines and stepped where they met (author). */
   .rack.rusted {
     background:
-      var(--rust-layers),
-      var(--tx-rust-sheet) var(--plate-at, 0 0) / 768px 768px,
+      var(--tx-rack-home) 0 0 / 100% 100% no-repeat,
       var(--steel-3);
     /* The rust is darkest where the plate meets the girders and lightens
        towards the middle: it creeps in from the frame. */

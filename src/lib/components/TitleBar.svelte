@@ -2,12 +2,12 @@
   The window's own frame (D-047), and since 2.0.9 the top girder of the
   window frame itself: the name and the window buttons sit on the girder's
   web, with a few rivets between them. The system title bar is off
-  (`decorations: false`), so this strip drags the window, toggles maximize on
-  double-click (both through `data-tauri-drag-region`, which keeps Windows
-  Snap) and carries the window buttons.
+  (`decorations: false`), so this strip drags the window (through
+  `data-tauri-drag-region`) and carries the window buttons. Since 2.2.2 the
+  window has one fixed size (the design is drawn for it), so there is no
+  maximize button and the window cannot be resized.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
   import { getCurrentWindow } from '@tauri-apps/api/window'
 
   import appIcon from '../../assets/app-icon.png'
@@ -15,25 +15,6 @@
   import { navigate } from '../stores/app.svelte'
 
   const win = getCurrentWindow()
-  let maximized = $state(false)
-
-  onMount(() => {
-    let disposed = false
-    let unlisten: (() => void) | undefined
-    const sync = async () => {
-      const m = await win.isMaximized()
-      if (!disposed) maximized = m
-    }
-    void sync()
-    void win.onResized(() => void sync()).then((fn) => {
-      if (disposed) fn()
-      else unlisten = fn
-    })
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  })
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
@@ -57,21 +38,6 @@
     <span class="gap" aria-hidden="true"></span>
     <button class="tb-btn" onclick={() => void win.minimize()} aria-label={t('window.minimize')} title={t('window.minimize')}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 7h6v1h-6z" /></svg>
-    </button>
-    <button
-      class="tb-btn"
-      onclick={() => void win.toggleMaximize()}
-      aria-label={t(maximized ? 'window.restore' : 'window.maximize')}
-      title={t(maximized ? 'window.restore' : 'window.maximize')}
-    >
-      {#if maximized}
-        <svg viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M3 1h6v6h-2v-1h1v-4h-4v1h-1z" />
-          <path d="M1 3h6v6h-6zM2 5v3h4v-3z" fill-rule="evenodd" />
-        </svg>
-      {:else}
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1h8v8h-8zM2 3v5h6v-5z" fill-rule="evenodd" /></svg>
-      {/if}
     </button>
     <button class="tb-btn close" onclick={() => void win.close()} aria-label={t('window.close')} title={t('window.close')}>
       <svg viewBox="0 0 10 10" aria-hidden="true">

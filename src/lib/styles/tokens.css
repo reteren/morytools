@@ -52,6 +52,7 @@
   --tx-plate-3: url('../../assets/foundry/plate-3.png');
   /* Steel eaten by rust over most of its face (the home rack, 2.0.2). */
   --tx-rust-sheet: url('../../assets/foundry/rust-sheet.png');
+  --tx-rack-home: url('../../assets/foundry/rack-home.png'); /* baked for the fixed window */
   /* Rust gathering round a button / inside the frame: nine-slices, `20 / 40px`. */
   --tx-halo-out: url('../../assets/foundry/halo-out.png');
   --tx-halo-in: url('../../assets/foundry/halo-in.png');
