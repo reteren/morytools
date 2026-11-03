@@ -47,7 +47,7 @@
   <div class="beam-h"></div>
 
   <div class="rack plate rusted" style={rustStyle(seedOf('rack'), 2)}>
-    <div class="door" aria-hidden="true"></div>
+    <div class="bay" aria-hidden="true"><div class="door"></div></div>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -142,10 +142,21 @@
      of the rack, which clips it. It replaces the cards bolting on one by one
      from the top left. pointer-events: none, so a click is never lost to it.
      Texture: tools/gen_textures.py garage_door, the rack's size (fixed window). */
-  .door {
+  /* The door runs in its own bay, which clips it (2.2.6). Clipped by the rack
+     itself, its tug down and its shadow poked 2 px past the rack's bottom for
+     a frame: the rack (overflow: auto) grew a scrollbar, lost 14 px of width
+     and everything jumped left and back (author: "a half-frame jump left"). */
+  .bay {
     position: absolute;
     inset: 0;
     z-index: 2;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .door {
+    position: absolute;
+    inset: 0;
     background: var(--tx-garage-door) 0 0 / 100% 100% no-repeat var(--steel-3);
     box-shadow: 0 6px 0 color-mix(in srgb, var(--steel-0) 55%, transparent);
     pointer-events: none;
@@ -166,12 +177,12 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .door {
+    .bay {
       display: none;
     }
   }
 
-  :global(.reduced-motion) .door {
+  :global(.reduced-motion) .bay {
     display: none;
   }
 
