@@ -196,36 +196,27 @@
     min-height: 0;
   }
 
-  /* Round iron bars (2.2.0) rusting on the edge that meets the page, with
-     rust gathered in the four corners: the corner stains are layers over
-     the ends of the bars (2.2.1). 2 px per texel. */
+  /* The frame below the title bar is one picture (2.2.4): one round iron tube
+     down the left, round the bottom and up the right, so its sheen, tint and
+     rust run on through the joints. Each girder shows its own part of it:
+     1180 × 782 px = the window minus the title bar, 2 px per texel
+     (tools/gen_textures.py frame_whole, layout in tools/home-layout.json). */
+  .beam-v.frame,
+  .beam-h.frame {
+    background: var(--tx-frame) left top / 1180px 782px no-repeat, var(--steel-2);
+  }
+
   .beam-v.frame {
     width: var(--frame);
-    background:
-      var(--tx-corner-lt) top / var(--frame) 96px no-repeat,
-      var(--tx-corner-lb) bottom / var(--frame) 96px no-repeat,
-      var(--tx-frame-v) 0 0 / var(--frame) 768px,
-      var(--steel-2);
   }
 
   .beam-v.frame.right {
-    background:
-      var(--tx-corner-rt) top / var(--frame) 96px no-repeat,
-      var(--tx-corner-rb) bottom / var(--frame) 96px no-repeat,
-      var(--tx-frame-v-r) 0 0 / var(--frame) 768px,
-      var(--steel-2);
+    background-position: right top;
   }
 
   .beam-h.frame {
     height: var(--frame);
-    /* Bends in both bottom corners: the side girders turn into this one (2.2.3). */
-    background:
-      var(--tx-elbow-bl) left top / var(--frame) var(--frame) no-repeat,
-      var(--tx-elbow-br) right top / var(--frame) var(--frame) no-repeat,
-      var(--tx-corner-bl) left top / 96px var(--frame) no-repeat,
-      var(--tx-corner-br) right top / 96px var(--frame) no-repeat,
-      var(--tx-frame-h) 0 0 / 768px var(--frame),
-      var(--steel-2);
+    background-position: left bottom;
   }
 
   .page {

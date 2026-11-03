@@ -699,6 +699,136 @@ def elbow(cx: float, cy: float, seed: int, size: int = 16) -> Image.Image:
     return to_image(colors, palette=BAR_PALETTE)
 
 
+def frame_whole(seed: int = 4501) -> Image.Image:
+    """The window frame below the title bar as one object (2.2.4): the left
+    girder, a bend, the bottom girder, a bend, the right girder, one round
+    iron tube drawn in one picture for the fixed window.
+
+    The author: the joints were worse than ever; make the frame one object and
+    make the joints soft, colours in the same tone family on both sides of a
+    joint. Until 2.2.3 the frame was pieces (side bars, bottom bar, bends,
+    corner stains), each with its own noise, sheen, rust and tint, so the
+    tone jumped at every joint.
+
+    Everything here is measured along the tube by one coordinate s (texels,
+    from the top of the left girder, round the bottom, up the right one) and
+    across it by a (0 at the edge that meets the page, 1 at the window edge).
+    All the along-the-bar variation (sheen drift, brushing, temperature, rust
+    front, stains) is drawn once on a straight strip of that length and read
+    back through (s, a), so nothing can jump at a joint. The light is the
+    girders' lit cylinder taken in 3D with the light (-0.55, -0.55, 0.835):
+    the left girder is lit on its outer side, the bottom and the right ones
+    on the side towards the page, as before, and the bends turn between them.
+    A bend's cross-sections follow a rounded square (|p|_4), so the bend fills
+    its corner square without a dark wedge. The joints get a light rust that
+    carries on through the bend from one girder into the next."""
+    layout = json.loads(LAYOUT.read_text(encoding="utf-8"))["frame"]
+    width = round(layout["w"]) // 2  # texels
+    side = round(layout["sideH"]) // 2
+    thick = round(layout["sideW"]) // 2
+    height = side + thick
+    # A bend turns round a centre inside the page (inner radius R0), so no
+    # point of the visible frame sits on the bend's axis, where the direction
+    # of the tube is undefined (2.2.4: with the centre at the inner corner the
+    # light and the s coordinate jumped in the texels round it).
+    r0 = 6
+    arc = (r0 + thick / 2) * np.pi / 2  # centreline length of a bend
+    straight_side = side - r0
+    straight_bottom = width - 2 * (thick + r0)
+    total = round(2 * straight_side + 2 * arc + straight_bottom)  # length of the tube along s
+    s_bottom = straight_side + arc  # where the bottom girder starts
+    s_right = s_bottom + straight_bottom + arc  # where the right girder starts (going up)
+
+    yy, xx = np.mgrid[0:height, 0:width].astype(float) + 0.5
+    s = np.full((height, width), np.nan)
+    a = np.zeros((height, width))
+    ox = np.zeros((height, width))
+    oy = np.zeros((height, width))
+    in_frame = (xx < thick) | (xx > width - thick) | (yy >= side)
+    yc = side - r0
+    for is_left in (True, False):
+        xc = thick + r0 if is_left else width - thick - r0
+        dx = (xc - xx) if is_left else (xx - xc)
+        dy = yy - yc
+        bend = in_frame & (dx > 0) & (dy > 0)
+        straight_v = in_frame & (dy <= 0) & ((xx < thick) if is_left else (xx > width - thick))
+        if is_left:
+            s[straight_v] = yy[straight_v]
+            a[straight_v] = ((thick - xx) / thick)[straight_v]
+            ox[straight_v] = -1
+        else:
+            s[straight_v] = (s_right + (yc - yy))[straight_v]
+            a[straight_v] = ((xx - (width - thick)) / thick)[straight_v]
+            ox[straight_v] = 1
+        dxp, dyp = np.maximum(dx, 0), np.maximum(dy, 0)
+        rho = (dxp ** 4 + dyp ** 4) ** 0.25  # rounded-square bend: it fills its corner
+        phi = np.arctan2(dyp, dxp) / (np.pi / 2)  # 0 on the side girder, 1 on the bottom one
+        s[bend] = (straight_side + phi * arc)[bend] if is_left else (s_bottom + straight_bottom + (1 - phi) * arc)[bend]
+        a[bend] = np.clip((rho - r0) / thick, 0, 1)[bend]
+        gx, gy = dxp ** 3, dyp ** 3
+        g = np.maximum(np.hypot(gx, gy), 1e-9)
+        ox[bend] = ((-gx if is_left else gx) / g)[bend]
+        oy[bend] = (gy / g)[bend]
+    flat = in_frame & (yy >= side) & (xx >= thick + r0) & (xx <= width - thick - r0)
+    s[flat] = (s_bottom + (xx - (thick + r0)))[flat]
+    a[flat] = ((yy - side) / thick)[flat]
+    oy[flat] = 1
+    tube = ~np.isnan(s)
+    s = np.where(tube, s, 0)
+
+    # Light across the tube, physically, from its local outward direction.
+    tc = 2 * np.clip(a, 0, 1) - 1
+    nz = np.sqrt(np.clip(1 - tc * tc, 0, 1))
+    lin = tc * (ox * -0.55 + oy * -0.55)
+    diffuse = np.clip(lin + nz * 0.835, 0, 1)
+    t_lit = -lin / 0.55
+    spec = np.exp(-(((t_lit + 0.42) / 0.16) ** 2))
+    bounce = 0.12 * np.exp(-(((t_lit - 0.7) / 0.14) ** 2))
+    edge = smoothstep((1 - np.abs(tc)) / 0.22)
+    across = (0.08 + 0.62 * diffuse + 0.32 * spec + bounce) * (0.35 + 0.65 * edge)
+
+    # Everything along the tube, drawn once on a straight strip and read back.
+    si = np.clip(np.round(s).astype(int), 0, total - 1)
+    ri = np.clip((a * thick).astype(int), 0, thick - 1)  # row 0 meets the page
+    detail = (0.08 * noise(total, thick, 90, seed + 1, thick * 4) + 0.05 * noise(total, thick, 24, seed + 2, thick)
+              + 0.025 * noise(total, thick, 6, seed + 6, thick / 3)
+              + iron_light(total, thick, seed + 3, level=0.0, contrast=0.45, sheen_amount=0.0))
+    temp_strip = np.clip(1.1 * temperature_map(total, thick, seed + 5), -1, 1)
+    rust_strip = frame_rust(total, thick, seed, joints=(0, straight_side + arc / 2, s_right - arc / 2, total))
+    light = across + detail[ri, si] + dither((height, width), seed + 4, 0.045)
+    colors = bar_shadow(bar_surface(rust_strip[ri, si], np.clip(light, 0, 1), temp_strip[ri, si]), light)
+    return to_image(colors, np.where(tube, 1.0, 0.0), palette=BAR_PALETTE)
+
+
+def frame_rust(length: int, depth: int, seed: int, joints: tuple[float, ...]) -> np.ndarray:
+    """Corrosion along the straightened frame tube (row 0 meets the page): the
+    girders' interface rust (2.2.1), a few rare stains of their own shape, and
+    a light rust round every joint that runs on through it from one girder to
+    the next, fading out along both (2.2.4). No runs: on a straightened tube
+    "down" differs from girder to girder."""
+    rows = np.arange(depth)[:, None]
+    s = np.arange(length)[None, :]
+    front = (7.0 + 2.6 * noise(length, 1, 48, seed + 10) + 1.6 * noise(length, 1, 14, seed + 11)
+             + 0.8 * noise(length, 1, 4, seed + 12))
+    near_joint = sum(np.exp(-(((s - j) / 26.0) ** 2)) for j in joints)
+    front = front + 4.0 * near_joint  # the rust reaches a little deeper at a joint
+    base = np.clip((front + 2 - rows) / (front + 2), 0, 1) ** 1.1 * 0.84
+    patches = (0.13 * noise(length, depth, 10, seed + 13, 4) + 0.1 * noise(length, depth, 3, seed + 14, 2)
+               + 0.06 * noise(length, depth, 30, seed + 15, depth))
+    c = np.clip(base + patches * smoothstep(base / 0.25), 0, 1)
+    # A light veil of rot over the whole cross-section at a joint.
+    c = np.maximum(c, 0.3 * near_joint * (0.85 + 0.3 * noise(length, depth, 8, seed + 16, 4)))
+    rng = random.Random(seed + 20)
+    yy, xx = np.mgrid[0:depth, 0:length]
+    for k in range(max(2, length // 260)):
+        cx, cy = rng.uniform(0, length), rng.uniform(depth * 0.25, depth * 0.75)
+        rx, ry = rng.uniform(1.5, 4.5), rng.uniform(1.0, 2.6)
+        peak = rng.uniform(0.45, 0.75)
+        r = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2) + 0.35 * noise(length, depth, 3, seed + 30 + k)
+        c = np.maximum(c, peak * smoothstep(1.2 - r))
+    return np.clip(c + 0.03 * grain((depth, length), seed + 7) * smoothstep(c / 0.1), 0, 1)
+
+
 def corners() -> dict[str, Image.Image]:
     """Rust in the four corners of the window frame, as overlays for the ends
     of the bars (CSS layers). Turned a quarter, a bar's x = 0 end is the
@@ -1043,12 +1173,9 @@ def main() -> None:
         "rack-home.png": home_rack(),
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
-        "frame-h.png": frame_h(),
+        # The whole frame below the title bar, one object (2.2.4).
+        "frame.png": frame_whole(),
         "frame-top.png": frame_top(),
-        # Side girders: their own bars, rusty edge towards the page (2.2.1).
-        "frame-v.png": frame_side(right=False),
-        "frame-v-r.png": frame_side(right=True),
-        **corners(),
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).
@@ -1064,6 +1191,9 @@ def main() -> None:
         images[f"rust-{index}-b.png"] = frame.crop((border, inner, inner, size))
         images[f"rust-{index}-l.png"] = frame.crop((0, border, border, inner))
         images[f"rust-{index}-r.png"] = frame.crop((inner, border, size, inner))
+    for pattern in ("frame-h.png", "frame-v*.png", "corner-*.png", "elbow-*.png"):
+        for stale in OUT.glob(pattern):
+            stale.unlink()
     for stale in OUT.glob("plate-frame*.png"):
         stale.unlink()
     for name, image in images.items():

@@ -1,5 +1,5 @@
 // Measure the home screen's layout at the fixed window size and write
-// tools/home-layout.json for gen_textures.py (the baked rust of the home rack).
+// tools/home-layout.json for gen_textures.py (the baked home rack and the one-piece frame).
 // Needs the review harness served by Vite on :1421 (npx vite --port 1421) and
 // Microsoft Edge. Run: node tools/measure_home.mjs
 import { spawn } from 'node:child_process'
@@ -52,12 +52,16 @@ const { result } = await send('Runtime.evaluate', {
       const b = c.getBoundingClientRect()
       return { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height }
     })
+    const side = document.querySelector('.beam-v.frame').getBoundingClientRect()
+    const bottom = document.querySelector('.beam-h.frame').getBoundingClientRect()
+    const frame = { x: side.left, y: side.top, w: bottom.width, sideH: side.height, sideW: side.width,
+      bottomH: bottom.height }
     return { window: { width: innerWidth, height: innerHeight }, rack: { w: r.width, h: r.height,
-      scroll: rack.scrollHeight > rack.clientHeight + 1 }, cards }
+      scroll: rack.scrollHeight > rack.clientHeight + 1 }, cards, frame }
   })()`,
 })
 const layout = result.value
 writeFileSync('tools/home-layout.json', JSON.stringify(layout, null, 1) + '\n')
-console.log(JSON.stringify({ window: layout.window, rack: layout.rack, cards: layout.cards.length }))
+console.log(JSON.stringify({ window: layout.window, rack: layout.rack, cards: layout.cards.length, frame: layout.frame }))
 ws.close()
 edge.kill()
