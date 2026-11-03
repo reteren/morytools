@@ -31,6 +31,9 @@
   const serial = $derived(String(index + 1).padStart(2, '0'))
 </script>
 
+<!-- The slot carries the rust that gathers round the button (under all buttons). -->
+<div class="slot">
+<span class="halo" aria-hidden="true"></span>
 <button
   class="card plate rusted"
   class:dimmed
@@ -62,9 +65,27 @@
   <span class="nameplate"><span class="name stamp">{t(`tool.${id}.name`)}</span></span>
   <span class="desc">{t(`tool.${id}.desc`)}</span>
 </button>
+</div>
 
 <style>
+  .slot {
+    position: relative;
+    display: grid;
+  }
+
+  /* Rust gathering round the button: thick and saturated at its edge, thinning
+     out in a dithered gradient. Neighbours' halos meet in the gaps. */
+  .halo {
+    position: absolute;
+    inset: -40px;
+    z-index: 0;
+    border: 40px solid transparent;
+    border-image: var(--tx-halo-out) 20 / 40px round;
+    pointer-events: none;
+  }
+
   .card {
+    z-index: 1;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -90,8 +111,8 @@
       var(--shadow-3);
     transition:
       filter var(--dur-fast) var(--ease-out),
-      transform var(--dur-fast) steps(2),
-      box-shadow var(--dur-fast) steps(2),
+      transform 90ms steps(3),
+      box-shadow 90ms steps(3),
       opacity var(--dur-med) var(--ease-out);
   }
 
@@ -106,21 +127,24 @@
   /* Hover lifts the plate off the rack: it moves up-left, the shadow grows. */
   .card:hover {
     filter: brightness(1.06);
-    transform: translate(-1px, -1px);
+    transform: translate(-2px, -2px);
     box-shadow:
       inset 2px 2px 0 var(--steel-5),
       inset 3px 3px 0 var(--steel-4),
       inset -2px -2px 0 var(--steel-1),
       inset -3px -3px 0 var(--steel-2),
       0 0 0 1px var(--steel-0),
-      4px 4px 0 color-mix(in srgb, var(--steel-0) 85%, transparent);
+      6px 6px 0 color-mix(in srgb, var(--steel-0) 80%, transparent);
   }
 
   /* Pressed: flush with the rack, the bevel turns inward. */
   .card:active {
-    transform: translate(2px, 2px);
+    transform: translate(3px, 3px);
+    filter: brightness(0.94);
+    transition-duration: 40ms;
     box-shadow:
-      inset 2px 2px 0 var(--steel-1),
+      inset 3px 3px 0 var(--steel-0),
+      inset 4px 4px 0 var(--steel-1),
       inset -2px -2px 0 var(--steel-4),
       0 0 0 1px var(--steel-0);
   }

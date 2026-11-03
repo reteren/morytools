@@ -265,7 +265,7 @@ FRAMES = {
 }
 
 
-def rust_sheet(seed: int = 4100) -> Image.Image:
+def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
     """Steel eaten by rust over most of its face, as the reference's panels:
     blotchy maroon-brown crust with grey steel showing through, pits, a few
     drips. Pixel-dithered on purpose (author, 2.0.5: the flat "stylised" try looked
@@ -287,7 +287,7 @@ def rust_sheet(seed: int = 4100) -> Image.Image:
             cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
             # Most of the face is crust (author: more rust), steel shows in islands;
             # the edge of a patch dissolves.
-            edge = cover + 0.34 + rng.uniform(-0.09, 0.09)
+            edge = cover + density + rng.uniform(-0.09, 0.09)
             px = steel[x, y]
             if edge > 0:
                 f = 0.65 * fleck.at(x, y) + 0.35 * small.at(x * 2, y * 2) + rng.uniform(-0.25, 0.25)
@@ -411,6 +411,59 @@ def beam_h() -> Image.Image:
                     tone = blend(tone, rows[4], 0.45)
                 color = blend(color, tone, min(0.9, 0.5 + c))
             pixels[x, y] = color
+    return image
+
+
+# The halos use the sheet's own muted palette (author: the brighter, redder
+# try was wrong, "I liked the old colours"): the accent comes from density.
+HALO_RUST = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+
+
+def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
+    """A nine-slice of rust gathering at an edge, for `border-image`.
+
+    outward=True: round a button, thickest at the button's edge and thinning
+    away from it (the middle, under the button, is empty).
+    outward=False: inside the window frame, thickest at the frame.
+
+    The thinning is a dithered gradient: each texel is crust or nothing, with
+    the odds falling with the distance, so it stays pixel art. Corners get
+    both edges' rust, as rust gathers in corners. Border 20 texels, middle
+    64 (shown at 2 px per texel: `20 / 40px`)."""
+    border, middle = 20, 64
+    size = 2 * border + middle
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    pixels = image.load()
+    rng = random.Random(seed + (0 if outward else 1))
+    clump = PeriodicNoise(middle, middle, 16, seed + 2)
+    for y in range(size):
+        for x in range(size):
+            if outward:
+                dx = max(border - x, x - (size - border - 1), 0)
+                dy = max(border - y, y - (size - border - 1), 0)
+                if dx == 0 and dy == 0:
+                    continue
+                near_x = 1 - dx / border if dx else 1.0
+                near_y = 1 - dy / border if dy else 1.0
+                strength = near_x * near_y if dx and dy else (near_x if dx else near_y)
+                # Corners: rust gathers where two edges meet.
+                if dx and dy:
+                    strength = min(1.0, strength * 1.35)
+            else:
+                dx, dy = min(x, size - 1 - x), min(y, size - 1 - y)
+                if dx >= border and dy >= border:
+                    continue
+                strength = max(0.0, 1 - dx / border) + max(0.0, 1 - dy / border)
+                strength = min(1.0, strength)
+            strength = max(0.0, strength) ** 1.9
+            u, v = (x - border) % middle, (y - border) % middle
+            # Never solid: even at the edge some steel shows between the flakes.
+            odds = strength * (0.62 + 0.3 * clump.at(u, v))
+            if rng.random() >= odds:
+                continue
+            f = rng.random()
+            tone = HALO_RUST[0] if f < 0.2 else HALO_RUST[1] if f < 0.55 else HALO_RUST[2] if f < 0.85 else HALO_RUST[3]
+            pixels[x, y] = (*tone, 235)
     return image
 
 
@@ -568,7 +621,11 @@ def main() -> None:
         "hazard.png": hazard(),
         "grille.png": grille(),
         "noise.png": dust_noise(),
-        "rust-sheet.png": rust_sheet(),
+        # Lighter in the open (2.0.8): the crust gathers at the frame and round
+        # the buttons through the halos below.
+        "rust-sheet.png": rust_sheet(density=0.02),
+        "halo-out.png": rust_halo(outward=True),
+        "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
         "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
