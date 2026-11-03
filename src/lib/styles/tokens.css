@@ -7,19 +7,19 @@
   color-scheme: dark;
 
   /* ---- steel ---------------------------------------------------------- */
-  --steel-0: #2b2a28; /* outline, deepest shadow */
-  --steel-1: #4a4844; /* bevel shadow */
-  --steel-2: #6e6b66;
-  --steel-3: #86827c; /* plate */
-  --steel-4: #a8a49d; /* bevel light */
-  --steel-5: #cfcbc3; /* specular edge */
+  --steel-0: #2a2321; /* outline, deepest shadow: near-black, a little red */
+  --steel-1: #4e4a4c; /* bevel shadow, stamped small text */
+  --steel-2: #6b6b6a;
+  --steel-3: #8f8f8d; /* plate */
+  --steel-4: #b7b7b7; /* bevel light */
+  --steel-5: #d1d0cf; /* specular edge */
 
   /* ---- rust ----------------------------------------------------------- */
-  /* Muted maroon-brown since 2.0.2, as the reference skin. */
-  --rust-0: #3a2420;
-  --rust-1: #5c3a32;
-  --rust-2: #7a5246;
-  --rust-3: #98705f;
+  /* The author's palette (2026-11-03): iron rots grey-brown before it rusts. */
+  --rust-0: #34110b; /* dark crust */
+  --rust-1: #51271b;
+  --rust-2: #785d4c; /* rust */
+  --rust-3: #8c8074; /* rotting iron */
 
   /* ---- wells: the dark inset displays where work and light text live -- */
   --well-0: #2e2e2b;

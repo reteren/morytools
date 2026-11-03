@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import math
 import random
 from pathlib import Path
@@ -10,32 +11,137 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 OUT = Path(__file__).resolve().parents[1] / "src" / "assets" / "foundry"
-STEEL = (134, 130, 124)
 WELL = (63, 63, 59)
-# Muted, brown-maroon rust like the Winamp reference skin (2.0.2): low saturation, no orange.
-RUST = ((60, 38, 34), (98, 60, 52), (126, 84, 72), (152, 114, 100))
+
+Color = tuple[int, int, int]
 
 
 def clamp(value: float) -> int:
     return max(0, min(255, round(value)))
 
 
-def shade(color: tuple[int, int, int], amount: float) -> tuple[int, int, int]:
+def shade(color: Color, amount: float) -> Color:
     return tuple(clamp(channel + amount) for channel in color)
 
 
-def blend(a: tuple[int, int, int], b: tuple[int, int, int], opacity: float) -> tuple[int, int, int]:
+def blend(a: Color, b: Color, opacity: float) -> Color:
     return tuple(clamp(x * (1 - opacity) + y * opacity) for x, y in zip(a, b))
 
 
-class PeriodicNoise:
-    """Bilinear value noise whose sample lattice wraps in both directions."""
 
-    def __init__(self, width: int, height: int, grid: int, seed: int):
+# ---- palette (author, 2026-11-03) -------------------------------------------
+# The author's approximate colours, each widened by three nearby shades. Every
+# texture picks its texels from these pools, so the whole skin shares one
+# palette. Reference breakdown: docs/FOUNDRY-REFERENCE.md.
+
+def hex_color(value: str) -> Color:
+    value = value.lstrip("#")
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def luma(color: Color) -> float:
+    r, g, b = color
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255
+
+
+def with_lightness(color: Color, delta: float) -> Color:
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in color))
+    r, g, b = colorsys.hls_to_rgb(h, max(0.0, min(1.0, l + delta)), s)
+    return clamp(r * 255), clamp(g * 255), clamp(b * 255)
+
+
+def widen(colors: list[str], step: float) -> list[Color]:
+    """Each colour plus three shades: a step darker, a step lighter, and halfway
+    to the next colour by lightness. Sorted dark to light, duplicates dropped."""
+    base = sorted({hex_color(c) for c in colors}, key=luma)
+    out: set[Color] = set()
+    for i, color in enumerate(base):
+        neighbour = base[min(i + 1, len(base) - 1)]
+        out.update({color, with_lightness(color, -step), with_lightness(color, step),
+                    blend(color, neighbour, 0.5)})
+    return sorted(out, key=luma)
+
+
+RUST_DARK = widen(["#321915", "#2b0e0a", "#51271b", "#290200", "#34110b", "#461c10", "#4c2111"], 0.025)
+RUST_MID = widen(["#795d52", "#785d4c", "#644435", "#563927", "#503721", "#7c5f51", "#71604e",
+                  "#563c2f", "#655234"], 0.03)
+# "Rotting" iron: light rust, almost the iron's own grey, where corrosion starts.
+RUST_ROT = widen(["#584c40", "#5f4e44", "#857a68", "#8c8074", "#897b72", "#8b7f6f", "#95897d",
+                  "#756b6a", "#716664", "#72655d", "#767062", "#92756d"], 0.03)
+IRON_DARK_HEX = ["#6d6f6a", "#605d56", "#64615c", "#6b6b6a", "#696562", "#7d7772", "#5f595d", "#666867"]
+IRON_LIGHT_HEX = ["#b7b7b7", "#c7c5c4", "#d1d0cf", "#c4c4c4", "#a6a6a4", "#989da0", "#bfbdc0"]
+# The author's darks stop at #7d7772 and the lights start at #989da0: two
+# bridging greys keep the iron from jumping between the two families.
+IRON = widen(IRON_DARK_HEX + IRON_LIGHT_HEX + ["#86888a", "#8f8f8d"], 0.03)
+IRON_DARK = [c for c in IRON if luma(c) < 0.47]
+IRON_LIGHT = [c for c in IRON if luma(c) >= 0.6]
+# Outline and the deepest shadow: near-black with a little red in it, never #000.
+SOOT = ((24, 14, 12), (34, 24, 21), (46, 38, 34))
+
+# The corrosion ladder: clean iron -> rotting iron -> rust -> dark crust.
+LADDER = (RUST_ROT, RUST_MID, RUST_DARK)
+# Where each stage starts on the 0..1 corrosion scale.
+ROT_FROM, RUST_FROM, CRUST_FROM = 0.16, 0.52, 0.8
+
+
+def pick(pool: list[Color], light: float, rng: random.Random, spread: float = 0.9) -> Color:
+    """A colour from a dark-to-light pool at relative lightness `light` (0..1),
+    stochastically dithered between the two nearest entries, with a little
+    sideways jitter so neighbouring texels of one tone differ in hue."""
+    position = max(0.0, min(1.0, light)) * (len(pool) - 1) + rng.uniform(-spread, spread)
+    index = math.floor(position)
+    if rng.random() < position - index:
+        index += 1
+    return pool[max(0, min(len(pool) - 1, index))]
+
+
+def corrosion(c: float, light: float, rng: random.Random) -> tuple[int, Color | None, float]:
+    """Where a texel sits on the ladder.
+
+    c 0..1: 0 clean iron, ~0.33 rotting, ~0.66 rust, 1 dark crust. The stage
+    boundaries are dithered so one stage fades into the next texel by texel.
+    Returns (stage, colour, tint): stage 0 is iron, which the caller keeps,
+    optionally greyed towards rot by `tint` (0..1) when corrosion is coming.
+    """
+    c = max(0.0, min(1.0, c)) + rng.uniform(-0.12, 0.12)
+    # Rot gets the widest span on purpose (author: iron must not turn brown at
+    # once, it rots first and only then rusts).
+    if c < ROT_FROM:
+        tint = max(0.0, c / ROT_FROM)
+        return 0, pick(RUST_ROT, light, rng), tint * tint * 0.6
+    stage = 1 if c < RUST_FROM else 2 if c < CRUST_FROM else 3
+    if stage == 3 and rng.random() < 0.28:
+        # The crust is never solid: flecks of brown rust stay in it (reference).
+        return 3, pick(RUST_MID, light * 0.6, rng), 1.0
+    return stage, pick(LADDER[stage - 1], light, rng), 1.0
+
+
+def corrode(iron: Color, c: float, light: float, rng: random.Random) -> Color:
+    stage, color, tint = corrosion(c, light, rng)
+    if stage == 0:
+        return blend(iron, color, tint) if tint > 0.02 else iron
+    return color
+
+
+def corrode_overlay(c: float, light: float, rng: random.Random) -> tuple[int, int, int, int] | None:
+    """The same ladder for a transparent overlay over a plate: rot is a
+    see-through stain, rust and crust are opaque."""
+    stage, color, tint = corrosion(c, light, rng)
+    if stage == 0:
+        alpha = clamp(255 * tint)
+        return (*color, alpha) if alpha >= 10 else None
+    return (*color, 255 if stage > 1 else 225)
+
+
+class PeriodicNoise:
+    """Bilinear value noise whose sample lattice wraps in both directions.
+    `grid_y` (default `grid`) lets the noise stretch along x: brushed metal."""
+
+    def __init__(self, width: int, height: int, grid: int, seed: int, grid_y: int | None = None):
         self.width = width
         self.height = height
         self.grid_x = max(1, width // grid)
-        self.grid_y = max(1, height // grid)
+        self.grid_y = max(1, height // (grid_y or grid))
         rng = random.Random(seed)
         self.values = [
             [rng.uniform(-1, 1) for _ in range(self.grid_x)]
@@ -55,112 +161,93 @@ class PeriodicNoise:
         return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
 
 
-def plate(base: int = 1100, anchors: tuple[tuple[int, int, int], ...] = ((13, 23, 3), (81, 37, 4), (104, 83, 3), (38, 108, 2))) -> Image.Image:
+def iron_light_map(width: int, height: int, seed: int, level: float = 0.52, contrast: float = 1.0,
+                   sheen_amount: float = 0.17) -> list[list[float]]:
+    """Relative lightness of bare iron, 0..1, tiling both ways.
+
+    What makes it read as metal rather than concrete (author, 2026-11-03):
+    light lies in long horizontal sheen bands (anisotropic, like rolled and
+    brushed sheet), every row has its own brush streaks, and there are sharp
+    scratches and pits with a lit lip. Concrete is the opposite: round, soft,
+    same in every direction."""
+    rng = random.Random(seed)
+    sheen = PeriodicNoise(width, height, max(8, width // 2), seed + 1, grid_y=max(4, height // 4))
+    band = PeriodicNoise(width, height, max(8, width // 2), seed + 2, grid_y=max(2, height // 12))
+    mottle = PeriodicNoise(width, height, 16, seed + 3)
+    brush = PeriodicNoise(width, height, 24, seed + 4, grid_y=1)
+    v = [[0.0] * width for _ in range(height)]
+    for y in range(height):
+        for x in range(width):
+            v[y][x] = (level + contrast * (sheen_amount * sheen.at(x, y) + 0.09 * band.at(x, y)
+                                           + 0.05 * mottle.at(x, y) + 0.06 * brush.at(x, y))
+                       + rng.uniform(-0.05, 0.05))
+
+    def add(x: int, y: int, amount: float) -> None:
+        v[y % height][x % width] += amount
+
+    # Brush streaks: short runs along a row, a touch lighter or darker.
+    for _ in range(width * height // 40):
+        x0, y0 = rng.randrange(width), rng.randrange(height)
+        amount = rng.choice((-1, 1)) * rng.uniform(0.04, 0.09) * contrast
+        for i in range(rng.randrange(5, 28)):
+            add(x0 + i, y0, amount)
+    # Scratches: thin bright lines with a dark texel under them.
+    for _ in range(max(1, width * height // 5000)):
+        x0, y0 = rng.randrange(width), rng.randrange(height)
+        dx = rng.uniform(0.85, 1.0) * rng.choice((-1, 1))
+        dy = rng.uniform(-0.45, 0.45)
+        for i in range(rng.randrange(8, 26)):
+            x, y = round(x0 + dx * i), round(y0 + dy * i)
+            add(x, y, 0.13 * contrast)
+            add(x, y + 1, -0.08 * contrast)
+    # Pits: a dark texel with a lit lower-right lip.
+    for _ in range(width * height // 300):
+        x, y = rng.randrange(width), rng.randrange(height)
+        add(x, y, -0.26 * contrast)
+        add(x + 1, y + 1, 0.1 * contrast)
+    # Dents: a short dark-then-light pair, like a hammer mark catching light.
+    for _ in range(width * height // 1500):
+        x, y = rng.randrange(width), rng.randrange(height)
+        for i in range(rng.randrange(2, 5)):
+            add(x + i, y, -0.1 * contrast)
+            add(x + i, y + 1, 0.1 * contrast)
+    return v
+
+
+def plate(base: int = 1100) -> Image.Image:
+    """Bare iron plate, 128 texels, shown at 256 px. Clean: rust lives on the
+    edges (the rust strips), not as dots over the plate."""
     size = 128
+    # A small tile (256 px) repeats on a tall panel, so its sheen is kept low:
+    # a big bright band would show the repeat every 256 px.
+    light = iron_light_map(size, size, base, level=0.5, sheen_amount=0.06)
+    rng = random.Random(base + 9)
     image = Image.new("RGB", (size, size))
     pixels = image.load()
-    broad = PeriodicNoise(size, size, 32, base + 1)
-    medium = PeriodicNoise(size, size, 16, base + 2)
-    brush = PeriodicNoise(size, size, 8, base + 3)
-    smudge_shape = PeriodicNoise(size, size, 16, base + 7)
-    rng = random.Random(base + 4)
-    row_offsets = [rng.uniform(-1.1, 1.1) for _ in range(size)]
-    smudge_rng = random.Random(base + 8)
-    smudges = tuple(
-        (smudge_rng.uniform(0, size), smudge_rng.uniform(0, size), smudge_rng.uniform(16, 32),
-         smudge_rng.uniform(10, 22), smudge_rng.uniform(6, 11), smudge_rng.uniform(-0.4, 0.4))
-        for _ in range(3)
-    )
     for y in range(size):
         for x in range(size):
-            mottle = 9.0 * broad.at(x, y) + 3.4 * medium.at(x, y)
-            streak = 0.9 * brush.at(x / 3, y) + row_offsets[y]
-            grain = rng.uniform(-1.8, 1.8)
-            grime = 0.0
-            for cx, cy, rx, ry, darkness, tilt in smudges:
-                dx = (x - cx + size / 2) % size - size / 2
-                dy = (y - cy + size / 2) % size - size / 2
-                ux = (dx + tilt * dy) / rx
-                uy = (dy - tilt * dx) / ry
-                soft_radius = math.hypot(ux, uy) + 0.12 * smudge_shape.at(x, y)
-                grime -= darkness * math.exp(-1.8 * soft_radius * soft_radius)
-            pixels[x, y] = shade(STEEL, mottle + streak + grain + max(-13, grime))
-
-    # Small connected stains with dark cores and thin, low-opacity ochre halos.
-    stains = random.Random(base + 5)
-    for anchor_x, anchor_y, count in anchors:
-        for _ in range(count):
-            cx = anchor_x + stains.uniform(-12, 12)
-            cy = anchor_y + stains.uniform(-10, 10)
-            radius = stains.uniform(1.7, 3.0)
-            lobes = []
-            for _ in range(stains.choice((2, 2, 3))):
-                angle = stains.uniform(0, math.tau)
-                lobes.append((
-                    stains.uniform(-0.48, 0.48) * radius,
-                    stains.uniform(-0.48, 0.48) * radius,
-                    radius * stains.uniform(0.72, 1.08),
-                    radius * stains.uniform(0.68, 1.02),
-                    math.cos(angle), math.sin(angle),
-                ))
-            for py_unwrapped in range(math.floor(cy) - 7, math.floor(cy) + 8):
-                for px_unwrapped in range(math.floor(cx) - 7, math.floor(cx) + 8):
-                    dx, dy = px_unwrapped - cx, py_unwrapped - cy
-                    distance = min(
-                        math.hypot(
-                            ((dx - ox) * ca + (dy - oy) * sa) / rx,
-                            (-(dx - ox) * sa + (dy - oy) * ca) / ry,
-                        )
-                        for ox, oy, rx, ry, ca, sa in lobes
-                    )
-                    if distance >= 1.7:
-                        continue
-                    px, py = px_unwrapped % size, py_unwrapped % size
-                    if distance < 1.0:
-                        color = RUST[0] if distance < 0.48 else RUST[1]
-                        opacity = 0.57 + 0.15 * (1 - distance)
-                    else:
-                        color = RUST[2] if distance < 1.28 else RUST[3]
-                        opacity = 0.17 * (1.7 - distance) / 0.7
-                    pixels[px, py] = blend(pixels[px, py], color, opacity)
-
-    for _ in range(22 if anchors else 0):
-        anchor_x, anchor_y, _ = stains.choice(anchors)
-        if stains.random() < 0.75:
-            x = (anchor_x + stains.randrange(-17, 18)) % size
-            y = (anchor_y + stains.randrange(-14, 15)) % size
-        else:
-            x, y = stains.randrange(size), stains.randrange(size)
-        pixels[x, y] = blend(pixels[x, y], RUST[1], stains.uniform(0.35, 0.58))
-
-    grime = random.Random(base + 6)
-    for _ in range(20):
-        x, y = grime.randrange(size), grime.randrange(size)
-        pixels[x, y] = blend(pixels[x, y], (56, 54, 51), grime.uniform(0.25, 0.52))
+            pixels[x, y] = pick(IRON, light[y][x], rng, spread=0.6)
     return image
 
-
-# Rust palettes: (edge, body, mid, highlight). Different ages of corrosion.
-# Muted since 2.0.2 (author: "rust paler, as in the reference"): browns and maroons, little orange.
-OLD_RUST = ((56, 36, 32), (94, 58, 50), (122, 82, 70), (150, 112, 98))
-FRESH_RUST = ((68, 38, 32), (112, 62, 50), (138, 84, 68), (162, 112, 94))
-OCHRE_RUST = ((64, 48, 38), (106, 80, 62), (132, 104, 84), (156, 132, 110))
-SCALE = ((40, 34, 32), (66, 52, 48), (94, 70, 62), (124, 98, 88))
 
 FRAME_SIZE = 416
 FRAME_BORDER = 16
 
 
-def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: float, gaps: float,
+def plate_frame(seed: int, bias: float, depth: float, gaps: float,
                 runnels: int, blisters: float) -> Image.Image:
     """A nine-slice rust border. The middle strip of every side (384 texels, 768 px on
     screen) tiles along its length, so the noise along an edge is periodic over that span:
     long enough that a tall scrolling plate does not show the same dent every few rows.
 
+    The crust is a ladder from the edge inwards: dark crust at the edge, rust,
+    then rotting iron as a see-through stain over the plate, then clean iron.
+
+    bias     shifts the whole ladder: + older and darker, - younger, more rot
     depth    typical reach of the crust from the edge, in texels
     gaps     0..1, how much of the edge is clean steel between rust patches
     runnels  drips running down from the top edge and the sides
-    blisters 0..1, bright flaking spots inside the crust
+    blisters 0..1, rotting (light) flakes inside the crust
     """
     size, border = FRAME_SIZE, FRAME_BORDER
     middle = size - 2 * border
@@ -178,53 +265,44 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
         u = along - border  # periodic over the middle strip, continuous through the corners
         reach = depth + 3.0 * sides[side].at(u, 0) + 2.2 * detail.at(u, side * 7) + 3.5 * swell[side].at(u, 0)
         coverage = patch[side].at(u, 0) * 0.5 + 0.5
-        # Clean stretches fade in and out over a long run of the edge instead of
-        # switching at a threshold, so a crust thins out rather than stopping dead.
         t = max(0.0, min(1.0, (coverage - (gaps - 0.22)) / 0.44))
         t = t * t * (3 - 2 * t)
         reach = 1.2 + (reach - 1.2) * t
         if corner:
             reach += 3.0
-        # Never reach the inner edge of the 16-texel strip: that edge is a hard cut.
-        return max(0.6, min(12.5, reach))
+        return max(0.6, min(11.0, reach))
 
     for y in range(size):
         for x in range(size):
             if border <= x < size - border and border <= y < size - border:
                 continue
             corner = (x < border or x >= size - border) and (y < border or y >= size - border)
-            best, depth_here = 0.0, 0.0
+            inner = min(y, size - 1 - y, x, size - 1 - x)  # texels from the outer edge
+            best = 0.0
             for side, distance, along in (
                 (0, y, x), (1, size - 1 - y, x), (2, x, y), (3, size - 1 - x, y),
             ):
                 if distance >= border:
                     continue
                 reach = reach_at(side, along, corner)
-                local = max(0.0, min(1.0, (reach - distance) / 3.4))
-                if local > best:
-                    best, depth_here = local, distance
+                # 1 at the edge, ~0.4 at the crust's reach, 0 a few texels further:
+                # the rot runs on past the rust before the iron is clean.
+                local = (reach + 3.5 - distance) / (reach + 3.5)
+                best = max(best, local)
             if best <= 0:
                 continue
             u, v = (x - border) % middle, (y - border) % middle
             fleck = 0.7 * detail.at(u, v) + 0.3 * crust.at(u, v)
             # fade out before the strip's inner boundary (texel 16)
-            inner_fade = max(0.0, min(1.0, (15.0 - depth_here) / 4.0))
-            alpha = clamp((235 if depth_here < 1.5 else 200) * best * inner_fade * (0.86 + 0.2 * fleck))
-            if alpha < 4:
-                continue
-            if depth_here < 1.5:
-                color = palette[0] if fleck < 0.3 else palette[1]
-            elif fleck < -0.3:
-                color = palette[0]
-            elif fleck > 0.62 - blisters * 0.4 and depth_here >= 3:
-                color = palette[3]
-            elif fleck < 0.1:
-                color = palette[1]
-            else:
-                color = palette[2]
-            pixels[x, y] = (*color, alpha)
+            inner_fade = max(0.0, min(1.0, (15.0 - inner) / 3.0))
+            c = (best ** 1.25 + 0.16 * fleck + bias) * inner_fade
+            if blisters and fleck > 0.62 - blisters * 0.4 and inner >= 3:
+                c = min(c, 0.4)  # a flake of rotting iron showing through the crust
+            texel = corrode_overlay(c, 0.5 + 0.35 * fleck, rng)
+            if texel:
+                pixels[x, y] = texel
 
-    # Drips: top ones stay inside the border band, side streaks run down the side strips.
+    # Drips: rust running down from the top edge and down the side strips.
     for _ in range(runnels * middle // 96):
         if rng.random() < 0.35:
             x0 = rng.choice((rng.randrange(2, 7), size - 1 - rng.randrange(2, 7)))
@@ -247,82 +325,55 @@ def plate_frame(seed: int, palette: tuple[tuple[int, int, int], ...], depth: flo
                 if border <= xx < size - border and border <= yy < size - border:
                     continue
                 old = pixels[xx, yy]
-                fade = 1 - step / length
-                alpha = clamp(70 + 120 * fade - 20 * offset)
-                color = palette[1] if step < length * 0.4 else palette[2]
-                if alpha > old[3]:
-                    pixels[xx, yy] = (*color, alpha)
+                # dark at the source, through rust, to a rotting stain at the tip
+                c = 0.95 - 0.7 * step / length - 0.1 * offset
+                texel = corrode_overlay(c, 0.45, rng)
+                if texel and texel[3] > old[3]:
+                    pixels[xx, yy] = texel
     return image
 
 
 FRAMES = {
-    # name: (seed, palette, depth, gaps, runnels, blisters); shipped as rust-<n>-{t,b,l,r}.png
-    "plate-frame.png": (2200, OLD_RUST, 10.0, 0.18, 5, 0.3),     # thick old crust
-    "plate-frame-2.png": (2300, FRESH_RUST, 7.5, 0.35, 3, 0.6),  # fresh orange, patchy
-    "plate-frame-3.png": (2400, OCHRE_RUST, 6.0, 0.55, 7, 0.2),  # ochre stains and streaks
-    "plate-frame-4.png": (2500, SCALE, 8.5, 0.25, 2, 0.5),       # dark mill scale, flaking
-    "plate-frame-5.png": (2600, OLD_RUST, 4.5, 0.62, 4, 0.4),    # mostly clean, rust in spots
+    # name: (seed, bias, depth, gaps, runnels, blisters); shipped as rust-<n>-{t,b,l,r}.png
+    "plate-frame.png": (2200, 0.08, 9.0, 0.18, 5, 0.3),     # thick old crust
+    "plate-frame-2.png": (2300, 0.0, 7.0, 0.35, 3, 0.6),    # patchy, flaking
+    "plate-frame-3.png": (2400, -0.08, 6.0, 0.55, 7, 0.2),  # mostly rot, streaks
+    "plate-frame-4.png": (2500, 0.14, 7.5, 0.25, 2, 0.5),   # dark scale
+    "plate-frame-5.png": (2600, -0.04, 4.5, 0.62, 4, 0.4),  # mostly clean, rust in spots
 }
 
 
 def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
-    """Steel eaten by rust over most of its face, as the reference's panels:
-    blotchy maroon-brown crust with grey steel showing through, pits, a few
-    drips. Pixel-dithered on purpose (author, 2.0.5: the flat "stylised" try looked
-    cartoonish; the grainy crust is the look). Tiles both ways; 384 texels, shown at 768 px (1 texel = 2 px)."""
+    """The home rack: iron with rust patches on it, every patch ringed by
+    rotting iron before it reaches clean metal. Pixel-dithered (author, 2.0.5:
+    the flat "stylised" try looked cartoonish). Tiles both ways; 384 texels,
+    shown at 768 px (1 texel = 2 px)."""
     size = 384
-    base = plate(seed, ()).resize((size, size), Image.Resampling.NEAREST)
+    light = iron_light_map(size, size, seed, level=0.46)
     image = Image.new("RGB", (size, size))
-    pixels, steel = image.load(), base.load()
+    pixels = image.load()
     big = PeriodicNoise(size, size, 64, seed + 1)
     mid = PeriodicNoise(size, size, 24, seed + 2)
     small = PeriodicNoise(size, size, 8, seed + 3)
     fleck = PeriodicNoise(size, size, 3, seed + 4)
-    tone = PeriodicNoise(size, size, 40, seed + 5)
     rng = random.Random(seed + 6)
-    # Dirtier than the edge strips: brown going grey, like old paint gone to rust.
-    palette = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
     for y in range(size):
         for x in range(size):
-            cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
-            # Most of the face is crust (author: more rust), steel shows in islands;
-            # the edge of a patch dissolves.
-            edge = cover + density + rng.uniform(-0.09, 0.09)
-            px = steel[x, y]
-            if edge > 0:
-                f = 0.65 * fleck.at(x, y) + 0.35 * small.at(x * 2, y * 2) + rng.uniform(-0.25, 0.25)
-                depth = min(1.0, edge / 0.35)
-                if f < -0.45:
-                    color = palette[0]
-                elif f < 0.05:
-                    color = palette[1]
-                elif f < 0.5:
-                    color = palette[2]
-                else:
-                    color = palette[3]
-                # Thin crust near the patch edge lets the steel through, and
-                # grey steel flecks show inside the crust too.
-                opacity = 0.4 + 0.45 * depth
-                if rng.random() < 0.12:
-                    opacity *= 0.35
-                pixels[x, y] = blend(px, color, opacity)
-                # Warmer and colder stretches of the crust, slowly.
-                pixels[x, y] = shade(pixels[x, y], 6 * tone.at(x, y))
-            else:
-                # Bare steel near rust is stained and darker.
-                stain = max(0.0, 1 + edge / 0.12)
-                pixels[x, y] = blend(px, palette[1], 0.25 * stain)
-    # Pits: dark dots all over, denser in the crust.
-    for _ in range(900):
+            iron = pick(IRON, light[y][x], rng, spread=0.6)
+            cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y) + density
+            # A wide ramp: a patch's rim is rot, its heart is crust.
+            c = (cover + 0.2) / 0.62 + 0.18 * fleck.at(x, y) + rng.uniform(-0.1, 0.1)
+            pixels[x, y] = corrode(iron, c, 0.25 + 0.6 * light[y][x], rng)
+    # Pits inside the crust and drips running down from it.
+    for _ in range(500):
         x, y = rng.randrange(size), rng.randrange(size)
-        pixels[x, y] = blend(pixels[x, y], palette[0], rng.uniform(0.4, 0.8))
-    # Drips: short dark streaks running down.
+        pixels[x, y] = blend(pixels[x, y], SOOT[1], rng.uniform(0.3, 0.6))
     for _ in range(26):
         x0, y0 = rng.randrange(size), rng.randrange(size)
         length = rng.randrange(6, 22)
         for step in range(length):
             yy = (y0 + step) % size
-            pixels[x0, yy] = blend(pixels[x0, yy], palette[0], 0.55 * (1 - step / length))
+            pixels[x0, yy] = corrode(pixels[x0, yy], 0.8 - 0.6 * step / length, 0.4, rng)
     return image
 
 
@@ -330,34 +381,34 @@ def tread() -> Image.Image:
     """Dark iron checker (diamond) plate for recesses: short raised bars, alternating
     direction in a checkerboard, each with a lit upper edge and a cast shadow."""
     size = 16
-    base = (56, 54, 50)
     image = Image.new("RGB", (size, size))
     pixels = image.load()
     broad = PeriodicNoise(size, size, 8, 7701)
     rng = random.Random(7702)
-    for y in range(size):
-        for x in range(size):
-            pixels[x, y] = shade(base, 3 * broad.at(x, y) + rng.uniform(-1.2, 1.2))
+    light = [[0.12 + 0.06 * broad.at(x, y) + rng.uniform(-0.04, 0.04) for x in range(size)] for y in range(size)]
 
     def put(x: int, y: int, amount: float) -> None:
-        x, y = x % size, y % size
-        pixels[x, y] = shade(pixels[x, y], amount)
+        light[y % size][x % size] += amount
 
     for x0, y0, rising in ((1, 1, True), (9, 9, True), (9, 1, False), (1, 9, False)):
         for i in range(5):
             if rising:  # "/"
                 x, y = x0 + i, y0 + 4 - i
-                put(x, y, 30)          # lit ridge
-                put(x + 1, y, 14)      # body
-                put(x + 1, y + 1, -14)  # shadow
+                put(x, y, 0.55)
+                put(x + 1, y, 0.3)
+                put(x + 1, y + 1, -0.1)
             else:  # "\"
                 x, y = x0 + i, y0 + i
-                put(x + 1, y, 30)
-                put(x, y, 14)
-                put(x + 1, y + 1, -14)
+                put(x + 1, y, 0.55)
+                put(x, y, 0.3)
+                put(x + 1, y + 1, -0.1)
+    pool = list(SOOT) + IRON_DARK
+    for y in range(size):
+        for x in range(size):
+            pixels[x, y] = pick(pool, light[y][x], rng, spread=0.4)
     for _ in range(4):
         x, y = rng.randrange(size), rng.randrange(size)
-        pixels[x, y] = blend(pixels[x, y], OLD_RUST[1], rng.uniform(0.3, 0.55))
+        pixels[x, y] = corrode(pixels[x, y], rng.uniform(0.3, 0.7), 0.3, rng)
     return image
 
 
@@ -381,42 +432,69 @@ def well() -> Image.Image:
     return image
 
 
-def beam_h() -> Image.Image:
-    """A girder, 5 texels high: lit top edge, body, dark underside. Heavily
-    rusted since 2.0.6 (author: "the girders much rustier"): grainy, dithered
-    crust over about two thirds of its length, thicker on the body than on the
-    lit edge. 192 texels long, so the crust does not repeat every few rivets."""
-    width = 192
-    image = Image.new("RGB", (width, 5))
+def girder(width: int, rows: list[float], bias: list[float], seed: int, rust: float) -> Image.Image:
+    """A girder seen side-on. `rows` is the lightness of each row from the lit
+    top edge to the dark underside (0..1 on the iron ramp; < 0 goes into soot);
+    `bias` per row, how readily that row rusts; `rust` scales the crust."""
+    depth = len(rows)
+    image = Image.new("RGB", (width, depth))
     pixels = image.load()
-    noise = PeriodicNoise(width, 8, 8, 4401)
-    cover = PeriodicNoise(width, 8, 24, 4403)
-    fine = PeriodicNoise(width, 8, 6, 4404)
+    grain = iron_light_map(width, max(8, depth), seed, level=0.0, contrast=0.6)
+    cover = PeriodicNoise(width, 8, 24, seed + 3)
+    fine = PeriodicNoise(width, 8, 6, seed + 4)
     # Each row gets its own run of crust, so a girder seen end-on is not striped.
-    rowwise = PeriodicNoise(width, 8, 12, 4405)
-    rng = random.Random(4402)
-    rows = ((205, 201, 193), (145, 141, 134), (123, 119, 113), (101, 98, 92), (43, 42, 40))
-    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
-    for y in range(5):
+    rowwise = PeriodicNoise(width, 8, 12, seed + 5)
+    rng = random.Random(seed + 2)
+    for y in range(depth):
         for x in range(width):
-            amount = 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4)
-            color = shade(rows[y], amount)
-            # The lit edge flakes less; the underside is mostly crust.
-            bias = (-0.25, 0.1, 0.18, 0.22, 0.05)[y]
-            c = 0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y) + bias + rng.uniform(-0.18, 0.18)
-            if c > 0:
-                f = rng.random()
-                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
-                if y == 4:
-                    tone = blend(tone, rows[4], 0.45)
-                color = blend(color, tone, min(0.9, 0.5 + c))
+            level = rows[y] + grain[y % len(grain)][x]
+            if level < 0.05:
+                iron = pick(list(SOOT), 0.5 + level * 4, rng, spread=0.4)
+            else:
+                iron = pick(IRON, level, rng, spread=0.5)
+            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
+                 + bias[y] + rng.uniform(-0.2, 0.2)) * rust
+            # -0.35 is where rot starts; +0.5 is a solid crust.
+            color = corrode(iron, (c + 0.35) / 0.85, 0.3 + 0.5 * max(0.0, rows[y]), rng)
+            if y == depth - 1:
+                color = blend(color, SOOT[1], 0.45)
             pixels[x, y] = color
     return image
 
 
-# The halos use the sheet's own muted palette (author: the brighter, redder
-# try was wrong, "I liked the old colours"): the accent comes from density.
-HALO_RUST = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+def beam_h() -> Image.Image:
+    """A girder, 5 texels high: lit top edge, body, dark underside. Rusty over
+    about two thirds of its length (2.0.6). 192 texels long."""
+    return girder(192, [0.88, 0.58, 0.46, 0.33, -0.05], [-0.25, 0.1, 0.18, 0.22, 0.05], 4401, 1.0)
+
+
+def frame_h() -> Image.Image:
+    """The girder round the window (2.0.7): 8 texels deep, shown at 2 px per texel."""
+    return girder(192, [0.9, 0.78, 0.62, 0.56, 0.5, 0.42, 0.24, -0.05],
+                  [-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05], 4501, 1.0)
+
+
+def frame_top() -> Image.Image:
+    """The top girder of the window, which is also its title bar (2.0.9): 14
+    texels deep (28 px), a lit top edge, a broad flat web the name and the
+    window buttons sit on, a dark underside. Rust mostly along the edges, so
+    the web stays readable. 192 long."""
+    rows = [0.9, 0.8] + [0.62 - 0.012 * i for i in range(10)] + [0.2, -0.05]
+    bias = [-0.15, -0.2] + [-0.42] * 3 + [-0.5] * 4 + [-0.38] * 3 + [0.12, 0.0]
+    return girder(192, rows, bias, 4601, 1.0)
+
+
+def rivet() -> Image.Image:
+    lit, body, dark = IRON_LIGHT[-1], IRON[len(IRON) // 2], IRON_DARK[0]
+    rust_a, rust_b = RUST_MID[2], RUST_DARK[3]
+    image = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
+    image.putdata([
+        (0, 0, 0, 0), (*lit, 190), (*IRON_LIGHT[2], 230), (0, 0, 0, 0),
+        (*IRON_LIGHT[4], 235), (*IRON_LIGHT[0], 255), (*body, 255), (*rust_a, 122),
+        (*body, 230), (*IRON[len(IRON) // 3], 255), (*dark, 255), (*rust_b, 155),
+        (0, 0, 0, 0), (*IRON_DARK[2], 215), (*SOOT[2], 230), (0, 0, 0, 0),
+    ])
+    return image
 
 
 def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
@@ -426,16 +504,17 @@ def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
     away from it (the middle, under the button, is empty).
     outward=False: inside the window frame, thickest at the frame.
 
-    The thinning is a dithered gradient: each texel is crust or nothing, with
-    the odds falling with the distance, so it stays pixel art. Corners get
-    both edges' rust, as rust gathers in corners. Border 20 texels, middle
-    64 (shown at 2 px per texel: `20 / 40px`)."""
+    The thinning walks down the corrosion ladder texel by texel: crust at the
+    edge, then rust, then a see-through rotting stain, then nothing. Corners
+    get both edges' rust, as rust gathers in corners. Border 20 texels,
+    middle 64 (shown at 2 px per texel: `20 / 40px`)."""
     border, middle = 20, 64
     size = 2 * border + middle
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     pixels = image.load()
     rng = random.Random(seed + (0 if outward else 1))
     clump = PeriodicNoise(middle, middle, 16, seed + 2)
+    fleck = PeriodicNoise(middle, middle, 3, seed + 3)
     for y in range(size):
         for x in range(size):
             if outward:
@@ -446,7 +525,6 @@ def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
                 near_x = 1 - dx / border if dx else 1.0
                 near_y = 1 - dy / border if dy else 1.0
                 strength = near_x * near_y if dx and dy else (near_x if dx else near_y)
-                # Corners: rust gathers where two edges meet.
                 if dx and dy:
                     strength = min(1.0, strength * 1.35)
             else:
@@ -455,91 +533,11 @@ def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
                     continue
                 strength = max(0.0, 1 - dx / border) + max(0.0, 1 - dy / border)
                 strength = min(1.0, strength)
-            strength = max(0.0, strength) ** 1.9
             u, v = (x - border) % middle, (y - border) % middle
-            # Never solid: even at the edge some steel shows between the flakes.
-            odds = strength * (0.62 + 0.3 * clump.at(u, v))
-            if rng.random() >= odds:
-                continue
-            f = rng.random()
-            tone = HALO_RUST[0] if f < 0.2 else HALO_RUST[1] if f < 0.55 else HALO_RUST[2] if f < 0.85 else HALO_RUST[3]
-            pixels[x, y] = (*tone, 235)
-    return image
-
-
-def frame_h() -> Image.Image:
-    """The girder round the window (2.0.7): 8 texels deep, shown at 2 px per
-    texel like every other texture, so it is a real heavier girder rather than
-    the 5-texel beam blown up. Lit top, a broad body, dark underside; grainy
-    dithered crust over most of it, each row with its own runs. 192 long."""
-    width, depth = 192, 8
-    image = Image.new("RGB", (width, depth))
-    pixels = image.load()
-    noise = PeriodicNoise(width, 8, 8, 4501)
-    cover = PeriodicNoise(width, 8, 24, 4503)
-    fine = PeriodicNoise(width, 8, 6, 4504)
-    rowwise = PeriodicNoise(width, 8, 12, 4505)
-    rng = random.Random(4502)
-    rows = ((214, 210, 202), (176, 172, 165), (150, 146, 139), (138, 134, 127),
-            (126, 122, 116), (112, 108, 102), (86, 83, 78), (43, 42, 40))
-    bias = (-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05)
-    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
-    for y in range(depth):
-        for x in range(width):
-            color = shade(rows[y], 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
-            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
-                 + bias[y] + rng.uniform(-0.18, 0.18))
-            if c > 0:
-                f = rng.random()
-                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
-                if y == depth - 1:
-                    tone = blend(tone, rows[-1], 0.45)
-                color = blend(color, tone, min(0.9, 0.5 + c))
-            pixels[x, y] = color
-    return image
-
-
-def frame_top() -> Image.Image:
-    """The top girder of the window, which is also its title bar (2.0.9): 14
-    texels deep (28 px), a lit top edge, a broad flat web the name and the
-    window buttons sit on, a dark underside. Less rust than the other
-    girders, mostly along the edges, so the web stays readable. 192 long."""
-    width, depth = 192, 14
-    image = Image.new("RGB", (width, depth))
-    pixels = image.load()
-    noise = PeriodicNoise(width, 16, 8, 4601)
-    cover = PeriodicNoise(width, 16, 24, 4603)
-    fine = PeriodicNoise(width, 16, 6, 4604)
-    rowwise = PeriodicNoise(width, 16, 12, 4605)
-    rng = random.Random(4602)
-    rows = [(214, 210, 202), (182, 178, 171)]
-    rows += [shade((150, 146, 139), -2.2 * i) for i in range(10)]
-    rows += [(92, 89, 84), (43, 42, 40)]
-    bias = [-0.15, -0.2] + [-0.42] * 3 + [-0.5] * 4 + [-0.38] * 3 + [0.12, 0.0]
-    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
-    for y in range(depth):
-        for x in range(width):
-            color = shade(rows[y], 3.0 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
-            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
-                 + bias[y] + rng.uniform(-0.18, 0.18))
-            if c > 0:
-                f = rng.random()
-                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
-                if y == depth - 1:
-                    tone = blend(tone, rows[-1], 0.45)
-                color = blend(color, tone, min(0.85, 0.45 + c))
-            pixels[x, y] = color
-    return image
-
-
-def rivet() -> Image.Image:
-    image = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
-    image.putdata([
-        (0, 0, 0, 0), (207, 203, 195, 190), (156, 151, 143, 230), (0, 0, 0, 0),
-        (191, 186, 176, 235), (169, 164, 155, 255), (139, 135, 127, 255), (83, 51, 35, 122),
-        (145, 141, 133, 230), (132, 128, 121, 255), (94, 91, 85, 255), (61, 29, 14, 155),
-        (0, 0, 0, 0), (92, 88, 81, 215), (43, 42, 40, 230), (0, 0, 0, 0),
-    ])
+            c = max(0.0, strength) ** 1.5 * (0.95 + 0.3 * clump.at(u, v)) + 0.12 * fleck.at(u, v)
+            texel = corrode_overlay(c, 0.5 + 0.3 * fleck.at(u, v), rng)
+            if texel:
+                pixels[x, y] = texel
     return image
 
 
@@ -558,19 +556,19 @@ def hazard() -> Image.Image:
 
 
 def grille() -> Image.Image:
-    image = Image.new("RGB", (8, 8), (134, 130, 124))
+    image = Image.new("RGB", (8, 8), IRON[len(IRON) // 2])
     pixels = image.load()
     for y in range(8):
         for x in range(8):
             dx, dy = x - 3.5, y - 3.5
             distance = math.hypot(dx, dy)
             if distance < 2.05:
-                pixels[x, y] = (38, 37, 34) if y < 4 else (49, 47, 43)
+                pixels[x, y] = SOOT[1] if y < 4 else SOOT[2]
             elif distance < 2.8:
                 if y >= 4:
-                    pixels[x, y] = (174, 169, 159)
+                    pixels[x, y] = IRON_LIGHT[3]
                 elif y <= 3:
-                    pixels[x, y] = (83, 81, 77)
+                    pixels[x, y] = IRON_DARK[1]
     return image
 
 
@@ -643,9 +641,9 @@ def main() -> None:
     horizontal = beam_h()
     images = {
         # Clean steel: rust lives on the edges (the rust strips), never as dots over the plate.
-        "plate.png": plate(1100, ()),
-        "plate-2.png": plate(1200, ()),
-        "plate-3.png": plate(1300, ()),
+        "plate.png": plate(1100),
+        "plate-2.png": plate(1200),
+        "plate-3.png": plate(1300),
         "tread.png": tread(),
         "well.png": well(),
         "beam-h.png": horizontal,
