@@ -461,26 +461,54 @@ def beam_h() -> Image.Image:
     return girder(384, resampled(rows, 10), resampled(rows, 10), 4401, 1.0, resampled(rust, 10))
 
 
-# The window frame girder seen side-on, 16 texels from the edge that meets the
-# interface (row 0) to the open edge of the window (row 15). Shaped for volume
-# (2.2.0): a bright arris, a lit flange, a groove with a lit lip, a body that
-# darkens, a shadowed underside.
-FRAME_ROWS = [0.95, 0.82, 0.72, 0.68, 0.64, 0.6, 0.3, 0.8, 0.62, 0.58, 0.54, 0.5, 0.46, 0.4, 0.26, -0.05]
-# Corrosion per row: rust near the interface, rot past it, clean iron outside.
-FRAME_RUST = [0.75, 0.7, 0.6, 0.48, 0.36, 0.25, 0.16, 0.1, 0.06, 0.04, 0.03, 0.02, 0.02, 0.02, 0.02, 0.02]
-
-
 def resampled(profile: list[float], count: int) -> list[float]:
     """A row profile stretched to `count` rows by linear interpolation."""
     return list(np.interp(np.linspace(0, len(profile) - 1, count), np.arange(len(profile)), profile))
 
 
+def round_bar(length: int, depth: int, seed: int) -> Image.Image:
+    """A round iron bar seen side-on, drawn directly at its final texels (2 px
+    each on screen). Not drawn at 1 px and halved like the other surfaces:
+    averaging 2x2 wiped the dither between neighbouring tones and left flat
+    bands with steps between them across the bar.
+
+    2.2.0 (author: "a proper, round, voluminous iron girder, no rust yet;
+    smooth tonal transitions; pixels should not repeat"). Across the bar the
+    light is a lit cylinder: diffuse light from above, a specular band on the
+    upper shoulder, a faint reflected band low down, occlusion at both edges
+    and a deep shadow under it. Along the bar the sheen drifts, the iron goes
+    colder and warmer, and it is brushed, with a few scratches and pits;
+    every texel gets its own small jitter, so no two stretches match."""
+    t = (np.arange(depth) + 0.5) / depth * 2 - 1  # -1 top edge .. 1 bottom edge
+    ny, nz = t, np.sqrt(np.clip(1 - t * t, 0, 1))
+    ly, lz = -0.55, 0.835  # light from above and in front
+    diffuse = np.clip(ny * ly + nz * lz, 0, 1)
+    spec = np.exp(-(((t + 0.42) / 0.16) ** 2))
+    bounce = 0.12 * np.exp(-(((t - 0.7) / 0.14) ** 2))
+    edge = smoothstep((1 - np.abs(t)) / 0.22)
+    across = (0.08 + 0.62 * diffuse + 0.32 * spec + bounce) * (0.35 + 0.65 * edge)
+    light = np.repeat(across[:, None], length, axis=1)
+    # Along the bar: slow sheen drift, shorter patches of wear, brushing.
+    light = (light + 0.08 * noise(length, depth, 90, seed + 1, depth * 4)
+             + 0.05 * noise(length, depth, 24, seed + 2, depth)
+             + 0.025 * noise(length, depth, 6, seed + 6, depth / 3))
+    light = light + iron_light(length, depth, seed + 3, level=0.0, contrast=0.45, sheen_amount=0.0)
+    # Stochastic dither of about one palette step: neighbouring tones mix
+    # texel by texel where the light crosses from one to the next.
+    light = light + dither((depth, length), seed + 4, 0.045)
+    temp = np.clip(1.1 * temperature_map(length, depth, seed + 5), -1, 1)
+    colors = surface(np.zeros((depth, length)), np.clip(light, 0, 1), temp)
+    # Below the iron ramp's darkest grey the bar falls into soot (its shadow side).
+    soot = np.array(SOOT[1], dtype=float)
+    dark = smoothstep((0.3 - light) / 0.3)[..., None]
+    return to_image(colors * (1 - 0.75 * dark) + soot * 0.75 * dark)
+
+
 def frame_h() -> Image.Image:
-    """The girder round the window: 16 texels deep, shown at 32 px (`--frame`),
-    2 px per texel like every other texture. Row 0 meets the interface.
-    The bottom girder uses it as is; the side girders are it turned so row 0
-    faces the page (frame-v: left, frame-v-r: right)."""
-    return girder(384, resampled(FRAME_ROWS, 32), resampled(FRAME_ROWS, 32), 4501, 1.0, resampled(FRAME_RUST, 32))
+    """The girder round the window: a round iron bar 16 texels thick (32 px,
+    `--frame`) and 384 texels long (768 px), 2 px per texel. No rust for now
+    (2.2.0). The side girders are it turned a quarter, lit from the left."""
+    return round_bar(384, 16, 4501)
 
 
 def frame_top() -> Image.Image:
@@ -734,11 +762,15 @@ def main() -> None:
         "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
         "frame-top.png": frame_top(),
-        # Side girders: row 0 (the interface edge) turned towards the page.
-        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_270),
+        # Side girders: the bar turned a quarter, lit side to the left (the
+        # light comes from the top-left everywhere). Both sides share it for
+        # now; frame-v-r stays a separate file for per-side rust later.
+        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
         "frame-v-r.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
-    surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-", "rust-sheet", "halo-"))]
+    # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
+    # its final texels instead (see round_bar).
+    surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-top", "rust-sheet", "halo-"))]
     for name in surfaces:
         images[name] = halved(images[name])
     frames = {name: halved(plate_frame(*params)) for name, params in FRAMES.items()}

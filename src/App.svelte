@@ -199,10 +199,10 @@
   .beam-v.frame {
     width: var(--frame);
     background-image: var(--tx-frame-v);
-    background-size: var(--frame) 384px; /* 16 × 192 texels, 2 px each */
+    background-size: var(--frame) 768px; /* 16 × 384 texels, 2 px each */
   }
 
-  /* The rusty edge of a side girder faces the page (2.2.0). */
+  /* The right side girder has its own file (same bar for now; per-side rust later). */
   .beam-v.frame.right {
     background-image: var(--tx-frame-v-r);
   }
@@ -210,7 +210,7 @@
   .beam-h.frame {
     height: var(--frame);
     background-image: var(--tx-frame-h);
-    background-size: 384px var(--frame);
+    background-size: 768px var(--frame); /* 384 × 16 texels, 2 px each */
   }
 
   .page {
