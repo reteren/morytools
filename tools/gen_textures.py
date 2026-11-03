@@ -397,24 +397,35 @@ def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
 
 
 def girder(width: int, rows: list[float], bias: list[float], seed: int, rust: float) -> Image.Image:
-    """A girder seen side-on, 1 texel = 1 px. `rows` is the lightness of each
-    texel row from the lit top edge to the dark underside (< 0 goes into
-    soot); `bias` per row, how readily that row rusts; `rust` scales the crust."""
+    """A girder seen side-on, 1 texel = 1 px (halved to 2 px later). `rows` is
+    the lightness of each texel row from the lit top edge to the dark
+    underside (< 0 goes into soot); `bias` per row, how readily that row
+    rusts; `rust` scales the crust.
+
+    Drawn with the same recipe as the rack and the plates (2.1.8): crust in
+    broad soft patches, the same grain strength, rust with its own soft
+    lightness. Until 2.1.7 the crust was chosen almost texel by texel (fine
+    noise, strong grain, a different crust pattern every two rows) and the
+    rust copied the girder's striped light, so neighbouring texels jumped
+    from near-white iron to dark rust: measured neighbour contrast was ~5x
+    the rest of the skin, and the author saw the frame as "more pixelated"."""
     depth = len(rows)
     rows_a = np.array(rows)[:, None]
-    streaks = iron_light(width, max(16, depth), seed, level=0.0, contrast=0.6)[:depth]
-    level = rows_a + streaks
+    bias_a = np.array(bias)[:, None]
+    streaks = iron_light(width, max(16, depth), seed, level=0.0, contrast=0.45)[:depth]
+    # Same brightness band as the plates: lit edge bright, body mid grey.
+    level = np.clip(0.18 + 0.62 * (rows_a + streaks), 0, 1)
     temp = temperature_map(width, depth, seed + 7)
-    cover = noise(width, 1, 40, seed + 3)
-    fine = noise(width, depth, 4, seed + 4, 2)
-    yy = np.arange(depth)[:, None]
-    xx = np.arange(width)[None, :]
-    # Each row gets its own run of crust, so a girder seen end-on is not striped.
-    rowwise = noise(width, 1, 12, seed + 5)[0][(xx + 29 * (yy // 2)) % width]
-    c = (0.45 * cover + 0.4 * rowwise + 0.25 * fine + np.array(bias)[:, None]) * rust
-    g = grain((depth, width), seed + 6)
-    c = (c + 0.35) / 0.85 + 0.24 * g
-    colors = surface(c, np.clip(0.25 + 0.7 * level + 0.1 * g * np.clip(c, 0, 1), 0, 1), temp)
+    # Ragged patches over about two thirds of the length (2.0.6), not round spots.
+    patches = (0.45 * noise(width, depth, 64, seed + 3, depth * 2)
+               + 0.35 * noise(width, depth, 20, seed + 4, max(4, depth / 2))
+               + 0.2 * noise(width, depth, 7, seed + 5, 3))
+    c = (patches + bias_a) * rust
+    c = np.clip((c + 0.42) / 0.8 + 0.12 * grain((depth, width), seed + 6), 0, 1)
+    # Rust does not keep the girder's lit rows: it has its own soft light.
+    rust_light = 0.3 + 0.6 * level.mean() + 0.12 * noise(width, depth, 10, seed + 8) + 0.05 * grain((depth, width), seed + 9)
+    light = level * (1 - smoothstep(c / 0.5)) + rust_light * smoothstep(c / 0.5)
+    colors = surface(c, np.clip(light, 0, 1), temp)
     soot = np.array(SOOT[1], dtype=float)
     under = np.clip(-rows_a * 6, 0, 1)[..., None]  # rows below 0 fall into soot
     colors = colors * (1 - under * 0.7) + soot * under * 0.7
