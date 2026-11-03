@@ -577,7 +577,7 @@ def bar_rust(length: int, depth: int, seed: int, rust_side: str | None, drip_alo
         # Patches of several sizes: the gradient is uneven, blotchy in places.
         patches = (0.13 * noise(length, depth, 10, seed + 13, 4) + 0.1 * noise(length, depth, 3, seed + 14, 2)
                    + 0.06 * noise(length, depth, 30, seed + 15, depth))
-        c = np.clip(base + patches * smoothstep(base / 0.25), 0, 1)
+        c = np.clip(base * (1 + 0.08 * more) + patches * smoothstep(base / 0.25), 0, 1)
     # Rare stains, each its own shape, some with a run or two.
     rng = random.Random(seed + 20)
     yy, xx = np.mgrid[0:depth, 0:length]
@@ -794,28 +794,37 @@ def frame_whole(seed: int = 4501) -> Image.Image:
               + 0.025 * noise(total, thick, 6, seed + 6, thick / 3)
               + iron_light(total, thick, seed + 3, level=0.0, contrast=0.45, sheen_amount=0.0))
     temp_strip = np.clip(1.1 * temperature_map(total, thick, seed + 5), -1, 1)
-    rust_strip = frame_rust(total, thick, seed, joints=(0, straight_side + arc / 2, s_right - arc / 2, total))
+    rust_strip = frame_rust(total, thick, seed, joints=(0, straight_side + arc / 2, s_right - arc / 2, total),
+                            rustier_until=s_bottom)
     light = across + detail[ri, si] + dither((height, width), seed + 4, 0.045)
     colors = bar_shadow(bar_surface(rust_strip[ri, si], np.clip(light, 0, 1), temp_strip[ri, si]), light)
     return to_image(colors, np.where(tube, 1.0, 0.0), palette=BAR_PALETTE)
 
 
-def frame_rust(length: int, depth: int, seed: int, joints: tuple[float, ...]) -> np.ndarray:
+def frame_rust(length: int, depth: int, seed: int, joints: tuple[float, ...],
+               rustier_until: float = 0.0) -> np.ndarray:
     """Corrosion along the straightened frame tube (row 0 meets the page): the
     girders' interface rust (2.2.1), a few rare stains of their own shape, and
     a light rust round every joint that runs on through it from one girder to
     the next, fading out along both (2.2.4). No runs: on a straightened tube
-    "down" differs from girder to girder."""
+    "down" differs from girder to girder.
+
+    rustier_until (2.2.7, author: the right girder is rusty enough, the left
+    one needs just a little more): along s up to there, the left girder, the
+    rust reaches a little deeper and is a little heavier, fading out through
+    the bend so the joint stays soft."""
     rows = np.arange(depth)[:, None]
     s = np.arange(length)[None, :]
     front = (7.0 + 2.6 * noise(length, 1, 48, seed + 10) + 1.6 * noise(length, 1, 14, seed + 11)
              + 0.8 * noise(length, 1, 4, seed + 12))
     near_joint = sum(np.exp(-(((s - j) / 26.0) ** 2)) for j in joints)
     front = front + 4.0 * near_joint  # the rust reaches a little deeper at a joint
+    more = 1 - smoothstep((s - (rustier_until - 40)) / 50.0) if rustier_until else 0 * s
+    front = front + 1.8 * more
     base = np.clip((front + 2 - rows) / (front + 2), 0, 1) ** 1.1 * 0.84
     patches = (0.13 * noise(length, depth, 10, seed + 13, 4) + 0.1 * noise(length, depth, 3, seed + 14, 2)
                + 0.06 * noise(length, depth, 30, seed + 15, depth))
-    c = np.clip(base + patches * smoothstep(base / 0.25), 0, 1)
+    c = np.clip(base * (1 + 0.08 * more) + patches * smoothstep(base / 0.25), 0, 1)
     # A light veil of rot over the whole cross-section at a joint.
     c = np.maximum(c, 0.3 * near_joint * (0.85 + 0.3 * noise(length, depth, 8, seed + 16, 4)))
     rng = random.Random(seed + 20)
