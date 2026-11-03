@@ -662,12 +662,52 @@ def frame_side(right: bool) -> Image.Image:
     return bar.transpose(Image.Transpose.ROTATE_90)
 
 
+def elbow(cx: float, cy: float, seed: int, size: int = 16) -> Image.Image:
+    """A bend of the round frame bar for a bottom corner of the window (2.2.3),
+    so the side girder turns into the bottom one instead of butting into it.
+
+    The square is the end of the bottom girder under a side girder; the bend
+    is a quarter torus round (cx, cy), the inner corner where the page is, of
+    the bar's thickness. Light is the bars' own cylinder model taken in 3D,
+    light (-0.55, -0.55, 0.835) in screen x, y, z: at the vertical end it is
+    exactly the side girder's profile (lit on the left), at the horizontal end
+    exactly the bottom girder's (lit on top), and it turns smoothly between.
+    Rust on the inner side continues the girders' interface rust."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(float) + 0.5
+    vx, vy = xx - cx, yy - cy
+    r = np.hypot(vx, vy)
+    ux, uy = vx / np.maximum(r, 1e-6), vy / np.maximum(r, 1e-6)
+    t = np.clip(r / size * 2 - 1, -1, 1)  # -1 inner surface .. 1 outer surface
+    nz = np.sqrt(np.clip(1 - t * t, 0, 1))
+    lin = t * (ux * -0.55 + uy * -0.55)  # in-plane part of n . L
+    diffuse = np.clip(lin + nz * 0.835, 0, 1)
+    t_lit = -lin / 0.55  # the straight bars' "across" coordinate: -1 on the lit edge
+    spec = np.exp(-(((t_lit + 0.42) / 0.16) ** 2))
+    bounce = 0.12 * np.exp(-(((t_lit - 0.7) / 0.14) ** 2))
+    edge = smoothstep((1 - np.abs(t)) / 0.22)
+    light = (0.08 + 0.62 * diffuse + 0.32 * spec + bounce) * (0.35 + 0.65 * edge)
+    # Past the outer surface (the very corner of the window) only shadow.
+    light = light * np.clip(1 - (r - size) / 3, 0, 1)
+    light = light + iron_light(size, size, seed, level=0.0, contrast=0.45, sheen_amount=0.0)
+    temp = np.clip(1.1 * temperature_map(size, size, seed + 5), -1, 1)
+    # Interface rust from the inner side, as on the girders (front ~7 texels).
+    front = 7.0 + 1.5 * noise(size, size, 6, seed + 1)
+    c = np.clip((front + 2 - r) / (front + 2), 0, 1) ** 1.1 * 0.84
+    c = np.clip(c + 0.1 * noise(size, size, 3, seed + 2) * smoothstep(c / 0.25), 0, 1)
+    lit = light + dither((size, size), seed + 4, 0.045)
+    colors = bar_shadow(bar_surface(c, np.clip(lit, 0, 1), temp), lit)
+    return to_image(colors, palette=BAR_PALETTE)
+
+
 def corners() -> dict[str, Image.Image]:
     """Rust in the four corners of the window frame, as overlays for the ends
     of the bars (CSS layers). Turned a quarter, a bar's x = 0 end is the
     bottom of a side girder and x = length - 1 its top."""
     r90 = Image.Transpose.ROTATE_90
     return {
+        # The bends where the side girders turn into the bottom one (2.2.3).
+        "elbow-bl.png": elbow(16, 0, 4661),
+        "elbow-br.png": elbow(0, 0, 4662),
         "corner-bl.png": corner_stain(4651, at_end=False, rust_side="top", drip_along=False),
         "corner-br.png": corner_stain(4652, at_end=True, rust_side="top", drip_along=False),
         "corner-lt.png": corner_stain(4653, True, "bottom", True).transpose(r90),

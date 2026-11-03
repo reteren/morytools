@@ -218,7 +218,10 @@
 
   .beam-h.frame {
     height: var(--frame);
+    /* Bends in both bottom corners: the side girders turn into this one (2.2.3). */
     background:
+      var(--tx-elbow-bl) left top / var(--frame) var(--frame) no-repeat,
+      var(--tx-elbow-br) right top / var(--frame) var(--frame) no-repeat,
       var(--tx-corner-bl) left top / 96px var(--frame) no-repeat,
       var(--tx-corner-br) right top / 96px var(--frame) no-repeat,
       var(--tx-frame-h) 0 0 / 768px var(--frame),
