@@ -131,13 +131,18 @@
       var(--rust-layers),
       var(--tx-rust-sheet) var(--plate-at, 0 0) / 768px 768px,
       var(--steel-3);
+    /* The rust is darkest where the plate meets the girders and lightens
+       towards the middle: it creeps in from the frame. */
+    box-shadow:
+      inset 0 0 0 1px var(--steel-0),
+      inset 0 0 90px 18px color-mix(in srgb, var(--rust-0) 75%, transparent);
   }
 
   .rack {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 24px 20px 20px;
+    padding: 24px 20px 14px;
   }
 
   .grid {

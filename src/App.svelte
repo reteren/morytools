@@ -149,6 +149,8 @@
   <TitleBar />
   <div class="beam-h" aria-hidden="true"></div>
 
+  <div class="framed">
+  <div class="beam-v frame" aria-hidden="true"></div>
   <div class="page">
     {#key routeKey}
       <div class="swap" class:instant={keyNav}>
@@ -164,6 +166,9 @@
       </div>
     {/key}
   </div>
+  <div class="beam-v frame" aria-hidden="true"></div>
+  </div>
+  <div class="beam-h frame" aria-hidden="true"></div>
 
   {#if dragging && !app.ownDropVeil}
     <div class="drop-veil" aria-hidden="true"></div>
@@ -184,9 +189,28 @@
     height: 100%;
   }
 
+  /* The window sits in a frame of girders: the top one under the title bar,
+     heavier ones left, right and at the bottom (2.0.4). */
+  .framed {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .beam-v.frame {
+    width: var(--frame);
+    background-size: var(--frame) 192px;
+  }
+
+  .beam-h.frame {
+    height: var(--frame);
+    background-size: 192px var(--frame);
+  }
+
   .page {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
   }

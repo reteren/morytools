@@ -266,62 +266,66 @@ FRAMES = {
 
 
 def rust_sheet(seed: int = 4100) -> Image.Image:
-    """Steel eaten by rust over most of its face, as the reference's panels:
-    blotchy maroon-brown crust with grey steel showing through, pits, a few
-    drips. Tiles both ways; 384 texels, shown at 768 px (1 texel = 2 px)."""
+    """Steel eaten by rust over most of its face, as the reference's panels.
+
+    Stylised, not noisy (2.0.4, author: "less dither, bigger and more
+    stylised"): large patches in a few flat tones, a dark rim where the crust
+    meets the steel, steel islands with a stained halo, a few drips and pits
+    in clusters. No per-pixel random. Tiles both ways; 384 texels, shown at
+    768 px (1 texel = 2 px)."""
     size = 384
     base = plate(seed, ()).resize((size, size), Image.Resampling.NEAREST)
     image = Image.new("RGB", (size, size))
     pixels, steel = image.load(), base.load()
-    big = PeriodicNoise(size, size, 64, seed + 1)
-    mid = PeriodicNoise(size, size, 24, seed + 2)
-    small = PeriodicNoise(size, size, 8, seed + 3)
-    fleck = PeriodicNoise(size, size, 3, seed + 4)
-    tone = PeriodicNoise(size, size, 40, seed + 5)
-    rng = random.Random(seed + 6)
-    # Dirtier than the edge strips: brown going grey, like old paint gone to rust.
-    palette = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    big = PeriodicNoise(size, size, 128, seed + 1)
+    mid = PeriodicNoise(size, size, 48, seed + 2)
+    small = PeriodicNoise(size, size, 16, seed + 3)
+    edge_bite = PeriodicNoise(size, size, 6, seed + 4)
+    tone_big = PeriodicNoise(size, size, 32, seed + 5)
+    tone_small = PeriodicNoise(size, size, 12, seed + 6)
+    crumb = PeriodicNoise(size, size, 5, seed + 8)
+    grain = PeriodicNoise(size, size, 2, seed + 9)
+    rng = random.Random(seed + 7)
+    # Dark core, body, lit crust, pale flake: muted maroon-brown.
+    tones = ((58, 38, 34), (88, 56, 48), (112, 76, 66), (138, 108, 96))
+    rim = (46, 32, 30)
     for y in range(size):
         for x in range(size):
-            cover = 0.55 * big.at(x, y) + 0.32 * mid.at(x, y) + 0.18 * small.at(x, y)
-            # Most of the face is crust (author: more rust), steel shows in islands;
-            # the edge of a patch dissolves.
-            edge = cover + 0.34 + rng.uniform(-0.09, 0.09)
+            cover = 0.6 * big.at(x, y) + 0.3 * mid.at(x, y) + 0.1 * small.at(x, y)
+            # Most of the face is crust; the patch edge is bitten, not dithered.
+            edge = cover + 0.3 + 0.07 * edge_bite.at(x, y)
             px = steel[x, y]
-            if edge > 0:
-                f = 0.65 * fleck.at(x, y) + 0.35 * small.at(x * 2, y * 2) + rng.uniform(-0.25, 0.25)
-                depth = min(1.0, edge / 0.35)
-                if f < -0.45:
-                    color = palette[0]
-                elif f < 0.05:
-                    color = palette[1]
-                elif f < 0.5:
-                    color = palette[2]
-                else:
-                    color = palette[3]
-                # Thin crust near the patch edge lets the steel through, and
-                # grey steel flecks show inside the crust too.
-                opacity = 0.4 + 0.45 * depth
-                if rng.random() < 0.12:
-                    opacity *= 0.35
-                pixels[x, y] = blend(px, color, opacity)
-                # Warmer and colder stretches of the crust, slowly.
-                pixels[x, y] = shade(pixels[x, y], 6 * tone.at(x, y))
+            if edge > 0.035:
+                t = 0.55 * tone_big.at(x, y) + 0.3 * tone_small.at(x, y) + 0.22 * crumb.at(x, y)
+                band = 0 if t < -0.32 else 1 if t < 0.05 else 2 if t < 0.38 else 3
+                color = tones[band]
+                # Crust thins towards the steel: one lighter step before the rim.
+                pixels[x, y] = shade(blend(px, color, 0.9 if edge > 0.09 else 0.72), 7 * grain.at(x, y))
+            elif edge > 0:
+                pixels[x, y] = blend(px, rim, 0.8)
             else:
-                # Bare steel near rust is stained and darker.
-                stain = max(0.0, 1 + edge / 0.12)
-                pixels[x, y] = blend(px, palette[1], 0.25 * stain)
-    # Pits: dark dots all over, denser in the crust.
-    for _ in range(900):
-        x, y = rng.randrange(size), rng.randrange(size)
-        pixels[x, y] = blend(pixels[x, y], palette[0], rng.uniform(0.4, 0.8))
-    # Drips: short dark streaks running down.
-    for _ in range(26):
+                # Bare steel: a stained halo near the crust, clean further in.
+                halo = max(0.0, 1 + edge / 0.1)
+                pixels[x, y] = blend(px, tones[1], 0.3 * halo)
+    # Pits: a few clusters of 2×2 dark dots inside the crust.
+    for _ in range(70):
+        cx, cy = rng.randrange(size), rng.randrange(size)
+        for _ in range(rng.randrange(2, 6)):
+            x, y = (cx + rng.randrange(-5, 6)) % size, (cy + rng.randrange(-5, 6)) % size
+            for dx in (0, 1):
+                for dy in (0, 1):
+                    xx, yy = (x + dx) % size, (y + dy) % size
+                    pixels[xx, yy] = blend(pixels[xx, yy], rim, 0.7)
+    # Drips: 2-texel streaks running down from the crust.
+    for _ in range(18):
         x0, y0 = rng.randrange(size), rng.randrange(size)
-        length = rng.randrange(6, 22)
+        length = rng.randrange(10, 30)
         for step in range(length):
             yy = (y0 + step) % size
-            pixels[x0, yy] = blend(pixels[x0, yy], palette[0], 0.55 * (1 - step / length))
+            fade = 0.6 * (1 - step / length)
+            for dx in (0, 1):
+                xx = (x0 + dx) % size
+                pixels[xx, yy] = blend(pixels[xx, yy], tones[0], fade)
     return image
 
 

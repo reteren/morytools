@@ -15,10 +15,11 @@
   --steel-5: #cfcbc3; /* specular edge */
 
   /* ---- rust ----------------------------------------------------------- */
-  --rust-0: #3d1d0e;
-  --rust-1: #6b3318;
-  --rust-2: #9a4a22;
-  --rust-3: #c06a32;
+  /* Muted maroon-brown since 2.0.2, as the reference skin. */
+  --rust-0: #3a2420;
+  --rust-1: #5c3a32;
+  --rust-2: #7a5246;
+  --rust-3: #98705f;
 
   /* ---- wells: the dark inset displays where work and light text live -- */
   --well-0: #2e2e2b;
@@ -62,6 +63,7 @@
 
   /* ---- structure ------------------------------------------------------ */
   --beam: 10px; /* girder between zones */
+  --frame: 15px; /* the girders round the window: left, right, bottom (3 px per texel) */
   --rivet: 8px;
   --frame: 32px; /* rust nine-slice border, 16 texels */
   --bevel: 1px;
