@@ -257,7 +257,7 @@ a {
 .beam-h {
   height: var(--beam);
   background-image: var(--tx-beam-h);
-  background-size: 384px var(--beam); /* 192 texels × 2 px */
+  background-size: 384px var(--beam); /* 384 texels, 1 px each */
   background-repeat: repeat-x;
 }
 
@@ -304,19 +304,19 @@ a {
 }
 .beam-l {
   border-inline-start-width: var(--beam);
-  border-image: var(--tx-beam-v) 0 0 0 5 / 0 0 0 var(--beam) repeat;
+  border-image: var(--tx-beam-v) 0 0 0 10 / 0 0 0 var(--beam) repeat;
 }
 .beam-r {
   border-inline-end-width: var(--beam);
-  border-image: var(--tx-beam-v) 0 5 0 0 / 0 var(--beam) 0 0 repeat;
+  border-image: var(--tx-beam-v) 0 10 0 0 / 0 var(--beam) 0 0 repeat;
 }
 .beam-t {
   border-top-width: var(--beam);
-  border-image: var(--tx-beam-h) 5 0 0 0 / var(--beam) 0 0 0 repeat;
+  border-image: var(--tx-beam-h) 10 0 0 0 / var(--beam) 0 0 0 repeat;
 }
 .beam-b {
   border-bottom-width: var(--beam);
-  border-image: var(--tx-beam-h) 0 0 5 0 / 0 0 var(--beam) 0 repeat;
+  border-image: var(--tx-beam-h) 0 0 10 0 / 0 0 var(--beam) 0 repeat;
 }
 
 /* ---- text by surface ----------------------------------------------------

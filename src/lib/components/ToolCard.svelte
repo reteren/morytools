@@ -80,7 +80,7 @@
     inset: -40px;
     z-index: 0;
     border: 40px solid transparent;
-    border-image: var(--tx-halo-out) 20 / 40px round;
+    border-image: var(--tx-halo-out) 40 / 40px round;
     pointer-events: none;
   }
 

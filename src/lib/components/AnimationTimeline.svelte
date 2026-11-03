@@ -187,7 +187,7 @@
 </div>
 
 <style>
-  .timeline { --text-1: var(--ink-plate); --text-2: #3b3834; --text-3: var(--steel-1); display: grid; gap: var(--grid-gap); padding: var(--grid-gap); color: var(--ink-plate); background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3); border-top: var(--beam) solid transparent; border-image: var(--tx-beam-h) 5 0 0 0 / var(--beam) 0 0 0 repeat; }
+  .timeline { --text-1: var(--ink-plate); --text-2: #3b3834; --text-3: var(--steel-1); display: grid; gap: var(--grid-gap); padding: var(--grid-gap); color: var(--ink-plate); background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3); border-top: var(--beam) solid transparent; border-image: var(--tx-beam-h) 10 0 0 0 / var(--beam) 0 0 0 repeat; }
   .timeline:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--grid-gap); font-size: var(--fs-sm); }
   .speed { display: inline-flex; align-items: center; gap: var(--grid-gap); margin-left: auto; }

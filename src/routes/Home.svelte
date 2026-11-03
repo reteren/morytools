@@ -139,7 +139,7 @@
     inset: 0;
     z-index: 0;
     border: 40px solid transparent;
-    border-image: var(--tx-halo-in) 20 / 40px round;
+    border-image: var(--tx-halo-in) 40 / 40px round;
     pointer-events: none;
   }
 
@@ -161,7 +161,9 @@
        towards the middle: it creeps in from the frame. */
     box-shadow:
       inset 0 0 0 1px var(--steel-0),
-      inset 0 0 90px 18px color-mix(in srgb, var(--rust-0) 75%, transparent);
+      /* Brown-grey, not the dark-crust maroon: a saturated wash read as a
+         hard brush stroke (author, 2.1.2). */
+      inset 0 0 90px 18px color-mix(in srgb, color-mix(in srgb, var(--rust-0) 45%, var(--steel-1)) 70%, transparent);
   }
 
   .rack {
