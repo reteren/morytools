@@ -86,8 +86,6 @@
     font-size: var(--fs-sm);
     /* Each module is cut from a different part of the sheet, so the rust
        spots do not repeat card after card. */
-    animation: bolt-in var(--dur-slow) var(--ease-clunk) backwards;
-    animation-delay: calc(var(--i) * 30ms);
     /* A heavy plate (2.0.6): a two-pixel bevel, a dark outline and a hard
        pixel shadow, so it stands off the rusted rack like a real button. */
     box-shadow:
@@ -102,14 +100,6 @@
       transform 90ms steps(3),
       box-shadow 90ms steps(3),
       opacity var(--dur-med) var(--ease-out);
-  }
-
-  /* Modules are bolted on in order when the rack appears. */
-  @keyframes bolt-in {
-    from {
-      opacity: 0;
-      transform: translateY(-6px);
-    }
   }
 
   /* Hover lifts the plate off the rack: it moves up-left, the shadow grows. */

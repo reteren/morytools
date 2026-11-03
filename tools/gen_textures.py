@@ -970,6 +970,83 @@ def home_rack(seed: int = 4100) -> Image.Image:
     return to_image(surface(c, 0.2 + 0.7 * light + rust_mottle, temp))
 
 
+def garage_door(seed: int = 4800) -> Image.Image:
+    """A sectional garage door that covers the home rack and rolls up when
+    the home screen appears (2.2.5; author: "inside the frame a garage door
+    opens: as simple as it can be, iron, a little rusty, a handle at the
+    bottom in the middle, and it goes up fast").
+
+    Drawn at its final texels, 2 px each, the size of the rack (fixed window,
+    tools/home-layout.json): eight panels, each with a shadowed joint and a lit
+    lip at its top and two shallow ribs; a heavier bottom rail; a pull handle
+    on two brackets in the middle of the bottom panel. Brushed iron in the
+    shared palette; light rust gathering along the bottom and the sides and a
+    few runs from the panel joints."""
+    layout = json.loads(LAYOUT.read_text(encoding="utf-8"))["rack"]
+    w, h = round(layout["w"]) // 2, round(layout["h"]) // 2
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    rail = 8
+    panels = 8
+    panel_h = (h - rail) / panels
+    v = (yy % panel_h) / panel_h  # 0..1 down each panel
+    py = (yy % panel_h)
+    # Each panel a little lighter at the top, like a slightly bowed sheet.
+    light = 0.6 - 0.1 * v
+    light = np.where(py < 1, 0.18, light)  # the joint's shadow
+    light = np.where((py >= 1) & (py < 2), 0.86, light)  # the next panel's lit lip
+    for rib in (1 / 3, 2 / 3):
+        r = np.round(rib * panel_h)
+        light = np.where(py == r, light + 0.16, light)
+        light = np.where(py == r + 1, light - 0.12, light)
+    bottom = yy >= h - rail
+    light = np.where(bottom, 0.42 - 0.03 * (yy - (h - rail)), light)
+    light = np.where(yy == h - rail, 0.8, light)
+    light = np.where(yy == h - rail - 1, 0.2, light)
+    light = light + iron_light(w, h, seed, level=0.0, contrast=0.4, sheen_amount=0.05)
+    light = light + 0.04 * noise(w, h, 120, seed + 1, 40)
+
+    # Rust: along the bottom, a little up the sides, runs from the joints.
+    rng = random.Random(seed + 2)
+    front = 40 + 10 * noise(w, 1, 40, seed + 3) + 5 * noise(w, 1, 10, seed + 4)
+    c = np.clip((yy - (h - front)) / front, 0, 1) ** 1.2 * 0.88
+    side_reach = 6 + 3 * noise(1, h, 30, seed + 5)
+    c = np.maximum(c, np.clip(1 - np.minimum(xx, w - 1 - xx) / side_reach, 0, 1) ** 1.5 * 0.6)
+    c = c + (0.12 * noise(w, h, 10, seed + 6, 4) + 0.08 * noise(w, h, 3, seed + 7)) * smoothstep(c / 0.25)
+    for _ in range(12):  # soft runs, two texels wide, from a few joints
+        x0 = rng.randrange(8, w - 8)
+        y0 = round(rng.randrange(1, panels) * panel_h) + 2
+        length, start = rng.randrange(6, 20), rng.uniform(0.5, 0.7)
+        drip(c, x0, y0, 0, 1, length, start, rng, wrap_x=False)
+        drip(c, x0 + 1, y0, 0, 1, max(3, length - 4), start * 0.85, rng, wrap_x=False)
+    c = np.clip(c + 0.03 * grain((h, w), seed + 8) * smoothstep(c / 0.1), 0, 1)
+
+    # The pull handle: a bar on two brackets, centred in the bottom panel.
+    hx0, hx1 = w // 2 - 30, w // 2 + 30
+    hy = round(h - rail - panel_h * 0.55)
+    for bx in (hx0, hx1 - 6):  # brackets bolted to the panel
+        light[hy - 2:hy + 9, bx:bx + 6] = 0.4
+        light[hy - 2, bx:bx + 6] = 0.8
+        light[hy - 2:hy + 9, bx] = 0.7
+        light[hy + 8, bx:bx + 6] = 0.12
+        light[hy - 2:hy + 9, bx + 5] = 0.18
+        light[hy + 3, bx + 2:bx + 4] = 0.08  # the bolt
+        c[hy - 2:hy + 9, bx:bx + 6] = 0.0
+    bar = (slice(hy + 1, hy + 6), slice(hx0 + 6, hx1 - 6))
+    light[bar] = 0.5
+    light[hy + 1, hx0 + 6:hx1 - 6] = 0.95
+    light[hy + 2, hx0 + 6:hx1 - 6] = 0.75
+    light[hy + 4, hx0 + 6:hx1 - 6] = 0.3
+    light[hy + 5, hx0 + 6:hx1 - 6] = 0.1
+    c[bar] = 0.0
+    light[hy + 6:hy + 9, hx0 + 8:hx1 - 4] -= 0.25  # its shadow on the panel
+    light[hy + 9:hy + 11, hx0 + 4:hx1] -= 0.12
+
+    temp = np.clip(1.1 * temperature_map(w, h, seed + 9), -1, 1)
+    lit = light + dither((h, w), seed + 10, 0.045)
+    colors = bar_shadow(bar_surface(c, np.clip(lit, 0, 1), temp), lit)
+    return to_image(colors, palette=BAR_PALETTE)
+
+
 def tread() -> Image.Image:
     """Dark iron checker (diamond) plate for recesses: short raised bars, alternating
     direction in a checkerboard, each with a lit upper edge and a cast shadow."""
@@ -1171,6 +1248,8 @@ def main() -> None:
         "rust-sheet.png": rust_sheet(density=0.02),
         # The home rack, baked for the fixed window (2.2.2).
         "rack-home.png": home_rack(),
+        # The door over the rack that rolls up when the home screen opens (2.2.5).
+        "garage-door.png": garage_door(),
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
         # The whole frame below the title bar, one object (2.2.4).

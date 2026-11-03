@@ -47,6 +47,7 @@
   <div class="beam-h"></div>
 
   <div class="rack plate rusted" style={rustStyle(seedOf('rack'), 2)}>
+    <div class="door" aria-hidden="true"></div>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -133,6 +134,45 @@
   .grid {
     position: relative;
     z-index: 1;
+  }
+
+  /* A garage door over the rack (2.2.5, author): whenever the home screen
+     appears (start, back from a tool or from settings) it gives a short tug
+     down, as if pulled by its handle, and rolls up fast, out through the top
+     of the rack, which clips it. It replaces the cards bolting on one by one
+     from the top left. pointer-events: none, so a click is never lost to it.
+     Texture: tools/gen_textures.py garage_door, the rack's size (fixed window). */
+  .door {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: var(--tx-garage-door) 0 0 / 100% 100% no-repeat var(--steel-3);
+    box-shadow: 0 6px 0 color-mix(in srgb, var(--steel-0) 55%, transparent);
+    pointer-events: none;
+    animation: door-up 480ms cubic-bezier(0.42, 0, 0.9, 0.6) 40ms forwards;
+  }
+
+  @keyframes door-up {
+    0% {
+      transform: translateY(0);
+    }
+    14% {
+      transform: translateY(3px);
+    }
+    100% {
+      transform: translateY(calc(-100% - 8px));
+      visibility: hidden;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .door {
+      display: none;
+    }
+  }
+
+  :global(.reduced-motion) .door {
+    display: none;
   }
 
   /* The window has a fixed size (2.2.2), so the rack is one baked picture:
