@@ -69,9 +69,8 @@
 
   /* ---- structure ------------------------------------------------------ */
   --beam: 10px; /* girder between zones */
-  --frame: 16px; /* the girders round the window: 8 texels at 2 px, like every texture */
   --rivet: 8px;
-  --frame: 32px; /* rust nine-slice border, 16 texels */
+  --frame: 32px; /* the girders round the window: 16 texels at 2 px, like every texture */
   --bevel: 1px;
 
   /* Hard bevels, never blurred: raised = lit top-left, dark bottom-right. */

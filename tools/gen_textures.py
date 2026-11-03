@@ -438,10 +438,19 @@ def beam_h() -> Image.Image:
                   doubled([-0.25, 0.1, 0.18, 0.22, 0.05]), 4401, 1.0)
 
 
+def resampled(profile: list[float], count: int) -> list[float]:
+    """A row profile stretched to `count` rows by linear interpolation."""
+    return list(np.interp(np.linspace(0, len(profile) - 1, count), np.arange(len(profile)), profile))
+
+
 def frame_h() -> Image.Image:
-    """The girder round the window (2.0.7): 16 texels deep."""
-    return girder(384, doubled([0.9, 0.78, 0.62, 0.56, 0.5, 0.42, 0.24, -0.05]),
-                  doubled([-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05]), 4501, 1.0)
+    """The girder round the window: 16 texels deep, shown at 32 px (`--frame`),
+    so 2 px per texel like every other texture. Until 2.1.7 it was 8 texels
+    stretched over the same 32 px, 4 px per texel across the girder: the
+    author saw it as "two or three times fewer pixels than the rest"."""
+    rows = [0.9, 0.78, 0.62, 0.56, 0.5, 0.42, 0.24, -0.05]
+    bias = [-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05]
+    return girder(384, resampled(rows, 32), resampled(bias, 32), 4501, 1.0)
 
 
 def frame_top() -> Image.Image:

@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "mory-cli"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "mory-core",
  "mory-shell",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "mory-core"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "mory-shell"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "mory-core",
  "serde",
@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "mory-sidecar"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "mory-core",
  "ruzstd",
@@ -3061,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "mory-tools"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "djvu-rs",
  "gif 0.14.2",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "morytools"
-version = "2.1.6"
+version = "2.1.7"
 dependencies = [
  "arboard",
  "mory-core",
