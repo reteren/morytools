@@ -117,13 +117,20 @@ a {
 .plate {
   position: relative;
   background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  /* A plate that scrolls (a tool's side panel) carries its steel with its
+     content, like a long sheet seen through a window: the grain and the rust
+     stay put on the sheet instead of riding along with the view (2.2.8). */
+  background-attachment: local;
   box-shadow: var(--raised);
   color: var(--ink-plate);
 }
 
 /* Rust creeping in from the edges: four edge strips drawn as background
-   layers, overlapping into heavier corners. Backgrounds of a scrolling box stay
-   put while its content scrolls, so a long panel keeps its rust on its edges.
+   layers, overlapping into heavier corners. Attached to the content
+   (background-attachment: local): a scrolling panel's rust runs down its
+   whole length, its top crust scrolls away with the top of the content and
+   its bottom crust shows only at the very end (2.2.8, author: the rust and
+   the grain must not ride along with the scroll).
    Opt-in, because small plates (buttons) stay clean.
 
    Every side picks its own kind of rust (--rust-t/b/l/r) and its own offset
@@ -145,30 +152,26 @@ a {
     var(--rust-layers),
     var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
     var(--steel-3);
+  background-attachment: local;
 }
 
-/* A frame around a scrolling area (Settings): the rust is bolted on top of the
-   content, so text and buttons slide under the crust instead of riding over
-   it. The plate itself does not scroll; its only child does, and keeps a
-   scrollbar gutter that the rust stays clear of. */
+/* A plate whose only child scrolls (Settings): the steel and the rust are
+   drawn on that child, attached to its content, so the whole sheet (rust
+   from its top edge down to its bottom one) scrolls past as one piece. */
 .plate.rusted.rust-over {
   overflow: hidden;
-  background: var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px var(--steel-3);
-}
-
-.plate.rusted.rust-over::after {
-  content: '';
-  position: absolute;
-  inset: 0 14px 0 0; /* clear of the scrollbar (::-webkit-scrollbar width) */
-  z-index: 1;
-  background: var(--rust-layers);
-  pointer-events: none;
+  background: var(--steel-3);
 }
 
 .plate.rusted.rust-over > .scroll {
   height: 100%;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  background:
+    var(--rust-layers),
+    var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
+    var(--steel-3);
+  background-attachment: local;
 }
 
 :root {

@@ -1236,6 +1236,41 @@ def halved(image: Image.Image) -> Image.Image:
     return to_image(rgb, weight / 4)
 
 
+def title_keys(seed: int = 4900) -> Image.Image:
+    """The window buttons on the title girder (2.2.8, author: style the
+    buttons to fit the program): small square iron caps bolted onto the
+    girder, lit like the round frame bar (light from the top left), a flat
+    worn top and a rounded bevel, brushed and a little tarnished.
+
+    One sprite, 9 x 9 texels a key (18 px), side by side: rest, hover (the
+    cap catches more light), pressed (the cap sunk: its bevel lit from below),
+    the close key's hover and its press (the cap gone to rust: a warning)."""
+    k = 9
+    yy, xx = np.mgrid[0:k, 0:k].astype(float) + 0.5
+    p, q = (xx - k / 2) / (k / 2), (yy - k / 2) / (k / 2)
+    r = (np.abs(p) ** 4 + np.abs(q) ** 4) ** 0.25
+    h = smoothstep((1.02 - r) / 0.5)  # flat top, rounded bevel to the rim
+    gy, gx = np.gradient(h)
+    slope = gx + gy  # > 0 where the bevel faces the top-left light
+
+    def key(i: int, lift: float, pressed: bool, rust: float) -> np.ndarray:
+        s = -slope if pressed else slope
+        light = 0.56 + lift + 0.75 * s - (0.1 if pressed else 0.0)
+        light = light + 0.06 * noise(k, k, 3, seed + i, 9) + dither((k, k), seed + 10 + i, 0.04)
+        light = light - 0.1 * (1 - smoothstep((1.05 - r) / 0.25))  # the rim sits in the socket's shade
+        c = np.zeros((k, k))
+        if rust:
+            c = np.clip(rust + 0.12 * noise(k, k, 3, seed + 20 + i) + 0.06 * grain((k, k), seed + 30 + i), 0, 1)
+        else:
+            c = np.clip(0.12 * smoothstep((r - 0.55) / 0.4) + 0.05 * noise(k, k, 4, seed + 40 + i), 0, 1)
+        temp = np.full((k, k), -0.3)
+        return bar_shadow(bar_surface(c, np.clip(light, 0, 1), temp), light)
+
+    keys = [key(0, 0.0, False, 0.0), key(1, 0.1, False, 0.0), key(2, -0.06, True, 0.0),
+            key(3, 0.04, False, 0.7), key(4, -0.06, True, 0.75)]
+    return to_image(np.concatenate(keys, axis=1), palette=BAR_PALETTE)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     horizontal = beam_h()
@@ -1264,6 +1299,8 @@ def main() -> None:
         # The whole frame below the title bar, one object (2.2.4).
         "frame.png": frame_whole(),
         "frame-top.png": frame_top(),
+        # The window buttons on the title girder (2.2.8).
+        "title-keys.png": title_keys(),
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).

@@ -95,28 +95,34 @@
     margin-inline-start: auto;
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
   }
 
   .gap {
     width: 6px;
   }
 
+  /* Small iron caps bolted into the girder (2.2.8, author: style the buttons
+     to fit the program): one sprite of 9 × 9-texel keys, 2 px a texel
+     (tools/gen_textures.py title_keys), in a dark socket with a lit lower
+     lip. The glyph is cut into the cap. Keys light in two hard steps; the
+     press is instant, the cap sinks and its bevel catches light from below.
+     The close key goes to rust under the pointer: a warning. */
   .tb-btn {
     display: grid;
     place-items: center;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--steel-3);
-    color: var(--ink-plate);
+    background: var(--tx-title-keys) 0 0 / 90px 18px no-repeat var(--steel-3);
+    color: var(--steel-0);
     box-shadow:
-      inset 1px 1px 0 var(--steel-5),
-      inset -1px -1px 0 var(--steel-1),
-      0 0 0 1px var(--steel-0);
+      0 0 0 1px var(--steel-0),
+      1px 1px 0 1px color-mix(in srgb, var(--steel-5) 55%, transparent);
     cursor: default;
+    transition: background-position var(--dur-fast) steps(1);
   }
 
   .tb-btn svg {
@@ -124,28 +130,16 @@
     height: 10px;
     fill: currentColor;
     shape-rendering: crispEdges;
+    filter: drop-shadow(1px 1px 0 color-mix(in srgb, var(--steel-5) 70%, transparent));
   }
 
-  /* Keys light and heat in two hard steps, never a soft fade; the press
-     itself (below) is instant, a key does not ease down. */
-  .tb-btn {
-    transition: background-color var(--dur-fast) steps(2);
+  .tb-btn:hover {
+    background-position: -18px 0;
   }
 
   .tb-btn:active {
     transition: none;
-  }
-
-  .tb-btn:hover {
-    background: var(--steel-4);
-  }
-
-  .tb-btn:active {
-    background: var(--steel-2);
-    box-shadow:
-      inset 1px 1px 0 var(--steel-0),
-      inset -1px -1px 0 var(--steel-4),
-      0 0 0 1px var(--steel-0);
+    background-position: -36px 0;
   }
 
   .tb-btn:active svg {
@@ -153,12 +147,12 @@
   }
 
   .tb-btn.close:hover {
-    background: var(--rust-2);
-    color: var(--steel-5);
+    background-position: -54px 0;
+    color: var(--rust-0);
   }
 
   .tb-btn.close:active {
-    background: var(--rust-1);
+    background-position: -72px 0;
   }
 
   .tb-btn:focus-visible {

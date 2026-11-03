@@ -62,6 +62,7 @@
   --tx-beam-h: url('../../assets/foundry/beam-h.png');
   --tx-frame: url('../../assets/foundry/frame.png'); /* the whole frame below the title bar */
   --tx-frame-top: url('../../assets/foundry/frame-top.png');
+  --tx-title-keys: url('../../assets/foundry/title-keys.png'); /* window buttons: rest, hover, pressed, close hover, close pressed */
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
   --tx-hazard: url('../../assets/foundry/hazard.png');
