@@ -13,6 +13,7 @@
   import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
+  import ScrollSparks from './lib/components/ScrollSparks.svelte'
   import Tooltip from './lib/components/Tooltip.svelte'
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
@@ -178,6 +179,7 @@
   {/if}
 
   <Tooltip />
+  <ScrollSparks />
 </div>
 
 <style>

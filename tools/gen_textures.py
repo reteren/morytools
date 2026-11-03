@@ -1236,39 +1236,48 @@ def halved(image: Image.Image) -> Image.Image:
     return to_image(rgb, weight / 4)
 
 
-def title_keys(seed: int = 4900) -> Image.Image:
-    """The window buttons on the title girder (2.2.8, author: style the
-    buttons to fit the program): small square iron caps bolted onto the
-    girder, lit like the round frame bar (light from the top left), a flat
-    worn top and a rounded bevel, brushed and a little tarnished.
+def scroll_thumb(seed: int = 4950) -> dict[str, Image.Image]:
+    """The scrollbar's slider as a short round iron bar (2.2.9, author: more
+    metallic, a rounded piece with contrasting edges, like a girder, so it no
+    longer melts into the plates behind it). Drawn like the frame bar at its
+    final texels, 7 across (14 px, the scrollbar's width): lit on its upper /
+    left side, its rims fall into soot. A body that tiles along the bar and two
+    rounded end caps; the horizontal slider is the same, turned."""
+    depth, length, cap = 7, 96, 4
+    light = bar_light(length, depth, seed) * 1.08 + 0.04
+    # Hard rims: the lit edge a thin bright line on a dark lip, the far edge in soot.
+    light = light * np.array([0.62, 1.1, 1.08, 1.0, 0.9, 0.62, 0.3])[:, None]
+    temp = np.clip(1.1 * temperature_map(length, depth, seed + 5), -1, 1)
+    c = np.clip(0.06 + 0.06 * noise(length, depth, 12, seed + 6, 3), 0, 1)  # a faint blue tarnish
+    lit = light + dither((depth, length), seed + 4, 0.045)
+    body = to_image(bar_shadow(bar_surface(c, np.clip(lit, 0, 1), temp), lit), palette=BAR_PALETTE)
 
-    One sprite, 9 x 9 texels a key (18 px), side by side: rest, hover (the
-    cap catches more light), pressed (the cap sunk: its bevel lit from below),
-    the close key's hover and its press (the cap gone to rust: a warning)."""
-    k = 9
-    yy, xx = np.mgrid[0:k, 0:k].astype(float) + 0.5
-    p, q = (xx - k / 2) / (k / 2), (yy - k / 2) / (k / 2)
-    r = (np.abs(p) ** 4 + np.abs(q) ** 4) ** 0.25
-    h = smoothstep((1.02 - r) / 0.5)  # flat top, rounded bevel to the rim
-    gy, gx = np.gradient(h)
-    slope = gx + gy  # > 0 where the bevel faces the top-left light
+    def end(at_start: bool) -> Image.Image:
+        # The bar's profile, rounded off over `cap` texels, the tip in shade.
+        t = (np.arange(depth) + 0.5) / depth * 2 - 1
+        x = (np.arange(cap) + 0.5) / cap  # 0 at the tip .. 1 at the body
+        if not at_start:
+            x = x[::-1]
+        rows = light[:, :cap] if at_start else light[:, -cap:]
+        shade = 0.55 + 0.45 * smoothstep(x / 0.9)
+        lc = rows * shade[None, :] + dither((depth, cap), seed + (7 if at_start else 8), 0.045)
+        cc = np.full((depth, cap), 0.06)
+        tt = np.zeros((depth, cap))
+        colors = bar_shadow(bar_surface(cc, np.clip(lc, 0, 1), tt), lc)
+        inside = (np.abs(t)[:, None] ** 4 + (1 - x)[None, :] ** 4) <= 1.0
+        return to_image(colors, np.where(inside, 1.0, 0.0), palette=BAR_PALETTE)
 
-    def key(i: int, lift: float, pressed: bool, rust: float) -> np.ndarray:
-        s = -slope if pressed else slope
-        light = 0.56 + lift + 0.75 * s - (0.1 if pressed else 0.0)
-        light = light + 0.06 * noise(k, k, 3, seed + i, 9) + dither((k, k), seed + 10 + i, 0.04)
-        light = light - 0.1 * (1 - smoothstep((1.05 - r) / 0.25))  # the rim sits in the socket's shade
-        c = np.zeros((k, k))
-        if rust:
-            c = np.clip(rust + 0.12 * noise(k, k, 3, seed + 20 + i) + 0.06 * grain((k, k), seed + 30 + i), 0, 1)
-        else:
-            c = np.clip(0.12 * smoothstep((r - 0.55) / 0.4) + 0.05 * noise(k, k, 4, seed + 40 + i), 0, 1)
-        temp = np.full((k, k), -0.3)
-        return bar_shadow(bar_surface(c, np.clip(light, 0, 1), temp), light)
-
-    keys = [key(0, 0.0, False, 0.0), key(1, 0.1, False, 0.0), key(2, -0.06, True, 0.0),
-            key(3, 0.04, False, 0.7), key(4, -0.06, True, 0.75)]
-    return to_image(np.concatenate(keys, axis=1), palette=BAR_PALETTE)
+    r90 = Image.Transpose.ROTATE_90
+    first, last = end(True), end(False)
+    # Turned a quarter (counter-clockwise) the lit top goes left and x = 0 goes down.
+    return {
+        "thumb-h.png": body,
+        "thumb-h-l.png": first,
+        "thumb-h-r.png": last,
+        "thumb-v.png": body.transpose(r90),
+        "thumb-v-t.png": last.transpose(r90),
+        "thumb-v-b.png": first.transpose(r90),
+    }
 
 
 def main() -> None:
@@ -1299,8 +1308,8 @@ def main() -> None:
         # The whole frame below the title bar, one object (2.2.4).
         "frame.png": frame_whole(),
         "frame-top.png": frame_top(),
-        # The window buttons on the title girder (2.2.8).
-        "title-keys.png": title_keys(),
+        # The scrollbar slider, a short round bar (2.2.9).
+        **scroll_thumb(),
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).
@@ -1316,7 +1325,13 @@ def main() -> None:
         images[f"rust-{index}-b.png"] = frame.crop((border, inner, inner, size))
         images[f"rust-{index}-l.png"] = frame.crop((0, border, border, inner))
         images[f"rust-{index}-r.png"] = frame.crop((inner, border, size, inner))
-    for pattern in ("frame-h.png", "frame-v*.png", "corner-*.png", "elbow-*.png"):
+        # Its corners too, where the two crusts meet (2.2.9: Settings' frame
+        # looked torn off at its top corners, the strips thinning out there).
+        images[f"rust-{index}-tl.png"] = frame.crop((0, 0, border, border))
+        images[f"rust-{index}-tr.png"] = frame.crop((inner, 0, size, border))
+        images[f"rust-{index}-bl.png"] = frame.crop((0, inner, border, size))
+        images[f"rust-{index}-br.png"] = frame.crop((inner, inner, size, size))
+    for pattern in ("frame-h.png", "frame-v*.png", "corner-*.png", "elbow-*.png", "title-keys.png"):
         for stale in OUT.glob(pattern):
             stale.unlink()
     for stale in OUT.glob("plate-frame*.png"):

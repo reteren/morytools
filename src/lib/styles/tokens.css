@@ -62,7 +62,13 @@
   --tx-beam-h: url('../../assets/foundry/beam-h.png');
   --tx-frame: url('../../assets/foundry/frame.png'); /* the whole frame below the title bar */
   --tx-frame-top: url('../../assets/foundry/frame-top.png');
-  --tx-title-keys: url('../../assets/foundry/title-keys.png'); /* window buttons: rest, hover, pressed, close hover, close pressed */
+  /* The scrollbar slider, a short round bar: body tiles, two rounded ends (2.2.9). */
+  --tx-thumb-v: url('../../assets/foundry/thumb-v.png');
+  --tx-thumb-v-t: url('../../assets/foundry/thumb-v-t.png');
+  --tx-thumb-v-b: url('../../assets/foundry/thumb-v-b.png');
+  --tx-thumb-h: url('../../assets/foundry/thumb-h.png');
+  --tx-thumb-h-l: url('../../assets/foundry/thumb-h-l.png');
+  --tx-thumb-h-r: url('../../assets/foundry/thumb-h-r.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
   --tx-hazard: url('../../assets/foundry/hazard.png');

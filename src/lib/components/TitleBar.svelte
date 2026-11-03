@@ -102,12 +102,13 @@
     width: 6px;
   }
 
-  /* Small iron caps bolted into the girder (2.2.8, author: style the buttons
-     to fit the program): one sprite of 9 × 9-texel keys, 2 px a texel
-     (tools/gen_textures.py title_keys), in a dark socket with a lit lower
-     lip. The glyph is cut into the cap. Keys light in two hard steps; the
-     press is instant, the cap sinks and its bevel catches light from below.
-     The close key goes to rust under the pointer: a warning. */
+  /* The window buttons are lamps (2.2.9, author: style them like the yellow
+     indicator, lit, and going out while pressed): the same hazard-yellow
+     glass as `.led.on`, in a dark socket, glowing a little onto the girder.
+     The glyph is printed on the glass. Under the pointer the lamp burns
+     hotter; held down it goes out (a dark lens) and comes back on release,
+     instantly, a lamp does not fade. The close lamp burns orange under the
+     pointer: a warning. */
   .tb-btn {
     display: grid;
     place-items: center;
@@ -116,13 +117,14 @@
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: var(--tx-title-keys) 0 0 / 90px 18px no-repeat var(--steel-3);
-    color: var(--steel-0);
+    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 2px, var(--hazard) 5px, #b88a12 100%);
+    color: var(--hazard-ink);
     box-shadow:
+      inset 1px 1px 0 color-mix(in srgb, var(--spark-core) 60%, transparent),
+      inset -1px -1px 0 #8a6408,
       0 0 0 1px var(--steel-0),
-      1px 1px 0 1px color-mix(in srgb, var(--steel-5) 55%, transparent);
+      0 0 6px color-mix(in srgb, var(--hazard) 55%, transparent);
     cursor: default;
-    transition: background-position var(--dur-fast) steps(1);
   }
 
   .tb-btn svg {
@@ -130,29 +132,39 @@
     height: 10px;
     fill: currentColor;
     shape-rendering: crispEdges;
-    filter: drop-shadow(1px 1px 0 color-mix(in srgb, var(--steel-5) 70%, transparent));
   }
 
   .tb-btn:hover {
-    background-position: -18px 0;
+    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 4px, var(--hazard) 7px, #c99a16 100%);
+    box-shadow:
+      inset 1px 1px 0 var(--spark-core),
+      inset -1px -1px 0 #8a6408,
+      0 0 0 1px var(--steel-0),
+      0 0 9px color-mix(in srgb, var(--hazard) 75%, transparent);
   }
 
-  .tb-btn:active {
-    transition: none;
-    background-position: -36px 0;
+  .tb-btn.close:hover {
+    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 3px, var(--hot) 7px, var(--rust-2) 100%);
+    box-shadow:
+      inset 1px 1px 0 color-mix(in srgb, var(--spark-core) 70%, transparent),
+      inset -1px -1px 0 var(--rust-1),
+      0 0 0 1px var(--steel-0),
+      0 0 9px color-mix(in srgb, var(--hot) 75%, transparent);
+  }
+
+  /* Held down: the lamp is out. */
+  .tb-btn:active,
+  .tb-btn.close:active {
+    background: radial-gradient(circle at 38% 32%, #4a4332 0 2px, var(--well-0) 6px, var(--well-0) 100%);
+    color: color-mix(in srgb, var(--hazard) 35%, var(--well-0));
+    box-shadow:
+      inset 1px 1px 0 var(--steel-0),
+      inset -1px -1px 0 var(--well-2),
+      0 0 0 1px var(--steel-0);
   }
 
   .tb-btn:active svg {
     transform: translate(1px, 1px);
-  }
-
-  .tb-btn.close:hover {
-    background-position: -54px 0;
-    color: var(--rust-0);
-  }
-
-  .tb-btn.close:active {
-    background-position: -72px 0;
   }
 
   .tb-btn:focus-visible {

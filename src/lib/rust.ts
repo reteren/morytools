@@ -42,6 +42,12 @@ export function rustStyle(seed: number, layers: 1 | 2 = 1): string {
     if (kind === previous) kind = (kind + 1 + pick(KINDS - 1)) % KINDS
     previous = kind
     parts.push(`--rust-${side}: var(--rust-${kind + 1}-${side})`)
+    // The corners take the crust of the top and the bottom edge; only frames
+    // that draw them (`.rust-over`, Settings) read these.
+    if (side === 't' || side === 'b') {
+      parts.push(`--rust-c-${side}l: var(--rust-${kind + 1}-${side}l)`)
+      parts.push(`--rust-c-${side}r: var(--rust-${kind + 1}-${side}r)`)
+    }
     parts.push(`--rust-o${side}: ${-pick(STRIP / 2) * 2}px`)
     if (layers === 2) {
       // A second crust of another kind under the first, shifted along the edge.

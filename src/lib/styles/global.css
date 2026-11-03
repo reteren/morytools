@@ -98,14 +98,30 @@ a {
   box-shadow: inset 1px 1px 0 var(--steel-0), inset -1px -1px 0 var(--well-2);
 }
 
+/* The slider is a short round iron bar with rounded ends (2.2.9, author: it
+   melted into the plates; make it a metal bar with contrasting edges).
+   tools/gen_textures.py scroll_thumb, 2 px a texel, lit from the top left. */
 ::-webkit-scrollbar-thumb {
-  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
-  box-shadow: var(--raised-soft), inset 0 0 0 1px var(--steel-0);
   min-height: 28px;
+  min-width: 28px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--steel-4);
+/* The body is clipped inside transparent borders at the ends, where the
+   rounded caps sit, so the caps' see-through corners stay see-through. */
+::-webkit-scrollbar-thumb:vertical {
+  border-block: 8px solid transparent;
+  background:
+    var(--tx-thumb-v-t) 0 0 / 14px 8px no-repeat border-box,
+    var(--tx-thumb-v-b) 0 100% / 14px 8px no-repeat border-box,
+    var(--tx-thumb-v) 0 0 / 14px 192px repeat-y padding-box;
+}
+
+::-webkit-scrollbar-thumb:horizontal {
+  border-inline: 8px solid transparent;
+  background:
+    var(--tx-thumb-h-l) 0 0 / 8px 14px no-repeat border-box,
+    var(--tx-thumb-h-r) 100% 0 / 8px 14px no-repeat border-box,
+    var(--tx-thumb-h) 0 0 / 192px 14px repeat-x padding-box;
 }
 
 ::-webkit-scrollbar-corner {
@@ -167,7 +183,13 @@ a {
   height: 100%;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  /* Its four corners get their own crust, where the edge strips meet: without
+     it the top corners looked torn off, the strips thinning out there (2.2.9). */
   background:
+    var(--rust-c-tl, none) left top / 32px 32px no-repeat,
+    var(--rust-c-tr, none) right top / 32px 32px no-repeat,
+    var(--rust-c-bl, none) left bottom / 32px 32px no-repeat,
+    var(--rust-c-br, none) right bottom / 32px 32px no-repeat,
     var(--rust-layers),
     var(--plate-tx, var(--tx-plate)) var(--plate-at, 0 0) / 256px 256px,
     var(--steel-3);
@@ -195,6 +217,26 @@ a {
   --rust-5-b: url('../../assets/foundry/rust-5-b.png');
   --rust-5-l: url('../../assets/foundry/rust-5-l.png');
   --rust-5-r: url('../../assets/foundry/rust-5-r.png');
+  --rust-1-tl: url('../../assets/foundry/rust-1-tl.png');
+  --rust-1-tr: url('../../assets/foundry/rust-1-tr.png');
+  --rust-1-bl: url('../../assets/foundry/rust-1-bl.png');
+  --rust-1-br: url('../../assets/foundry/rust-1-br.png');
+  --rust-2-tl: url('../../assets/foundry/rust-2-tl.png');
+  --rust-2-tr: url('../../assets/foundry/rust-2-tr.png');
+  --rust-2-bl: url('../../assets/foundry/rust-2-bl.png');
+  --rust-2-br: url('../../assets/foundry/rust-2-br.png');
+  --rust-3-tl: url('../../assets/foundry/rust-3-tl.png');
+  --rust-3-tr: url('../../assets/foundry/rust-3-tr.png');
+  --rust-3-bl: url('../../assets/foundry/rust-3-bl.png');
+  --rust-3-br: url('../../assets/foundry/rust-3-br.png');
+  --rust-4-tl: url('../../assets/foundry/rust-4-tl.png');
+  --rust-4-tr: url('../../assets/foundry/rust-4-tr.png');
+  --rust-4-bl: url('../../assets/foundry/rust-4-bl.png');
+  --rust-4-br: url('../../assets/foundry/rust-4-br.png');
+  --rust-5-tl: url('../../assets/foundry/rust-5-tl.png');
+  --rust-5-tr: url('../../assets/foundry/rust-5-tr.png');
+  --rust-5-bl: url('../../assets/foundry/rust-5-bl.png');
+  --rust-5-br: url('../../assets/foundry/rust-5-br.png');
 }
 
 :root,
