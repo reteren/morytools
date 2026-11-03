@@ -175,19 +175,20 @@ def build_palette() -> np.ndarray:
 PALETTE = build_palette()
 
 
-def snap(colors: np.ndarray) -> np.ndarray:
-    """Nearest PALETTE entry for every texel of an (h, w, 3) array."""
+def snap(colors: np.ndarray, palette: np.ndarray | None = None) -> np.ndarray:
+    """Nearest palette entry (PALETTE by default) for every texel of an (h, w, 3) array."""
+    pal = PALETTE if palette is None else palette
     flat = colors.reshape(-1, 3)
     out = np.empty_like(flat)
     for start in range(0, len(flat), 40000):
         chunk = flat[start:start + 40000]
-        d = ((chunk[:, None, :] - PALETTE[None, :, :]) ** 2).sum(-1)
-        out[start:start + 40000] = PALETTE[d.argmin(1)]
+        d = ((chunk[:, None, :] - pal[None, :, :]) ** 2).sum(-1)
+        out[start:start + 40000] = pal[d.argmin(1)]
     return out.reshape(colors.shape)
 
 
-def to_image(colors: np.ndarray, alpha: np.ndarray | None = None) -> Image.Image:
-    rgb = snap(colors).astype(np.uint8)
+def to_image(colors: np.ndarray, alpha: np.ndarray | None = None, palette: np.ndarray | None = None) -> Image.Image:
+    rgb = snap(colors, palette).astype(np.uint8)
     if alpha is None:
         return Image.fromarray(rgb, "RGB")
     a = np.clip(np.round(alpha * 255), 0, 255).astype(np.uint8)
@@ -466,19 +467,56 @@ def resampled(profile: list[float], count: int) -> list[float]:
     return list(np.interp(np.linspace(0, len(profile) - 1, count), np.arange(len(profile)), profile))
 
 
-def round_bar(length: int, depth: int, seed: int) -> Image.Image:
-    """A round iron bar seen side-on, drawn directly at its final texels (2 px
-    each on screen). Not drawn at 1 px and halved like the other surfaces:
-    averaging 2x2 wiped the dither between neighbouring tones and left flat
-    bands with steps between them across the bar.
+# ---- the window frame bar: iron going to rust at the interface (2.2.1) ----
+# The author: the iron first goes white-grey and dark-blue / light-blue
+# metallic, and only then, softly, into the rust that lines the inside of the
+# frame. That cool tarnish is a run of its own, used only by the frame bar, in
+# a palette of its own (PALETTE + the bar's shades), so every other texture
+# keeps exactly its colours.
+BLUE_STEEL = run(["#4a525c", "#56606b", "#636e7a", "#717d89", "#808b97", "#909ba6", "#a2abb4", "#b5bcc3", "#c8cdd2"])
 
-    2.2.0 (author: "a proper, round, voluminous iron girder, no rust yet;
-    smooth tonal transitions; pixels should not repeat"). Across the bar the
-    light is a lit cylinder: diffuse light from above, a specular band on the
-    upper shoulder, a faint reflected band low down, occlusion at both edges
-    and a deep shadow under it. Along the bar the sheen drifts, the iron goes
-    colder and warmer, and it is brushed, with a few scratches and pits;
-    every texel gets its own small jitter, so no two stretches match."""
+
+def bar_surface(c: np.ndarray, light: np.ndarray, temperature: np.ndarray) -> np.ndarray:
+    """The bar's colour: clean iron (c 0), a cool blue-steel tarnish (c ~0.1-0.3),
+    then the usual ladder (rot, rust, soft crust) squeezed into the rest. Rust
+    keeps only part of the cylinder's light: a crust does not shine."""
+    c = np.clip(c, 0, 1)
+    tarnish = smoothstep(c / 0.12) * (1 - smoothstep((c - 0.3) / 0.16))
+    rest = np.clip((c - 0.2) / 0.8, 0, 1)
+    dull = smoothstep(rest / 0.4)
+    rust_light = light * (1 - 0.45 * dull) + 0.25 * dull
+    base = surface(rest, np.clip(rust_light, 0, 1), temperature)
+    blue = along(BLUE_STEEL, light)
+    w = (0.7 * tarnish)[..., None]
+    return base * (1 - w) + blue * w
+
+
+def build_bar_palette() -> np.ndarray:
+    """PALETTE plus the bar's own shades (tarnish, and every stage in shadow)."""
+    cs = np.linspace(0, 1, 40)
+    ls = np.linspace(0, 1, 20)
+    ts = np.linspace(-1, 1, 5)
+    c, l, t = np.meshgrid(cs, ls, ts, indexing="ij")
+    colors = [bar_surface(c.ravel(), l.ravel(), t.ravel())]
+    soot = np.array(SOOT[1], dtype=float)
+    for cc in (0.0, 0.15, 0.25, 0.5, 0.8):
+        dim = bar_surface(np.full(20, cc), np.linspace(0, 0.4, 20), np.zeros(20))
+        colors += [dim * (1 - k) + soot * k for k in np.linspace(0.2, 0.75, 6)]
+    kept = PALETTE.copy()
+    for color in np.unique(np.round(np.vstack(colors)), axis=0):
+        if np.abs(kept - color).sum(1).min() > 3:
+            kept = np.vstack([kept, color])
+    return kept
+
+
+BAR_PALETTE = build_bar_palette()
+
+
+def bar_light(length: int, depth: int, seed: int) -> np.ndarray:
+    """Lightness of the round bar, 0..1. Across: a lit cylinder (diffuse light
+    from above, a specular band on the upper shoulder, a faint reflected band
+    low down, occlusion at both edges). Along: slow sheen drift, shorter
+    patches of wear, brushing, scratches and pits."""
     t = (np.arange(depth) + 0.5) / depth * 2 - 1  # -1 top edge .. 1 bottom edge
     ny, nz = t, np.sqrt(np.clip(1 - t * t, 0, 1))
     ly, lz = -0.55, 0.835  # light from above and in front
@@ -488,27 +526,154 @@ def round_bar(length: int, depth: int, seed: int) -> Image.Image:
     edge = smoothstep((1 - np.abs(t)) / 0.22)
     across = (0.08 + 0.62 * diffuse + 0.32 * spec + bounce) * (0.35 + 0.65 * edge)
     light = np.repeat(across[:, None], length, axis=1)
-    # Along the bar: slow sheen drift, shorter patches of wear, brushing.
     light = (light + 0.08 * noise(length, depth, 90, seed + 1, depth * 4)
              + 0.05 * noise(length, depth, 24, seed + 2, depth)
              + 0.025 * noise(length, depth, 6, seed + 6, depth / 3))
-    light = light + iron_light(length, depth, seed + 3, level=0.0, contrast=0.45, sheen_amount=0.0)
-    # Stochastic dither of about one palette step: neighbouring tones mix
-    # texel by texel where the light crosses from one to the next.
-    light = light + dither((depth, length), seed + 4, 0.045)
-    temp = np.clip(1.1 * temperature_map(length, depth, seed + 5), -1, 1)
-    colors = surface(np.zeros((depth, length)), np.clip(light, 0, 1), temp)
-    # Below the iron ramp's darkest grey the bar falls into soot (its shadow side).
+    return light + iron_light(length, depth, seed + 3, level=0.0, contrast=0.45, sheen_amount=0.0)
+
+
+def bar_shadow(colors: np.ndarray, light: np.ndarray) -> np.ndarray:
+    """Below the iron ramp's darkest grey the bar falls into soot (its shadow side)."""
     soot = np.array(SOOT[1], dtype=float)
     dark = smoothstep((0.3 - light) / 0.3)[..., None]
-    return to_image(colors * (1 - 0.75 * dark) + soot * 0.75 * dark)
+    return colors * (1 - 0.75 * dark) + soot * 0.75 * dark
+
+
+def drip(c: np.ndarray, x: int, y: int, dx: int, dy: int, length: int, start: float, rng: random.Random,
+         wrap_x: bool = True) -> None:
+    """A rust run from (x, y) in direction (dx, dy): strongest at its source,
+    thinning to a faint stain; it wanders a texel now and then."""
+    h, w = c.shape
+    for step in range(length):
+        if rng.random() < 0.18:
+            if dx:
+                y += rng.choice((-1, 1))
+            else:
+                x += rng.choice((-1, 1))
+        if not 0 <= y < h:
+            return
+        if not wrap_x and not 0 <= x < w:
+            return
+        xx = x % w
+        # never thinner than rot: a run fades brown, not into the blue tarnish
+        value = 0.34 + (start - 0.34) * (1 - step / length) ** 0.8
+        c[y, xx] = max(c[y, xx], value)
+        x, y = x + dx, y + dy
+
+
+def bar_rust(length: int, depth: int, seed: int, rust_side: str | None, drip_along: bool) -> np.ndarray:
+    """Corrosion of the bar, 0..1 (see round_bar)."""
+    c = np.zeros((depth, length))
+    if rust_side:
+        rows = np.arange(depth)[:, None]
+        d = rows if rust_side == "top" else depth - 1 - rows
+        # How deep the transition reaches, varying along the bar at three scales.
+        front = (7.0 + 2.6 * noise(length, 1, 48, seed + 10) + 1.6 * noise(length, 1, 14, seed + 11)
+                 + 0.8 * noise(length, 1, 4, seed + 12))
+        # A long, soft ramp: crust only in the edge row or two, then rust, rot,
+        # the blue tarnish, and clean iron by the middle of the bar.
+        base = np.clip((front + 2 - d) / (front + 2), 0, 1) ** 1.1 * 0.84
+        # Patches of several sizes: the gradient is uneven, blotchy in places.
+        patches = (0.13 * noise(length, depth, 10, seed + 13, 4) + 0.1 * noise(length, depth, 3, seed + 14, 2)
+                   + 0.06 * noise(length, depth, 30, seed + 15, depth))
+        c = np.clip(base + patches * smoothstep(base / 0.25), 0, 1)
+    # Rare stains, each its own shape, some with a run or two.
+    rng = random.Random(seed + 20)
+    yy, xx = np.mgrid[0:depth, 0:length]
+    for k in range(max(2, length // 110)):
+        cx, cy = rng.uniform(0, length), rng.uniform(depth * 0.25, depth * 0.75)
+        rx, ry = rng.uniform(1.5, 4.5), rng.uniform(1.0, 2.6)
+        peak = rng.uniform(0.45, 0.8)
+        ddx = (xx - cx + length / 2) % length - length / 2
+        r = np.sqrt((ddx / rx) ** 2 + ((yy - cy) / ry) ** 2) + 0.35 * noise(length, depth, 3, seed + 30 + k)
+        c = np.maximum(c, peak * smoothstep(1.2 - r))
+        for _ in range(rng.choice((0, 1, 1, 2))):
+            if drip_along:
+                drip(c, round(cx), round(cy + rng.uniform(-1, 1)), -1, 0, rng.randrange(6, 22), peak * 0.85, rng)
+            else:
+                drip(c, round(cx + rng.uniform(-rx, rx)), round(cy), 0, 1, rng.randrange(3, depth), peak * 0.85, rng)
+    return np.clip(c + 0.03 * grain((depth, length), seed + 7) * smoothstep(c / 0.1), 0, 1)
+
+
+def round_bar(length: int, depth: int, seed: int, rust_side: str | None = None,
+              drip_along: bool = False) -> Image.Image:
+    """A round iron bar seen side-on, drawn directly at its final texels (2 px
+    each on screen). Not drawn at 1 px and halved like the other surfaces:
+    averaging 2x2 wiped the dither between neighbouring tones and left flat
+    bands with steps between them across the bar (2.2.0).
+
+    rust_side "top" / "bottom" (2.2.1): the edge that meets the interface. From
+    it the iron goes, unevenly and in patches of several sizes, through a cool
+    blue-steel tarnish and rot into the rust that lines the inside of the
+    frame. A few rare stains, all different, sit on the bar too.
+    drip_along: runs go along the bar (-x) instead of across it (+y): on the
+    side bars, turned a quarter, -x is down on screen."""
+    light = bar_light(length, depth, seed)
+    temp = np.clip(1.1 * temperature_map(length, depth, seed + 5), -1, 1)
+    c = bar_rust(length, depth, seed, rust_side, drip_along)
+    # Stochastic dither of about one palette step: neighbouring tones mix
+    # texel by texel where the light crosses from one to the next.
+    lit = light + dither((depth, length), seed + 4, 0.045)
+    colors = bar_shadow(bar_surface(c, np.clip(lit, 0, 1), temp), lit)
+    return to_image(colors, palette=BAR_PALETTE)
+
+
+def corner_stain(seed: int, at_end: bool, rust_side: str, drip_along: bool, length: int = 48, depth: int = 16) -> Image.Image:
+    """A see-through rust stain for one end of a frame bar, in the bar's own
+    coordinates (length along x, 16 rows across, lit like the bar): rust
+    gathers in the window's corners and runs from them (2.2.1)."""
+    light = bar_light(length, depth, seed)
+    temp = np.clip(1.1 * temperature_map(length, depth, seed + 5), -1, 1)
+    yy, xx = np.mgrid[0:depth, 0:length].astype(float)
+    ex = length - 1 if at_end else 0
+    ey = 0 if rust_side == "top" else depth - 1
+    reach = 20 + 5 * noise(length, depth, 8, seed + 1)
+    r = np.sqrt((xx - ex) ** 2 + ((yy - ey) / 2.2) ** 2)
+    c = np.clip((reach - r) / reach, 0, 1) ** 0.9
+    c = np.clip(c + (0.12 * noise(length, depth, 3, seed + 2) + 0.08 * noise(length, depth, 8, seed + 3))
+                * smoothstep(c / 0.2), 0, 1)
+    rng = random.Random(seed + 4)
+    for _ in range(rng.choice((2, 3))):
+        if drip_along:
+            x0 = ex - rng.randrange(1, 6) if at_end else ex + rng.randrange(1, 6)
+            drip(c, x0, rng.randrange(2, depth - 2), -1, 0, rng.randrange(10, 30), rng.uniform(0.7, 0.9), rng, wrap_x=False)
+        else:
+            x0 = ex - rng.randrange(1, 12) if at_end else ex + rng.randrange(1, 12)
+            drip(c, x0, 0, 0, 1, rng.randrange(6, depth), rng.uniform(0.7, 0.9), rng, wrap_x=False)
+    lit = light + dither((depth, length), seed + 6, 0.045)
+    colors = bar_shadow(bar_surface(c, np.clip(lit, 0, 1), temp), lit)
+    return to_image(colors, smoothstep((c - 0.04) / 0.22), palette=BAR_PALETTE)
 
 
 def frame_h() -> Image.Image:
-    """The girder round the window: a round iron bar 16 texels thick (32 px,
-    `--frame`) and 384 texels long (768 px), 2 px per texel. No rust for now
-    (2.2.0). The side girders are it turned a quarter, lit from the left."""
-    return round_bar(384, 16, 4501)
+    """The bottom girder of the window: a round iron bar 16 texels thick
+    (32 px, `--frame`) and 384 texels long (768 px), 2 px per texel. Its top
+    edge meets the interface and rusts (2.2.1)."""
+    return round_bar(384, 16, 4501, rust_side="top")
+
+
+def frame_side(right: bool) -> Image.Image:
+    """A side girder: the bar turned a quarter counter-clockwise, so its lit
+    top lands on the left (light from the top-left everywhere) and its x runs
+    up the screen. The interface edge is the right column on the left girder
+    (the bar's bottom rows) and the left column on the right one (its top)."""
+    bar = round_bar(384, 16, 4511 if right else 4521, rust_side="top" if right else "bottom", drip_along=True)
+    return bar.transpose(Image.Transpose.ROTATE_90)
+
+
+def corners() -> dict[str, Image.Image]:
+    """Rust in the four corners of the window frame, as overlays for the ends
+    of the bars (CSS layers). Turned a quarter, a bar's x = 0 end is the
+    bottom of a side girder and x = length - 1 its top."""
+    r90 = Image.Transpose.ROTATE_90
+    return {
+        "corner-bl.png": corner_stain(4651, at_end=False, rust_side="top", drip_along=False),
+        "corner-br.png": corner_stain(4652, at_end=True, rust_side="top", drip_along=False),
+        "corner-lt.png": corner_stain(4653, True, "bottom", True).transpose(r90),
+        "corner-lb.png": corner_stain(4654, False, "bottom", True).transpose(r90),
+        "corner-rt.png": corner_stain(4655, True, "top", True).transpose(r90),
+        "corner-rb.png": corner_stain(4656, False, "top", True).transpose(r90),
+    }
 
 
 def frame_top() -> Image.Image:
@@ -762,11 +927,10 @@ def main() -> None:
         "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
         "frame-top.png": frame_top(),
-        # Side girders: the bar turned a quarter, lit side to the left (the
-        # light comes from the top-left everywhere). Both sides share it for
-        # now; frame-v-r stays a separate file for per-side rust later.
-        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
-        "frame-v-r.png": frame_h().transpose(Image.Transpose.ROTATE_90),
+        # Side girders: their own bars, rusty edge towards the page (2.2.1).
+        "frame-v.png": frame_side(right=False),
+        "frame-v-r.png": frame_side(right=True),
+        **corners(),
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).
@@ -787,7 +951,7 @@ def main() -> None:
     for name, image in images.items():
         image.save(OUT / name, optimize=True)
     preview({**images, **frames}).save(OUT / "preview.png", optimize=True)
-    print(f"palette: {len(PALETTE)} shades")
+    print(f"palette: {len(PALETTE)} shades, frame bar: {len(BAR_PALETTE)}")
 
 
 if __name__ == "__main__":

@@ -61,6 +61,12 @@
   --tx-frame-h: url('../../assets/foundry/frame-h.png');
   --tx-frame-v: url('../../assets/foundry/frame-v.png');
   --tx-frame-v-r: url('../../assets/foundry/frame-v-r.png');
+  --tx-corner-bl: url('../../assets/foundry/corner-bl.png');
+  --tx-corner-br: url('../../assets/foundry/corner-br.png');
+  --tx-corner-lt: url('../../assets/foundry/corner-lt.png');
+  --tx-corner-lb: url('../../assets/foundry/corner-lb.png');
+  --tx-corner-rt: url('../../assets/foundry/corner-rt.png');
+  --tx-corner-rb: url('../../assets/foundry/corner-rb.png');
   --tx-frame-top: url('../../assets/foundry/frame-top.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');

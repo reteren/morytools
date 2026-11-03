@@ -196,21 +196,33 @@
     min-height: 0;
   }
 
+  /* Round iron bars (2.2.0) rusting on the edge that meets the page, with
+     rust gathered in the four corners: the corner stains are layers over
+     the ends of the bars (2.2.1). 2 px per texel. */
   .beam-v.frame {
     width: var(--frame);
-    background-image: var(--tx-frame-v);
-    background-size: var(--frame) 768px; /* 16 × 384 texels, 2 px each */
+    background:
+      var(--tx-corner-lt) top / var(--frame) 96px no-repeat,
+      var(--tx-corner-lb) bottom / var(--frame) 96px no-repeat,
+      var(--tx-frame-v) 0 0 / var(--frame) 768px,
+      var(--steel-2);
   }
 
-  /* The right side girder has its own file (same bar for now; per-side rust later). */
   .beam-v.frame.right {
-    background-image: var(--tx-frame-v-r);
+    background:
+      var(--tx-corner-rt) top / var(--frame) 96px no-repeat,
+      var(--tx-corner-rb) bottom / var(--frame) 96px no-repeat,
+      var(--tx-frame-v-r) 0 0 / var(--frame) 768px,
+      var(--steel-2);
   }
 
   .beam-h.frame {
     height: var(--frame);
-    background-image: var(--tx-frame-h);
-    background-size: 768px var(--frame); /* 384 × 16 texels, 2 px each */
+    background:
+      var(--tx-corner-bl) left top / 96px var(--frame) no-repeat,
+      var(--tx-corner-br) right top / 96px var(--frame) no-repeat,
+      var(--tx-frame-h) 0 0 / 768px var(--frame),
+      var(--steel-2);
   }
 
   .page {
