@@ -88,7 +88,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 28px; /* 28 texels, 1 px each */
+    height: 28px; /* 14 texels × 2 px */
     padding: 0 6px 2px;
     background: var(--tx-frame-top) 0 0 / 384px 28px repeat-x var(--steel-3);
     user-select: none;

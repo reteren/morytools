@@ -139,7 +139,7 @@
     inset: 0;
     z-index: 0;
     border: 40px solid transparent;
-    border-image: var(--tx-halo-in) 40 / 40px round;
+    border-image: var(--tx-halo-in) 20 / 40px round;
     pointer-events: none;
   }
 

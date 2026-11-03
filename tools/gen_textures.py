@@ -609,7 +609,7 @@ def dust_noise() -> Image.Image:
 
 def mock_panel(plate_image: Image.Image, frame: Image.Image, width: int = 300, height: int = 140) -> Image.Image:
     """Composite a plate with a frame the way CSS border-image: round lays it out."""
-    border, size = FRAME_BORDER, frame.width
+    border, size = FRAME_BORDER * frame.width // FRAME_SIZE, frame.width
     middle = size - 2 * border
     panel = Image.new("RGBA", (width, height))
     for y in range(0, height, plate_image.height):
@@ -654,6 +654,23 @@ def preview(images: dict[str, Image.Image]) -> Image.Image:
     return sheet
 
 
+def halved(image: Image.Image) -> Image.Image:
+    """Shown at 2 px per texel again (author, 2.1.3 review: "fewer pixels, I
+    liked the pixelation; keep the same transitions"). The surface is drawn at
+    1 px per texel as before, then every 2x2 block becomes one texel: its mean
+    colour (alpha-weighted), snapped back to PALETTE. The transitions and the
+    shades stay; the texels are twice as big."""
+    a = np.asarray(image.convert("RGBA"), dtype=float)
+    h, w = a.shape[0] // 2, a.shape[1] // 2
+    blocks = a[: h * 2, : w * 2].reshape(h, 2, w, 2, 4)
+    alpha = blocks[..., 3] / 255
+    weight = alpha.sum((1, 3))
+    rgb = (blocks[..., :3] * alpha[..., None]).sum((1, 3)) / np.maximum(weight, 1e-6)[..., None]
+    if image.mode == "RGB":
+        return to_image(rgb)
+    return to_image(rgb, weight / 4)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     horizontal = beam_h()
@@ -679,14 +696,18 @@ def main() -> None:
         "frame-top.png": frame_top(),
         "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
-    frames = {name: plate_frame(*params) for name, params in FRAMES.items()}
-    border = FRAME_BORDER
-    inner = FRAME_SIZE - border
+    surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-", "rust-sheet", "halo-"))]
+    for name in surfaces:
+        images[name] = halved(images[name])
+    frames = {name: halved(plate_frame(*params)) for name, params in FRAMES.items()}
+    border = FRAME_BORDER // 2
+    inner = FRAME_SIZE // 2 - border
+    size = FRAME_SIZE // 2
     for index, frame in enumerate(frames.values(), start=1):
         images[f"rust-{index}-t.png"] = frame.crop((border, 0, inner, border))
-        images[f"rust-{index}-b.png"] = frame.crop((border, inner, inner, FRAME_SIZE))
+        images[f"rust-{index}-b.png"] = frame.crop((border, inner, inner, size))
         images[f"rust-{index}-l.png"] = frame.crop((0, border, border, inner))
-        images[f"rust-{index}-r.png"] = frame.crop((inner, border, FRAME_SIZE, inner))
+        images[f"rust-{index}-r.png"] = frame.crop((inner, border, size, inner))
     for stale in OUT.glob("plate-frame*.png"):
         stale.unlink()
     for name, image in images.items():
