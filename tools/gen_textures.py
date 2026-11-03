@@ -414,6 +414,38 @@ def beam_h() -> Image.Image:
     return image
 
 
+def frame_h() -> Image.Image:
+    """The girder round the window (2.0.7): 8 texels deep, shown at 2 px per
+    texel like every other texture, so it is a real heavier girder rather than
+    the 5-texel beam blown up. Lit top, a broad body, dark underside; grainy
+    dithered crust over most of it, each row with its own runs. 192 long."""
+    width, depth = 192, 8
+    image = Image.new("RGB", (width, depth))
+    pixels = image.load()
+    noise = PeriodicNoise(width, 8, 8, 4501)
+    cover = PeriodicNoise(width, 8, 24, 4503)
+    fine = PeriodicNoise(width, 8, 6, 4504)
+    rowwise = PeriodicNoise(width, 8, 12, 4505)
+    rng = random.Random(4502)
+    rows = ((214, 210, 202), (176, 172, 165), (150, 146, 139), (138, 134, 127),
+            (126, 122, 116), (112, 108, 102), (86, 83, 78), (43, 42, 40))
+    bias = (-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05)
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(depth):
+        for x in range(width):
+            color = shade(rows[y], 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
+            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
+                 + bias[y] + rng.uniform(-0.18, 0.18))
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == depth - 1:
+                    tone = blend(tone, rows[-1], 0.45)
+                color = blend(color, tone, min(0.9, 0.5 + c))
+            pixels[x, y] = color
+    return image
+
+
 def rivet() -> Image.Image:
     image = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
     image.putdata([
@@ -537,6 +569,8 @@ def main() -> None:
         "grille.png": grille(),
         "noise.png": dust_noise(),
         "rust-sheet.png": rust_sheet(),
+        "frame-h.png": frame_h(),
+        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
     frames = {name: plate_frame(*params) for name, params in FRAMES.items()}
     border = FRAME_BORDER

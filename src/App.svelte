@@ -147,7 +147,7 @@
 
 <div class="shell">
   <TitleBar />
-  <div class="beam-h" aria-hidden="true"></div>
+  <div class="beam-h frame" aria-hidden="true"></div>
 
   <div class="framed">
   <div class="beam-v frame" aria-hidden="true"></div>
@@ -189,8 +189,8 @@
     height: 100%;
   }
 
-  /* The window sits in a frame of girders: the top one under the title bar,
-     heavier ones left, right and at the bottom (2.0.4). */
+  /* The window sits in a frame of girders on all four sides, under the
+     title bar (2.0.4; their own 8-texel girder since 2.0.7). */
   .framed {
     display: flex;
     flex: 1;
@@ -199,12 +199,14 @@
 
   .beam-v.frame {
     width: var(--frame);
-    background-size: var(--frame) 576px; /* 192 texels × 3 px */
+    background-image: var(--tx-frame-v);
+    background-size: var(--frame) 384px; /* 192 texels × 2 px */
   }
 
   .beam-h.frame {
     height: var(--frame);
-    background-size: 576px var(--frame);
+    background-image: var(--tx-frame-h);
+    background-size: 384px var(--frame);
   }
 
   .page {

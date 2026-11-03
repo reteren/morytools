@@ -55,6 +55,8 @@
   --tx-tread: url('../../assets/foundry/tread.png');
   --tx-well: url('../../assets/foundry/well.png');
   --tx-beam-h: url('../../assets/foundry/beam-h.png');
+  --tx-frame-h: url('../../assets/foundry/frame-h.png');
+  --tx-frame-v: url('../../assets/foundry/frame-v.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
   --tx-hazard: url('../../assets/foundry/hazard.png');
@@ -63,7 +65,7 @@
 
   /* ---- structure ------------------------------------------------------ */
   --beam: 10px; /* girder between zones */
-  --frame: 15px; /* the girders round the window: left, right, bottom (3 px per texel) */
+  --frame: 16px; /* the girders round the window: 8 texels at 2 px, like every texture */
   --rivet: 8px;
   --frame: 32px; /* rust nine-slice border, 16 texels */
   --bevel: 1px;

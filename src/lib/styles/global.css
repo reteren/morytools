@@ -280,7 +280,8 @@ a {
 .beam-h::after {
   inset: 1px 0;
   background-repeat: repeat-x;
-  background-position: 20px 0;
+  /* Rivets sit in the middle of the girder's depth, whatever its size. */
+  background-position: 20px 50%;
   -webkit-mask: repeating-linear-gradient(90deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
   mask: repeating-linear-gradient(90deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
 }
@@ -288,7 +289,7 @@ a {
 .beam-v::after {
   inset: 0 1px;
   background-repeat: repeat-y;
-  background-position: 0 20px;
+  background-position: 50% 20px;
   -webkit-mask: repeating-linear-gradient(180deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
   mask: repeating-linear-gradient(180deg, transparent 0 20px, #000 20px 28px, transparent 28px 96px);
 }
