@@ -165,7 +165,7 @@
       </div>
     {/key}
   </div>
-  <div class="beam-v frame" aria-hidden="true"></div>
+  <div class="beam-v frame right" aria-hidden="true"></div>
   </div>
   <div class="beam-h frame" aria-hidden="true"></div>
 
@@ -200,6 +200,11 @@
     width: var(--frame);
     background-image: var(--tx-frame-v);
     background-size: var(--frame) 384px; /* 16 × 192 texels, 2 px each */
+  }
+
+  /* The rusty edge of a side girder faces the page (2.2.0). */
+  .beam-v.frame.right {
+    background-image: var(--tx-frame-v-r);
   }
 
   .beam-h.frame {

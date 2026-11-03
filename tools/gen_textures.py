@@ -396,7 +396,8 @@ def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
     return to_image(surface(c, 0.2 + 0.7 * light + rust_mottle, temp))
 
 
-def girder(width: int, rows: list[float], bias: list[float], seed: int, rust: float) -> Image.Image:
+def girder(width: int, rows: list[float], bias: list[float], seed: int, rust: float,
+           edge_rust: list[float] | None = None) -> Image.Image:
     """A girder seen side-on, 1 texel = 1 px (halved to 2 px later). `rows` is
     the lightness of each texel row from the lit top edge to the dark
     underside (< 0 goes into soot); `bias` per row, how readily that row
@@ -420,8 +421,17 @@ def girder(width: int, rows: list[float], bias: list[float], seed: int, rust: fl
     patches = (0.45 * noise(width, depth, 64, seed + 3, depth * 2)
                + 0.35 * noise(width, depth, 20, seed + 4, max(4, depth / 2))
                + 0.2 * noise(width, depth, 7, seed + 5, 3))
-    c = (patches + bias_a) * rust
-    c = np.clip((c + 0.42) / 0.8 + 0.12 * grain((depth, width), seed + 6), 0, 1)
+    if edge_rust is None:
+        c = (patches + bias_a) * rust
+        c = np.clip((c + 0.42) / 0.8 + 0.12 * grain((depth, width), seed + 6), 0, 1)
+    else:
+        # 2.2.0 (author): rust only where the girder meets the interface, none
+        # towards the open edge of the window. `edge_rust` is the corrosion
+        # each row reaches; ragged patches vary it along the length, and the
+        # ladder turns it into rot first, then rust, as it nears the edge.
+        reach = np.array(edge_rust)[:, None]
+        c = np.clip(reach * (0.55 + 0.75 * (0.5 + 0.5 * patches))
+                    + 0.08 * grain((depth, width), seed + 6) - 0.03, 0, 1)
     # Rust does not keep the girder's lit rows: it has its own soft light.
     rust_light = 0.3 + 0.6 * level.mean() + 0.12 * noise(width, depth, 10, seed + 8) + 0.05 * grain((depth, width), seed + 9)
     light = level * (1 - smoothstep(c / 0.5)) + rust_light * smoothstep(c / 0.5)
@@ -443,10 +453,21 @@ def doubled(rows: list[float]) -> list[float]:
 
 
 def beam_h() -> Image.Image:
-    """A girder, 10 texels high: lit top edge, body, dark underside. Rusty over
-    about two thirds of its length (2.0.6). 384 texels long."""
-    return girder(384, doubled([0.88, 0.58, 0.46, 0.33, -0.05]),
-                  doubled([-0.25, 0.1, 0.18, 0.22, 0.05]), 4401, 1.0)
+    """A girder between zones, 5 texels high: lit top edge, body, dark
+    underside. Interface on both sides, so a little rust along both long
+    edges and clean iron in the middle (2.2.0). 192 texels long."""
+    rows = [0.92, 0.7, 0.55, 0.4, -0.05]
+    rust = [0.5, 0.22, 0.1, 0.22, 0.5]
+    return girder(384, resampled(rows, 10), resampled(rows, 10), 4401, 1.0, resampled(rust, 10))
+
+
+# The window frame girder seen side-on, 16 texels from the edge that meets the
+# interface (row 0) to the open edge of the window (row 15). Shaped for volume
+# (2.2.0): a bright arris, a lit flange, a groove with a lit lip, a body that
+# darkens, a shadowed underside.
+FRAME_ROWS = [0.95, 0.82, 0.72, 0.68, 0.64, 0.6, 0.3, 0.8, 0.62, 0.58, 0.54, 0.5, 0.46, 0.4, 0.26, -0.05]
+# Corrosion per row: rust near the interface, rot past it, clean iron outside.
+FRAME_RUST = [0.75, 0.7, 0.6, 0.48, 0.36, 0.25, 0.16, 0.1, 0.06, 0.04, 0.03, 0.02, 0.02, 0.02, 0.02, 0.02]
 
 
 def resampled(profile: list[float], count: int) -> list[float]:
@@ -456,21 +477,20 @@ def resampled(profile: list[float], count: int) -> list[float]:
 
 def frame_h() -> Image.Image:
     """The girder round the window: 16 texels deep, shown at 32 px (`--frame`),
-    so 2 px per texel like every other texture. Until 2.1.7 it was 8 texels
-    stretched over the same 32 px, 4 px per texel across the girder: the
-    author saw it as "two or three times fewer pixels than the rest"."""
-    rows = [0.9, 0.78, 0.62, 0.56, 0.5, 0.42, 0.24, -0.05]
-    bias = [-0.3, -0.05, 0.12, 0.18, 0.2, 0.22, 0.2, 0.05]
-    return girder(384, resampled(rows, 32), resampled(bias, 32), 4501, 1.0)
+    2 px per texel like every other texture. Row 0 meets the interface.
+    The bottom girder uses it as is; the side girders are it turned so row 0
+    faces the page (frame-v: left, frame-v-r: right)."""
+    return girder(384, resampled(FRAME_ROWS, 32), resampled(FRAME_ROWS, 32), 4501, 1.0, resampled(FRAME_RUST, 32))
 
 
 def frame_top() -> Image.Image:
-    """The top girder of the window, which is also its title bar (2.0.9): 28
+    """The top girder of the window, which is also its title bar (2.0.9): 14
     texels (28 px), a lit top edge, a broad flat web the name and the window
-    buttons sit on, a dark underside. Rust mostly along the edges."""
+    buttons sit on, a dark underside. Rust only along the lower edge, where
+    it meets the interface; the outer top edge stays clean (2.2.0)."""
     rows = [0.9, 0.8] + [0.62 - 0.012 * i for i in range(10)] + [0.2, -0.05]
-    bias = [-0.15, -0.2] + [-0.42] * 3 + [-0.5] * 4 + [-0.38] * 3 + [0.12, 0.0]
-    return girder(384, doubled(rows), doubled(bias), 4601, 1.0)
+    rust = [0.02] * 6 + [0.04, 0.06, 0.1, 0.16, 0.25, 0.38, 0.55, 0.7]
+    return girder(384, doubled(rows), doubled(rows), 4601, 1.0, doubled(rust))
 
 
 def rust_halo(outward: bool, seed: int = 4700) -> Image.Image:
@@ -714,7 +734,9 @@ def main() -> None:
         "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
         "frame-top.png": frame_top(),
-        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
+        # Side girders: row 0 (the interface edge) turned towards the page.
+        "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_270),
+        "frame-v-r.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
     surfaces = [n for n in images if n.startswith(("plate", "beam-", "frame-", "rust-sheet", "halo-"))]
     for name in surfaces:
