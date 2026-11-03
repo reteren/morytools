@@ -147,7 +147,6 @@
 
 <div class="shell">
   <TitleBar />
-  <div class="beam-h frame" aria-hidden="true"></div>
 
   <div class="framed">
   <div class="beam-v frame" aria-hidden="true"></div>
@@ -189,8 +188,8 @@
     height: 100%;
   }
 
-  /* The window sits in a frame of girders on all four sides, under the
-     title bar (2.0.4; their own 8-texel girder since 2.0.7). */
+  /* The window sits in a frame of girders: the top one is the title bar
+     (TitleBar.svelte, 2.0.9), the others are 8-texel girders (2.0.7). */
   .framed {
     display: flex;
     flex: 1;

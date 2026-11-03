@@ -499,6 +499,39 @@ def frame_h() -> Image.Image:
     return image
 
 
+def frame_top() -> Image.Image:
+    """The top girder of the window, which is also its title bar (2.0.9): 14
+    texels deep (28 px), a lit top edge, a broad flat web the name and the
+    window buttons sit on, a dark underside. Less rust than the other
+    girders, mostly along the edges, so the web stays readable. 192 long."""
+    width, depth = 192, 14
+    image = Image.new("RGB", (width, depth))
+    pixels = image.load()
+    noise = PeriodicNoise(width, 16, 8, 4601)
+    cover = PeriodicNoise(width, 16, 24, 4603)
+    fine = PeriodicNoise(width, 16, 6, 4604)
+    rowwise = PeriodicNoise(width, 16, 12, 4605)
+    rng = random.Random(4602)
+    rows = [(214, 210, 202), (182, 178, 171)]
+    rows += [shade((150, 146, 139), -2.2 * i) for i in range(10)]
+    rows += [(92, 89, 84), (43, 42, 40)]
+    bias = [-0.15, -0.2] + [-0.42] * 3 + [-0.5] * 4 + [-0.38] * 3 + [0.12, 0.0]
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
+    for y in range(depth):
+        for x in range(width):
+            color = shade(rows[y], 3.0 * noise.at(x, y) + rng.uniform(-1.4, 1.4))
+            c = (0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y)
+                 + bias[y] + rng.uniform(-0.18, 0.18))
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == depth - 1:
+                    tone = blend(tone, rows[-1], 0.45)
+                color = blend(color, tone, min(0.85, 0.45 + c))
+            pixels[x, y] = color
+    return image
+
+
 def rivet() -> Image.Image:
     image = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
     image.putdata([
@@ -627,6 +660,7 @@ def main() -> None:
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
         "frame-h.png": frame_h(),
+        "frame-top.png": frame_top(),
         "frame-v.png": frame_h().transpose(Image.Transpose.ROTATE_90),
     }
     frames = {name: plate_frame(*params) for name, params in FRAMES.items()}

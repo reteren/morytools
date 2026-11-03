@@ -1,5 +1,7 @@
 <!--
-  The window's own frame (D-047): the system title bar is off
+  The window's own frame (D-047), and since 2.0.9 the top girder of the
+  window frame itself: the name and the window buttons sit on the girder's
+  web, with a few rivets between them. The system title bar is off
   (`decorations: false`), so this strip drags the window, toggles maximize on
   double-click (both through `data-tauri-drag-region`, which keeps Windows
   Snap) and carries the window buttons.
@@ -35,8 +37,10 @@
 </script>
 
 <header class="titlebar" data-tauri-drag-region>
+  <span class="rv" aria-hidden="true"></span>
   <img class="icon" src={appIcon} alt="" width="16" height="16" draggable="false" />
   <span class="name">{t('app.name')}</span>
+  <span class="rv" aria-hidden="true"></span>
 
   <div class="buttons">
     <button
@@ -75,6 +79,7 @@
       </svg>
     </button>
   </div>
+  <span class="rv" aria-hidden="true"></span>
 </header>
 
 <style>
@@ -82,21 +87,27 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 4px 0 6px;
-    background: var(--steel-3);
-    box-shadow:
-      inset 0 1px 0 var(--steel-5),
-      inset 0 -1px 0 var(--steel-1);
+    gap: 8px;
+    height: 28px; /* 14 texels × 2 px */
+    padding: 0 6px 2px;
+    background: var(--tx-frame-top) 0 0 / 384px 28px repeat-x var(--steel-3);
     user-select: none;
     -webkit-user-select: none;
   }
 
   /* Clicks on the label fall through to the drag region underneath. */
   .icon,
-  .name {
+  .name,
+  .rv {
     pointer-events: none;
+  }
+
+  /* A few rivets on the girder: at its ends and either side of the name. */
+  .rv {
+    flex: none;
+    width: var(--rivet);
+    height: var(--rivet);
+    background: var(--tx-rivet) 0 0 / 100% 100%;
   }
 
   .icon {

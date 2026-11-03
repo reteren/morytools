@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "morytools",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "identifier": "com.reteren.morytools",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,9 +17,9 @@
         "url": "index.html",
         "title": "morytools",
         "width": 1180,
-        "height": 822,
+        "height": 810,
         "minWidth": 760,
-        "minHeight": 822,
+        "minHeight": 810,
         "center": true,
         "visible": false,
         "decorations": false,
