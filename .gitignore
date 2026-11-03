@@ -29,3 +29,5 @@ desktop.ini
 
 # design review captures (impeccable)
 .impeccable/review/
+# third-party reference screenshots (not ours to redistribute), local only
+.impeccable/reference/
