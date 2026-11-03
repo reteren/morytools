@@ -59,7 +59,7 @@
       </span>
     </span>
   </span>
-  <span class="name stamp">{t(`tool.${id}.name`)}</span>
+  <span class="nameplate"><span class="name stamp">{t(`tool.${id}.name`)}</span></span>
   <span class="desc">{t(`tool.${id}.desc`)}</span>
 </button>
 
@@ -68,9 +68,9 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
-    min-height: 146px;
-    padding: 14px 16px 16px;
+    gap: 6px;
+    min-height: 140px;
+    padding: 12px 14px 12px;
     border: 0;
     text-align: start;
     cursor: pointer;
@@ -79,8 +79,19 @@
        spots do not repeat card after card. */
     animation: bolt-in var(--dur-slow) var(--ease-clunk) backwards;
     animation-delay: calc(var(--i) * 30ms);
+    /* A heavy plate (2.0.6): a two-pixel bevel, a dark outline and a hard
+       pixel shadow, so it stands off the rusted rack like a real button. */
+    box-shadow:
+      inset 2px 2px 0 var(--steel-5),
+      inset 3px 3px 0 var(--steel-4),
+      inset -2px -2px 0 var(--steel-1),
+      inset -3px -3px 0 var(--steel-2),
+      0 0 0 1px var(--steel-0),
+      var(--shadow-3);
     transition:
       filter var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) steps(2),
+      box-shadow var(--dur-fast) steps(2),
       opacity var(--dur-med) var(--ease-out);
   }
 
@@ -92,17 +103,35 @@
     }
   }
 
+  /* Hover lifts the plate off the rack: it moves up-left, the shadow grows. */
   .card:hover {
-    filter: brightness(1.07);
+    filter: brightness(1.06);
+    transform: translate(-1px, -1px);
+    box-shadow:
+      inset 2px 2px 0 var(--steel-5),
+      inset 3px 3px 0 var(--steel-4),
+      inset -2px -2px 0 var(--steel-1),
+      inset -3px -3px 0 var(--steel-2),
+      0 0 0 1px var(--steel-0),
+      4px 4px 0 color-mix(in srgb, var(--steel-0) 85%, transparent);
   }
 
+  /* Pressed: flush with the rack, the bevel turns inward. */
   .card:active {
-    box-shadow: var(--pressed);
-    transform: translateY(1px);
+    transform: translate(2px, 2px);
+    box-shadow:
+      inset 2px 2px 0 var(--steel-1),
+      inset -2px -2px 0 var(--steel-4),
+      0 0 0 1px var(--steel-0);
   }
 
   .card.highlighted {
-    box-shadow: var(--raised), 0 0 0 2px var(--hazard);
+    box-shadow:
+      inset 2px 2px 0 var(--steel-5),
+      inset -2px -2px 0 var(--steel-1),
+      0 0 0 1px var(--steel-0),
+      0 0 0 3px var(--hazard),
+      var(--shadow-3);
   }
 
   .card.dimmed {
@@ -143,9 +172,11 @@
   .window {
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
-    color: var(--lcd-dim);
+    width: 50px;
+    height: 50px;
+    /* A deeper display window with a lit glyph. */
+    box-shadow: var(--sunken), inset 0 0 0 1px var(--steel-0);
+    color: var(--lcd-text);
     transition:
       color var(--dur-med) steps(3),
       filter var(--dur-med) steps(3);
@@ -192,9 +223,20 @@
     text-shadow: var(--stamp-shadow);
   }
 
+  /* The tool's name on an engraved nameplate across the plate, like the
+     labels on rack gear: a sunken strip with the name stamped into it. */
+  .nameplate {
+    display: block;
+    margin: 2px -4px 0;
+    padding: 4px 6px 3px;
+    background: color-mix(in srgb, var(--steel-1) 28%, transparent);
+    box-shadow: inset 1px 1px 0 var(--steel-1), inset -1px -1px 0 var(--steel-4);
+  }
+
   .name {
-    font-size: var(--fs-md);
-    margin-top: 2px;
+    display: block;
+    font-size: var(--fs-lg);
+    letter-spacing: 0.14em;
   }
 
   .desc {

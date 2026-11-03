@@ -199,12 +199,12 @@
 
   .beam-v.frame {
     width: var(--frame);
-    background-size: var(--frame) 192px;
+    background-size: var(--frame) 576px; /* 192 texels × 3 px */
   }
 
   .beam-h.frame {
     height: var(--frame);
-    background-size: 192px var(--frame);
+    background-size: 576px var(--frame);
   }
 
   .page {

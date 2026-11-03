@@ -382,21 +382,35 @@ def well() -> Image.Image:
 
 
 def beam_h() -> Image.Image:
-    image = Image.new("RGB", (64, 5))
+    """A girder, 5 texels high: lit top edge, body, dark underside. Heavily
+    rusted since 2.0.6 (author: "the girders much rustier"): grainy, dithered
+    crust over about two thirds of its length, thicker on the body than on the
+    lit edge. 192 texels long, so the crust does not repeat every few rivets."""
+    width = 192
+    image = Image.new("RGB", (width, 5))
     pixels = image.load()
-    noise = PeriodicNoise(64, 8, 8, 4401)
+    noise = PeriodicNoise(width, 8, 8, 4401)
+    cover = PeriodicNoise(width, 8, 24, 4403)
+    fine = PeriodicNoise(width, 8, 6, 4404)
+    # Each row gets its own run of crust, so a girder seen end-on is not striped.
+    rowwise = PeriodicNoise(width, 8, 12, 4405)
     rng = random.Random(4402)
     rows = ((205, 201, 193), (145, 141, 134), (123, 119, 113), (101, 98, 92), (43, 42, 40))
+    crust = ((54, 36, 32), (92, 58, 50), (116, 80, 70), (136, 108, 98))
     for y in range(5):
-        for x in range(64):
+        for x in range(width):
             amount = 3.5 * noise.at(x, y) + rng.uniform(-1.4, 1.4)
-            pixels[x, y] = shade(rows[y], amount)
-    for cx, span in ((9, 3), (41, 4), (57, 2)):
-        for x in range(cx, cx + span):
-            for y in (1, 2, 3):
-                if rng.random() < 0.27:
-                    continue
-                pixels[x % 64, y] = blend(pixels[x % 64, y], RUST[1 if y < 3 else 2], 0.45)
+            color = shade(rows[y], amount)
+            # The lit edge flakes less; the underside is mostly crust.
+            bias = (-0.25, 0.1, 0.18, 0.22, 0.05)[y]
+            c = 0.45 * cover.at(x, 0) + 0.4 * rowwise.at(x + 29 * y, 0) + 0.25 * fine.at(x, y) + bias + rng.uniform(-0.18, 0.18)
+            if c > 0:
+                f = rng.random()
+                tone = crust[0] if f < 0.2 else crust[1] if f < 0.55 else crust[2] if f < 0.85 else crust[3]
+                if y == 4:
+                    tone = blend(tone, rows[4], 0.45)
+                color = blend(color, tone, min(0.9, 0.5 + c))
+            pixels[x, y] = color
     return image
 
 
