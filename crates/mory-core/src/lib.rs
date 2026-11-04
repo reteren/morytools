@@ -8,6 +8,7 @@
 //! Keeping it OS- and UI-agnostic is what lets the same code run from the app,
 //! from the CLI and from an Explorer context-menu quick action.
 
+pub mod batch;
 pub mod error;
 pub mod job;
 pub mod launch;

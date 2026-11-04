@@ -18,10 +18,12 @@
 
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
+  import BatchBar from '../../lib/components/BatchBar.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import PackCard from '../../lib/components/PackCard.svelte'
+  import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
@@ -97,13 +99,14 @@
     pdfDpi: 150,
     svgMode: 'embed',
   })
-  let batchCancelled = false
+  let batch = $state<Batch | null>(null)
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   const cancelledJobIds = new Set<string>()
 
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
-  const busy = $derived(activeJob !== undefined)
+  const batchRunning = $derived(batch !== null && !batch.finished)
+  const busy = $derived(activeJob !== undefined || batchRunning)
   /** Groups of formats the selected file converts into, in Rust's order. */
   const groups = $derived.by(() => {
     const out: { group: string; formats: string[] }[] = []
@@ -177,7 +180,7 @@
       if (item) item.progress = p.fraction
     })
     return () => {
-      cancelJobs()
+      stopAll()
       stopDrag()
       offFiles()
       progress.then((un) => un())
@@ -230,6 +233,11 @@
 
   async function run(item: Item): Promise<void> {
     if (busy || blocked) return
+    await work(item)
+  }
+
+  /** One file, whatever else runs: the batch queue runs several at once. */
+  async function work(item: Item): Promise<void> {
     if (!item.targets.some((x) => x.format === target)) {
       item.error = { code: 'unsupported', message: target }
       return
@@ -260,18 +268,43 @@
     }
   }
 
+  /** How a finished work() went, for the batch report. */
+  function outcomeOf(item: Item): Outcome {
+    if (item.result) return { kind: 'done', bytesIn: item.info.bytes, bytesOut: item.result.bytes }
+    const error = item.error
+    if (!error || error.code === 'cancelled') return { kind: 'cancelled' }
+    if (error.code === 'noGain') return { kind: 'skipped', reason: error }
+    return { kind: 'failed', error }
+  }
+
+  /** Every file not done yet through the batch queue (Phase 12). */
   async function runAll(): Promise<void> {
     if (busy) return
-    batchCancelled = false
-    for (const item of [...items]) {
-      if (batchCancelled) break
-      // A file that cannot become the target stays as it is.
-      if (!item.result && item.targets.some((x) => x.format === target)) await run(item)
-    }
+    const queue = new Batch('converter', cancelJobs)
+    batch = queue
+    await queue.run(
+      items
+        .filter((item) => !item.result && item.targets.some((x) => x.format === target))
+        .map((item) => ({
+          name: item.info.name,
+          path: item.info.path,
+          target: target,
+          run: async (): Promise<Outcome> => {
+            await work(item)
+            const outcome = outcomeOf(item)
+            if (outcome.kind === 'done' && batchPrefs.saveAsDone) await saveItem(item, true, true)
+            return outcome
+          },
+        })),
+    )
+  }
+
+  function stopAll(): void {
+    if (batch && !batch.finished) batch.cancel()
+    else cancelJobs()
   }
 
   function cancelJobs(): void {
-    batchCancelled = true
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
       item.cancelling = true
@@ -286,10 +319,10 @@
     return items.includes(item) && !item.busy && item.result === result
   }
 
-  async function saveItem(item: Item, quiet = false): Promise<string | null> {
+  async function saveItem(item: Item, quiet = false, unattended = false): Promise<string | null> {
     if (!item.result || item.busy) return null
     const result = item.result
-    const args = { staged: result.path, source: item.info.path, tool: 'converter' as const, width: result.width, height: result.height, overwrite: false }
+    const args = { staged: result.path, source: item.info.path, tool: 'converter' as const, width: result.width, height: result.height, overwrite: false, unattended }
     try {
       let outcome = await ipc.saveResult(args)
       if (!isCurrentResult(item, result)) return null
@@ -384,7 +417,7 @@
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && busy) {
-      cancelJobs()
+      stopAll()
       e.preventDefault()
       e.stopPropagation()
       return
@@ -446,7 +479,7 @@
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
           {#if PICTURES.includes(item.info.ext)}
-            <img src={ipc.fileUrl(item.info.path)} alt="" />
+            <img src={ipc.fileUrl(item.info.path)} alt="" loading="lazy" decoding="async" />
           {:else}
             <span class="thumb">{item.info.ext.toUpperCase()}</span>
           {/if}
@@ -636,7 +669,10 @@
         <button class="btn" disabled={busy || blocked} onclick={runAll}>{t('convert.runAll')}</button>
       {/if}
 
-      {#if activeJob}
+      {#if items.length > 1 || batch}
+        <BatchBar {batch} onClose={() => (batch = null)} />
+      {/if}
+      {#if activeJob && !batchRunning}
         <JobProgress fileName={activeJob.info.name} fraction={activeJob.progress} cancelling={activeJob.cancelling} onCancel={cancelJobs} />
       {/if}
       {#if current.error}

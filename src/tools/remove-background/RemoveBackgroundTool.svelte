@@ -18,10 +18,12 @@
 
   import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
+  import BatchBar from '../../lib/components/BatchBar.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import PackCard from '../../lib/components/PackCard.svelte'
+  import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
@@ -66,13 +68,14 @@
   let paint: HTMLCanvasElement | undefined = $state()
   let cursor = $state<{ x: number; y: number } | null>(null)
   let active: { stroke: NobgStroke; pointerId: number } | null = null
-  let batchCancelled = false
+  let batch = $state<Batch | null>(null)
   let renderTimer: ReturnType<typeof setTimeout> | undefined
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
 
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.stage !== null))
-  const busy = $derived(activeJob !== undefined)
+  const batchRunning = $derived(batch !== null && !batch.finished)
+  const busy = $derived(activeJob !== undefined || batchRunning)
   const paintScale = $derived(current ? Math.min(1, PAINT_MAX / Math.max(current.info.width ?? 1, current.info.height ?? 1)) : 1)
 
   // ---- intake -----------------------------------------------------------------
@@ -121,7 +124,7 @@
     })
     return () => {
       clearTimeout(renderTimer)
-      cancelJobs()
+      stopAll()
       stopDrag()
       offFiles()
       progress.then((un) => un())
@@ -213,8 +216,39 @@
     scheduleRender(current)
   }
 
+  /** Every file without a result through the batch queue (Phase 12). */
+  async function runAll(): Promise<void> {
+    if (busy || !ready) return
+    const queue = new Batch('remove-background', cancelJobs)
+    batch = queue
+    await queue.run(
+      items
+        .filter((item) => !item.result)
+        .map((item) => ({
+          name: item.info.name,
+          path: item.info.path,
+          run: async (): Promise<Outcome> => {
+            item.error = null
+            await process(item)
+            if (item.result) {
+              if (batchPrefs.saveAsDone) await saveItem(item, true, true)
+              return { kind: 'done', bytesIn: item.info.bytes, bytesOut: item.result.bytes }
+            }
+            // process() sets the error while awaited; TypeScript still sees the null above.
+            const error = item.error as MoryError | null
+            if (!error || error.code === 'cancelled') return { kind: 'cancelled' }
+            return { kind: 'failed', error }
+          },
+        })),
+    )
+  }
+
+  function stopAll(): void {
+    if (batch && !batch.finished) batch.cancel()
+    else cancelJobs()
+  }
+
   function cancelJobs(): void {
-    batchCancelled = true
     for (const item of items) {
       if (item.stage === null || !item.jobId || item.cancelling) continue
       item.cancelling = true
@@ -336,7 +370,7 @@
     return items.includes(item) && item.stage === null && item.result === result
   }
 
-  async function saveItem(item: Item, quiet = false): Promise<string | null> {
+  async function saveItem(item: Item, quiet = false, unattended = false): Promise<string | null> {
     if (!item.result || item.stage !== null) return null
     const result = item.result
     const args = {
@@ -346,6 +380,7 @@
       width: result.width,
       height: result.height,
       overwrite: false,
+      unattended,
     }
     try {
       let outcome = await ipc.saveResult(args)
@@ -380,16 +415,15 @@
     }
   }
 
-  /** Renders whatever is missing, one file after another, and saves all. */
+  /** Renders whatever is missing through the batch queue, then saves all. */
   async function saveAll(): Promise<void> {
     if (busy || !ready) return
-    batchCancelled = false
-    let last: string | null = null
-    for (const item of [...items]) {
-      if (batchCancelled) break
-      if (!item.result) await process(item)
-      last = (await saveItem(item, true)) ?? last
+    if (items.some((item) => !item.result)) {
+      await runAll()
+      if (batch?.stopping) return
     }
+    let last: string | null = null
+    for (const item of [...items]) last = (await saveItem(item, true)) ?? last
     if (last) {
       toast(t('result.saved', { path: last }))
       if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
@@ -539,7 +573,7 @@
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
-          <img src={ipc.fileUrl(item.info.path)} alt="" />
+          <img src={ipc.fileUrl(item.info.path)} alt="" loading="lazy" decoding="async" />
           <span class="meta">
             <span class="fname">{item.info.name}</span>
             <span class="status small">
@@ -618,7 +652,14 @@
         {t('nobg.decontaminate')}
       </label>
 
-      {#if activeJob}
+      {#if items.length > 1}
+        <button class="btn" disabled={busy} onclick={runAll}>{t('nobg.runAll')}</button>
+      {/if}
+      {#if items.length > 1 || batch}
+        <BatchBar {batch} onClose={() => (batch = null)} />
+      {/if}
+
+      {#if activeJob && !batchRunning}
         <JobProgress
           fileName={activeJob.stage === 'mask' ? t('nobg.findingSubject', { name: activeJob.info.name }) : activeJob.info.name}
           fraction={activeJob.progress}

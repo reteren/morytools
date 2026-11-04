@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import {
   EVENTS,
+  type BatchPlan,
   type OcrLanguage,
   type PdfComparison,
   type PdfInfo,
@@ -90,6 +91,10 @@ let jobCounter = 0
 export const newJobId = (scope: ToolId | `pack-${string}`) => `${scope}-${Date.now()}-${++jobCounter}`
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+
+/** How a batch runs here: each file's lane and the lane sizes (Phase 12). */
+export const batchPlan = (tool: ToolId, files: { path: string; target: string | null }[]) =>
+  invoke<BatchPlan>('batch_plan', { tool, files })
 
 export function onJobProgress(cb: (p: JobProgress) => void): Promise<UnlistenFn> {
   return listen<JobProgress>(EVENTS.jobProgress, (e) => cb(e.payload))
@@ -228,6 +233,8 @@ export const saveResult = (args: {
   width: number | null
   height: number | null
   overwrite: boolean
+  /** A batch saving as it goes: "ask" adds a number instead of asking. */
+  unattended?: boolean
 }) => invoke<SaveOutcome>('save_result', args)
 
 export const saveResultTo = (staged: string, dest: string) => invoke<string>('save_result_to', { staged, dest })

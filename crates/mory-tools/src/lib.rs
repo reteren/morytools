@@ -9,6 +9,7 @@
 //! their phase starts (ROADMAP.md); `registry()` reports what exists.
 
 pub mod av;
+pub mod batch;
 pub mod clipboard_image;
 pub mod color_picker;
 pub mod compress;

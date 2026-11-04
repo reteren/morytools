@@ -4,8 +4,6 @@
 //! with one Windows notification, e.g. "Compress: 30 files, −68%".
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
@@ -223,25 +221,17 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
         return;
     }
     tracing::info!("quick {tool:?} {:?} on {} files", req.action, files.len());
-    // Files are independent: one worker per core. Remove background shares
-    // one model session, so more than two workers would only wait on it
-    // while holding full-size images in memory.
-    let next = AtomicUsize::new(0);
-    let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..files.len()).map(|_| None).collect());
-    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let workers = if tool == ToolId::RemoveBackground { 2 } else { cores }.min(files.len());
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(file) = files.get(i) else { break };
-                let outcome = handle_file(app, req, tool, file);
-                outcomes.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(outcome);
-            });
-        }
-    });
-    let outcomes: Vec<Outcome> =
-        outcomes.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().flatten().collect();
+    // The batch queue (Phase 12): every file in its lane, a lane runs as
+    // many at a time as it holds (the processor one per core, the graphics
+    // card one, LibreOffice one…), the lanes side by side.
+    let target = req.action.as_deref().and_then(|a| a.strip_prefix("to:"));
+    let cores = mory_core::batch::cores();
+    let outcomes = mory_core::batch::run_lanes(
+        files,
+        |file| mory_tools::batch::lane(tool, file, target),
+        |lane| lane.capacity(cores),
+        |file| handle_file(app, req, tool, file),
+    );
 
     let (title, body) = summary(tool, req.action.as_deref(), &outcomes);
     if let Err(e) = app.notification().builder().title(&title).body(&body).show() {

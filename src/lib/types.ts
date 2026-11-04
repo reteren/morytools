@@ -71,6 +71,15 @@ export interface MoryError {
 }
 
 export type ConflictPolicy = 'add-number' | 'overwrite' | 'ask'
+
+/** Batch queue lanes (`mory_core::batch::Lane`). */
+export type Lane = 'cpu' | 'gpu' | 'model' | 'media' | 'single'
+
+/** `commands::BatchPlan`: each file's lane and every lane's size here. */
+export interface BatchPlan {
+  lanes: Lane[]
+  capacity: Partial<Record<Lane, number>>
+}
 export type OutputLocation = 'folder' | 'next-to-original'
 
 export interface Settings {

@@ -749,6 +749,24 @@ fn encode(
 
 /// The route for a pair: the first engine that makes it (the animation one
 /// only when the file really moves, or for frames), else a chain.
+/// The engines that would turn `input` into `target`, first to last (one,
+/// or two for a chain); empty when nothing can. The batch queue picks a
+/// file's lane by them (`crate::batch`).
+pub fn engine_ids(input: &Path, target: &str) -> Vec<&'static str> {
+    let ext = media::extension(input);
+    let target = canonical(&normalized(target)).to_string();
+    let same_picture =
+        canonical(&ext) == target && READ.contains(&ext.as_str()) && WRITE.contains(&target.as_str());
+    if same_picture {
+        return vec![Images.id()];
+    }
+    match route(input, &ext, &target) {
+        Some(Route::Direct(engine)) => vec![engine.id()],
+        Some(Route::Chain(a, _, b)) => vec![a.id(), b.id()],
+        None => Vec::new(),
+    }
+}
+
 fn route(input: &Path, ext: &str, target: &str) -> Option<Route> {
     for engine in ENGINES.iter().copied() {
         if !engine.targets(ext).contains(&target) {

@@ -187,6 +187,32 @@ async fn run_job<T: Send + 'static>(
     joined.map_err(|e| MoryError::Other(e.to_string()))?
 }
 
+/// A file of a batch, for `batch_plan`: the Converter also names its target.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFile {
+    pub path: String,
+    pub target: Option<String>,
+}
+
+/// How the window's batch queue runs (Phase 12): each file's lane and how
+/// many files every lane runs at a time on this machine.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchPlan {
+    pub lanes: Vec<mory_core::batch::Lane>,
+    pub capacity: std::collections::BTreeMap<mory_core::batch::Lane, usize>,
+}
+
+#[tauri::command]
+pub fn batch_plan(tool: ToolId, files: Vec<BatchFile>) -> BatchPlan {
+    let lanes = files
+        .iter()
+        .map(|f| mory_tools::batch::lane(tool, Path::new(&f.path), f.target.as_deref()))
+        .collect();
+    BatchPlan { lanes, capacity: mory_core::batch::capacities() }
+}
+
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>, job_id: String) {
     state.cancel_job(&job_id);
@@ -1350,6 +1376,7 @@ pub async fn save_result(
     width: Option<u32>,
     height: Option<u32>,
     overwrite: bool,
+    unattended: Option<bool>,
 ) -> Result<SaveOutcome, MoryError> {
     let staged = PathBuf::from(staged);
     if !state.staging.contains(&staged) {
@@ -1357,7 +1384,13 @@ pub async fn save_result(
     }
     let settings = state.settings();
     let source = source.map(PathBuf::from);
-    let policy = if overwrite { naming::ConflictPolicy::Overwrite } else { settings.output.conflict };
+    // A batch saving as it goes has nobody to ask, like a quick action:
+    // "ask" adds a number instead.
+    let policy = match (overwrite, settings.output.conflict) {
+        (true, _) => naming::ConflictPolicy::Overwrite,
+        (false, naming::ConflictPolicy::Ask) if unattended == Some(true) => naming::ConflictPolicy::AddNumber,
+        (false, policy) => policy,
+    };
     let target = OutputTarget { source: source.as_deref(), tool, width, height };
     match output_path(&app, &state, &settings, &staged, &target, policy)? {
         Resolved::Write(dest) => {

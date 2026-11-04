@@ -14,10 +14,12 @@
 
   import CompareCanvas from '../../lib/components/CompareCanvas.svelte'
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
+  import BatchBar from '../../lib/components/BatchBar.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import PackCard from '../../lib/components/PackCard.svelte'
+  import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
@@ -47,13 +49,14 @@
   let model = $state('realesrgan-x4plus')
   let scale = $state(4)
   let tta = $state(false)
-  let batchCancelled = false
+  let batch = $state<Batch | null>(null)
   let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   const cancelledJobIds = new Set<string>()
 
   const current = $derived(items[selected])
   const activeJob = $derived(items.find((item) => item.busy))
-  const busy = $derived(activeJob !== undefined)
+  const batchRunning = $derived(batch !== null && !batch.finished)
+  const busy = $derived(activeJob !== undefined || batchRunning)
   const resultSize = $derived.by(() => {
     const w = current?.info.width
     const h = current?.info.height
@@ -94,7 +97,7 @@
       if (item) item.progress = p.fraction
     })
     return () => {
-      cancelJobs()
+      stopAll()
       stopDrag()
       offFiles()
       progress.then((un) => un())
@@ -126,6 +129,11 @@
 
   async function run(item: Item): Promise<void> {
     if (busy || !packReady) return
+    await work(item)
+  }
+
+  /** One file, no matter what else runs: the batch queue runs several. */
+  async function work(item: Item): Promise<Outcome> {
     item.busy = true
     item.cancelling = false
     item.error = null
@@ -135,10 +143,16 @@
     item.jobId = jobId
     try {
       const result = await ipc.upscaleImage(jobId, item.info.path, params())
-      if (cancelledJobIds.has(jobId)) item.error = { code: 'cancelled', message: 'cancelled' }
-      else item.result = result
+      if (cancelledJobIds.has(jobId)) {
+        item.error = { code: 'cancelled', message: 'cancelled' }
+        return { kind: 'cancelled' }
+      }
+      item.result = result
+      return { kind: 'done', bytesIn: item.info.bytes, bytesOut: result.bytes }
     } catch (e) {
-      item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
+      const cancelled = cancelledJobIds.has(jobId) || ipc.asMoryError(e).code === 'cancelled'
+      item.error = cancelled ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
+      return cancelled ? { kind: 'cancelled' } : { kind: 'failed', error: item.error }
     } finally {
       cancelledJobIds.delete(jobId)
       item.busy = false
@@ -147,17 +161,32 @@
     }
   }
 
+  /** Every file not done yet through the batch queue (Phase 12). */
   async function runAll(): Promise<void> {
-    if (busy) return
-    batchCancelled = false
-    for (const item of [...items]) {
-      if (batchCancelled) break
-      if (!item.result) await run(item)
-    }
+    if (busy || !packReady) return
+    const queue = new Batch('upscale', cancelJobs)
+    batch = queue
+    await queue.run(
+      items
+        .filter((item) => !item.result)
+        .map((item) => ({
+          name: item.info.name,
+          path: item.info.path,
+          run: async () => {
+            const outcome = await work(item)
+            if (outcome.kind === 'done' && batchPrefs.saveAsDone) await saveItem(item, true, true)
+            return outcome
+          },
+        })),
+    )
+  }
+
+  function stopAll(): void {
+    if (batch && !batch.finished) batch.cancel()
+    else cancelJobs()
   }
 
   function cancelJobs(): void {
-    batchCancelled = true
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
       item.cancelling = true
@@ -172,7 +201,7 @@
     return items.includes(item) && !item.busy && item.result === result
   }
 
-  async function saveItem(item: Item, quiet = false): Promise<string | null> {
+  async function saveItem(item: Item, quiet = false, unattended = false): Promise<string | null> {
     if (!item.result || item.busy) return null
     const result = item.result
     const args = {
@@ -182,6 +211,7 @@
       width: result.width,
       height: result.height,
       overwrite: false,
+      unattended,
     }
     try {
       let outcome = await ipc.saveResult(args)
@@ -277,7 +307,7 @@
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && busy) {
-      cancelJobs()
+      stopAll()
       e.preventDefault()
       e.stopPropagation()
       return
@@ -322,7 +352,7 @@
     {#each items as item, i (item.info.path + i)}
       <div class="file" class:active={i === selected}>
         <button class="pick" onclick={() => (selected = i)}>
-          <img src={ipc.fileUrl(item.info.path)} alt="" />
+          <img src={ipc.fileUrl(item.info.path)} alt="" loading="lazy" decoding="async" />
           <span class="meta">
             <span class="fname">{item.info.name}</span>
             <span class="status small">
@@ -402,8 +432,11 @@
       {#if items.length > 1}
         <button class="btn" disabled={busy || models.length === 0} onclick={runAll}>{t('upscale.runAll')}</button>
       {/if}
+      {#if items.length > 1 || batch}
+        <BatchBar {batch} onClose={() => (batch = null)} />
+      {/if}
 
-      {#if activeJob}
+      {#if activeJob && !batchRunning}
         <JobProgress fileName={activeJob.info.name} fraction={activeJob.progress} cancelling={activeJob.cancelling} onCancel={cancelJobs} />
       {/if}
 
