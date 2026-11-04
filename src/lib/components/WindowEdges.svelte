@@ -8,7 +8,7 @@
   screen.
 -->
 <script lang="ts">
-  import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { getCurrentWindow, PhysicalSize } from '@tauri-apps/api/window'
 
   type ResizeDirection = Parameters<ReturnType<typeof getCurrentWindow>['startResizeDragging']>[0]
 
@@ -19,7 +19,19 @@
     free = !(await win.isMaximized()) && !(await win.isFullscreen())
   }
 
+  /* tao applies the minimum to the whole window rect, invisible resize
+     borders included, so the page could shrink 16 px under 1180 × 810 and the
+     right girder ran into the cards (author, 2.4.1). Add the borders back. */
+  async function fixMinSize(): Promise<void> {
+    const [outer, inner] = await Promise.all([win.outerSize(), win.innerSize()])
+    const f = await win.scaleFactor()
+    const dw = Math.max(0, outer.width - inner.width)
+    const dh = Math.max(0, outer.height - inner.height)
+    await win.setMinSize(new PhysicalSize(Math.round(1180 * f) + dw, Math.round(810 * f) + dh))
+  }
+
   $effect(() => {
+    void fixMinSize()
     void sync()
     const off = win.onResized(() => void sync())
     return () => void off.then((f) => f())
