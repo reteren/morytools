@@ -99,6 +99,8 @@ pub fn run() {
             editor::editor_open_project,
             editor::editor_export,
             editor::editor_decode,
+            editor::editor_open_psd,
+            editor::editor_save_psd,
             commands::list_tools,
             commands::get_settings,
             commands::get_system_languages,

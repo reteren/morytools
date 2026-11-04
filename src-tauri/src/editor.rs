@@ -137,3 +137,48 @@ pub async fn editor_decode(state: State<'_, AppState>, path: String) -> Result<S
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedPsd {
+    manifest: ProjectManifest,
+    layers: Vec<String>,
+    notes: editor::psd::PsdNotes,
+}
+
+/// A PSD as editor layers (PNG per layer in a staging folder), bottom first.
+#[tauri::command]
+pub async fn editor_open_psd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    path: String,
+) -> Result<OpenedPsd, MoryError> {
+    let output = state.staging.new_file("editor-psd", "");
+    run_job(&app, &state, &job_id, move |ctx| {
+        let (manifest, layers, notes) = editor::psd::open_psd(Path::new(&path), &output, ctx)?;
+        Ok(OpenedPsd {
+            manifest,
+            layers: layers.into_iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+            notes,
+        })
+    })
+    .await
+}
+
+/// Writes the document as a layered PSD (plus the merged image Photoshop shows in previews).
+#[tauri::command]
+pub async fn editor_save_psd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    path: String,
+    manifest: ProjectManifest,
+    layers: Vec<String>,
+) -> Result<(), MoryError> {
+    let layers: Vec<PathBuf> = layers.into_iter().map(PathBuf::from).collect();
+    run_job(&app, &state, &job_id, move |ctx| {
+        editor::psd::save_psd(Path::new(&path), &manifest, &layers, ctx)
+    })
+    .await
+}

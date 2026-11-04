@@ -833,3 +833,18 @@ export interface OpenedProject {
   manifest: ProjectManifest
   layers: string[]
 }
+
+/** Mirror of mory_tools::editor::psd::PsdNotes. */
+export interface PsdNotes {
+  /** Layers without pixels and unknown blend modes (shown as Normal). */
+  skipped: number
+  flattenedGroups: number
+  /** 16/32-bit, CMYK, Lab or indexed PSD: only its merged image was read. */
+  usedComposite: boolean
+}
+
+export interface OpenedPsd {
+  manifest: ProjectManifest
+  layers: string[]
+  notes: PsdNotes
+}

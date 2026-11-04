@@ -6,6 +6,10 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import {
+  type EditorFilter,
+  type OpenedProject,
+  type OpenedPsd,
+  type ProjectManifest,
   EVENTS,
   type BatchPlan,
   type QuickSnapshot,
@@ -268,8 +272,6 @@ export function asMoryError(e: unknown): MoryError {
 
 // ---- Editor -----------------------------------------------------------------
 
-import type { EditorFilter, ProjectManifest, OpenedProject } from './types'
-
 export async function editorPutPng(blob: Blob, name: string): Promise<string> {
   return invoke<string>('editor_put_png', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-name': name } })
 }
@@ -290,3 +292,8 @@ export const editorExport = (
 ) => invoke<StagedResult>('editor_export', { input, format, quality, background })
 
 export const editorDecode = (path: string) => invoke<StagedResult>('editor_decode', { path })
+
+export const editorOpenPsd = (jobId: string, path: string) => invoke<OpenedPsd>('editor_open_psd', { jobId, path })
+
+export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[]) =>
+  invoke<void>('editor_save_psd', { jobId, path, manifest, layers })

@@ -152,9 +152,9 @@ const ring = combine(selectAll(5, 5), rectMask(5, 5, { x: 1, y: 1, width: 3, hei
 const ringLoops = maskOutline(ring)
 assert.equal(ringLoops.length, 2)
 assert.ok(ringLoops.every((loop) => loop.length === 10))
-const corners = createMask(2, 2)
-corners.data.set([255, 0, 0, 255])
-assert.equal(maskOutline(corners).length, 2)
+const twoCorners = createMask(2, 2)
+twoCorners.data.set([255, 0, 0, 255])
+assert.equal(maskOutline(twoCorners).length, 2)
 assert.equal(maskOutline(createMask(0, 0)).length, 0)
 assert.equal(maskOutline(gray).length, 1)
 

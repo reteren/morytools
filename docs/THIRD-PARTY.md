@@ -91,9 +91,12 @@
 ## Адаптированный код Фазы 14
 
 **PhotoCraft** — https://github.com/storytold/photocraft, **MIT OR Apache-2.0**.
-С разрешения автора адаптированы обратные преобразования Twirl и Spherize из
-`crates/algo/src/distort.rs` в `crates/mory-tools/src/editor/filters.rs`.
-Остальные фильтры, ввод/вывод и формат проекта реализованы самостоятельно.
+С разрешения автора (D-057) адаптированы:
+- обратные преобразования Twirl и Spherize из `crates/algo/src/distort.rs` → `crates/mory-tools/src/editor/filters.rs`;
+- чтение и запись слоёв PSD, PackBits, перевод Lab из `crates/psd/src/{layer,compression,pixels,builder,tagged}.rs` и `crates/codecs/src/lab.rs` → `crates/mory-tools/src/editor/psd.rs`;
+- сложение масок и волшебная палочка из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
+- тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`.
+Остальные фильтры, проект `.mtproj`, кисть, слои и рендер написаны самостоятельно.
 Для этих фрагментов выбран MIT; исходное уведомление сохранено ниже.
 
 ```text

@@ -22,9 +22,9 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, ProjectLayer } from '../../lib/types'
+  import type { FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
-  import { ctx2d, EditorDoc, Layer, newCanvas, type Blend } from './core/doc.svelte'
+  import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
   import { FILTERS, buildFilter, type FilterDef } from './core/filters'
   import {
@@ -47,10 +47,13 @@
   import * as ops from './core/ops'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
+  import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
+  import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import LayersPanel from './LayersPanel.svelte'
 
   type Tool =
     | 'move'
+    | 'crop'
     | 'marquee'
     | 'ellipse'
     | 'lasso'
@@ -59,6 +62,10 @@
     | 'brush'
     | 'pencil'
     | 'eraser'
+    | 'smudge'
+    | 'blurBrush'
+    | 'clone'
+    | 'dodge'
     | 'bucket'
     | 'gradient'
     | 'eyedropper'
@@ -73,6 +80,7 @@
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   const TOOLS: { id: Tool; key: string; icon: string }[] = [
     { id: 'move', key: 'V', icon: 'M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3' },
+    { id: 'crop', key: 'C', icon: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2' },
     { id: 'marquee', key: 'M', icon: 'M4 4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M4 7V4' },
     { id: 'ellipse', key: 'Shift+M', icon: 'M12 4a8 8 0 0 1 8 8M20 12a8 8 0 0 1-8 8M12 20a8 8 0 0 1-8-8M4 12a8 8 0 0 1 8-8' },
     { id: 'lasso', key: 'L', icon: 'M7 18c-3-1-4-4-3-7 2-5 10-7 14-4 3 2 2 6-2 7-3 1-7 1-9 0M7 18c0 2 1 3 3 3' },
@@ -81,6 +89,10 @@
     { id: 'brush', key: 'B', icon: 'M9.5 14.5L19 5a1.4 1.4 0 0 1 2 2l-9.5 9.5M9.5 14.5c-2 0-4 1-4 3.5 0 1.5-1 2-2.5 2 2 1.5 7 1 8-1.5.5-1.4 0-3-1.5-4z' },
     { id: 'pencil', key: 'N', icon: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4' },
     { id: 'eraser', key: 'E', icon: 'M8 20h12M5 15l9-9 6 6-8 8H8zM9 11l6 6' },
+    { id: 'smudge', key: 'R', icon: 'M9 21c-2 0-3-1-3-3v-6a2 2 0 0 1 4 0V4a2 2 0 0 1 4 0v8l3-2a2 2 0 0 1 2 3l-4 6c-1 2-3 3-6 3z' },
+    { id: 'blurBrush', key: 'Shift+R', icon: 'M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z' },
+    { id: 'clone', key: 'S', icon: 'M9 14h6l1 3H8zM10 14V9a2 2 0 1 1 4 0v5M5 21h14M7 17h10v4H7z' },
+    { id: 'dodge', key: 'O', icon: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 15v6M9 21h6' },
     { id: 'bucket', key: 'G', icon: 'M5 11l7-7 8 8-7 7zM5 11h15M20 16c0 2 1 3 1 4a1 1 0 0 1-2 0c0-1 1-2 1-4z' },
     { id: 'gradient', key: 'Shift+G', icon: 'M3 5h18v14H3zM7 5v14M11 5v14' },
     { id: 'eyedropper', key: 'I', icon: 'M2 22l1-4L14 7l3 3L6 21zM14 7l3-3a2.1 2.1 0 0 1 3 3l-3 3' },
@@ -111,6 +123,25 @@
   let brush = $state<BrushOptions>({ ...DEFAULT_BRUSH })
   let pencil = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 1, hardness: 1 })
   let eraser = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 40, hardness: 0.6 })
+  let retouch = $state({ size: 60, hardness: 0.5, strength: 0.5 })
+  let blurMode = $state<'blur' | 'sharpen'>('blur')
+  let toneMode = $state<'dodge' | 'burn' | 'sponge'>('dodge')
+  let toneRange = $state<ToneRange>('midtones')
+  let spongeMode = $state<SpongeMode>('desaturate')
+  /** Clone stamp: where Alt+click took the source, and the offset of the current alignment. */
+  let cloneSource = $state<{ x: number; y: number } | null>(null)
+  let cloneOffset: { x: number; y: number } | null = null
+  /** Free transform (Ctrl+T) of the active layer or of the selected pixels. */
+  let xform = $state.raw<{
+    layer: Layer
+    /** Pixels being transformed; pixel (0, 0) sits at state.box.x/y. */
+    source: HTMLCanvasElement
+    /** Selection clip when pixels were lifted out of the layer (the hole they leave). */
+    clip: HTMLCanvasElement | null
+    state: TransformState
+  } | null>(null)
+  /** Crop tool: the frame waiting for Enter. */
+  let cropRect = $state<Rect | null>(null)
   let selMode = $state<CombineMode>('replace')
   let selAntialias = $state(true)
   let wandTolerance = $state(32)
@@ -163,15 +194,30 @@
   type Gesture =
     | { kind: 'pan'; id: number; x: number; y: number; panX: number; panY: number }
     | { kind: 'stroke'; id: number; stroke: Stroke; scratch: HTMLCanvasElement }
-    | { kind: 'rect'; id: number; tool: 'marquee' | 'ellipse' | 'shape' | 'gradient'; x0: number; y0: number; x1: number; y1: number; mode: CombineMode }
+    | { kind: 'rect'; id: number; tool: 'marquee' | 'ellipse' | 'shape' | 'gradient' | 'crop'; x0: number; y0: number; x1: number; y1: number; mode: CombineMode }
     | { kind: 'lasso'; id: number; points: { x: number; y: number }[]; mode: CombineMode }
     | { kind: 'move'; id: number; layer: Layer; x0: number; y0: number; dx: number; dy: number; float: HTMLCanvasElement | null; clip: HTMLCanvasElement | null }
     | { kind: 'pick'; id: number; secondary: boolean }
+    | {
+        kind: 'retouch'
+        id: number
+        layer: Layer
+        img: ImageData
+        source: ImageData | null
+        before: PixelSnapshot
+        last: { x: number; y: number }
+        carry: number
+        smudge: SmudgeState | null
+      }
+    | { kind: 'xform'; id: number; handle: Handle; from: { x: number; y: number }; start: TransformState }
   let gesture = $state.raw<Gesture | null>(null)
   let polygon = $state<{ points: { x: number; y: number }[]; mode: CombineMode } | null>(null)
   let lastPaint: { x: number; y: number } | null = null
 
   const options = $derived(tool === 'pencil' ? pencil : tool === 'eraser' ? eraser : brush)
+  const isRetouch = $derived(tool === 'smudge' || tool === 'blurBrush' || tool === 'clone' || tool === 'dodge')
+  /** Diameter of the circle drawn under the pointer. */
+  const cursorSize = $derived(isRetouch ? retouch.size : options.size)
   const canUndo = $derived.by(() => {
     void steps
     return history.canUndo
@@ -322,6 +368,23 @@
           g.stroke.apply(c, 0, 0, selectionClip())
           return { canvas: s, x: 0, y: 0 }
         }
+        if (filterPreview && filterPreview.layer === layer) return filterPreview
+        if (xform && xform.layer === layer) {
+          const x = xform
+          const s = newCanvas(doc!.width, doc!.height)
+          const c = ctx2d(s)
+          if (x.clip) {
+            c.drawImage(layer.canvas, layer.x, layer.y)
+            c.globalCompositeOperation = 'destination-out'
+            c.drawImage(x.clip, 0, 0)
+            c.globalCompositeOperation = 'source-over'
+          }
+          const m = x.state.m
+          c.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
+          c.imageSmoothingQuality = 'high'
+          c.drawImage(x.source, x.state.box.x, x.state.box.y)
+          return { canvas: s, x: 0, y: 0 }
+        }
         if (g?.kind === 'move' && g.layer === layer) {
           if (!g.float) return { canvas: layer.canvas, x: layer.x + g.dx, y: layer.y + g.dy }
           const s = newCanvas(doc!.width, doc!.height)
@@ -400,9 +463,69 @@
       ctx.lineDashOffset = 4
       ctx.stroke()
     }
+    const cr = g?.kind === 'rect' && g.tool === 'crop' ? null : cropRect
+    if (cr) {
+      const x0 = sx(cr.x)
+      const y0 = sy(cr.y)
+      const w = cr.width * view.zoom
+      const h = cr.height * view.zoom
+      ctx.save()
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'
+      ctx.beginPath()
+      ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height)
+      ctx.rect(x0, y0, w, h)
+      ctx.fill('evenodd')
+      ctx.setLineDash([])
+      ctx.strokeStyle = '#fff'
+      ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(w), Math.round(h))
+      // Rule of thirds, as Photoshop draws it.
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'
+      ctx.beginPath()
+      for (let i = 1; i < 3; i++) {
+        ctx.moveTo(x0 + (w * i) / 3, y0)
+        ctx.lineTo(x0 + (w * i) / 3, y0 + h)
+        ctx.moveTo(x0, y0 + (h * i) / 3)
+        ctx.lineTo(x0 + w, y0 + (h * i) / 3)
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+    if (xform) {
+      const q = corners(xform.state)
+      ctx.setLineDash([])
+      ctx.strokeStyle = '#000'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      q.forEach((pt, i) => (i === 0 ? ctx.moveTo(sx(pt.x), sy(pt.y)) : ctx.lineTo(sx(pt.x), sy(pt.y))))
+      ctx.closePath()
+      ctx.stroke()
+      const hp = handlePoints(xform.state, view.zoom)
+      for (const [name, pt] of Object.entries(hp) as [Handle, { x: number; y: number }][]) {
+        if (name === 'move') continue
+        ctx.fillStyle = '#fff'
+        ctx.strokeStyle = '#000'
+        ctx.beginPath()
+        if (name === 'rotate') ctx.arc(sx(pt.x), sy(pt.y), 4.5, 0, Math.PI * 2)
+        else ctx.rect(Math.round(sx(pt.x)) - 3.5, Math.round(sy(pt.y)) - 3.5, 7, 7)
+        ctx.fill()
+        ctx.stroke()
+      }
+    }
+    if (tool === 'clone' && cloneSource) {
+      const cx = sx(cloneSource.x)
+      const cy = sy(cloneSource.y)
+      ctx.setLineDash([])
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+      ctx.beginPath()
+      ctx.moveTo(cx - 7, cy)
+      ctx.lineTo(cx + 7, cy)
+      ctx.moveTo(cx, cy - 7)
+      ctx.lineTo(cx, cy + 7)
+      ctx.stroke()
+    }
     // Brush outline under the pointer.
-    if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser') && !space) {
-      const r = (options.size * view.zoom) / 2
+    if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser' || isRetouch) && !space && !xform) {
+      const r = (cursorSize * view.zoom) / 2
       if (r >= 3) {
         ctx.setLineDash([])
         ctx.strokeStyle = 'rgba(0,0,0,0.8)'
@@ -473,6 +596,10 @@
         await openProject(info.path)
         continue
       }
+      if (info.ext.toLowerCase() === 'psd') {
+        await openPsd(info.path)
+        continue
+      }
       if (info.kind !== 'image' && info.kind !== 'animated') {
         toast(t('files.unsupported', { name: info.name, ext: info.ext }))
         continue
@@ -510,14 +637,35 @@
     const picked = await openDialog({
       multiple: false,
       filters: [
-        { name: t('editor.filesAll'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'avif', 'heic', 'qoi', 'dds', 'hdr', PROJECT_EXT] },
+        { name: t('editor.filesAll'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'avif', 'heic', 'qoi', 'dds', 'hdr', 'psd', PROJECT_EXT] },
       ],
     })
     if (typeof picked !== 'string') return
     doc = null
     const [info] = await ipc.probeFiles([picked])
     if (picked.toLowerCase().endsWith('.' + PROJECT_EXT)) await openProject(picked)
+    else if (picked.toLowerCase().endsWith('.psd')) await openPsd(picked)
     else if (info) await add([info])
+  }
+
+  /** Layers from a manifest and its PNGs (a project or a PSD), bottom first. */
+  async function loadLayers(m: ProjectManifest, files: string[]): Promise<Layer[]> {
+    const layers: Layer[] = []
+    for (let i = 0; i < m.layers.length; i++) {
+      const meta = m.layers[i]!
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.src = ipc.fileUrl(files[i]!)
+      await img.decode()
+      const l = new Layer(meta.name, img.naturalWidth, img.naturalHeight, meta.x, meta.y)
+      l.ctx.drawImage(img, 0, 0)
+      l.visible = meta.visible
+      l.opacity = meta.opacity
+      l.blend = (BLENDS as string[]).includes(meta.blend) ? (meta.blend as Blend) : 'normal'
+      l.locked = meta.locked
+      layers.push(l)
+    }
+    return layers
   }
 
   async function openProject(path: string): Promise<void> {
@@ -526,28 +674,51 @@
       const opened = await ipc.editorOpenProject(path)
       const m = opened.manifest
       const d = new EditorDoc(stem(path.split(/[\\/]/).pop() ?? 'project'), m.width, m.height, null)
-      const layers: Layer[] = []
-      for (let i = 0; i < m.layers.length; i++) {
-        const meta = m.layers[i]!
-        const img = new Image()
-        img.crossOrigin = 'anonymous'
-        img.src = ipc.fileUrl(opened.layers[i]!)
-        await img.decode()
-        const l = new Layer(meta.name, img.naturalWidth, img.naturalHeight, meta.x, meta.y)
-        l.ctx.drawImage(img, 0, 0)
-        l.visible = meta.visible
-        l.opacity = meta.opacity
-        l.blend = meta.blend as Blend
-        l.locked = meta.locked
-        layers.push(l)
-      }
-      d.layers = layers
-      d.active = layers.length - 1
+      d.layers = await loadLayers(m, opened.layers)
+      d.active = d.layers.length - 1
       setDoc(d)
       projectPath = path
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
+      busy = null
+    }
+  }
+
+  /** A PSD opens as a document; dropped onto an open one, its layers go on top of the active layer. */
+  async function openPsd(path: string): Promise<void> {
+    busy = t('editor.opening')
+    const id = ipc.newJobId('editor')
+    jobId = id
+    try {
+      const r = await ipc.editorOpenPsd(id, path)
+      const layers = await loadLayers(r.manifest, r.layers)
+      if (layers.length === 0) {
+        toast(t('editor.psdEmpty'))
+        return
+      }
+      const name = stem(path.split(/[\\/]/).pop() ?? 'psd')
+      if (!doc) {
+        const d = new EditorDoc(name, r.manifest.width, r.manifest.height, path)
+        d.layers = layers
+        d.active = layers.length - 1
+        setDoc(d)
+      } else {
+        const d = doc
+        ops.docEdit(d, history, () => {
+          d.layers.splice(d.active + 1, 0, ...layers)
+          d.active += layers.length
+        })
+        stepDone()
+      }
+      const n = r.notes
+      if (n.usedComposite) toast(t('editor.psdComposite'))
+      else if (n.skipped > 0 || n.flattenedGroups > 0) toast(t('editor.psdNotes', { skipped: n.skipped, groups: n.flattenedGroups }))
+    } catch (e) {
+      const err = ipc.asMoryError(e)
+      if (err.code !== 'cancelled') toast(errorText(err))
+    } finally {
+      if (jobId === id) jobId = null
       busy = null
     }
   }
@@ -591,12 +762,14 @@
       defaultPath: `${doc.name}.png`,
       filters: [
         ...SAVE_FORMATS.map((f) => ({ name: f.toUpperCase(), extensions: f === 'jpg' ? ['jpg', 'jpeg'] : f === 'tiff' ? ['tiff', 'tif'] : [f] })),
+        { name: 'PSD', extensions: ['psd'] },
         { name: t('editor.project'), extensions: [PROJECT_EXT] },
       ],
     })
     if (!dest) return
     const ext = dest.split('.').pop()?.toLowerCase() ?? 'png'
     if (ext === PROJECT_EXT) return saveProject(dest)
+    if (ext === 'psd') return savePsd(dest)
     busy = t('editor.saving')
     try {
       const staged = await stageCanvas(doc.composite(), doc.name)
@@ -617,6 +790,36 @@
     }
   }
 
+  /** Every layer as a PNG in staging plus the manifest: what a project and a PSD are written from. */
+  async function stageLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[] }> {
+    const files: string[] = []
+    const layers: ProjectLayer[] = []
+    for (const l of d.layers) {
+      files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
+      layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: l.x, y: l.y, locked: l.locked, file: '' })
+    }
+    return { manifest: { version: 1, width: d.width, height: d.height, layers }, files }
+  }
+
+  async function savePsd(dest: string): Promise<void> {
+    if (!doc || busy) return
+    busy = t('editor.saving')
+    const id = ipc.newJobId('editor')
+    jobId = id
+    try {
+      const { manifest, files } = await stageLayers(doc)
+      await ipc.editorSavePsd(id, dest, manifest, files)
+      doc.dirty = false
+      toast(t('result.saved', { path: dest }))
+    } catch (e) {
+      const err = ipc.asMoryError(e)
+      if (err.code !== 'cancelled') toast(errorText(err))
+    } finally {
+      if (jobId === id) jobId = null
+      busy = null
+    }
+  }
+
   async function saveProject(dest?: string): Promise<void> {
     if (!doc || busy) return
     const path =
@@ -626,13 +829,8 @@
     if (!path) return
     busy = t('editor.saving')
     try {
-      const files: string[] = []
-      const layers: ProjectLayer[] = []
-      for (const l of doc.layers) {
-        files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
-        layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: l.x, y: l.y, locked: l.locked, file: '' })
-      }
-      await ipc.editorSaveProject(path, { version: 1, width: doc.width, height: doc.height, layers }, files)
+      const { manifest, files } = await stageLayers(doc)
+      await ipc.editorSaveProject(path, manifest, files)
       projectPath = path
       doc.dirty = false
       toast(t('result.saved', { path }))
@@ -674,6 +872,17 @@
       await ipc.copyImageToClipboard(path)
       lastCopy = cut.rect
       toast(t('result.copied'))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  /** Edit › Paste: the same as Ctrl+V, which the app handles and delivers through onFiles. */
+  async function pasteFromMenu(): Promise<void> {
+    try {
+      const paths = await ipc.pasteFromClipboard()
+      if (paths.length === 0) toast(t('files.pasteEmpty'))
+      else await add(await ipc.probeFiles(paths))
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -761,6 +970,15 @@
     select(kind === 'feather' ? featherMask(m, amount) : kind === 'grow' ? growMask(m, Math.round(amount)) : shrinkMask(m, Math.round(amount)))
   }
 
+  function applyCrop(): void {
+    const r = cropRect
+    cropRect = null
+    if (!doc || !r) return
+    ops.resizeCanvas(doc, history, r.width, r.height, -r.x, -r.y)
+    stepDone()
+    fit()
+  }
+
   function cropToSelection(): void {
     if (!doc) return
     const r = doc.selection ? maskBounds(doc.selection) : null
@@ -807,75 +1025,166 @@
   }
 
   function undo(): void {
-    if (gesture || !history.undo()) return
+    if (gesture || xform || !history.undo()) return
     stepDone()
   }
 
   function redo(): void {
-    if (gesture || !history.redo()) return
+    if (gesture || xform || !history.redo()) return
     stepDone()
   }
 
   // ---- filters (Rust) ------------------------------------------------------------
 
+  /** The active layer staged for Rust once per filter dialog: the knobs re-run only the filter. */
+  interface FilterInput {
+    layer: Layer
+    version: number
+    input: string
+    selection: string | null
+    x: number
+    y: number
+  }
+  let filterInput: FilterInput | null = null
+  /** The filtered layer shown in place of the real one while the dialog is open. */
+  let filterPreview = $state.raw<{ layer: Layer; canvas: HTMLCanvasElement; x: number; y: number; key: string } | null>(null)
+  let previewTimer: ReturnType<typeof setTimeout> | undefined
+  let previewing = $state(false)
+
   function openFilter(def: FilterDef): void {
     menu = null
-    if (!doc?.layer) return
+    if (!doc?.layer || busy) return
     filterDef = def
     filterValues = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    filterInput = null
+    filterPreview = null
     if (def.params.length === 0) void runFilter()
-    else dialog = 'filter'
+    else {
+      dialog = 'filter'
+      schedulePreview(0)
+    }
   }
 
-  async function runFilter(): Promise<void> {
-    dialog = null
-    const def = filterDef
-    const l = paintable()
-    if (!doc || !l || !def || busy) return
-    busy = t(`editor.filter.${def.kind}`)
+  function setFilterValue(key: string, v: number | boolean): void {
+    filterValues = { ...filterValues, [key]: v }
+    schedulePreview(250)
+  }
+
+  function filterKey(): string {
+    return JSON.stringify([filterDef?.kind, filterValues])
+  }
+
+  function schedulePreview(delay: number): void {
+    clearTimeout(previewTimer)
+    previewTimer = setTimeout(() => void preview(), delay)
+  }
+
+  function closeFilter(): void {
+    clearTimeout(previewTimer)
+    if (jobId) void ipc.cancelJob(jobId)
+    jobId = null
+    previewing = false
+    filterPreview = null
+    filterInput = null
+    if (dialog === 'filter') dialog = null
+    requestRender()
+  }
+
+  /** The layer (grown to cover the document, so the selection lines up) and the selection as PNGs in staging. */
+  async function stageFilterInput(l: Layer): Promise<FilterInput> {
+    if (filterInput && filterInput.layer === l && filterInput.version === l.version) return filterInput
+    const d = doc!
+    const x = Math.min(l.x, 0)
+    const y = Math.min(l.y, 0)
+    const w = Math.max(l.x + l.width, d.width) - x
+    const h = Math.max(l.y + l.height, d.height) - y
+    const c = newCanvas(w, h)
+    ctx2d(c).drawImage(l.canvas, l.x - x, l.y - y)
+    const input = await stageCanvas(c, `layer-${l.id}`)
+    let selection: string | null = null
+    const clip = selectionClip()
+    if (clip) {
+      const m = newCanvas(w, h)
+      const g = ctx2d(m)
+      g.fillStyle = '#000'
+      g.fillRect(0, 0, w, h)
+      g.drawImage(clip, -x, -y)
+      selection = await stageCanvas(m, `mask-${l.id}`)
+    }
+    filterInput = { layer: l, version: l.version, input, selection, x, y }
+    return filterInput
+  }
+
+  /** Runs the filter in Rust; null when a newer run replaced this one. */
+  async function computeFilter(def: FilterDef, l: Layer): Promise<{ canvas: HTMLCanvasElement; x: number; y: number; key: string } | null> {
+    const key = filterKey()
+    const values = filterValues
+    const staged = await stageFilterInput(l)
+    if (jobId) void ipc.cancelJob(jobId)
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      // The layer grows to the document first so the selection lines up with it.
-      const before = { canvas: newCanvas(l.width, l.height), x: l.x, y: l.y }
-      ctx2d(before.canvas).drawImage(l.canvas, 0, 0)
-      l.cover(doc.bounds())
-      const input = await stageCanvas(l.canvas, `layer-${l.id}`)
-      let selection: string | null = null
-      const clip = selectionClip()
-      if (clip) {
-        const m = newCanvas(l.width, l.height)
-        const g = ctx2d(m)
-        g.fillStyle = '#000'
-        g.fillRect(0, 0, m.width, m.height)
-        const white = newCanvas(clip.width, clip.height)
-        const w = ctx2d(white)
-        w.drawImage(clip, 0, 0)
-        g.drawImage(white, -l.x, -l.y)
-        selection = await stageCanvas(m, `mask-${l.id}`)
-      }
-      const out = await ipc.editorFilter(id, input, selection, buildFilter(def, filterValues))
-      if (jobId !== id) return
+      const out = await ipc.editorFilter(id, staged.input, staged.selection, buildFilter(def, values))
+      if (jobId !== id) return null
       const img = new Image()
       img.crossOrigin = 'anonymous'
       img.src = ipc.fileUrl(out)
       await img.decode()
-      // Undo goes back to the layer as it was before it grew.
-      const grown = { x: l.x, y: l.y }
-      l.setCanvas(before.canvas, before.x, before.y)
-      ops.pixelEdit(doc, history, l, () => {
-        l.cover({ x: grown.x, y: grown.y, width: img.naturalWidth, height: img.naturalHeight })
-        l.ctx.clearRect(grown.x - l.x, grown.y - l.y, img.naturalWidth, img.naturalHeight)
-        l.ctx.drawImage(img, grown.x - l.x, grown.y - l.y)
-      })
-      stepDone()
+      const c = newCanvas(img.naturalWidth, img.naturalHeight)
+      ctx2d(c).drawImage(img, 0, 0)
+      return { canvas: c, x: staged.x, y: staged.y, key }
+    } finally {
+      if (jobId === id) jobId = null
+    }
+  }
+
+  async function preview(): Promise<void> {
+    const def = filterDef
+    const l = doc?.layer
+    if (!def || !l || dialog !== 'filter') return
+    previewing = true
+    try {
+      const r = await computeFilter(def, l)
+      if (r && dialog === 'filter' && r.key === filterKey()) {
+        filterPreview = { layer: l, ...r }
+        requestRender()
+      }
     } catch (e) {
       const err = ipc.asMoryError(e)
       if (err.code !== 'cancelled') toast(errorText(err))
     } finally {
-      if (jobId === id) jobId = null
-      busy = null
+      previewing = false
     }
+  }
+
+  async function runFilter(): Promise<void> {
+    const def = filterDef
+    const l = paintable()
+    clearTimeout(previewTimer)
+    if (!doc || !l || !def || busy) return closeFilter()
+    let result: { canvas: HTMLCanvasElement; x: number; y: number; key: string } | null =
+      filterPreview && filterPreview.layer === l && filterPreview.key === filterKey() ? filterPreview : null
+    dialog = null
+    if (!result) {
+      busy = t(`editor.filter.${def.kind}`)
+      try {
+        result = await computeFilter(def, l)
+      } catch (e) {
+        const err = ipc.asMoryError(e)
+        if (err.code !== 'cancelled') toast(errorText(err))
+      } finally {
+        busy = null
+      }
+    }
+    closeFilter()
+    if (!result || !doc) return
+    const r = result
+    ops.pixelEdit(doc, history, l, () => {
+      l.cover({ x: r.x, y: r.y, width: r.canvas.width, height: r.canvas.height })
+      l.ctx.clearRect(r.x - l.x, r.y - l.y, r.canvas.width, r.canvas.height)
+      l.ctx.drawImage(r.canvas, r.x - l.x, r.y - l.y)
+    })
+    stepDone()
   }
 
   function cancelJob(): void {
@@ -950,6 +1259,12 @@
       return
     }
     if (e.button !== 0) return
+    if (xform) {
+      // Outside the box drags rotate, as in Photoshop.
+      const handle = hitHandle(xform.state, p, view.zoom) ?? 'rotate'
+      gesture = { kind: 'xform', id, handle, from: p, start: xform.state }
+      return
+    }
     if (tool === 'zoom') {
       const r = screen.getBoundingClientRect()
       zoomAt(e.altKey ? 1 / 1.6 : 1.6, e.clientX - r.left, e.clientY - r.top)
@@ -975,10 +1290,40 @@
         requestRender()
         return
       }
+      case 'smudge':
+      case 'blurBrush':
+      case 'clone':
+      case 'dodge': {
+        if (tool === 'clone' && e.altKey) {
+          cloneSource = p
+          cloneOffset = null
+          requestRender()
+          return
+        }
+        const l = paintable()
+        if (!l) return
+        if (tool === 'clone') {
+          if (!cloneSource) {
+            toast(t('editor.cloneNoSource'))
+            return
+          }
+          // Aligned, as Photoshop's default: the offset is set by the first stroke and kept.
+          cloneOffset ??= { x: cloneSource.x - p.x, y: cloneSource.y - p.y }
+        }
+        const before = ops.startPixelEdit(l)
+        const img = layerPixels(l)
+        const source = tool === 'clone' ? new ImageData(new Uint8ClampedArray(img.data), img.width, img.height) : null
+        const smudge = tool === 'smudge' ? createSmudge(img, p.x, p.y, retouch.size) : null
+        const g: Extract<Gesture, { kind: 'retouch' }> = { kind: 'retouch', id, layer: l, img, source, before, last: p, carry: 0, smudge }
+        gesture = g
+        if (tool !== 'smudge') flushDab(g, retouchDab(g, p.x, p.y))
+        return
+      }
       case 'marquee':
       case 'ellipse':
       case 'shape':
       case 'gradient':
+      case 'crop':
         gesture = { kind: 'rect', id, tool, x0: p.x, y0: p.y, x1: p.x, y1: p.y, mode: modeFrom(e) }
         return
       case 'lasso':
@@ -1095,8 +1440,156 @@
       case 'move':
         gesture = { ...g, dx: Math.round(p.x - g.x0), dy: Math.round(p.y - g.y0) }
         break
+      case 'retouch': {
+        // Dabs every quarter of the brush along the way.
+        const step = Math.max(1, retouch.size * 0.25)
+        const dx = p.x - g.last.x
+        const dy = p.y - g.last.y
+        const dist = Math.hypot(dx, dy)
+        let walked = step - g.carry
+        let dirty: Rect | null = null
+        while (walked <= dist) {
+          const k = walked / dist
+          dirty = union(dirty, retouchDab(g, g.last.x + dx * k, g.last.y + dy * k))
+          walked += step
+        }
+        g.carry = dist - (walked - step)
+        g.last = p
+        if (dirty) flushDab(g, dirty)
+        break
+      }
+      case 'xform':
+        if (xform) xform = { ...xform, state: dragTransform(g.start, g.handle, g.from, p, { shift: e.shiftKey, alt: e.altKey }) }
+        break
     }
     requestRender()
+  }
+
+  function union(a: Rect | null, b: Rect | null): Rect | null {
+    if (!a) return b
+    if (!b) return a
+    const x = Math.min(a.x, b.x)
+    const y = Math.min(a.y, b.y)
+    return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y }
+  }
+
+  function retouchDab(g: Extract<Gesture, { kind: 'retouch' }>, x: number, y: number): Rect | null {
+    const sel = doc?.selection ?? null
+    const { size, hardness, strength } = retouch
+    switch (tool) {
+      case 'smudge':
+        return g.smudge ? smudgeDab(g.smudge, g.img, x, y, size, hardness, strength, sel) : null
+      case 'blurBrush':
+        return blurMode === 'blur' ? blurDab(g.img, x, y, size, hardness, strength, sel) : sharpenDab(g.img, x, y, size, hardness, strength, sel)
+      case 'clone':
+        return g.source && cloneOffset ? cloneDab(g.img, g.source, x, y, cloneOffset.x, cloneOffset.y, size, hardness, strength, sel) : null
+      case 'dodge':
+        if (toneMode === 'sponge') return spongeDab(g.img, x, y, size, hardness, strength, spongeMode, sel)
+        return toneMode === 'dodge' ? dodgeDab(g.img, x, y, size, hardness, strength, toneRange, sel) : burnDab(g.img, x, y, size, hardness, strength, toneRange, sel)
+      default:
+        return null
+    }
+  }
+
+  /** Copies the changed part of the working pixels back into the layer. */
+  function flushDab(g: Extract<Gesture, { kind: 'retouch' }>, r: Rect | null): void {
+    if (!r || r.width <= 0 || r.height <= 0) return
+    const l = g.layer
+    l.ctx.putImageData(g.img, -l.x, -l.y, r.x, r.y, r.width, r.height)
+    l.touch()
+    requestRender()
+  }
+
+  // ---- free transform ---------------------------------------------------------------
+
+  /** Tight box of the non-transparent pixels of a layer, document coordinates. */
+  function contentBounds(l: Layer): Rect | null {
+    const d = l.ctx.getImageData(0, 0, l.width, l.height).data
+    let x0 = l.width
+    let y0 = l.height
+    let x1 = -1
+    let y1 = -1
+    for (let y = 0; y < l.height; y++) {
+      const row = y * l.width * 4
+      for (let x = 0; x < l.width; x++) {
+        if (d[row + x * 4 + 3] === 0) continue
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        y1 = y
+      }
+    }
+    if (x1 < 0) return null
+    return { x: l.x + x0, y: l.y + y0, width: x1 - x0 + 1, height: y1 - y0 + 1 }
+  }
+
+  function startTransform(): void {
+    const l = paintable()
+    if (!doc || !l || xform || gesture) return
+    polygon = null
+    const clip = selectionClip()
+    const r = doc.selection ? maskBounds(doc.selection) : contentBounds(l)
+    if (!r) {
+      toast(t('editor.nothingToTransform'))
+      return
+    }
+    const source = newCanvas(r.width, r.height)
+    const g = ctx2d(source)
+    g.drawImage(l.canvas, l.x - r.x, l.y - r.y)
+    if (clip) {
+      g.globalCompositeOperation = 'destination-in'
+      g.drawImage(clip, -r.x, -r.y)
+    }
+    xform = { layer: l, source, clip, state: fromBox(r) }
+    requestRender()
+  }
+
+  function cancelTransform(): void {
+    xform = null
+    requestRender()
+  }
+
+  function commitTransform(): void {
+    const x = xform
+    xform = null
+    if (!doc || !x) return
+    const m = x.state.m
+    const b = transformedBounds(x.state)
+    let selection: Mask | null = doc.selection
+    if (x.clip) {
+      // The selection goes through the same transform.
+      const c = newCanvas(doc.width, doc.height)
+      const g = ctx2d(c)
+      g.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
+      g.drawImage(x.clip, 0, 0)
+      const d = g.getImageData(0, 0, doc.width, doc.height).data
+      const data = new Uint8ClampedArray(doc.width * doc.height)
+      for (let i = 0; i < data.length; i++) data[i] = d[i * 4 + 3]!
+      const mask = { width: doc.width, height: doc.height, data }
+      selection = isEmpty(mask) ? null : mask
+    }
+    ops.docEdit(doc, history, () => {
+      const l = x.layer
+      const n = l.clone(l.name)
+      n.locked = l.locked
+      if (x.clip) {
+        n.ctx.globalCompositeOperation = 'destination-out'
+        n.ctx.drawImage(x.clip, -n.x, -n.y)
+        n.ctx.globalCompositeOperation = 'source-over'
+      } else {
+        n.ctx.clearRect(0, 0, n.width, n.height)
+      }
+      n.cover(b)
+      n.ctx.save()
+      n.ctx.setTransform(m.a, m.b, m.c, m.d, m.e - n.x, m.f - n.y)
+      n.ctx.imageSmoothingQuality = 'high'
+      n.ctx.drawImage(x.source, x.state.box.x, x.state.box.y)
+      n.ctx.restore()
+      const i = doc!.layers.indexOf(l)
+      if (i >= 0) doc!.layers.splice(i, 1, n)
+      doc!.selection = selection
+    })
+    stepDone()
   }
 
   function onUp(e: PointerEvent): void {
@@ -1127,6 +1620,10 @@
       case 'move':
         finishMove(g)
         break
+      case 'retouch':
+        ops.endPixelEdit(doc, history, g.before)
+        stepDone()
+        break
     }
     requestRender()
   }
@@ -1135,6 +1632,10 @@
     if (!doc) return
     const r: Rect = { x: Math.min(g.x0, g.x1), y: Math.min(g.y0, g.y1), width: Math.abs(g.x1 - g.x0), height: Math.abs(g.y1 - g.y0) }
     const tiny = r.width * view.zoom < 3 && r.height * view.zoom < 3
+    if (g.tool === 'crop') {
+      cropRect = tiny ? null : { x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) }
+      return
+    }
     if (g.tool === 'marquee' || g.tool === 'ellipse') {
       if (tiny) {
         if (g.mode === 'replace') select(null)
@@ -1260,6 +1761,7 @@
 
   function setTool(next: Tool): void {
     if (polygon && next !== 'polygon') polygon = null
+    if (cropRect && next !== 'crop') cropRect = null
     tool = next
     requestRender()
   }
@@ -1279,8 +1781,24 @@
     }
     const k = shortcutKey(e)
     const ctrl = e.ctrlKey || e.metaKey
+    if (cropRect && (e.key === 'Escape' || e.key === 'Enter') && !isEditable(e.target)) {
+      if (e.key === 'Enter') applyCrop()
+      else cropRect = null
+      e.preventDefault()
+      e.stopPropagation()
+      requestRender()
+      return
+    }
+    if (xform && (e.key === 'Escape' || e.key === 'Enter')) {
+      if (e.key === 'Enter') commitTransform()
+      else cancelTransform()
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     if (e.key === 'Escape') {
       if (busy && jobId) cancelJob()
+      else if (dialog === 'filter') closeFilter()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
@@ -1325,6 +1843,7 @@
       } else if (k === 'c') void copy(e.shiftKey)
       else if (k === 'x') void cut()
       else if (k === 'j') layerViaCopy()
+      else if (k === 't') startTransform()
       else if (k === 'e' && e.shiftKey) {
         ops.mergeVisible(doc, history)
         stepDone()
@@ -1350,7 +1869,7 @@
       ops.moveLayerBy(doc, history, doc.layer, dx, dy, `nudge:${doc.layer.id}`)
       stepDone()
     } else if (k === '[' || k === ']') {
-      const o = options
+      const o = isRetouch ? retouch : options
       const f = k === ']' ? 1.15 : 1 / 1.15
       o.size = Math.max(1, Math.min(2000, Math.round(o.size * f) || 1))
       requestRender()
@@ -1409,7 +1928,7 @@
     if (cursor) parts.push(`${Math.floor(cursor.x)}, ${Math.floor(cursor.y)}`)
     return parts.join(' · ')
   })
-  const menus: { id: string; items: { label: string; key?: string; run: () => void; disabled?: boolean }[] }[] = $derived([
+  const menus: { id: string; items: { label: string; key?: string; run: () => void; disabled?: boolean; sep?: boolean }[] }[] = $derived([
     {
       id: 'file',
       items: [
@@ -1425,10 +1944,11 @@
       items: [
         { label: t('editor.menu.undo'), key: 'Ctrl+Z', run: undo, disabled: !canUndo },
         { label: t('editor.menu.redo'), key: 'Ctrl+Y', run: redo, disabled: !canRedo },
-        { label: t('editor.menu.cut'), key: 'Ctrl+X', run: () => void cut(), disabled: !doc },
+        { sep: true, label: t('editor.menu.cut'), key: 'Ctrl+X', run: () => void cut(), disabled: !doc },
         { label: t('editor.menu.copy'), key: 'Ctrl+C', run: () => void copy(false), disabled: !doc },
         { label: t('editor.menu.copyMerged'), key: 'Ctrl+Shift+C', run: () => void copy(true), disabled: !doc },
-        { label: t('editor.menu.paste'), key: 'Ctrl+V', run: () => toast(t('editor.pasteHint')), disabled: !doc },
+        { label: t('editor.menu.paste'), key: 'Ctrl+V', run: () => void pasteFromMenu(), disabled: !doc },
+        { sep: true, label: t('editor.menu.transform'), key: 'Ctrl+T', run: startTransform, disabled: !doc },
         { label: t('editor.menu.clear'), key: 'Del', run: clearPixels, disabled: !doc },
         { label: t('editor.menu.fillPrimary'), key: 'Alt+Backspace', run: () => fillSelection(primary), disabled: !doc },
         { label: t('editor.menu.fillSecondary'), key: 'Ctrl+Backspace', run: () => fillSelection(secondary), disabled: !doc },
@@ -1439,12 +1959,19 @@
       items: [
         { label: t('editor.menu.imageSize'), run: () => openSizeDialog('imageSize'), disabled: !doc },
         { label: t('editor.menu.canvasSize'), run: () => openSizeDialog('canvasSize'), disabled: !doc },
-        { label: t('editor.menu.crop'), run: cropToSelection, disabled: !doc?.selection },
+        { label: t('editor.menu.crop'), run: cropToSelection, disabled: !doc?.selection, sep: true },
         { label: t('editor.menu.rotateCw'), run: () => doc && (ops.rotate(doc, history, 1), stepDone(), fit()), disabled: !doc },
         { label: t('editor.menu.rotateCcw'), run: () => doc && (ops.rotate(doc, history, 3), stepDone(), fit()), disabled: !doc },
         { label: t('editor.menu.rotate180'), run: () => doc && (ops.rotate(doc, history, 2), stepDone()), disabled: !doc },
-        { label: t('editor.menu.flipH'), run: () => doc && (ops.flip(doc, history, true), stepDone()), disabled: !doc },
+        { sep: true, label: t('editor.menu.flipH'), run: () => doc && (ops.flip(doc, history, true), stepDone()), disabled: !doc },
         { label: t('editor.menu.flipV'), run: () => doc && (ops.flip(doc, history, false), stepDone()), disabled: !doc },
+        // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
+        ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
+          label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
+          run: () => openFilter(f),
+          disabled: !doc,
+          sep: i === 0,
+        })),
       ],
     },
     {
@@ -1453,7 +1980,7 @@
         { label: t('editor.menu.newLayer'), key: 'Ctrl+Shift+N', run: newLayer, disabled: !doc },
         { label: t('editor.menu.viaCopy'), key: 'Ctrl+J', run: layerViaCopy, disabled: !doc },
         { label: t('editor.menu.deleteLayer'), run: () => doc && (ops.deleteLayer(doc, history), stepDone()), disabled: !doc || doc.layers.length < 2 },
-        { label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || doc.active === 0 },
+        { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || doc.active === 0 },
         { label: t('editor.menu.mergeVisible'), key: 'Ctrl+Shift+E', run: () => doc && (ops.mergeVisible(doc, history), stepDone()), disabled: !doc },
         { label: t('editor.menu.flatten'), run: () => doc && (ops.flatten(doc, history, t('editor.background'), null), stepDone()), disabled: !doc },
       ],
@@ -1464,14 +1991,19 @@
         { label: t('editor.menu.all'), key: 'Ctrl+A', run: () => doc && select(selectAll(doc.width, doc.height)), disabled: !doc },
         { label: t('editor.menu.deselect'), key: 'Ctrl+D', run: () => select(null), disabled: !doc?.selection },
         { label: t('editor.menu.inverse'), key: 'Ctrl+Shift+I', run: () => doc?.selection && select(invertMask(doc.selection)), disabled: !doc?.selection },
-        { label: t('editor.menu.feather'), run: () => ((dlgAmount = 4), (dialog = 'feather')), disabled: !doc?.selection },
+        { sep: true, label: t('editor.menu.feather'), run: () => ((dlgAmount = 4), (dialog = 'feather')), disabled: !doc?.selection },
         { label: t('editor.menu.grow'), run: () => ((dlgAmount = 4), (dialog = 'grow')), disabled: !doc?.selection },
         { label: t('editor.menu.shrink'), run: () => ((dlgAmount = 4), (dialog = 'shrink')), disabled: !doc?.selection },
       ],
     },
     {
       id: 'filter',
-      items: FILTERS.map((f) => ({ label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''), run: () => openFilter(f), disabled: !doc })),
+      items: FILTERS.filter((f) => f.group !== 'adjust').map((f, i, all) => ({
+        label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
+        run: () => openFilter(f),
+        disabled: !doc,
+        sep: i > 0 && all[i - 1]!.group !== f.group,
+      })),
     },
     {
       id: 'view',
@@ -1516,7 +2048,7 @@
           {#if menu === m.id}
             <ul class="menu well">
               {#each m.items as item (item.label)}
-                <li>
+                <li class:sep={item.sep}>
                   <button class="item" disabled={item.disabled} onclick={() => {
                     menu = null
                     item.run()
@@ -1531,7 +2063,41 @@
       {/each}
     </nav>
     <div class="options">
-      {#if tool === 'brush' || tool === 'pencil' || tool === 'eraser'}
+      {#if tool === 'crop'}
+        <span class="muted hint">{t('editor.cropHint')}</span>
+        {#if cropRect}
+          <span class="muted">{cropRect.width} × {cropRect.height}</span>
+          <button class="btn" onclick={() => ((cropRect = null), requestRender())}>{t('action.cancel')}</button>
+          <button class="btn primary" onclick={applyCrop}>{t('editor.crop')}</button>
+        {/if}
+      {:else if xform}
+        <span class="muted hint">{t('editor.transformHint')}</span>
+        <button class="btn" onclick={cancelTransform}>{t('action.cancel')}</button>
+        <button class="btn primary" onclick={commitTransform}>{t('editor.apply')}</button>
+      {:else if isRetouch}
+        {#if tool === 'blurBrush'}
+          <div class="segments" role="group" aria-label={t('editor.opt.mode')}>
+            {#each ['blur', 'sharpen'] as const as m (m)}
+              <button class="btn" aria-pressed={blurMode === m} onclick={() => (blurMode = m)}>{t(`editor.retouch.${m}`)}</button>
+            {/each}
+          </div>
+        {:else if tool === 'dodge'}
+          <div class="segments" role="group" aria-label={t('editor.opt.mode')}>
+            {#each ['dodge', 'burn', 'sponge'] as const as m (m)}
+              <button class="btn" aria-pressed={toneMode === m} onclick={() => (toneMode = m)}>{t(`editor.retouch.${m}`)}</button>
+            {/each}
+          </div>
+          {#if toneMode === 'sponge'}
+            <Dropdown value={spongeMode} label={t('editor.opt.mode')} options={[{ value: 'desaturate', label: t('editor.retouch.desaturate') }, { value: 'saturate', label: t('editor.retouch.saturate') }]} onChange={(v) => (spongeMode = v)} />
+          {:else}
+            <Dropdown value={toneRange} label={t('editor.opt.range')} options={(['shadows', 'midtones', 'highlights'] as const).map((r) => ({ value: r, label: t(`editor.retouch.${r}`) }))} onChange={(v) => (toneRange = v)} />
+          {/if}
+        {/if}
+        {@render range(t('editor.opt.size'), retouch.size, 1, 1000, 1, (v) => (retouch.size = v), 'px')}
+        {@render range(t('editor.opt.hardness'), Math.round(retouch.hardness * 100), 0, 100, 1, (v) => (retouch.hardness = v / 100), '%')}
+        {@render range(t('editor.opt.strength'), Math.round(retouch.strength * 100), 1, 100, 1, (v) => (retouch.strength = v / 100), '%')}
+        {#if tool === 'clone'}<span class="muted hint">{t('editor.cloneHint')}</span>{/if}
+      {:else if tool === 'brush' || tool === 'pencil' || tool === 'eraser'}
         {@render range(t('editor.opt.size'), options.size, 1, 1000, 1, (v) => (options.size = v), 'px')}
         {#if tool !== 'pencil' && !(tool === 'eraser' && eraser.hardEraser)}
           {@render range(t('editor.opt.hardness'), Math.round(options.hardness * 100), 0, 100, 1, (v) => (options.hardness = v / 100), '%')}
@@ -1627,7 +2193,7 @@
         requestRender()
       }}
       onwheel={onWheel}
-      ondblclick={() => tool === 'polygon' && closePolygon()}
+      ondblclick={() => (xform ? commitTransform() : cropRect ? applyCrop() : tool === 'polygon' && closePolygon())}
     ></canvas>
     {#if textEdit && textScreen}
       <textarea
@@ -1667,7 +2233,7 @@
   </aside>
 
   {#if dialog}
-    <div class="scrim" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && (dialog = null)}>
+    <div class="scrim" class:clear={dialog === 'filter'} role="presentation" onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : (dialog = null))}>
       <div class="dialog plate" role="dialog" aria-modal="true">
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
@@ -1702,13 +2268,13 @@
           <h3 class="stamp">{t(`editor.filter.${filterDef.kind}`)}</h3>
           {#each filterDef.params as p (p.key)}
             {#if p.type === 'number'}
-              {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => (filterValues[p.key] = v))}
+              {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v))}
             {:else}
-              {@render check(t(`editor.param.${p.key}`), Boolean(filterValues[p.key] ?? p.value), (v) => (filterValues[p.key] = v))}
+              {@render check(t(`editor.param.${p.key}`), Boolean(filterValues[p.key] ?? p.value), (v) => setFilterValue(p.key, v))}
             {/if}
           {/each}
-          <p class="muted small">{doc?.selection ? t('editor.filterSelection') : t('editor.filterLayer')}</p>
-          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void runFilter()}>{t('editor.apply')}</button></div>
+          <p class="muted small">{doc?.selection ? t('editor.filterSelection') : t('editor.filterLayer')}{#if previewing} · {t('editor.previewing')}{/if}</p>
+          <div class="actions"><button class="btn" onclick={closeFilter}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void runFilter()}>{t('editor.apply')}</button></div>
         {/if}
       </div>
     </div>
@@ -1775,6 +2341,12 @@
   .item:hover:not(:disabled) {
     background: var(--hover);
     color: var(--text-bright);
+  }
+
+  .menu .sep {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-1);
   }
 
   .item:disabled {
@@ -1969,6 +2541,12 @@
     display: grid;
     place-items: center;
     background: var(--scrim-1);
+  }
+
+  .scrim.clear {
+    place-items: start end;
+    padding: 12px 296px 0 0;
+    background: none;
   }
 
   .dialog {

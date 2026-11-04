@@ -3,7 +3,7 @@
 // build new Layer objects and keep the old ones, so undo is a swap of lists.
 
 import type { History } from '../../../lib/history'
-import { compositeOp, ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend } from './doc.svelte'
+import { compositeOp, ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
 import type { Mask } from './mask'
 
 interface DocState {
@@ -47,10 +47,14 @@ export function docEdit(doc: EditorDoc, history: History, mutate: () => void): v
   })
 }
 
-/** Runs `paint` on a layer's pixels as one undo step. */
-export function pixelEdit(doc: EditorDoc, history: History, layer: Layer, paint: () => void): void {
-  const before = snapshot(layer)
-  paint()
+/** Starts a pixel edit that runs over many events (a retouch stroke); finish with `endPixelEdit`. */
+export function startPixelEdit(layer: Layer): PixelSnapshot {
+  return snapshot(layer)
+}
+
+/** One undo step from the copy `startPixelEdit` took to the layer as it is now. */
+export function endPixelEdit(doc: EditorDoc, history: History, before: PixelSnapshot): void {
+  const layer = before.layer
   layer.touch()
   const after = snapshot(layer)
   let first = true
@@ -69,6 +73,13 @@ export function pixelEdit(doc: EditorDoc, history: History, layer: Layer, paint:
       doc.changed()
     },
   })
+}
+
+/** Runs `paint` on a layer's pixels as one undo step. */
+export function pixelEdit(doc: EditorDoc, history: History, layer: Layer, paint: () => void): void {
+  const before = startPixelEdit(layer)
+  paint()
+  endPixelEdit(doc, history, before)
 }
 
 /** A layer property (opacity, blend, name…). Same key in a row: one step (a slider drag). */

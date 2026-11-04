@@ -2,6 +2,7 @@
 
 pub mod filters;
 pub mod project;
+pub mod psd;
 
 use std::io::{BufReader, Cursor};
 use std::path::Path;
