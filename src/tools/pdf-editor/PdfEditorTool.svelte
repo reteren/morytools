@@ -35,7 +35,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, screenKey, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
     FileInfo,
     MoryError,
@@ -401,7 +401,7 @@
   }
 
   onMount(() => {
-    app.ownDropVeil = true
+    app.ownDropVeil = screenKey()
     void loadPacks().then(() => add(takePending()))
     const offFiles = onFiles((files, at) => void add(files, at))
     const progress = ipc.onJobProgress((p) => {
@@ -409,7 +409,7 @@
       if (d) d.progress = p.fraction
     })
     return () => {
-      app.ownDropVeil = false
+      app.ownDropVeil = null
       cancelJobs()
       offFiles()
       progress.then((un) => un())
@@ -969,7 +969,11 @@
 
   // ---- keys ----------------------------------------------------------------------
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     if (e.defaultPrevented || isEditable(e.target)) return
     const act = actionFor(e)
     if (act === 'back') {

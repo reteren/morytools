@@ -10,7 +10,7 @@
   import { errorText, setSystemLanguages, t } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
   import { actionFor, isEditable } from './lib/keys'
-  import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, toast } from './lib/stores/app.svelte'
+  import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, screenKey, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
   import ScrollSparks from './lib/components/ScrollSparks.svelte'
@@ -35,6 +35,14 @@
       await deliverPaths(req.files)
     }
   }
+
+  // A tool left for another screen stays alive (D-053) but falls silent.
+  $effect(() => {
+    void app.route
+    for (const media of document.querySelectorAll<HTMLMediaElement>('.tool-slot[hidden] video, .tool-slot[hidden] audio')) {
+      if (!media.paused) media.pause()
+    }
+  })
 
   onMount(() => {
     const cleanups: Array<() => void> = []
@@ -153,24 +161,35 @@
   <div class="beam-v frame" aria-hidden="true"></div>
   <div class="page">
     {#key routeKey}
-      <div class="swap" class:instant={keyNav}>
-        {#if app.route.name === 'home'}
-          <Home />
-        {:else if app.route.name === 'tool'}
-          {#key app.route.tool}
-            <ToolPage tool={app.route.tool} />
-          {/key}
-        {:else}
-          <Settings />
-        {/if}
-      </div>
+      {#if app.route.name !== 'tool'}
+        <div class="swap" class:instant={keyNav}>
+          {#if app.route.name === 'home'}
+            <Home />
+          {:else}
+            <Settings />
+          {/if}
+        </div>
+      {/if}
     {/key}
+    <!-- Every tool opened since start stays here, hidden when another screen
+         is up (D-053): coming back finds it as it was. A hidden slot is
+         display: none, so the plate-drop plays again when it shows. -->
+    {#each app.openTools as id (id)}
+      <div
+        class="swap tool-slot"
+        class:instant={keyNav}
+        hidden={!(app.route.name === 'tool' && app.route.tool === id)}
+        inert={!(app.route.name === 'tool' && app.route.tool === id)}
+      >
+        <ToolPage tool={id} />
+      </div>
+    {/each}
   </div>
   <div class="beam-v frame right" aria-hidden="true"></div>
   </div>
   <div class="beam-h frame" aria-hidden="true"></div>
 
-  {#if dragging && !app.ownDropVeil}
+  {#if dragging && app.ownDropVeil !== screenKey()}
     <div class="drop-veil" aria-hidden="true"></div>
   {/if}
 
@@ -240,6 +259,10 @@
 
   .swap.instant {
     animation: none;
+  }
+
+  .tool-slot[hidden] {
+    display: none;
   }
 
   @keyframes plate-drop {

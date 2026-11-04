@@ -22,7 +22,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { toast } from '../../lib/stores/app.svelte'
+  import { screenGuard, toast } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
 
   const STORE_KEY = 'morytools.textStyler'
@@ -298,7 +298,11 @@
     }
   }
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     const k = shortcutKey(e)
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 's') {
       e.preventDefault()

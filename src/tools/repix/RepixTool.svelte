@@ -27,7 +27,7 @@
   import * as ipc from '../../lib/ipc'
   import { formatBytes } from '../../lib/format'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
-  import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, NobgMask, RepixEdit, RepixParams, RepixRect, RepixResult, StagedResult } from '../../lib/types'
   import { applyEdit, applyEdits, line, pixelAt, setPixel, toHex, topColors, type Rgb } from './edit'
 
@@ -620,7 +620,11 @@
     ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
   }
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back') {

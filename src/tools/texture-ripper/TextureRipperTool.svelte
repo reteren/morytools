@@ -25,7 +25,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
-  import { onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, RipPoint, RipRegion, StagedResult } from '../../lib/types'
   import {
     at,
@@ -474,7 +474,11 @@
     }
   }
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     if (e.defaultPrevented || isEditable(e.target)) return
     const item = current
     const action = actionFor(e)

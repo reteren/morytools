@@ -29,7 +29,7 @@
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
     ConvertParams,
     ConvertTarget,
@@ -413,7 +413,11 @@
     ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
   }
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && busy) {

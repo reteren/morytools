@@ -31,7 +31,7 @@
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { formatBytes, formatDelta, formatDuration } from '../../lib/format'
-  import { app, onFiles, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type {
     AnimationInfo,
     CropRect,
@@ -825,7 +825,11 @@
     ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
   }
 
+  /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
+  const onScreen = screenGuard()
+
   function onKey(e: KeyboardEvent): void {
+    if (!onScreen()) return
     if (e.key === 'Control') ctrlHeld = true
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
