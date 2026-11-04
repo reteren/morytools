@@ -204,9 +204,15 @@
       inset 0 0 90px 18px color-mix(in srgb, color-mix(in srgb, var(--rust-0) 45%, var(--steel-1)) 70%, transparent);
   }
 
+  /* The rust is painted for a 1116×672 rack (D-050): in a bigger window
+     (D-058) the rack keeps that size and sits in the middle of the free
+     space, which is plain iron. At the minimum window size it fills it. */
   .rack {
-    flex: 1;
-    min-height: 0;
+    flex: none;
+    box-sizing: border-box;
+    width: 1116px;
+    height: 672px;
+    margin: auto;
     overflow: auto;
     padding: 24px 20px 14px;
   }

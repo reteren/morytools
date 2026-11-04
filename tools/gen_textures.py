@@ -699,7 +699,14 @@ def elbow(cx: float, cy: float, seed: int, size: int = 16) -> Image.Image:
     return to_image(colors, palette=BAR_PALETTE)
 
 
-def frame_whole(seed: int = 4501) -> Image.Image:
+# The window resizes since 2.3.9 (D-058): the frame tube is drawn for the
+# largest window we expect (5K) and shown at 2 px per texel, the girders cut
+# out of it from the bottom corners (App.svelte), so the bends always sit in
+# the corners and nothing is stretched.
+FRAME_MAX_WINDOW = (5120, 2880)
+
+
+def frame_whole(seed: int = 4501, window: tuple[int, int] | None = None) -> Image.Image:
     """The window frame below the title bar as one object (2.2.4): the left
     girder, a bend, the bottom girder, a bend, the right girder, one round
     iron tube drawn in one picture for the fixed window.
@@ -723,6 +730,9 @@ def frame_whole(seed: int = 4501) -> Image.Image:
     its corner square without a dark wedge. The joints get a light rust that
     carries on through the bend from one girder into the next."""
     layout = json.loads(LAYOUT.read_text(encoding="utf-8"))["frame"]
+    if window:
+        # The same frame for a bigger window: title bar and girder sizes stay.
+        layout = {**layout, "w": window[0], "sideH": window[1] - layout["y"] - layout["bottomH"]}
     width = round(layout["w"]) // 2  # texels
     side = round(layout["sideH"]) // 2
     thick = round(layout["sideW"]) // 2
@@ -1306,7 +1316,7 @@ def main() -> None:
         "halo-out.png": rust_halo(outward=True),
         "halo-in.png": rust_halo(outward=False),
         # The whole frame below the title bar, one object (2.2.4).
-        "frame.png": frame_whole(),
+        "frame.png": frame_whole(window=FRAME_MAX_WINDOW),
         "frame-top.png": frame_top(),
         # The scrollbar slider, a short round bar (2.2.9).
         **scroll_thumb(),

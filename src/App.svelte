@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getCurrentWebview } from '@tauri-apps/api/webview'
+  import { getCurrentWindow } from '@tauri-apps/api/window'
 
   import { errorText, setSystemLanguages, t } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
@@ -117,6 +118,13 @@
   }
 
   function onKey(e: KeyboardEvent): void {
+    // F11: full screen, as in a browser (D-058). Works from any screen and field.
+    if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      e.preventDefault()
+      const win = getCurrentWindow()
+      void win.isFullscreen().then((on) => win.setFullscreen(!on))
+      return
+    }
     if (isEditable(e.target)) return
     switch (actionFor(e)) {
       case 'open':
@@ -212,25 +220,42 @@
 
   /* The frame below the title bar is one picture (2.2.4): one round iron tube
      down the left, round the bottom and up the right, so its sheen, tint and
-     rust run on through the joints. Each girder shows its own part of it:
-     1180 × 782 px = the window minus the title bar, 2 px per texel
-     (tools/gen_textures.py frame_whole, layout in tools/home-layout.json). */
+     rust run on through the joints. Since the window resizes (2.3.9, D-058)
+     the tube is drawn for a 5K window (tools/gen_textures.py frame_whole,
+     FRAME_MAX_WINDOW: 2560 × 1426 texels, 2 px each) and every girder shows
+     its part counted from the bottom corners, so the bends stay in the
+     corners at any size and nothing is stretched. The bottom girder's right
+     end is the picture's own bottom-right bend, blended into the rest. */
   .beam-v.frame,
   .beam-h.frame {
-    background: var(--tx-frame) left top / 1180px 782px no-repeat, var(--steel-2);
+    background: var(--tx-frame) left bottom / 5120px 2852px no-repeat, var(--steel-2);
   }
 
   .beam-v.frame {
     width: var(--frame);
+    /* The picture's bottom edge is the bottom girder's, one girder lower. */
+    background-position: left bottom calc(-1 * var(--frame));
   }
 
   .beam-v.frame.right {
-    background-position: right top;
+    background-position: right bottom calc(-1 * var(--frame));
   }
 
   .beam-h.frame {
+    position: relative;
     height: var(--frame);
     background-position: left bottom;
+  }
+
+  .beam-h.frame::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 360px;
+    background: var(--tx-frame) right bottom / 5120px 2852px no-repeat;
+    /* A long soft seam: the two stretches of tube share light and tone, only
+       their rust and grain differ. */
+    mask-image: linear-gradient(to right, transparent, #000 220px);
   }
 
   .page {

@@ -3,9 +3,9 @@
   window frame itself: the name and the window buttons sit on the girder's
   web, with a few rivets between them. The system title bar is off
   (`decorations: false`), so this strip drags the window (through
-  `data-tauri-drag-region`) and carries the window buttons. Since 2.2.2 the
-  window has one fixed size (the design is drawn for it), so there is no
-  maximize button and the window cannot be resized.
+  `data-tauri-drag-region`; a double click maximizes) and carries the window
+  buttons. The window was fixed at 1180×810 in 2.2.2; since 2.3.9 that is its
+  minimum, it resizes, maximizes and goes full screen with F11 (D-058).
 -->
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -15,9 +15,23 @@
   import { navigate } from '../stores/app.svelte'
 
   const win = getCurrentWindow()
+
+  let maximized = $state(false)
+  let fullscreen = $state(false)
+
+  async function sync(): Promise<void> {
+    maximized = await win.isMaximized()
+    fullscreen = await win.isFullscreen()
+  }
+
+  $effect(() => {
+    void sync()
+    const off = win.onResized(() => void sync())
+    return () => void off.then((f) => f())
+  })
 </script>
 
-<header class="titlebar" data-tauri-drag-region>
+<header class="titlebar" class:full={fullscreen} data-tauri-drag-region>
   <span class="rv" aria-hidden="true"></span>
   <img class="icon" src={appIcon} alt="" width="16" height="16" draggable="false" />
   <span class="name">{t('app.name')}</span>
@@ -38,6 +52,18 @@
     <span class="gap" aria-hidden="true"></span>
     <button class="tb-btn" onclick={() => void win.minimize()} aria-label={t('window.minimize')} title={t('window.minimize')}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 7h6v1h-6z" /></svg>
+    </button>
+    <button
+      class="tb-btn"
+      onclick={() => void (fullscreen ? win.setFullscreen(false) : win.toggleMaximize())}
+      aria-label={t(maximized || fullscreen ? 'window.restore' : 'window.maximize')}
+      title={t(maximized || fullscreen ? 'window.restore' : 'window.maximize')}
+    >
+      {#if maximized || fullscreen}
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1h6v6h-2v2h-6v-6h2zM4 2v1h3v3h1v-4zM2 4v4h4v-4z" fill-rule="evenodd" /></svg>
+      {:else}
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1h8v8h-8zM2 3v5h6v-5z" fill-rule="evenodd" /></svg>
+      {/if}
     </button>
     <button class="tb-btn close" onclick={() => void win.close()} aria-label={t('window.close')} title={t('window.close')}>
       <svg viewBox="0 0 10 10" aria-hidden="true">
