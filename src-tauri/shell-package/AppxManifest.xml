@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows 11 Explorer menu (Phase 12, stage B; D-052): a package with
+  external location, unsigned (the OID in Publisher marks it so), whose only
+  job is to give morytools a package identity and register the IExplorerCommand
+  DLL (crates/mory-shell-ext) for every file type. Its content stays in the
+  install folder (the external location): morytools.exe and morytools_shell.dll.
+  {VERSION} is the app's version, filled in when the package is made
+  (src-tauri/src/win11_menu.rs). No double hyphens in this comment: XML forbids them.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
+  <Identity
+    Name="reteren.morytools.ExplorerMenu"
+    Publisher="CN=reteren, OID.2.25.311729368913984317654407730594956997722=1"
+    Version="{VERSION}"
+    ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>morytools Explorer menu</DisplayName>
+    <PublisherDisplayName>reteren</PublisherDisplayName>
+    <Logo>logo-50.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application Id="morytools" Executable="morytools.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        AppListEntry="none"
+        DisplayName="morytools"
+        Description="morytools Explorer menu"
+        BackgroundColor="transparent"
+        Square150x150Logo="logo-150.png"
+        Square44x44Logo="logo-44.png" />
+      <Extensions>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="morytools" Clsid="d4fdf1b9-2e2e-4c4a-96c1-1aa2f7cd2147" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="morytools Explorer menu">
+              <com:Class Id="d4fdf1b9-2e2e-4c4a-96c1-1aa2f7cd2147" Path="morytools_shell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

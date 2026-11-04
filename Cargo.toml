@@ -5,12 +5,13 @@ members = [
     "crates/mory-tools",
     "crates/mory-sidecar",
     "crates/mory-shell",
+    "crates/mory-shell-ext",
     "crates/mory-cli",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "2.3.0"
+version = "2.3.2"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"

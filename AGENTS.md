@@ -72,5 +72,5 @@ npm run tauri dev                              # приложение в реж�
 cargo run -p mory-cli -- tools                 # список тулов и статусов
 cargo run -p mory-cli -- crop a.png --half     # тул без окна
 cargo run -p mory-cli -- menu-preview image --all   # меню Проводника
-npm run tauri build                            # установщик → target/release/bundle/nsis/
+npx tauri build --config src-tauri/tauri.release.conf.json   # установщик (с меню Windows 11) → target/release/bundle/nsis/
 ```

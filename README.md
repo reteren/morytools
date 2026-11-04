@@ -77,10 +77,10 @@ cargo run -p mory-cli -- menu-preview image --all
 ### Build the installer
 
 ```
-npm run tauri build
+npx tauri build --config src-tauri/tauri.release.conf.json
 ```
 
-Output: `target/release/bundle/nsis/`. The build is unsigned, so SmartScreen warns on first run.
+Output: `target/release/bundle/nsis/`. The release config also builds the Windows 11 Explorer menu (an IExplorerCommand DLL and an unsigned package; needs the Windows SDK's `makeappx.exe`). The build is unsigned, so SmartScreen warns on first run.
 
 ## Docs
 

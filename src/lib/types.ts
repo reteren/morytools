@@ -72,6 +72,13 @@ export interface MoryError {
 
 export type ConflictPolicy = 'add-number' | 'overwrite' | 'ask'
 
+/** `win11_menu::Win11MenuStatus`: the Windows 11 short-menu package (Phase 12). */
+export interface Win11MenuStatus {
+  supported: boolean
+  available: boolean
+  installed: boolean
+}
+
 /** Batch queue lanes (`mory_core::batch::Lane`). */
 export type Lane = 'cpu' | 'gpu' | 'model' | 'media' | 'single'
 

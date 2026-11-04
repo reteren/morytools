@@ -6,19 +6,39 @@
   import { open } from '@tauri-apps/plugin-dialog'
   import { onMount } from 'svelte'
 
-  import { LANGUAGE_NAMES, t } from '../lib/i18n/index.svelte'
+  import { LANGUAGE_NAMES, errorText, t } from '../lib/i18n/index.svelte'
   import PackCard from '../lib/components/PackCard.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
-  import type { ConflictPolicy, ToolId } from '../lib/types'
+  import type { ConflictPolicy, ToolId, Win11MenuStatus } from '../lib/types'
 
   const CONFLICTS: ConflictPolicy[] = ['add-number', 'overwrite', 'ask']
 
   let defaultFolder = $state('')
+  /** The Windows 11 short menu (Phase 12, stage B); null until asked. */
+  let win11 = $state<Win11MenuStatus | null>(null)
+  let win11Busy = $state(false)
+  let win11Error = $state<string | null>(null)
   onMount(async () => {
     defaultFolder = await ipc.defaultOutputFolder()
+    win11 = await ipc.win11MenuStatus().catch(() => null)
   })
+
+  /** Asks Windows for administrator rights (UAC) and (un)registers the package. */
+  async function toggleWin11(on: boolean): Promise<void> {
+    win11Busy = true
+    win11Error = null
+    try {
+      win11 = await ipc.setWin11Menu(on)
+    } catch (e) {
+      const error = ipc.asMoryError(e)
+      win11Error = error.code === 'cancelled' ? t('settings.explorer.win11Refused') : errorText(error)
+      win11 = await ipc.win11MenuStatus().catch(() => win11)
+    } finally {
+      win11Busy = false
+    }
+  }
 
   const s = $derived(app.settings)
 
@@ -196,8 +216,23 @@
               {t(`tool.${id}.name`)}
             </label>
           {/each}
+          {#if win11?.supported && win11.available}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={win11.installed}
+                disabled={win11Busy}
+                onchange={(e) => void toggleWin11(e.currentTarget.checked)}
+              />
+              {t('settings.explorer.win11')}
+            </label>
+            <p class="muted small">{win11Busy ? t('settings.explorer.win11Busy') : t('settings.explorer.win11Note')}</p>
+            {#if win11Error}<p class="error-text small">{win11Error}</p>{/if}
+          {/if}
         {/if}
-        <p class="muted small">{t('settings.explorer.note')}</p>
+        <p class="muted small">
+          {win11?.installed ? t('settings.explorer.noteWin11') : t('settings.explorer.note')}
+        </p>
       </fieldset>
 
       <fieldset>

@@ -26,6 +26,10 @@ use crate::tool::ToolId;
 pub enum ShellCommand {
     Register,
     Unregister,
+    /// The Windows 11 menu package (stage B): needs administrator rights,
+    /// asks for them itself.
+    RegisterWin11,
+    UnregisterWin11,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -59,6 +63,8 @@ impl LaunchRequest {
                 "--quick" => req.quick = true,
                 "--register-shell" => req.shell = Some(ShellCommand::Register),
                 "--unregister-shell" => req.shell = Some(ShellCommand::Unregister),
+                "--register-win11-menu" => req.shell = Some(ShellCommand::RegisterWin11),
+                "--unregister-win11-menu" => req.shell = Some(ShellCommand::UnregisterWin11),
                 a if a.starts_with("--") => {}
                 _ => req.files.push(PathBuf::from(arg)),
             }
@@ -137,6 +143,8 @@ mod tests {
     fn shell_commands() {
         assert_eq!(p(&["--register-shell"]).shell, Some(ShellCommand::Register));
         assert_eq!(p(&["--unregister-shell"]).shell, Some(ShellCommand::Unregister));
+        assert_eq!(p(&["--register-win11-menu"]).shell, Some(ShellCommand::RegisterWin11));
+        assert_eq!(p(&["--unregister-win11-menu", "--elevated"]).shell, Some(ShellCommand::UnregisterWin11));
     }
 
     #[test]

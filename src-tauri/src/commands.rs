@@ -187,6 +187,45 @@ async fn run_job<T: Send + 'static>(
     joined.map_err(|e| MoryError::Other(e.to_string()))?
 }
 
+/// The Windows 11 short-menu package (Phase 12, stage B).
+#[tauri::command]
+pub async fn win11_menu_status() -> crate::win11_menu::Win11MenuStatus {
+    tauri::async_runtime::spawn_blocking(crate::win11_menu::status).await.unwrap_or(
+        crate::win11_menu::Win11MenuStatus { supported: false, available: false, installed: false },
+    )
+}
+
+/// Registers or removes it: starts `morytools.exe --register-win11-menu`
+/// (or `--unregister-…`), which asks for administrator rights, and waits.
+#[tauri::command]
+pub async fn set_win11_menu(
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<crate::win11_menu::Win11MenuStatus, MoryError> {
+    let exe = std::env::current_exe()?;
+    let flag = if on { "--register-win11-menu" } else { "--unregister-win11-menu" };
+    let code = tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new(exe).arg(flag).status().map(|s| s.code().unwrap_or(1))
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))??;
+    match code {
+        0 => {
+            // The classic entry hides while the package shows it (and comes
+            // back without it), so "Show more options" lists morytools once.
+            let shell = state.settings().shell;
+            tauri::async_runtime::spawn_blocking(move || crate::explorer::apply_explorer_menu(&shell))
+                .await
+                .map_err(|e| MoryError::Other(e.to_string()))??;
+            Ok(tauri::async_runtime::spawn_blocking(crate::win11_menu::status)
+                .await
+                .map_err(|e| MoryError::Other(e.to_string()))?)
+        }
+        1223 => Err(MoryError::Cancelled),
+        code => Err(MoryError::Other(format!("Windows 11 menu: exit code {code}"))),
+    }
+}
+
 /// A file of a batch, for `batch_plan`: the Converter also names its target.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

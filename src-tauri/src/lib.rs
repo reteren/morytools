@@ -13,6 +13,7 @@ mod shell;
 mod staging;
 mod state;
 mod system_language;
+mod win11_menu;
 
 use std::path::PathBuf;
 
@@ -99,6 +100,8 @@ pub fn run() {
             commands::probe_files,
             commands::cancel_job,
             commands::batch_plan,
+            commands::win11_menu_status,
+            commands::set_win11_menu,
             commands::crop_stretch,
             commands::compress_image,
             commands::compress_defaults,
@@ -217,6 +220,10 @@ fn handle_shell_command(cmd: ShellCommand) -> i32 {
             explorer::apply_explorer_menu(&s.shell)
         }
         ShellCommand::Unregister => mory_shell::registry::unregister(),
+        // The Windows 11 menu package: exit codes of its own (1223 = the
+        // administrator prompt was refused).
+        ShellCommand::RegisterWin11 => return win11_menu::run(true),
+        ShellCommand::UnregisterWin11 => return win11_menu::run(false),
     };
     match result {
         Ok(()) => 0,

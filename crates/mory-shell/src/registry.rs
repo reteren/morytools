@@ -66,6 +66,7 @@ mod imp {
         converts: &dyn Fn(&str, &str) -> bool,
     ) -> io::Result<()> {
         unregister()?;
+        let win11 = win11_package_registered();
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for kind in MENU_KINDS {
             for ext in kind.extensions() {
@@ -79,6 +80,13 @@ mod imp {
                 root.set_value("Icon", &format!("\"{exe}\",0"))?;
                 root.set_value("SubCommands", &"")?;
                 root.set_value("MultiSelectModel", &"Player")?;
+                // With the Windows 11 package registered its entry, which
+                // reads this one, shows in both menus: this one stays as
+                // its source but out of sight, or "Show more options" would
+                // list morytools twice (D-052).
+                if win11 {
+                    root.set_value("LegacyDisable", &"")?;
+                }
                 let (shell, _) = root.create_subkey("shell")?;
                 for item in &items {
                     write_item(&shell, item, exe)?;
@@ -86,6 +94,21 @@ mod imp {
             }
         }
         Ok(())
+    }
+
+    /// Is the Windows 11 menu package (`reteren.morytools.ExplorerMenu`,
+    /// src-tauri/src/win11_menu.rs) registered for this user? Read from the
+    /// package repository in the registry: instant, unlike `Get-AppxPackage`.
+    pub fn win11_package_registered() -> bool {
+        const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(PACKAGES)
+            .map(|k| {
+                k.enum_keys()
+                    .filter_map(Result::ok)
+                    .any(|name| name.starts_with("reteren.morytools.ExplorerMenu_"))
+            })
+            .unwrap_or(false)
     }
 
     /// Removes every entry this app ever wrote. Missing keys are not errors.
@@ -122,9 +145,13 @@ mod imp {
     pub fn unregister() -> io::Result<()> {
         Ok(())
     }
+
+    pub fn win11_package_registered() -> bool {
+        false
+    }
 }
 
-pub use imp::{register, unregister};
+pub use imp::{register, unregister, win11_package_registered};
 
 /// Human-readable dump of what [`register`] would write, for the CLI and logs.
 pub fn describe(items: &[MenuItem], exe: &str) -> String {

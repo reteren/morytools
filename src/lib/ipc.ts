@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   EVENTS,
   type BatchPlan,
+  type Win11MenuStatus,
   type OcrLanguage,
   type PdfComparison,
   type PdfInfo,
@@ -91,6 +92,10 @@ let jobCounter = 0
 export const newJobId = (scope: ToolId | `pack-${string}`) => `${scope}-${Date.now()}-${++jobCounter}`
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+
+/** The Windows 11 short-menu package; switching it asks for administrator rights. */
+export const win11MenuStatus = () => invoke<Win11MenuStatus>('win11_menu_status')
+export const setWin11Menu = (on: boolean) => invoke<Win11MenuStatus>('set_win11_menu', { on })
 
 /** How a batch runs here: each file's lane and the lane sizes (Phase 12). */
 export const batchPlan = (tool: ToolId, files: { path: string; target: string | null }[]) =>

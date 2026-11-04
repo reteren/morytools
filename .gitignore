@@ -31,3 +31,6 @@ desktop.ini
 .impeccable/review/
 # third-party reference screenshots (not ours to redistribute), local only
 .impeccable/reference/
+
+# The Windows 11 menu DLL and package, built for the installer (tools/build-shell-package.mjs)
+src-tauri/shell-package/out/

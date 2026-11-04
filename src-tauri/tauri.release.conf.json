@@ -1,0 +1,11 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run build && node tools/build-shell-package.mjs"
+  },
+  "bundle": {
+    "resources": {
+      "shell-package/out/morytools_shell.dll": "morytools_shell.dll",
+      "shell-package/out/morytools-shell.msix": "morytools-shell.msix"
+    }
+  }
+}
