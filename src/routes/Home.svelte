@@ -46,7 +46,8 @@
 
   <div class="beam-h"></div>
 
-  <div class="rack plate rusted" style={rustStyle(seedOf('rack'), 2)}>
+  <div class="field">
+  <div class="rack">
     <div class="bay" aria-hidden="true"><div class="door"></div></div>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
@@ -60,6 +61,7 @@
         />
       {/each}
     </div>
+  </div>
   </div>
 </section>
 
@@ -186,17 +188,20 @@
     display: none;
   }
 
-  /* The window has a fixed size (2.2.2), so the rack is one baked picture:
-     iron, its rust patches, rust gathered round every button and in from the
-     frame, painted as one field (tools/gen_textures.py home_rack, layout from
-     tools/home-layout.json). No nine-slice halos: they stopped in straight
-     lines and stepped where they met (author). */
-  .rack.rusted {
-    background:
-      var(--tx-rack-home) 0 0 / 100% 100% no-repeat,
-      var(--steel-3);
-    /* The rust is darkest where the plate meets the girders and lightens
-       towards the middle: it creeps in from the frame. */
+  /* The iron and rust under the header are one baked field (2.3.9, D-058:
+     tools/gen_textures.py home_field) drawn for the largest window, 5K, with
+     the rack of cards in its middle: rust everywhere, densest round the
+     cards and thinning out away from them. It is shown centred and the rack
+     sits centred on it, so the rust round each card stays under its card at
+     any window size. The rust creeping in from the window frame moves with
+     the window, so it is a wash here, not painted. */
+  .field {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--tx-rack-home) center / 5056px 2742px no-repeat, var(--steel-3);
+    /* Darkest where the plate meets the girders, lighter towards the middle. */
     box-shadow:
       inset 0 0 0 1px var(--steel-0),
       /* Brown-grey, not the dark-crust maroon: a saturated wash read as a
@@ -204,10 +209,10 @@
       inset 0 0 90px 18px color-mix(in srgb, color-mix(in srgb, var(--rust-0) 45%, var(--steel-1)) 70%, transparent);
   }
 
-  /* The rust is painted for a 1116×672 rack (D-050): in a bigger window
-     (D-058) the rack keeps that size and sits in the middle of the free
-     space, which is plain iron. At the minimum window size it fills it. */
+  /* The rack keeps the size the cards are laid out for (1116 × 672, the
+     whole field at the minimum window) and stands in the middle. */
   .rack {
+    position: relative;
     flex: none;
     box-sizing: border-box;
     width: 1116px;

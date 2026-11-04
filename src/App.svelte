@@ -16,6 +16,7 @@
   import TitleBar from './lib/components/TitleBar.svelte'
   import ScrollSparks from './lib/components/ScrollSparks.svelte'
   import Tooltip from './lib/components/Tooltip.svelte'
+  import WindowEdges from './lib/components/WindowEdges.svelte'
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
   import ToolPage from './routes/ToolPage.svelte'
@@ -200,6 +201,7 @@
 
   <Tooltip />
   <ScrollSparks />
+  <WindowEdges />
 </div>
 
 <style>

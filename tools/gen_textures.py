@@ -989,6 +989,95 @@ def home_rack(seed: int = 4100) -> Image.Image:
     return to_image(surface(c, 0.2 + 0.7 * light + rust_mottle, temp))
 
 
+# The home screen's rust field for a resizable window (2.3.9, D-058): the
+# area under the header at the largest window (5K, as the frame), with the
+# rack of cards in its middle. Shown centred; the cards sit in the middle too.
+HOME_MAX_AREA = (FRAME_MAX_WINDOW[0] - 64, FRAME_MAX_WINDOW[1] - 106 - 32)
+
+
+def home_field(seed: int = 4100, area: tuple[int, int] | None = None) -> Image.Image:
+    """The home screen's iron and rust as one field for any window size up to
+    5K (2.3.9). The author: when the window grows the background must still
+    be rust, made the same way, densest round the buttons and thinner away
+    from them, but rust everywhere, patchier in some places, heavier in
+    others, never a box of rust floating in clean iron.
+
+    The rack of cards (1116 x 672 at the minimum window) sits in the middle.
+    Corrosion is the smooth maximum of: a halo round every card (as in
+    home_rack), and the sheet's own patches, whose density falls off softly
+    with the distance from the cards and wanders at a large scale. The rust
+    creeping in from the window frame is not painted here: the frame moves
+    with the window size, so it stays a CSS wash on the field (Home.svelte).
+
+    Drawn at 1 px per texel and halved like the other surfaces."""
+    layout = json.loads(LAYOUT.read_text(encoding="utf-8"))
+    rw, rh = round(layout["rack"]["w"]), round(layout["rack"]["h"])
+    w, h = area or (rw, rh)
+    ox, oy = (w - rw) // 2, (h - rh) // 2
+    k = 14.0
+    count = 16  # parts in home_rack's smooth maximum: keeps its light rot everywhere
+    light = iron_light(w, h, seed, level=0.46)
+    temp = temperature_map(w, h, seed + 7)
+
+    # How far from the cluster of cards, px (0 inside it).
+    cards = [(c["x"] + ox, c["y"] + oy, c["x"] + ox + c["w"], c["y"] + oy + c["h"]) for c in layout["cards"]]
+    bx0, by0 = min(c[0] for c in cards), min(c[1] for c in cards)
+    bx1, by1 = max(c[2] for c in cards), max(c[3] for c in cards)
+    xs = np.arange(w, dtype=float)
+    ys = np.arange(h, dtype=float)[:, None]
+    dist = np.hypot(np.maximum(np.maximum(bx0 - xs, xs - bx1), 0), np.maximum(np.maximum(by0 - ys, ys - by1), 0))
+    near = np.exp(-((dist / 650.0) ** 2))  # 1 at the cards, ~0 a screen away
+    zones = noise(w, h, 700, seed + 21)  # whole stretches rustier or cleaner
+    del dist
+
+    # The sheet's own patches: as home_rack round the cards, thinner further out.
+    cover = (0.55 * noise(w, h, 128, seed + 1) + 0.32 * noise(w, h, 48, seed + 2)
+             + 0.18 * noise(w, h, 16, seed + 3) + 0.02)
+    offset = 0.06 + 0.16 * near + 0.07 * zones
+    sheet = np.clip((cover + offset) / 0.7 + 0.08 * noise(w, h, 6, seed + 4), 0, 1)
+    del cover, offset, zones, near
+    acc = (count - 1) + np.exp(k * sheet)
+    del sheet
+
+    # Halos round the cards, only near each card (elsewhere a halo is 0).
+    wander_full = 1 + 0.35 * noise(w, h, 40, seed + 9) + 0.15 * noise(w, h, 12, seed + 10)
+    clump_full = noise(w, h, 32, seed + 11)
+    reach = 40.0
+    pad = int(reach * 2)
+    for x0, y0, x1, y1 in cards:
+        sx0, sy0 = max(0, int(x0) - pad), max(0, int(y0) - pad)
+        sx1, sy1 = min(w, int(np.ceil(x1)) + pad), min(h, int(np.ceil(y1)) + pad)
+        yy, xx = np.mgrid[sy0:sy1, sx0:sx1].astype(float)
+        dx = np.maximum(np.maximum(x0 - xx, xx - x1), 0)
+        dy = np.maximum(np.maximum(y0 - yy, yy - y1), 0)
+        d = np.hypot(dx, dy) * wander_full[sy0:sy1, sx0:sx1]
+        corner = (dx > 0) & (dy > 0)
+        part = np.clip(1 - d / reach, 0, 1) ** 1.5 * np.where(corner, 1.15, 1.0)
+        part = np.clip(part * (0.8 + 0.3 * clump_full[sy0:sy1, sx0:sx1]), 0, 1)
+        acc[sy0:sy1, sx0:sx1] += np.exp(k * part) - 1
+    del wander_full, clump_full
+
+    c = np.log(acc) / k
+    del acc
+    c = np.clip(c - 0.06, 0, 1)
+    c = np.clip(c + 0.1 * noise(w, h, 6, seed + 12) * smoothstep(c / 0.3) + 0.12 * grain((h, w), seed + 5), 0, 1)
+    # Runs out of the thicker patches, as many per area as on the rack.
+    rng = random.Random(seed + 6)
+    for _ in range(round(70 * (w * h) / (rw * rh))):
+        x0, y0 = rng.randrange(w), rng.randrange(h)
+        if c[y0, x0] < 0.5:
+            continue
+        length = rng.randrange(14, 48)
+        for step in range(length):
+            y = y0 + step
+            if y >= h:
+                break
+            for x in (x0, min(w - 1, x0 + 1)):
+                c[y, x] = max(c[y, x], c[y0, x0] - 0.55 * step / length)
+    rust_mottle = 0.12 * grain((h, w), seed + 8) * np.clip(c * 2, 0, 1)
+    return to_image(surface(c, 0.2 + 0.7 * light + rust_mottle, temp))
+
+
 def garage_door(seed: int = 4800) -> Image.Image:
     """A sectional garage door that covers the home rack and rolls up when
     the home screen appears (2.2.5; author: "inside the frame a garage door
@@ -1310,7 +1399,8 @@ def main() -> None:
         # the buttons through the halos below.
         "rust-sheet.png": rust_sheet(density=0.02),
         # The home rack, baked for the fixed window (2.2.2).
-        "rack-home.png": home_rack(),
+        # The home rack in its rust field, for any window up to 5K (2.3.9).
+        "rack-home.png": home_field(area=HOME_MAX_AREA),
         # The door over the rack that rolls up when the home screen opens (2.2.5).
         "garage-door.png": garage_door(),
         "halo-out.png": rust_halo(outward=True),
