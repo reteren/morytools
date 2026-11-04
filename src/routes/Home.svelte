@@ -47,8 +47,8 @@
   <div class="beam-h"></div>
 
   <div class="field">
+  <div class="bay" aria-hidden="true"><div class="door"></div></div>
   <div class="rack">
-    <div class="bay" aria-hidden="true"><div class="door"></div></div>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -143,7 +143,9 @@
      down, as if pulled by its handle, and rolls up fast, out through the top
      of the rack, which clips it. It replaces the cards bolting on one by one
      from the top left. pointer-events: none, so a click is never lost to it.
-     Texture: tools/gen_textures.py garage_door, the rack's size (fixed window). */
+     Texture: tools/gen_textures.py garage_door, drawn for the rack. Since the
+     window resizes (2.4.2, author) the door covers the whole field under the
+     header and is stretched with it. */
   /* The door runs in its own bay, which clips it (2.2.6). Clipped by the rack
      itself, its tug down and its shadow poked 2 px past the rack's bottom for
      a frame: the rack (overflow: auto) grew a scrollbar, lost 14 px of width
@@ -196,6 +198,7 @@
      any window size. The rust creeping in from the window frame moves with
      the window, so it is a wash here, not painted. */
   .field {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
