@@ -16,7 +16,21 @@ use crate::error::MoryResult;
 use crate::naming::{ConflictPolicy, DEFAULT_TEMPLATE};
 use crate::tool::ToolId;
 
-pub const SETTINGS_VERSION: u32 = 1;
+/// 2 (2.3.6): Texture Ripper, Create ICO, Metadata, Color Picker, Sprite
+/// Sheet and Repix leave the default Explorer menu; see [`migrate`].
+pub const SETTINGS_VERSION: u32 = 2;
+
+/// Tools that are off in the Explorer menu by default since settings
+/// version 2 (the author, 2.3.6): they stay in the app and can be ticked in
+/// Settings → Explorer menu.
+const MENU_OFF_SINCE_V2: [ToolId; 6] = [
+    ToolId::TextureRipper,
+    ToolId::IcoGenerator,
+    ToolId::Metadata,
+    ToolId::ColorPicker,
+    ToolId::SpriteSheet,
+    ToolId::Repix,
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -160,10 +174,7 @@ impl Default for ShellSettings {
                 ToolId::Converter,
                 ToolId::RemoveBackground,
                 ToolId::Upscale,
-                ToolId::Metadata,
                 ToolId::CropStretch,
-                ToolId::TextureRipper,
-                ToolId::IcoGenerator,
             ],
             quick_progress: true,
         }
@@ -187,7 +198,7 @@ impl Default for UpdateSettings {
 pub fn load(path: &Path) -> Settings {
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<Settings>(&text) {
-            Ok(s) => s,
+            Ok(s) => migrate(s),
             Err(_) => {
                 let _ = fs::rename(path, path.with_extension("json.bad"));
                 Settings::default()
@@ -195,6 +206,16 @@ pub fn load(path: &Path) -> Settings {
         },
         Err(_) => Settings::default(),
     }
+}
+
+/// Brings a file written by an older version up to [`SETTINGS_VERSION`].
+/// Runs once per file: the bumped version is stored with the next save.
+fn migrate(mut s: Settings) -> Settings {
+    if s.version < 2 {
+        s.shell.tools.retain(|t| !MENU_OFF_SINCE_V2.contains(t));
+    }
+    s.version = SETTINGS_VERSION;
+    s
 }
 
 /// Atomic save: write `settings.json.tmp`, flush, rename over the real file.
@@ -227,6 +248,33 @@ mod tests {
         s.hotkeys.insert("save".into(), "Ctrl+S".into());
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
+    }
+
+    #[test]
+    fn v1_file_drops_minor_tools_from_explorer_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let json = r#"{"version":1,"shell":{"tools":["compress","texture-ripper","ico-generator","metadata","color-picker","sprite-sheet","repix","pdf-editor"]}}"#;
+        fs::write(&path, json).unwrap();
+        let s = load(&path);
+        assert_eq!(s.version, SETTINGS_VERSION);
+        assert_eq!(s.shell.tools, vec![ToolId::Compress, ToolId::PdfEditor]);
+    }
+
+    #[test]
+    fn v2_file_keeps_ticked_minor_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings::default();
+        s.shell.tools.push(ToolId::Repix);
+        save(&path, &s).unwrap();
+        assert!(load(&path).shell.tools.contains(&ToolId::Repix));
+    }
+
+    #[test]
+    fn default_menu_has_no_minor_tools() {
+        let tools = Settings::default().shell.tools;
+        assert!(MENU_OFF_SINCE_V2.iter().all(|t| !tools.contains(t)));
     }
 
     #[test]

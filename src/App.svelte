@@ -141,15 +141,11 @@
 
   // No browser menu (Back, Refresh, Print…) on right click; text fields keep
   // theirs for cut, copy and paste.
-  function onContextMenu(e: MouseEvent): void {
-    if (!isEditable(e.target)) e.preventDefault()
-  }
 </script>
 
 <svelte:window
   onkeydown={onKey}
   onpointerdown={() => (keyNav = false)}
-  oncontextmenu={onContextMenu}
   onpointermove={(e) => (pointer = { x: e.clientX, y: e.clientY })}
   onpointerleave={() => (pointer = undefined)}
 />

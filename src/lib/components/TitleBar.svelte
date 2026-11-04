@@ -117,7 +117,7 @@
     padding: 0;
     border: 0;
     border-radius: 0;
-    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 2px, var(--hazard) 5px, #b88a12 100%);
+    background: radial-gradient(circle at 38% 32%, var(--hazard) 0 5px, #b88a12 100%);
     color: var(--hazard-ink);
     box-shadow:
       inset 1px 1px 0 color-mix(in srgb, var(--spark-core) 60%, transparent),
@@ -135,7 +135,7 @@
   }
 
   .tb-btn:hover {
-    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 4px, var(--hazard) 7px, #c99a16 100%);
+    background: radial-gradient(circle at 38% 32%, var(--hazard) 0 7px, #c99a16 100%);
     box-shadow:
       inset 1px 1px 0 var(--spark-core),
       inset -1px -1px 0 #8a6408,
@@ -144,7 +144,7 @@
   }
 
   .tb-btn.close:hover {
-    background: radial-gradient(circle at 38% 32%, var(--spark-core) 0 3px, var(--hot) 7px, var(--rust-2) 100%);
+    background: radial-gradient(circle at 38% 32%, var(--hot) 0 7px, var(--rust-2) 100%);
     box-shadow:
       inset 1px 1px 0 color-mix(in srgb, var(--spark-core) 70%, transparent),
       inset -1px -1px 0 var(--rust-1),
