@@ -46,7 +46,7 @@
 
   <div class="beam-h"></div>
 
-  <div class="field">
+  <div class="yard">
   <div class="bay" aria-hidden="true"><div class="door"></div></div>
   <div class="rack">
     <div class="grid">
@@ -197,7 +197,7 @@
      sits centred on it, so the rust round each card stays under its card at
      any window size. The rust creeping in from the window frame moves with
      the window, so it is a wash here, not painted. */
-  .field {
+  .yard {
     position: relative;
     display: flex;
     flex: 1;
