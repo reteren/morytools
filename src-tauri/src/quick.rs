@@ -1,6 +1,8 @@
-//! Quick actions from the Explorer menu (`--quick`): no window. Every file
-//! is processed with the default settings, saved per Settings → Output
-//! ("ask" becomes "add a number": there is nobody to ask) and the batch ends
+//! Quick actions from the Explorer menu (`--quick`): no main window. Every
+//! file is processed with the default settings and saved next to its
+//! original, named per Settings → Output ("ask" becomes "add a number":
+//! there is nobody to ask). A small progress window shows the batch
+//! (`quick_window.rs`, Settings can turn it off); without it the batch ends
 //! with one Windows notification, e.g. "Compress: 30 files, −68%".
 
 use std::path::{Path, PathBuf};
@@ -30,15 +32,22 @@ enum Outcome {
     /// Compress could not make it smaller; nothing written.
     NoGain,
     Failed,
+    /// Cancelled from the progress window.
+    Cancelled,
 }
 
 /// Processes one file into staging; returns its size for naming.
-fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> MoryResult<(u32, u32)> {
-    let ctx = JobContext::detached();
+fn process(
+    tool: ToolId,
+    action: Option<&str>,
+    input: &Path,
+    staged: &Path,
+    ctx: &JobContext,
+) -> MoryResult<(u32, u32)> {
     match tool {
         ToolId::Compress => {
             let params = CompressParams::with_strength(compress::DEFAULT_STRENGTH);
-            let out = crate::commands::compress_file(input, staged, &params, &ctx)?;
+            let out = crate::commands::compress_file(input, staged, &params, ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::CropStretch => {
@@ -49,7 +58,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             };
             let (width, height) = if mory_tools::needs_ffmpeg(&mory_core::media::extension(input)) {
                 let ffprobe = mory_sidecar::packs::Packs::new(crate::packs_dir()).ffprobe()?;
-                let info = mory_tools::av::probe(&ffprobe, input, &ctx)?;
+                let info = mory_tools::av::probe(&ffprobe, input, ctx)?;
                 let v = info.video.ok_or_else(|| MoryError::Unsupported("no video stream".into()))?;
                 (v.width, v.height)
             } else {
@@ -67,7 +76,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 speed: 1.0,
                 tracks: Default::default(),
             };
-            let out = crate::commands::crop_stretch_file(input, staged, &params, &ctx)?;
+            let out = crate::commands::crop_stretch_file(input, staged, &params, ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::Upscale => {
@@ -82,12 +91,12 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 upscale::list_models(&[(packs.dir(mory_sidecar::packs::REALESRGAN).join("models"), true)]);
             let params = UpscaleParams { model: "realesrgan-x4plus".into(), scale, tta: false };
             let work = std::env::temp_dir().join("morytools").join("upscale-work");
-            let out = upscale::run(&exe, &models, input, staged, &work, &params, &ctx)?;
+            let out = upscale::run(&exe, &models, input, staged, &work, &params, ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::RemoveBackground => {
             let model = crate::commands::remove_bg_model()?;
-            let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), &ctx)?;
+            let out = remove_bg::run(&model, input, staged, &RemoveBgParams::default(), ctx)?;
             Ok((out.width, out.height))
         }
         ToolId::Converter => {
@@ -98,7 +107,7 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
                 &ConvertParams::default(),
                 &crate::commands::converter_tools(),
                 &work,
-                &ctx,
+                ctx,
             )?;
             if out.path != staged {
                 // Pages as a zip: the quick action saves what was made.
@@ -110,11 +119,11 @@ fn process(tool: ToolId, action: Option<&str>, input: &Path, staged: &Path) -> M
             if action != Some("strip") {
                 return Err(MoryError::InvalidParams(format!("unknown quick action {action:?}")));
             }
-            let out = crate::commands::metadata_strip_file(input, staged, &Default::default(), &ctx)?;
+            let out = crate::commands::metadata_strip_file(input, staged, &Default::default(), ctx)?;
             Ok((out.width.unwrap_or(0), out.height.unwrap_or(0)))
         }
         ToolId::IcoGenerator => {
-            let out = ico_generator::run(input, staged, &IcoParams::windows(), &ctx)?;
+            let out = ico_generator::run(input, staged, &IcoParams::windows(), ctx)?;
             Ok((out.size, out.size))
         }
         other => Err(MoryError::NotImplemented(other)),
@@ -129,7 +138,16 @@ fn stem_hash(input: &Path) -> u64 {
     h.finish()
 }
 
-fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path) -> Outcome {
+fn handle_file(
+    app: &AppHandle,
+    req: &LaunchRequest,
+    tool: ToolId,
+    input: &Path,
+    ctx: &JobContext,
+) -> Outcome {
+    if ctx.check().is_err() {
+        return Outcome::Cancelled;
+    }
     let state = app.state::<AppState>();
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
     let ext = match tool {
@@ -144,8 +162,13 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
         _ => media::extension(input),
     };
     let staged = state.staging.new_file(stem, &ext);
-    let result = process(tool, req.action.as_deref(), input, &staged).and_then(|(width, height)| {
-        let settings = state.settings();
+    let result = process(tool, req.action.as_deref(), input, &staged, ctx).and_then(|(width, height)| {
+        // A quick action saves next to the file it was started on, whatever
+        // Settings → Output says (2.3.4, the author: converting a PNG to JPG
+        // in a folder puts the JPG in that folder). Name and conflicts follow
+        // Settings.
+        let mut settings = state.settings();
+        settings.output.location = mory_core::settings::OutputLocation::NextToOriginal;
         let policy = match settings.output.conflict {
             ConflictPolicy::Ask => ConflictPolicy::AddNumber,
             other => other,
@@ -169,6 +192,7 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
             path,
         },
         Err(MoryError::NoGain) => Outcome::NoGain,
+        Err(MoryError::Cancelled) => Outcome::Cancelled,
         Err(e) => {
             tracing::warn!("quick {tool:?} failed for {}: {e}", input.display());
             Outcome::Failed
@@ -176,10 +200,10 @@ fn handle_file(app: &AppHandle, req: &LaunchRequest, tool: ToolId, input: &Path)
     }
 }
 
-/// Notification text; English like the rest of Rust-side text (the menu).
-fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String, String) {
+/// What the batch does, "Convert to JPG"; English like the menu.
+fn title(tool: ToolId, action: Option<&str>) -> String {
     let label = mory_shell::tool_label(tool).replace("&&", "&");
-    let title = match action {
+    match action {
         Some("half") => format!("{label} 1/2"),
         Some("quarter") => format!("{label} 1/4"),
         Some("x2") => format!("{label} \u{d7}2"),
@@ -187,8 +211,13 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
         Some("strip") => format!("{label}: strip all"),
         Some(a) if a.starts_with("to:") => format!("{label} {}", a[3..].to_uppercase()),
         _ => label,
-    };
-    let (mut saved, mut before, mut after, mut no_gain, mut failed) = (0, 0u64, 0u64, 0, 0);
+    }
+}
+
+/// Notification (or progress window) text.
+fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String, String) {
+    let title = title(tool, action);
+    let (mut saved, mut before, mut after, mut no_gain, mut failed, mut cancelled) = (0, 0u64, 0u64, 0, 0, 0);
     for o in outcomes {
         match o {
             Outcome::Saved { before: b, after: a, .. } => {
@@ -198,6 +227,7 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
             }
             Outcome::NoGain => no_gain += 1,
             Outcome::Failed => failed += 1,
+            Outcome::Cancelled => cancelled += 1,
         }
     }
     let mut parts = vec![if saved == 1 { "1 file".to_string() } else { format!("{saved} files") }];
@@ -210,6 +240,9 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
     }
     if failed > 0 {
         parts.push(format!("{failed} failed"));
+    }
+    if cancelled > 0 {
+        parts.push(format!("{cancelled} cancelled"));
     }
     (title, parts.join(" · "))
 }
@@ -226,16 +259,41 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
     // card one, LibreOffice one…), the lanes side by side.
     let target = req.action.as_deref().and_then(|a| a.strip_prefix("to:"));
     let cores = mory_core::batch::cores();
+    // The progress window (Settings can turn it off): the saw, the bar, Cancel.
+    let window = crate::quick_window::open(app, &title(tool, req.action.as_deref()), files.len());
+    let cancel = window.as_ref().map(|w| w.cancel.clone()).unwrap_or_default();
+    let indexed: Vec<(usize, &PathBuf)> = files.iter().enumerate().collect();
     let outcomes = mory_core::batch::run_lanes(
-        files,
-        |file| mory_tools::batch::lane(tool, file, target),
+        &indexed,
+        |(_, file)| mory_tools::batch::lane(tool, file, target),
         |lane| lane.capacity(cores),
-        |file| handle_file(app, req, tool, file),
+        |&(i, file)| {
+            let run = window.clone();
+            if let Some(run) = &run {
+                run.start(&file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            }
+            let sink = run.clone();
+            let ctx = JobContext::new(cancel.clone(), move |f| {
+                if let Some(run) = &sink {
+                    run.progress(i, f);
+                }
+            });
+            let outcome = handle_file(app, req, tool, file, &ctx);
+            if let Some(run) = &run {
+                run.end(i, matches!(outcome, Outcome::Saved { .. } | Outcome::NoGain));
+            }
+            outcome
+        },
     );
 
     let (title, body) = summary(tool, req.action.as_deref(), &outcomes);
-    if let Err(e) = app.notification().builder().title(&title).body(&body).show() {
-        tracing::warn!("notification failed: {e}");
+    match &window {
+        Some(run) => run.finish(app, body),
+        None => {
+            if let Err(e) = app.notification().builder().title(&title).body(&body).show() {
+                tracing::warn!("notification failed: {e}");
+            }
+        }
     }
     let state = app.state::<AppState>();
     let last_saved = outcomes.iter().rev().find_map(|o| match o {

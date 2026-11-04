@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import {
   EVENTS,
   type BatchPlan,
+  type QuickSnapshot,
   type Win11MenuStatus,
   type OcrLanguage,
   type PdfComparison,
@@ -92,6 +93,10 @@ let jobCounter = 0
 export const newJobId = (scope: ToolId | `pack-${string}`) => `${scope}-${Date.now()}-${++jobCounter}`
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+
+/** The quick-action progress window asks for its batch (the window's label picks it). */
+export const quickSnapshot = () => invoke<QuickSnapshot | null>('quick_snapshot')
+export const quickCancel = () => invoke<void>('quick_cancel')
 
 /** The Windows 11 short-menu package; switching it asks for administrator rights. */
 export const win11MenuStatus = () => invoke<Win11MenuStatus>('win11_menu_status')

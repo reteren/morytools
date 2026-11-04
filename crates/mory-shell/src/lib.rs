@@ -9,8 +9,8 @@
 //!
 //! ```text
 //! photo.png ▸ morytools ▸ Compress
-//!                         Crop & Stretch ▸ 1/2 · 1/4 · Open in morytools…
-//!                         Convert to ▸ PNG · JPG · WEBP · AVIF · ICO · Other…
+//!                         Crop & Stretch                 (opens the app)
+//!                         Convert to ▸ every target (by group past 15) · Other…
 //!                         Upscale ▸ x2 · x4 · Open in morytools…
 //!                         Remove background
 //!                         Create ICO ▸ Default sizes · Open in morytools…
@@ -92,34 +92,88 @@ pub fn tool_label(tool: ToolId) -> &'static str {
     }
 }
 
-/// Target formats offered under "Convert to" for a kind (docs/tools/converter.md):
-/// the short list to pick from. Which of them a file really gets is decided by
-/// the converter's engines (`converts` in [`build_menu`]).
-pub fn convert_targets(kind: MediaKind) -> &'static [&'static str] {
-    match kind {
-        MediaKind::Image => &["png", "jpg", "webp", "avif", "ico"],
-        MediaKind::Animated => &["mp4", "webm", "webp", "png"],
-        MediaKind::Video => &["mp4", "webm", "gif", "mp3"],
-        MediaKind::Audio => &["mp3", "wav", "flac", "ogg"],
-        MediaKind::Vector => &["png", "svg", "pdf"],
-        MediaKind::Pdf => &["docx", "pptx", "jpg", "png"],
-        MediaKind::Document => &["pdf", "docx", "odt"],
-        MediaKind::Ebook => &["epub", "pdf", "mobi", "azw3"],
-        MediaKind::Unknown => &[],
+/// A format a file converts into today, and its group (`converter::formats`):
+/// "image", "document", "sheet", "slides", "ebook", "vector", "video",
+/// "audio", "frames".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertTarget {
+    pub format: String,
+    pub group: String,
+}
+
+impl ConvertTarget {
+    pub fn new(format: &str, group: &str) -> ConvertTarget {
+        ConvertTarget { format: format.to_string(), group: group.to_string() }
     }
+}
+
+/// A classic registry cascade shows at most 16 entries (Windows drops the
+/// rest), so "Convert to" with more targets than this is split by group.
+pub const CASCADE_LIMIT: usize = 16;
+
+fn group_label(group: &str) -> &str {
+    match group {
+        "image" => "Images",
+        "document" => "Documents",
+        "sheet" => "Spreadsheets",
+        "slides" => "Slides",
+        "ebook" => "E-books",
+        "vector" => "Vector",
+        "video" => "Video",
+        "audio" => "Audio",
+        "frames" => "Frames",
+        other => other,
+    }
+}
+
+/// "Convert to ▸": every target this file converts into today (2.3.4, the
+/// author: all of them, not a short list), then "Other…". Too many for one
+/// cascade: one submenu per group, in the converter's order.
+fn convert_menu(targets: &[ConvertTarget]) -> Vec<MenuItem> {
+    let leaf = |n: usize, t: &ConvertTarget| {
+        let action = format!("to:{}", t.format);
+        MenuItem::leaf(
+            n,
+            &t.format,
+            &t.format.to_uppercase(),
+            quick(ToolId::Converter, Some(action.as_str())),
+        )
+    };
+    let mut items: Vec<MenuItem> = if targets.len() < CASCADE_LIMIT {
+        targets.iter().enumerate().map(|(n, t)| leaf(n + 1, t)).collect()
+    } else {
+        let mut groups: Vec<(&str, Vec<&ConvertTarget>)> = Vec::new();
+        for t in targets {
+            match groups.iter_mut().find(|(g, _)| *g == t.group) {
+                Some((_, list)) => list.push(t),
+                None => groups.push((&t.group, vec![t])),
+            }
+        }
+        groups
+            .iter()
+            .enumerate()
+            .map(|(n, (group, list))| {
+                let children =
+                    list.iter().take(CASCADE_LIMIT).enumerate().map(|(k, t)| leaf(k + 1, t)).collect();
+                MenuItem::submenu(n + 1, group, group_label(group), children)
+            })
+            .collect()
+    };
+    items.push(MenuItem::leaf(items.len() + 1, "other", "Other…", open(ToolId::Converter)));
+    items
 }
 
 /// Items of the `morytools ▸` submenu for one file kind.
 ///
 /// `enabled`: tools ticked in Settings → Explorer menu.
 /// `ready`: whether a tool can process this file type today.
-/// `converts`: whether the file converts into a target format today (an
-/// engine makes the pair and its packs are installed).
+/// `targets`: what the file converts into today (an engine makes the pair
+/// and its packs are installed), in the converter's order.
 pub fn build_menu(
     kind: MediaKind,
     enabled: &[ToolId],
     ready: &dyn Fn(ToolId) -> bool,
-    converts: &dyn Fn(&str) -> bool,
+    targets: &[ConvertTarget],
 ) -> Vec<MenuItem> {
     let mut items = Vec::new();
     for (i, tool) in ToolId::ALL.into_iter().enumerate() {
@@ -136,16 +190,8 @@ pub fn build_menu(
             ToolId::Compress | ToolId::RemoveBackground => {
                 MenuItem::leaf(order, id, label, quick(tool, None))
             }
-            ToolId::CropStretch => {
-                // Quick presets are raster-only until the FFmpeg pack lands.
-                let mut c = Vec::new();
-                if kind.is_raster() {
-                    c.push(MenuItem::leaf(1, "half", "1/2", quick(tool, Some("half"))));
-                    c.push(MenuItem::leaf(2, "quarter", "1/4", quick(tool, Some("quarter"))));
-                }
-                c.push(open_item(3));
-                MenuItem::submenu(order, id, label, c)
-            }
+            // Opens the app right away (2.3.4, the author): no presets.
+            ToolId::CropStretch => MenuItem::leaf(order, id, label, open(tool)),
             ToolId::Upscale => MenuItem::submenu(
                 order,
                 id,
@@ -171,19 +217,7 @@ pub fn build_menu(
                     MenuItem::leaf(2, "view", "View…", open(tool)),
                 ],
             ),
-            ToolId::Converter => {
-                let mut c: Vec<MenuItem> = convert_targets(kind)
-                    .iter()
-                    .filter(|ext| converts(ext))
-                    .enumerate()
-                    .map(|(n, ext)| {
-                        let action = format!("to:{ext}");
-                        MenuItem::leaf(n + 1, ext, &ext.to_uppercase(), quick(tool, Some(action.as_str())))
-                    })
-                    .collect();
-                c.push(MenuItem::leaf(c.len() + 1, "other", "Other…", open(tool)));
-                MenuItem::submenu(order, id, label, c)
-            }
+            ToolId::Converter => MenuItem::submenu(order, id, label, convert_menu(targets)),
             _ => MenuItem::leaf(order, id, label, open(tool)),
         };
         items.push(item);
@@ -209,55 +243,81 @@ mod tests {
         true
     }
 
+    fn image_targets() -> Vec<ConvertTarget> {
+        ["jpg", "webp", "avif", "ico"].iter().map(|f| ConvertTarget::new(f, "image")).collect()
+    }
+
     fn find<'a>(items: &'a [MenuItem], suffix: &str) -> Option<&'a MenuItem> {
         items.iter().find(|i| i.key.ends_with(suffix))
     }
 
     #[test]
     fn not_ready_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &all(), &|t| t == ToolId::CropStretch, &|_| true);
+        let items = build_menu(MediaKind::Image, &all(), &|t| t == ToolId::CropStretch, &image_targets());
         assert!(find(&items, "_upscale").is_none());
-        let crop = find(&items, "_crop-stretch").expect("crop & stretch in menu");
-        assert!(find(&crop.children, "_half").is_some());
-        assert!(find(&crop.children, "_quarter").is_some());
+        assert!(find(&items, "_crop-stretch").is_some());
     }
 
     #[test]
     fn disabled_tools_are_hidden() {
-        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any, &|_| true);
+        let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any, &image_targets());
         assert_eq!(items.len(), 1);
         assert!(items[0].key.ends_with("_crop-stretch"));
-        assert_eq!(items[0].children.len(), 3);
+    }
+
+    #[test]
+    fn crop_stretch_opens_the_app() {
+        let items = build_menu(MediaKind::Image, &all(), &any, &image_targets());
+        let crop = find(&items, "_crop-stretch").unwrap();
+        assert!(crop.children.is_empty());
+        let launch = crop.launch.as_ref().unwrap();
+        assert_eq!(launch.tool, Some(ToolId::CropStretch));
+        assert!(!launch.quick);
     }
 
     #[test]
     fn only_tools_for_the_kind() {
-        let items = build_menu(MediaKind::Pdf, &all(), &any, &|_| true);
+        let items = build_menu(MediaKind::Pdf, &all(), &any, &image_targets());
         assert!(find(&items, "_crop-stretch").is_none());
         assert!(find(&items, "_pdf-editor").is_some());
     }
 
     #[test]
-    fn video_crop_stretch_has_no_raster_presets() {
-        let items = build_menu(MediaKind::Video, &all(), &any, &|_| true);
-        let crop = find(&items, "_crop-stretch").unwrap();
-        assert_eq!(crop.children.len(), 1);
-    }
-
-    #[test]
-    fn convert_offers_only_real_pairs() {
-        // A PNG does not convert into PNG; AVIF needs something not at hand.
-        let items = build_menu(MediaKind::Image, &all(), &any, &|t| !matches!(t, "png" | "avif"));
+    fn convert_offers_every_target_in_order() {
+        let targets = [
+            ConvertTarget::new("jpg", "image"),
+            ConvertTarget::new("webp", "image"),
+            ConvertTarget::new("ico", "image"),
+        ];
+        let items = build_menu(MediaKind::Image, &all(), &any, &targets);
         let convert = find(&items, "_converter").unwrap();
         let labels: Vec<_> = convert.children.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["JPG", "WEBP", "ICO", "Other…"]);
-        // Keys stay in display order after the gaps.
         assert!(convert.children.windows(2).all(|w| w[0].key < w[1].key));
     }
 
     #[test]
+    fn many_targets_are_grouped_under_the_cascade_limit() {
+        let mut targets: Vec<ConvertTarget> =
+            ["jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi", "svg"]
+                .iter()
+                .map(|f| ConvertTarget::new(f, if *f == "svg" { "vector" } else { "image" }))
+                .collect();
+        targets.extend(["pdf", "docx"].map(|f| ConvertTarget::new(f, "document")));
+        targets.extend(["mp4", "webm"].map(|f| ConvertTarget::new(f, "video")));
+        let items = build_menu(MediaKind::Image, &all(), &any, &targets);
+        let convert = find(&items, "_converter").unwrap();
+        let labels: Vec<_> = convert.children.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Images", "Vector", "Documents", "Video", "Other…"]);
+        assert!(convert.children.iter().all(|c| c.children.len() <= CASCADE_LIMIT));
+        assert_eq!(convert.children[0].children.len(), 12);
+        let quick_items: usize = convert.children.iter().map(|c| c.children.len()).sum();
+        assert_eq!(quick_items, targets.len());
+    }
+
+    #[test]
     fn keys_sort_in_tool_order() {
-        let items = build_menu(MediaKind::Image, &all(), &any, &|_| true);
+        let items = build_menu(MediaKind::Image, &all(), &any, &image_targets());
         let keys: Vec<_> = items.iter().map(|i| i.key.clone()).collect();
         let mut sorted = keys.clone();
         sorted.sort();

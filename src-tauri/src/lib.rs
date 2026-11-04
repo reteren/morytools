@@ -8,6 +8,7 @@ mod explorer;
 mod launches;
 mod logging;
 mod quick;
+mod quick_window;
 mod screen;
 mod shell;
 mod staging;
@@ -100,6 +101,8 @@ pub fn run() {
             commands::probe_files,
             commands::cancel_job,
             commands::batch_plan,
+            quick_window::quick_snapshot,
+            quick_window::quick_cancel,
             commands::win11_menu_status,
             commands::set_win11_menu,
             commands::crop_stretch,

@@ -36,7 +36,7 @@ mod imp {
     use winreg::RegKey;
 
     use super::verb_path;
-    use crate::{build_menu, command_line, MenuItem, MENU_KINDS};
+    use crate::{build_menu, command_line, ConvertTarget, MenuItem, MENU_KINDS};
 
     fn write_item(parent: &RegKey, item: &MenuItem, exe: &str) -> io::Result<()> {
         let (key, _) = parent.create_subkey(&item.key)?;
@@ -58,20 +58,19 @@ mod imp {
     /// replaced, so this is also how the menu is refreshed after an update or
     /// a settings change. `ready(tool, ext)`: can the tool process that
     /// extension today; extensions with no ready tool get no menu at all.
-    /// `converts(ext, target)`: does that extension convert into `target` today.
+    /// `targets(ext)`: what that extension converts into today.
     pub fn register(
         exe: &str,
         enabled: &[ToolId],
         ready: &dyn Fn(ToolId, &str) -> bool,
-        converts: &dyn Fn(&str, &str) -> bool,
+        targets: &dyn Fn(&str) -> Vec<ConvertTarget>,
     ) -> io::Result<()> {
         unregister()?;
         let win11 = win11_package_registered();
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         for kind in MENU_KINDS {
             for ext in kind.extensions() {
-                let items =
-                    build_menu(kind, enabled, &|tool| ready(tool, ext), &|target| converts(ext, target));
+                let items = build_menu(kind, enabled, &|tool| ready(tool, ext), &targets(ext));
                 if items.is_empty() {
                     continue;
                 }
@@ -133,11 +132,13 @@ mod imp {
 
     use mory_core::ToolId;
 
+    use crate::ConvertTarget;
+
     pub fn register(
         _exe: &str,
         _enabled: &[ToolId],
         _ready: &dyn Fn(ToolId, &str) -> bool,
-        _converts: &dyn Fn(&str, &str) -> bool,
+        _targets: &dyn Fn(&str) -> Vec<ConvertTarget>,
     ) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is Windows-only"))
     }

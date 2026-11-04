@@ -1160,15 +1160,21 @@ fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
     // written per extension (`--register-shell`).
     let ready = |tool: ToolId| all || exts.iter().any(|ext| mory_tools::opens(tool, ext));
     let packs = packs();
-    let converts = |target: &str| {
-        exts.iter().any(|ext| {
-            mory_tools::converter::targets(ext)
-                .iter()
-                .any(|t| t.format == target && (all || t.packs.iter().all(|p| packs.is_installed(p))))
+    // What the kind's first extension converts into (the real menu is per extension).
+    let groups = mory_tools::converter::formats();
+    let targets: Vec<mory_shell::ConvertTarget> = exts
+        .first()
+        .map(|ext| mory_tools::converter::targets(ext))
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| all || t.packs.iter().all(|p| packs.is_installed(p)))
+        .map(|t| {
+            let group = groups.iter().find(|(f, _)| *f == t.format).map_or("other", |(_, g)| *g);
+            mory_shell::ConvertTarget::new(t.format, group)
         })
-    };
+        .collect();
     let enabled = mory_core::settings::Settings::default().shell.tools;
-    let items = mory_shell::build_menu(kind, &enabled, &ready, &converts);
+    let items = mory_shell::build_menu(kind, &enabled, &ready, &targets);
     println!("morytools ▸ ({kind:?})");
     print!("{}", mory_shell::registry::describe(&items, r"C:\Program Files\morytools\morytools.exe"));
     Ok(())

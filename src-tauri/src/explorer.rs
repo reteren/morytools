@@ -17,11 +17,18 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
     let upscale_ready = packs.is_installed(mory_sidecar::packs::REALESRGAN);
     let nobg_ready = crate::commands::remove_bg_ready();
     let ffmpeg_ready = packs.is_installed(mory_sidecar::packs::FFMPEG);
-    // A pair the converter's engines make, with the packs at hand.
-    let converts = |ext: &str, target: &str| {
+    // Every pair the converter's engines make with the packs at hand, grouped
+    // like the converter lists them.
+    let groups = mory_tools::converter::formats();
+    let targets = |ext: &str| {
         mory_tools::converter::targets(ext)
             .iter()
-            .any(|t| t.format == target && t.packs.iter().all(|p| packs.is_installed(p)))
+            .filter(|t| t.packs.iter().all(|p| packs.is_installed(p)))
+            .map(|t| {
+                let group = groups.iter().find(|(f, _)| *f == t.format).map_or("other", |(_, g)| *g);
+                mory_shell::ConvertTarget::new(t.format, group)
+            })
+            .collect()
     };
     mory_shell::registry::register(
         &exe.to_string_lossy(),
@@ -41,6 +48,6 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
                     _ => true,
                 }
         },
-        &converts,
+        &targets,
     )
 }

@@ -146,6 +146,9 @@ pub struct ShellSettings {
     pub context_menu: bool,
     /// Which tools appear in it, in order.
     pub tools: Vec<ToolId>,
+    /// A small progress window while a quick action runs (2.3.4); off: a
+    /// Windows notification at the end only.
+    pub quick_progress: bool,
 }
 
 impl Default for ShellSettings {
@@ -162,6 +165,7 @@ impl Default for ShellSettings {
                 ToolId::TextureRipper,
                 ToolId::IcoGenerator,
             ],
+            quick_progress: true,
         }
     }
 }

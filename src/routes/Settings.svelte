@@ -216,6 +216,10 @@
               {t(`tool.${id}.name`)}
             </label>
           {/each}
+          <label class="check">
+            <input type="checkbox" bind:checked={s.shell.quickProgress} onchange={saveSettingsSoon} />
+            {t('settings.explorer.quickProgress')}
+          </label>
           {#if win11?.supported && win11.available}
             <label class="check">
               <input

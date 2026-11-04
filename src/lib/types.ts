@@ -79,6 +79,19 @@ export interface Win11MenuStatus {
   installed: boolean
 }
 
+/** `quick_window::QuickSnapshot`: an Explorer quick action, for its progress window. */
+export interface QuickSnapshot {
+  title: string
+  total: number
+  done: number
+  failed: number
+  fraction: number
+  current: string
+  cancelling: boolean
+  finished: boolean
+  summary: string
+}
+
 /** Batch queue lanes (`mory_core::batch::Lane`). */
 export type Lane = 'cpu' | 'gpu' | 'model' | 'media' | 'single'
 
@@ -102,7 +115,7 @@ export interface Settings {
   }
   privacy: { stripMetadata: boolean; allowNetwork: boolean }
   performance: { gpuIndex: number | null; upscaleTile: number; upscaleModels: string | null; threads: number }
-  shell: { contextMenu: boolean; tools: ToolId[] }
+  shell: { contextMenu: boolean; tools: ToolId[]; quickProgress: boolean }
   updates: { checkOnStart: boolean }
   hotkeys: Record<string, string>
 }
