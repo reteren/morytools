@@ -792,3 +792,44 @@ export type RepixEdit =
       selection: RepixRect | null
     }
   | { kind: 'clear'; rect: RepixRect }
+
+// ---- Editor (mirrors mory_tools::editor) --------------------------------------
+
+export type EditorFilter =
+  | { kind: 'gaussianBlur'; radius: number }
+  | { kind: 'motionBlur'; angle: number; distance: number }
+  | { kind: 'pixelate'; cell: number }
+  | { kind: 'twirl'; angle: number; radius: number }
+  | { kind: 'spherize'; amount: number }
+  | { kind: 'sharpen'; amount: number; radius: number }
+  | { kind: 'addNoise'; amount: number; mono: boolean; seed: number }
+  | { kind: 'brightnessContrast'; brightness: number; contrast: number }
+  | { kind: 'hueSaturation'; hue: number; saturation: number; lightness: number }
+  | { kind: 'invert' }
+  | { kind: 'desaturate' }
+  | { kind: 'posterize'; levels: number }
+  | { kind: 'threshold'; level: number }
+
+export interface ProjectLayer {
+  name: string
+  visible: boolean
+  opacity: number
+  blend: string
+  x: number
+  y: number
+  locked: boolean
+  file: string
+}
+
+export interface ProjectManifest {
+  version: number
+  width: number
+  height: number
+  /** Bottom layer first. */
+  layers: ProjectLayer[]
+}
+
+export interface OpenedProject {
+  manifest: ProjectManifest
+  layers: string[]
+}

@@ -75,6 +75,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("crop") => cmd_crop(&args[1..]),
+        Some("editor-filter") => cmd_editor_filter(&args[1..]),
         Some("compress") => cmd_compress(&args[1..]),
         Some("rip") => cmd_rip(&args[1..]),
         Some("upscale") => cmd_upscale(&args[1..]),
@@ -105,6 +106,22 @@ fn main() -> ExitCode {
 
 fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+fn cmd_editor_filter(args: &[String]) -> Result<(), MoryError> {
+    let input = args.first().ok_or_else(|| MoryError::InvalidParams("missing input PNG".into()))?;
+    let output = args.get(1).ok_or_else(|| MoryError::InvalidParams("missing output PNG".into()))?;
+    let json = flag_value(args, "--filter")
+        .ok_or_else(|| MoryError::InvalidParams("missing --filter JSON".into()))?;
+    let filter = serde_json::from_str(json)
+        .map_err(|e| MoryError::InvalidParams(format!("invalid filter JSON: {e}")))?;
+    mory_tools::editor::filters::apply(
+        Path::new(input),
+        flag_value(args, "--selection").map(Path::new),
+        Path::new(output),
+        &filter,
+        &JobContext::detached(),
+    )
 }
 
 fn parse_u32(args: &[String], name: &str) -> Result<Option<u32>, MoryError> {

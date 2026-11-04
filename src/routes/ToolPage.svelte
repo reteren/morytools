@@ -14,6 +14,7 @@
   import CompressTool from '../tools/compress/CompressTool.svelte'
   import ConverterTool from '../tools/converter/ConverterTool.svelte'
   import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
+  import EditorTool from '../tools/editor/EditorTool.svelte'
   import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
   import MetadataTool from '../tools/metadata/MetadataTool.svelte'
   import PdfEditorTool from '../tools/pdf-editor/PdfEditorTool.svelte'
@@ -72,6 +73,8 @@
       <TextStylerTool />
     {:else if tool === 'pdf-editor'}
       <PdfEditorTool />
+    {:else if tool === 'editor'}
+      <EditorTool />
     {:else}
       <Planned {tool} />
     {/if}

@@ -265,3 +265,28 @@ export function asMoryError(e: unknown): MoryError {
   }
   return { code: 'other', message: String(e) }
 }
+
+// ---- Editor -----------------------------------------------------------------
+
+import type { EditorFilter, ProjectManifest, OpenedProject } from './types'
+
+export async function editorPutPng(blob: Blob, name: string): Promise<string> {
+  return invoke<string>('editor_put_png', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-name': name } })
+}
+
+export const editorFilter = (jobId: string, input: string, selection: string | null, filter: EditorFilter) =>
+  invoke<string>('editor_filter', { jobId, input, selection, filter })
+
+export const editorSaveProject = (path: string, manifest: ProjectManifest, layers: string[]) =>
+  invoke<void>('editor_save_project', { path, manifest, layers })
+
+export const editorOpenProject = (path: string) => invoke<OpenedProject>('editor_open_project', { path })
+
+export const editorExport = (
+  input: string,
+  format: 'png' | 'jpg' | 'webp' | 'bmp' | 'tiff',
+  quality: number | null = null,
+  background: string | null = null,
+) => invoke<StagedResult>('editor_export', { input, format, quality, background })
+
+export const editorDecode = (path: string) => invoke<StagedResult>('editor_decode', { path })

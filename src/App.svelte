@@ -138,9 +138,6 @@
     }
     e.preventDefault()
   }
-
-  // No browser menu (Back, Refresh, Print…) on right click; text fields keep
-  // theirs for cut, copy and paste.
 </script>
 
 <svelte:window

@@ -87,3 +87,35 @@
 Крейты Фазы 6: `zip` (MIT), `sha2` (MIT / Apache-2.0), `ureq` с `rustls` и `webpki-roots` (MIT / Apache-2.0 / ISC / MPL-2.0 для корней сертификатов) — всё совместимо с GPL-3.0. Пакет `realesrgan` ставится из оригинального архива `realesrgan-ncnn-vulkan-20220424-windows.zip` (релиз v0.2.5.0 репозитория xinntao/Real-ESRGAN); тексты лицензий MIT и BSD-3 кладутся в папку пакета при установке (`crates/mory-sidecar/licenses/`).
 
 Фаза 7: крейты `ort` 2.0.0-rc.13 и `ort-sys` (MIT / Apache-2.0), `half` (MIT / Apache-2.0), `libloading` (ISC) — совместимы с GPL-3.0. ONNX Runtime в exe не линкуется: `onnxruntime.dll` грузится из пакета (D-026). Модель качается с исходного места (закреплённый коммит Hugging Face) и проверяется по SHA-256; в пакет кладётся текст MIT (BiRefNet), а из колеса ORT — его LICENSE и ThirdPartyNotices.
+
+## Адаптированный код Фазы 14
+
+**PhotoCraft** — https://github.com/storytold/photocraft, **MIT OR Apache-2.0**.
+С разрешения автора адаптированы обратные преобразования Twirl и Spherize из
+`crates/algo/src/distort.rs` в `crates/mory-tools/src/editor/filters.rs`.
+Остальные фильтры, ввод/вывод и формат проекта реализованы самостоятельно.
+Для этих фрагментов выбран MIT; исходное уведомление сохранено ниже.
+
+```text
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

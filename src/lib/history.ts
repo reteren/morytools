@@ -13,6 +13,9 @@ export class History {
   private readonly undoStack: HistoryCommand[] = []
   private readonly redoStack: HistoryCommand[] = []
 
+  /** `limit`: the oldest steps are dropped past it (the Editor keeps pixel copies). */
+  constructor(private readonly limit = Infinity) {}
+
   execute(command: HistoryCommand): void {
     command.do()
     const last = this.undoStack.at(-1)
@@ -21,7 +24,16 @@ export class History {
       return
     }
     this.undoStack.push(command)
+    if (this.undoStack.length > this.limit) this.undoStack.shift()
     this.redoStack.length = 0
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0
   }
 
   undo(): boolean {

@@ -167,7 +167,7 @@ pub struct StagedResult {
 
 /// Runs `work` on a blocking thread with a cancellable, progress-reporting
 /// context. Every tool command goes through here.
-async fn run_job<T: Send + 'static>(
+pub(crate) async fn run_job<T: Send + 'static>(
     app: &AppHandle,
     state: &AppState,
     job_id: &str,

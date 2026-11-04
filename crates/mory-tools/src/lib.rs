@@ -15,6 +15,7 @@ pub mod color_picker;
 pub mod compress;
 pub mod converter;
 pub mod crop_stretch;
+pub mod editor;
 pub mod ico_generator;
 pub mod imageio;
 pub mod metadata;
@@ -47,7 +48,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Converter, ToolStatus::Preview, 10),
         entry(PdfEditor, ToolStatus::Preview, 11),
         entry(Repix, ToolStatus::Preview, 9),
-        entry(Editor, ToolStatus::Planned, 14),
+        entry(Editor, ToolStatus::Preview, 14),
     ]
 }
 

@@ -1,0 +1,139 @@
+//! Editor IPC. Raw PNG upload is the explicit exception for the webview-owned canvas.
+
+use std::path::{Path, PathBuf};
+
+use mory_core::MoryError;
+use mory_tools::editor::{
+    self,
+    filters::Filter,
+    project::{self, ProjectManifest},
+};
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+use crate::{
+    commands::{run_job, StagedResult},
+    staging::Staging,
+    AppState,
+};
+
+#[tauri::command]
+pub async fn editor_put_png(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, MoryError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(MoryError::InvalidParams("expected raw PNG bytes".into()));
+    };
+    let stem = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or("layer");
+    let output = state.staging.new_file(stem, "png");
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        editor::put_png(&bytes, &output)?;
+        Ok(output.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_filter(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    selection: Option<String>,
+    filter: Filter,
+) -> Result<String, MoryError> {
+    let output = state.staging.new_file(&Staging::original_stem(Path::new(&input)), "png");
+    run_job(&app, &state, &job_id, move |ctx| {
+        editor::filters::apply(
+            Path::new(&input),
+            selection.as_deref().map(Path::new),
+            &output,
+            &filter,
+            ctx,
+        )?;
+        Ok(output.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn editor_save_project(
+    path: String,
+    manifest: ProjectManifest,
+    layers: Vec<String>,
+) -> Result<(), MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        project::save(Path::new(&path), &manifest, &layers.into_iter().map(PathBuf::from).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedProject {
+    manifest: ProjectManifest,
+    layers: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn editor_open_project(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<OpenedProject, MoryError> {
+    let output = state.staging.new_file("editor-project", "");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (manifest, layers) = project::open(Path::new(&path), &output)?;
+        Ok(OpenedProject {
+            manifest,
+            layers: layers.into_iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+        })
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_export(
+    state: State<'_, AppState>,
+    input: String,
+    format: String,
+    quality: Option<u8>,
+    background: Option<String>,
+) -> Result<StagedResult, MoryError> {
+    if !matches!(format.as_str(), "png" | "jpg" | "webp" | "bmp" | "tiff") {
+        return Err(MoryError::Unsupported(format));
+    }
+    let output = state.staging.new_file(&Staging::original_stem(Path::new(&input)), &format);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (width, height) =
+            editor::export(Path::new(&input), &output, &format, quality, background.as_deref())?;
+        Ok(StagedResult {
+            bytes: std::fs::metadata(&output)?.len(),
+            path: output.to_string_lossy().into_owned(),
+            width: Some(width),
+            height: Some(height),
+        })
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_decode(state: State<'_, AppState>, path: String) -> Result<StagedResult, MoryError> {
+    let output = state.staging.new_file(&Staging::original_stem(Path::new(&path)), "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (width, height) = editor::decode(Path::new(&path), &output)?;
+        Ok(StagedResult {
+            bytes: std::fs::metadata(&output)?.len(),
+            path: output.to_string_lossy().into_owned(),
+            width: Some(width),
+            height: Some(height),
+        })
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}

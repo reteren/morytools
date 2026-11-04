@@ -135,6 +135,9 @@
 
   /* ---- PDF Editor: the document's own colours, not themed ------------- */
   --pdf-paper: #ffffff;
+  /* Editor: the transparency checkerboard, as in Photoshop. */
+  --editor-checker-light: #ffffff;
+  --editor-checker-dark: #cccccc;
   --pdf-paper-shadow: 2px 2px 0 rgb(0 0 0 / 0.5);
   /* Redaction comes out black in the file; the preview shows it so. */
   --pdf-redact: rgb(0 0 0 / 0.75);

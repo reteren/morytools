@@ -4,6 +4,7 @@
 
 mod clipboard;
 mod commands;
+mod editor;
 mod explorer;
 mod launches;
 mod logging;
@@ -92,6 +93,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            editor::editor_put_png,
+            editor::editor_filter,
+            editor::editor_save_project,
+            editor::editor_open_project,
+            editor::editor_export,
+            editor::editor_decode,
             commands::list_tools,
             commands::get_settings,
             commands::get_system_languages,
