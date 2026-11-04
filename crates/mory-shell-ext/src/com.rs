@@ -15,7 +15,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl};
 use windows::Win32::UI::Shell::{
     IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand, IExplorerCommand_Impl,
-    IShellItemArray, SHStrDupW, ECF_DEFAULT, ECF_HASSUBCOMMANDS, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
+    IShellItemArray, SHStrDupW, ECF_DEFAULT, ECF_HASSUBCOMMANDS, ECF_ISSEPARATOR, ECS_ENABLED, ECS_HIDDEN,
+    SIGDN_FILESYSPATH,
 };
 use windows_core::{implement, IUnknown, Interface, Ref, BOOL, GUID, HRESULT, HSTRING, PWSTR};
 
@@ -26,10 +27,10 @@ use crate::menu::{self, Node};
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// A field of every object: counts it while it lives.
-struct Live;
+pub(crate) struct Live;
 
 impl Live {
-    fn new() -> Live {
+    pub(crate) fn new() -> Live {
         LIVE.fetch_add(1, Ordering::SeqCst);
         Live
     }
@@ -68,8 +69,13 @@ fn extension(path: &str) -> Option<String> {
 }
 
 fn enumerate(nodes: &[Node]) -> IEnumExplorerCommand {
-    let items: Vec<IExplorerCommand> =
-        nodes.iter().map(|n| Entry { node: n.clone(), _live: Live::new() }.into()).collect();
+    let mut items: Vec<IExplorerCommand> = Vec::new();
+    for n in nodes {
+        if n.separator_before && !items.is_empty() {
+            items.push(Separator { _live: Live::new() }.into());
+        }
+        items.push(Entry { node: n.clone(), _live: Live::new() }.into());
+    }
     Commands { items, next: Cell::new(0), _live: Live::new() }.into()
 }
 
@@ -178,6 +184,47 @@ impl IExplorerCommand_Impl for Entry_Impl {
     }
 }
 
+// ---- a line between groups ------------------------------------------------------
+
+#[implement(IExplorerCommand)]
+struct Separator {
+    _live: Live,
+}
+
+impl IExplorerCommand_Impl for Separator_Impl {
+    fn GetTitle(&self, _items: Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        dup("")
+    }
+
+    fn GetIcon(&self, _items: Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn GetToolTip(&self, _items: Ref<'_, IShellItemArray>) -> windows_core::Result<PWSTR> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn GetCanonicalName(&self) -> windows_core::Result<GUID> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn GetState(&self, _items: Ref<'_, IShellItemArray>, _slow: BOOL) -> windows_core::Result<u32> {
+        Ok(ECS_ENABLED.0 as u32)
+    }
+
+    fn Invoke(&self, _items: Ref<'_, IShellItemArray>, _pbc: Ref<'_, IBindCtx>) -> windows_core::Result<()> {
+        Ok(())
+    }
+
+    fn GetFlags(&self) -> windows_core::Result<u32> {
+        Ok(ECF_ISSEPARATOR.0 as u32)
+    }
+
+    fn EnumSubCommands(&self) -> windows_core::Result<IEnumExplorerCommand> {
+        Err(E_NOTIMPL.into())
+    }
+}
+
 // ---- the list of entries Explorer walks ----------------------------------------
 
 #[implement(IEnumExplorerCommand)]
@@ -229,6 +276,8 @@ impl IEnumExplorerCommand_Impl for Commands_Impl {
 
 #[implement(IClassFactory)]
 struct Factory {
+    /// The classic menu's handler (`context_menu::CLSID`) or the command.
+    context_menu: bool,
     _live: Live,
 }
 
@@ -245,6 +294,10 @@ impl IClassFactory_Impl for Factory_Impl {
         unsafe { *object = std::ptr::null_mut() };
         if outer.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
+        }
+        if self.context_menu {
+            let handler: IUnknown = crate::context_menu::Handler::new().into();
+            return unsafe { handler.query(iid, object) }.ok();
         }
         let root: IExplorerCommand =
             Root { nodes: RefCell::new(Vec::new()), icon: RefCell::new(None), _live: Live::new() }.into();
@@ -268,10 +321,11 @@ pub unsafe extern "system" fn DllGetClassObject(
         return E_POINTER;
     }
     *object = std::ptr::null_mut();
-    if *clsid != CLSID {
+    let context_menu = *clsid == crate::context_menu::CLSID;
+    if *clsid != CLSID && !context_menu {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    let factory: IClassFactory = Factory { _live: Live::new() }.into();
+    let factory: IClassFactory = Factory { context_menu, _live: Live::new() }.into();
     factory.query(iid, object)
 }
 

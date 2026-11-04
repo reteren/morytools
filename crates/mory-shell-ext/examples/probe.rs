@@ -7,7 +7,7 @@
 #[cfg(windows)]
 fn main() -> windows_core::Result<()> {
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Shell::{
         IExplorerCommand, ILCreateFromPathW, IShellItemArray, SHCreateShellItemArrayFromIDLists,
@@ -50,7 +50,13 @@ fn main() -> windows_core::Result<()> {
         let pidls: Vec<_> =
             files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f.as_str())) as *const _).collect();
         let items: IShellItemArray = SHCreateShellItemArrayFromIDLists(&pidls)?;
-        let root: IExplorerCommand = CoCreateInstance(&morytools_shell::CLSID, None, CLSCTX_LOCAL_SERVER)?;
+        // PROBE_INPROC: the classic menu's in-process registration (D-055).
+        let context = if std::env::var_os("PROBE_INPROC").is_some() {
+            CLSCTX_INPROC_SERVER
+        } else {
+            CLSCTX_LOCAL_SERVER
+        };
+        let root: IExplorerCommand = CoCreateInstance(&morytools_shell::CLSID, None, context)?;
         walk(&root, &items, 0)
     }
 }

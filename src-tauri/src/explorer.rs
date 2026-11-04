@@ -30,8 +30,12 @@ pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
             })
             .collect()
     };
+    // The release installer puts the menu's DLL next to the exe (D-055).
+    let dll = exe.with_file_name(mory_shell::registry::HANDLER_DLL);
+    let dll = dll.is_file().then(|| dll.to_string_lossy().into_owned());
     mory_shell::registry::register(
         &exe.to_string_lossy(),
+        dll.as_deref(),
         &shell.tools,
         &|tool, ext| {
             mory_tools::opens(tool, ext)

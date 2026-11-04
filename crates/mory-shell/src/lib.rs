@@ -5,12 +5,13 @@
 //! OS and printable from the CLI (`morytools-cli menu-preview image`), while the
 //! Windows-only part is a thin writer.
 //!
-//! Classic menu (on Windows 11 under "Show more options" until stage B):
+//! Classic menu (on Windows 11 under "Show more options", or the short menu
+//! with the Windows 11 package; D-052, D-055):
 //!
 //! ```text
 //! photo.png ▸ morytools ▸ Compress
 //!                         Crop & Stretch                 (opens the app)
-//!                         Convert to ▸ every target (by group past 15) · Other…
+//!                         Convert to ▸ every target, a line between groups · Other…
 //!                         Upscale ▸ x2 · x4 · Open in morytools…
 //!                         Remove background
 //!                         Create ICO ▸ Default sizes · Open in morytools…
@@ -19,6 +20,12 @@
 //!
 //! Only tools that are enabled in Settings *and* implemented (`ready`) are
 //! written, so the menu never offers something that does nothing.
+//!
+//! A registry cascade keeps only 16 entries in its *whole* tree (2.3.5: the
+//! author saw Compress, Crop, Convert, Images and 12 formats, and no
+//! Upscale). So the tree is data under [`registry::DATA_PATH`], shown by
+//! `morytools_shell.dll` as an `IContextMenu` handler (no such limit),
+//! so all of it shows (D-055).
 
 use mory_core::{LaunchRequest, MediaKind, ToolId};
 use serde::Serialize;
@@ -46,6 +53,8 @@ pub struct MenuItem {
     /// What clicking runs. `None` for a submenu.
     pub launch: Option<LaunchRequest>,
     pub children: Vec<MenuItem>,
+    /// A line above this entry (a new group of "Convert to").
+    pub separator_before: bool,
 }
 
 impl MenuItem {
@@ -55,11 +64,18 @@ impl MenuItem {
             label: label.to_string(),
             launch: Some(launch),
             children: Vec::new(),
+            separator_before: false,
         }
     }
 
     fn submenu(order: usize, id: &str, label: &str, children: Vec<MenuItem>) -> MenuItem {
-        MenuItem { key: format!("{order:02}_{id}"), label: label.to_string(), launch: None, children }
+        MenuItem {
+            key: format!("{order:02}_{id}"),
+            label: label.to_string(),
+            launch: None,
+            children,
+            separator_before: false,
+        }
     }
 }
 
@@ -107,59 +123,29 @@ impl ConvertTarget {
     }
 }
 
-/// A classic registry cascade shows at most 16 entries (Windows drops the
-/// rest), so "Convert to" with more targets than this is split by group.
-pub const CASCADE_LIMIT: usize = 16;
-
-fn group_label(group: &str) -> &str {
-    match group {
-        "image" => "Images",
-        "document" => "Documents",
-        "sheet" => "Spreadsheets",
-        "slides" => "Slides",
-        "ebook" => "E-books",
-        "vector" => "Vector",
-        "video" => "Video",
-        "audio" => "Audio",
-        "frames" => "Frames",
-        other => other,
-    }
-}
-
 /// "Convert to ▸": every target this file converts into today (2.3.4, the
-/// author: all of them, not a short list), then "Other…". Too many for one
-/// cascade: one submenu per group, in the converter's order.
+/// author: all of them), in the converter's order, straight in the submenu
+/// (2.3.5, the author: no "Images ▸" step), a line between groups, then
+/// "Other…".
 fn convert_menu(targets: &[ConvertTarget]) -> Vec<MenuItem> {
-    let leaf = |n: usize, t: &ConvertTarget| {
-        let action = format!("to:{}", t.format);
-        MenuItem::leaf(
-            n,
-            &t.format,
-            &t.format.to_uppercase(),
-            quick(ToolId::Converter, Some(action.as_str())),
-        )
-    };
-    let mut items: Vec<MenuItem> = if targets.len() < CASCADE_LIMIT {
-        targets.iter().enumerate().map(|(n, t)| leaf(n + 1, t)).collect()
-    } else {
-        let mut groups: Vec<(&str, Vec<&ConvertTarget>)> = Vec::new();
-        for t in targets {
-            match groups.iter_mut().find(|(g, _)| *g == t.group) {
-                Some((_, list)) => list.push(t),
-                None => groups.push((&t.group, vec![t])),
-            }
-        }
-        groups
-            .iter()
-            .enumerate()
-            .map(|(n, (group, list))| {
-                let children =
-                    list.iter().take(CASCADE_LIMIT).enumerate().map(|(k, t)| leaf(k + 1, t)).collect();
-                MenuItem::submenu(n + 1, group, group_label(group), children)
-            })
-            .collect()
-    };
-    items.push(MenuItem::leaf(items.len() + 1, "other", "Other…", open(ToolId::Converter)));
+    let mut items: Vec<MenuItem> = targets
+        .iter()
+        .enumerate()
+        .map(|(n, t)| {
+            let action = format!("to:{}", t.format);
+            let mut item = MenuItem::leaf(
+                n + 1,
+                &t.format,
+                &t.format.to_uppercase(),
+                quick(ToolId::Converter, Some(action.as_str())),
+            );
+            item.separator_before = n > 0 && targets[n - 1].group != t.group;
+            item
+        })
+        .collect();
+    let mut other = MenuItem::leaf(items.len() + 1, "other", "Other…", open(ToolId::Converter));
+    other.separator_before = !items.is_empty();
+    items.push(other);
     items
 }
 
@@ -297,22 +283,22 @@ mod tests {
     }
 
     #[test]
-    fn many_targets_are_grouped_under_the_cascade_limit() {
+    fn many_targets_stay_flat_with_lines_between_groups() {
         let mut targets: Vec<ConvertTarget> =
-            ["jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi", "svg"]
+            ["jpg", "webp", "avif", "gif", "bmp", "tiff", "tga", "ico", "cur", "dds", "hdr", "qoi"]
                 .iter()
-                .map(|f| ConvertTarget::new(f, if *f == "svg" { "vector" } else { "image" }))
+                .map(|f| ConvertTarget::new(f, "image"))
                 .collect();
-        targets.extend(["pdf", "docx"].map(|f| ConvertTarget::new(f, "document")));
-        targets.extend(["mp4", "webm"].map(|f| ConvertTarget::new(f, "video")));
+        targets.extend(["pdf"].map(|f| ConvertTarget::new(f, "document")));
+        targets.extend(["svg", "eps"].map(|f| ConvertTarget::new(f, "vector")));
         let items = build_menu(MediaKind::Image, &all(), &any, &targets);
         let convert = find(&items, "_converter").unwrap();
-        let labels: Vec<_> = convert.children.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Images", "Vector", "Documents", "Video", "Other…"]);
-        assert!(convert.children.iter().all(|c| c.children.len() <= CASCADE_LIMIT));
-        assert_eq!(convert.children[0].children.len(), 12);
-        let quick_items: usize = convert.children.iter().map(|c| c.children.len()).sum();
-        assert_eq!(quick_items, targets.len());
+        assert_eq!(convert.children.len(), targets.len() + 1);
+        assert!(convert.children.iter().all(|c| c.children.is_empty()));
+        let lines: Vec<_> =
+            convert.children.iter().filter(|c| c.separator_before).map(|c| c.label.as_str()).collect();
+        assert_eq!(lines, ["PDF", "SVG", "Other…"]);
+        assert!(convert.children.windows(2).all(|w| w[0].key < w[1].key));
     }
 
     #[test]
