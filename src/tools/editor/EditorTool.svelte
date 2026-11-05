@@ -93,8 +93,9 @@
   const EYEDROPPER = 'M15.9 3.6a2.85 2.85 0 0 1 4.05 4.05l-2.25 2.25.9.9-1.5 1.5-.9-.9-7.5 7.5H5.85v-2.85l7.5-7.5-.9-.9 1.5-1.5.9.9z'
   /** A step not made by a tool (a menu command, a layer change). */
   const HISTORY_STEP_ICON = 'M5 4h10l4 4v12H5zM15 4v4h4M8 12h8M8 16h6'
-  /** The arrow that flies the History panel out. */
-  const FLYOUT_ICON = 'M15 6l-6 6 6 6'
+  /** » folds the History column to the right, « opens it again. */
+  const FOLD_ICON = 'M6 6l6 6-6 6M12 6l6 6-6 6'
+  const UNFOLD_ICON = 'M18 6l-6 6 6 6M12 6l-6 6 6 6'
   /** The same icon as the pointer while picking: white on a dark edge, hot spot at the tip. */
   const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linejoin='round'><path d='${EYEDROPPER}' stroke='#000' stroke-width='3.4'/><path d='${EYEDROPPER}' stroke='#fff' stroke-width='1.6'/></svg>`,
@@ -1323,12 +1324,19 @@
   }
 
   // ---- History panel ---------------------------------------------------------------
-  // Photoshop's History (author, 2026-11-05): the arrow at the top right of the side
-  // panel flies it out. The first row is the document as opened; a click on a row
-  // goes back (or forward) to the state after that step. Undone steps stay greyed
+  // Photoshop's History (author, 2026-11-05): its own column between the canvas and
+  // the side panel, open by default; » folds it to a strip at the right, a click on
+  // the strip opens it again. The first row is the document as opened; a click on a
+  // row goes back (or forward) to the state after that step. Undone steps stay greyed
   // until a new step replaces them.
 
-  let historyOpen = $state(false)
+  const HISTORY_OPEN_KEY = 'morytools.editor.historyOpen'
+  let historyOpen = $state(localStorage.getItem(HISTORY_OPEN_KEY) !== '0')
+
+  function toggleHistory(): void {
+    historyOpen = !historyOpen
+    localStorage.setItem(HISTORY_OPEN_KEY, historyOpen ? '1' : '0')
+  }
 
   const historyRows = $derived.by(() => {
     void steps
@@ -2884,25 +2892,6 @@
         </div>
       </div>
     {/if}
-    {#if doc && historyOpen}
-      <section class="history iron-frame" aria-label={t('editor.history.title')}>
-        <h3 class="stamp">{t('editor.history.title')}</h3>
-        <ol class="well history-list">
-          <li>
-            <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
-              <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
-            </button>
-          </li>
-          {#each historyRows as row, i (i)}
-            <li>
-              <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
-                <Icon d={row.icon} size={16} /><span>{row.label}</span>
-              </button>
-            </li>
-          {/each}
-        </ol>
-      </section>
-    {/if}
     {#if busy}
       <div class="busy plate"><SawSpinner />{busy}{#if jobId}<button class="btn ghost" onclick={cancelJob}>{t('action.cancel')}</button>{/if}</div>
     {/if}
@@ -2913,15 +2902,39 @@
     {/if}
   </main>
 
-  <!-- colors and layers -->
-  <aside class="side plate rusted beam-l">
-    {#if doc}
-      <div class="dock-bar">
-        <button class="btn ghost flyout-btn" aria-expanded={historyOpen} title={t('editor.history.title')} aria-label={t('editor.history.title')} onclick={() => (historyOpen = !historyOpen)}>
-          <Icon d={FLYOUT_ICON} size={14} />
+  <!-- History: its own column, folds to a strip at the right -->
+  <aside class="history-dock plate beam-l" class:folded={!historyOpen} class:none={!doc} aria-label={t('editor.history.title')}>
+    {#if doc && historyOpen}
+      <div class="history-head">
+        <h3 class="stamp">{t('editor.history.title')}</h3>
+        <button class="btn ghost fold-btn" title={t('editor.history.fold')} aria-label={t('editor.history.fold')} aria-expanded="true" onclick={toggleHistory}>
+          <Icon d={FOLD_ICON} size={14} />
         </button>
       </div>
+      <ol class="well history-list">
+        <li>
+          <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
+            <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
+          </button>
+        </li>
+        {#each historyRows as row, i (i)}
+          <li>
+            <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
+              <Icon d={row.icon} size={16} /><span>{row.label}</span>
+            </button>
+          </li>
+        {/each}
+      </ol>
+    {:else if doc}
+      <button class="btn ghost unfold-btn" title={t('editor.history.title')} aria-label={t('editor.history.title')} aria-expanded="false" onclick={toggleHistory}>
+        <Icon d={UNFOLD_ICON} size={14} />
+        <span class="stamp vertical">{t('editor.history.title')}</span>
+      </button>
     {/if}
+  </aside>
+
+  <!-- colors and layers -->
+  <aside class="side plate rusted beam-l">
     <div class="color">
       {#if editing === 'primary'}
         <ColorField bind:color={primary} />
@@ -2988,7 +3001,7 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: 48px 1fr 280px;
+    grid-template-columns: 48px 1fr auto 280px;
     grid-template-rows: auto 1fr;
     height: 100%;
     min-height: 0;
@@ -3389,40 +3402,57 @@
     flex: none;
   }
 
-  /* The strip at the top of the side panel; its arrow flies the History out. */
-  .dock-bar {
-    display: flex;
-    flex: none;
-    justify-content: flex-end;
-    margin: -4px -4px -6px 0;
-  }
-
-  .flyout-btn {
-    width: 22px;
-    height: 18px;
-    padding: 0;
-  }
-
-  .flyout-btn[aria-expanded='true'] :global(svg) {
-    transform: scaleX(-1);
-  }
-
-  /* Flies out at the right edge of the canvas, next to the side panel, as in Photoshop. */
-  .history {
-    position: absolute;
-    top: 8px;
-    right: 22px;
-    bottom: 30px;
-    z-index: 7;
+  /* History column between the canvas and the side panel, as in Photoshop. */
+  .history-dock {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    width: 240px;
+    width: 220px;
+    min-height: 0;
     padding: 8px;
+    overflow: hidden;
   }
 
-  .history h3 {
+  /* Folded: a strip at the right; a click anywhere on it opens the column again. */
+  .history-dock.folded {
+    width: 26px;
+    padding: 4px 2px;
+  }
+
+  .history-dock.none {
+    display: none;
+  }
+
+  .history-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .history-head h3 {
     margin: 0;
+  }
+
+  .fold-btn {
+    width: 22px;
+    height: 20px;
+    padding: 0;
+  }
+
+  .unfold-btn {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 0;
+  }
+
+  .vertical {
+    writing-mode: vertical-rl;
   }
 
   .history-list {

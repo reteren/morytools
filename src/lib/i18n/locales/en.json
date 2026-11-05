@@ -1021,6 +1021,7 @@
   "editor.tool.gradient": "Gradient",
   "editor.tool.eyedropper": "Color picker",
   "editor.history.title": "History",
+  "editor.history.fold": "Fold History to the right",
   "editor.history.edit": "Edit",
   "editor.history.addPicture": "Add picture",
   "editor.history.rename": "Rename layer",
