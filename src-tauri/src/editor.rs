@@ -18,6 +18,11 @@ use crate::{
 };
 
 #[tauri::command]
+pub async fn editor_fonts() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(editor::fonts::installed_families).await.unwrap_or_default()
+}
+
+#[tauri::command]
 pub async fn editor_put_png(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,

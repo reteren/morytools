@@ -297,3 +297,5 @@ export const editorOpenPsd = (jobId: string, path: string) => invoke<OpenedPsd>(
 
 export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[]) =>
   invoke<void>('editor_save_psd', { jobId, path, manifest, layers })
+
+export const editorFonts = () => invoke<string[]>('editor_fonts')

@@ -1,0 +1,234 @@
+//! Installed Windows font families for the Editor's text tool.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Enumerate once per process. Registry values cover both machine and user installs.
+pub fn installed_families() -> Vec<String> {
+    FAMILIES.get_or_init(discover).clone()
+}
+
+fn discover() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let script = r#"[Console]::OutputEncoding = [Text.Encoding]::UTF8; foreach ($hive in @('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')) { $key = 'Registry::' + $hive + '\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'; try { $item = Get-Item -LiteralPath $key -ErrorAction Stop; foreach ($name in $item.GetValueNames()) { $value = $item.GetValue($name); if ($value -is [string]) { [Console]::WriteLine($hive + "`t" + $name + "`t" + $value) } } } catch {} }"#;
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output();
+        let mut names = BTreeMap::new();
+        if let Ok(output) = output {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let mut fields = line.splitn(3, '\t');
+                let (Some(hive), Some(registry_name), Some(value)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    continue;
+                };
+                let font_path = resolve_font_path(hive, value);
+                let from_file = font_path.as_deref().and_then(font_file_families);
+                if let Some(families) = from_file {
+                    for family in families {
+                        insert(&mut names, family);
+                    }
+                } else if let Some(family) = cleanup_registry_name(registry_name) {
+                    insert(&mut names, family);
+                }
+            }
+        }
+        names.into_values().collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+fn insert(names: &mut BTreeMap<String, String>, family: String) {
+    let key = family.to_lowercase();
+    names.entry(key).or_insert(family);
+}
+
+fn cleanup_registry_name(name: &str) -> Option<String> {
+    let mut name = name.trim();
+    for suffix in [" (TrueType)", " (OpenType)", " (Type 1)"] {
+        if let Some(short) = name.strip_suffix(suffix) {
+            name = short.trim_end();
+            break;
+        }
+    }
+    // Strip only trailing style words. Family names such as "Arial Black" are
+    // preserved when the font's name table is available, which is preferred.
+    let mut words: Vec<&str> = name.split_whitespace().collect();
+    while words.len() > 1
+        && matches!(
+            words.last().map(|s| s.to_ascii_lowercase()).as_deref(),
+            Some(
+                "bold"
+                    | "italic"
+                    | "oblique"
+                    | "regular"
+                    | "medium"
+                    | "light"
+                    | "semibold"
+                    | "demibold"
+                    | "extrabold"
+                    | "ultrabold"
+                    | "extralight"
+                    | "ultralight"
+                    | "thin"
+                    | "black"
+                    | "heavy"
+                    | "condensed"
+                    | "narrow"
+            )
+        )
+    {
+        words.pop();
+    }
+    let family = words.join(" ");
+    (!family.is_empty()).then_some(family)
+}
+
+fn resolve_font_path(hive: &str, value: &str) -> Option<PathBuf> {
+    let value = value.trim().trim_matches('"');
+    if value.is_empty() {
+        return None;
+    }
+    let direct = PathBuf::from(value);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let base = if hive == "HKEY_CURRENT_USER" {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?.join("Microsoft/Windows/Fonts")
+    } else {
+        std::env::var_os("WINDIR").map(PathBuf::from)?.join("Fonts")
+    };
+    let path = base.join(value);
+    path.is_file().then_some(path)
+}
+
+fn font_file_families(path: &Path) -> Option<Vec<String>> {
+    let data = std::fs::read(path).ok()?;
+    let offsets: Vec<usize> = if data.starts_with(b"ttcf") {
+        let count = be32(&data, 8)? as usize;
+        if count > 256 {
+            return None;
+        }
+        (0..count).filter_map(|i| be32(&data, 12 + 4 * i).map(|n| n as usize)).collect()
+    } else {
+        vec![0]
+    };
+    let mut names = BTreeMap::new();
+    for offset in offsets {
+        for family in face_families(&data, offset) {
+            insert(&mut names, family);
+        }
+    }
+    (!names.is_empty()).then(|| names.into_values().collect())
+}
+
+fn be16(data: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
+}
+
+fn be32(data: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+fn face_families(data: &[u8], face: usize) -> Vec<String> {
+    let Some(tables) = be16(data, face + 4).map(usize::from) else { return Vec::new() };
+    if tables > 512 {
+        return Vec::new();
+    }
+    let mut name_at = None;
+    for i in 0..tables {
+        let Some(at) = face.checked_add(12 + i * 16) else { break };
+        if data.get(at..at + 4) == Some(b"name") {
+            name_at = be32(data, at + 8).map(|n| n as usize);
+            break;
+        }
+    }
+    let Some(at) = name_at else { return Vec::new() };
+    let Some(count) = be16(data, at + 2).map(usize::from) else { return Vec::new() };
+    let Some(storage) = be16(data, at + 4).map(usize::from) else { return Vec::new() };
+    if count > 4096 {
+        return Vec::new();
+    }
+    // One family per face: the typographic family (ID 16) over the legacy one
+    // (ID 1), and within each the US-English record over other English ones,
+    // over any Windows record, over Unicode-platform ones. Without this every
+    // localized name ("맑은 고딕" for Malgun Gothic) became a family of its own.
+    let mut best: [Option<(u8, String)>; 2] = [None, None];
+    for i in 0..count {
+        let Some(record) = at.checked_add(6 + 12 * i) else { break };
+        let Some(platform) = be16(data, record) else { continue };
+        let Some(language) = be16(data, record + 4) else { continue };
+        let Some(id) = be16(data, record + 6) else { continue };
+        if !matches!(id, 1 | 16) || !matches!(platform, 0 | 3) {
+            continue;
+        }
+        let (Some(len), Some(pos)) = (be16(data, record + 8), be16(data, record + 10)) else { continue };
+        let Some(start) = at.checked_add(storage).and_then(|n| n.checked_add(pos as usize)) else { continue };
+        let Some(raw) = data.get(start..start.saturating_add(len as usize)) else { continue };
+        if raw.len() % 2 != 0 {
+            continue;
+        }
+        let family = String::from_utf16_lossy(
+            &raw.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>(),
+        );
+        let family = family.trim().to_string();
+        if family.is_empty() {
+            continue;
+        }
+        let rank = name_rank(platform, language);
+        let slot = &mut best[usize::from(id == 16)];
+        if slot.as_ref().is_none_or(|(r, _)| rank > *r) {
+            *slot = Some((rank, family));
+        }
+    }
+    let [legacy, preferred] = best;
+    preferred.or(legacy).map(|(_, family)| vec![family]).unwrap_or_default()
+}
+
+/// How good a name record is for the font list: US English first.
+fn name_rank(platform: u16, language: u16) -> u8 {
+    match (platform, language) {
+        (3, 0x0409) => 3,
+        (3, l) if l & 0xff == 0x09 => 2,
+        (3, _) => 1,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_name_cleanup_groups_styles() {
+        assert_eq!(cleanup_registry_name("Segoe UI Semibold (TrueType)"), Some("Segoe UI".into()));
+        assert_eq!(cleanup_registry_name("Acme Condensed Bold Italic (OpenType)"), Some("Acme".into()));
+        assert_eq!(cleanup_registry_name("Noto Sans Regular"), Some("Noto Sans".into()));
+        assert_eq!(cleanup_registry_name("Black (TrueType)"), Some("Black".into()));
+    }
+
+    #[test]
+    fn case_insensitive_dedupe_and_sort() {
+        let mut names = BTreeMap::new();
+        insert(&mut names, "Segoe UI".into());
+        insert(&mut names, "segoe ui".into());
+        insert(&mut names, "Arial".into());
+        assert_eq!(names.into_values().collect::<Vec<_>>(), vec!["Arial", "Segoe UI"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_windows_families_are_available_and_sorted() {
+        let names = installed_families();
+        assert!(!names.is_empty());
+        assert!(names.windows(2).all(|pair| pair[0].to_lowercase() < pair[1].to_lowercase()));
+    }
+}

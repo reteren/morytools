@@ -50,6 +50,7 @@
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
+  import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
 
   type Tool =
@@ -76,6 +77,15 @@
     | 'zoom'
   type Rgb = [number, number, number]
   type ShapeKind = 'rect' | 'ellipse' | 'line'
+  type TextAlign = 'left' | 'center' | 'right'
+  /** What a text layer was typed from: a click on it opens it for editing again. */
+  interface TextData {
+    value: string
+    font: string
+    size: number
+    color: Rgb
+    align: TextAlign
+  }
   type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'feather' | 'grow' | 'shrink' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
@@ -102,6 +112,7 @@
     { id: 'hand', key: 'H', icon: 'M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5a1.5 1.5 0 0 1 3 0v8M17 12a1.5 1.5 0 0 1 3 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3l-3-5a1.5 1.5 0 0 1 2.5-1.5L8 15' },
     { id: 'zoom', key: 'Z', icon: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-6-6M7 10h6M10 7v6' },
   ]
+  const ALIGN_ICONS = { left: 'M4 6h16M4 10h10M4 14h16M4 18h10', center: 'M4 6h16M7 10h10M4 14h16M7 18h10', right: 'M4 6h16M10 10h10M4 14h16M10 18h10' }
   const FONTS = ['Segoe UI', 'Arial', 'Tahoma', 'Verdana', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS']
   /** Formats the webview decodes itself; the rest goes through Rust (editor_decode). */
   const WEB_DECODES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'])
@@ -157,8 +168,13 @@
   let gradientToTransparent = $state(false)
   let textSize = $state(48)
   let textFont = $state('Segoe UI')
-  let textBold = $state(false)
-  let textItalic = $state(false)
+  let textAlign = $state<TextAlign>('left')
+  /** Installed font families (editor_fonts); the short list until they arrive. */
+  let fonts = $state<string[]>(FONTS)
+  /** The font under the pointer in a font list: shown on the text until the pointer leaves. */
+  let fontPreview = $state<string | null>(null)
+  /** The colour picker of the text box is open. */
+  let textColorOpen = $state(false)
   let shapeKind = $state<ShapeKind>('rect')
   let shapeFill = $state(true)
   let shapeStroke = $state(4)
@@ -186,7 +202,13 @@
   let filterDef = $state<FilterDef | null>(null)
   let filterValues = $state<Record<string, number | boolean>>({})
 
-  let textEdit = $state<{ x: number; y: number; value: string } | null>(null)
+  /** The text being typed: a new one, or `layer` opened again (that layer is hidden meanwhile). */
+  let textEdit = $state<(TextData & { x: number; y: number; layer: Layer | null }) | null>(null)
+  const textOf = new WeakMap<Layer, TextData>()
+  /** Stands in for a text layer while it is open for editing. */
+  const EMPTY = newCanvas(1, 1)
+  /** The text tool is over a text layer (the pointer becomes a text cursor). */
+  let overText = $state(false)
   let textArea: HTMLTextAreaElement | undefined = $state()
 
   let screen: HTMLCanvasElement | undefined = $state()
@@ -391,6 +413,7 @@
           return { canvas: s, x: 0, y: 0 }
         }
         if (filterPreview && filterPreview.layer === layer) return filterPreview
+        if (textEdit?.layer === layer) return { canvas: EMPTY, x: 0, y: 0 }
         if (xform && xform.layer === layer) {
           const x = xform
           const s = newCanvas(doc!.width, doc!.height)
@@ -1322,27 +1345,124 @@
 
   // ---- text ----------------------------------------------------------------------
 
-  function fontSpec(): string {
-    return `${textItalic ? 'italic ' : ''}${textBold ? 'bold ' : ''}${textSize}px "${textFont}"`
+  function fontSpec(font: string, size: number): string {
+    return `${size}px "${font}"`
+  }
+
+  /** The text drawn as it will sit in its layer: lines aligned inside the width of the longest one. */
+  function renderText(d: TextData): HTMLCanvasElement {
+    const lines = d.value.split('\n')
+    const probe = ctx2d(newCanvas(1, 1))
+    probe.font = fontSpec(d.font, d.size)
+    const lineH = Math.ceil(d.size * 1.25)
+    const width = Math.ceil(Math.max(...lines.map((s) => probe.measureText(s).width))) + 4
+    const c = newCanvas(width, lineH * lines.length + 4)
+    const g = ctx2d(c)
+    g.font = fontSpec(d.font, d.size)
+    g.fillStyle = css(d.color)
+    g.textBaseline = 'top'
+    g.textAlign = d.align
+    const x = d.align === 'left' ? 2 : d.align === 'center' ? width / 2 : width - 2
+    // Half the leading above each line, as the text box lays it out.
+    const lead = (lineH - d.size) / 2
+    lines.forEach((s, i) => g.fillText(s, x, 2 + lead + i * lineH))
+    return c
+  }
+
+  /** The topmost visible text layer under a document point. */
+  function textLayerAt(p: { x: number; y: number }): Layer | null {
+    if (!doc) return null
+    for (let i = doc.layers.length - 1; i >= 0; i--) {
+      const l = doc.layers[i]!
+      if (!l.visible || !textOf.has(l)) continue
+      if (p.x >= l.x && p.y >= l.y && p.x < l.x + l.width && p.y < l.y + l.height) return l
+    }
+    return null
+  }
+
+  /** Opens the text box: on a text layer to edit it again, or at `p` for a new text. */
+  function beginText(p: { x: number; y: number }, layer: Layer | null): void {
+    if (!doc) return
+    const d = layer ? textOf.get(layer) : undefined
+    if (layer && d) {
+      if (layer.locked) {
+        toast(t('editor.layerLocked'))
+        return
+      }
+      textEdit = { ...d, color: [...d.color], x: layer.x, y: layer.y, layer }
+      doc.active = doc.layers.indexOf(layer)
+    } else {
+      textEdit = { value: '', font: textFont, size: textSize, color: [...primary], align: textAlign, x: p.x, y: p.y, layer: null }
+    }
+    textColorOpen = false
+    fontPreview = null
+    requestAnimationFrame(() => textArea?.focus())
+    requestRender()
+  }
+
+  function cancelText(): void {
+    textEdit = null
+    fontPreview = null
+    requestRender()
   }
 
   function commitText(): void {
     const te = textEdit
     textEdit = null
-    if (!doc || !te || te.value.trim() === '') return
-    const lines = te.value.split('\n')
-    const probe = ctx2d(newCanvas(1, 1))
-    probe.font = fontSpec()
-    const lineH = Math.ceil(textSize * 1.25)
-    const width = Math.ceil(Math.max(...lines.map((s) => probe.measureText(s).width))) + 4
-    const height = lineH * lines.length + 4
-    const l = new Layer(te.value.slice(0, 24).replace(/\s+/g, ' '), width, height, Math.round(te.x), Math.round(te.y))
-    l.ctx.font = fontSpec()
-    l.ctx.fillStyle = css(primary)
-    l.ctx.textBaseline = 'top'
-    lines.forEach((s, i) => l.ctx.fillText(s, 2, 2 + i * lineH))
-    ops.addLayer(doc, history, l)
+    fontPreview = null
+    requestRender()
+    if (!doc || !te) return
+    const d = doc
+    const data: TextData = { value: te.value, font: te.font, size: te.size, color: [...te.color], align: te.align }
+    const old = te.layer && d.layers.includes(te.layer) ? te.layer : null
+    if (data.value.trim() === '') {
+      // An emptied text layer goes away.
+      if (old && d.layers.length > 1) {
+        ops.deleteLayer(d, history, d.layers.indexOf(old))
+        stepDone()
+      }
+      return
+    }
+    if (old) {
+      const was = textOf.get(old)
+      if (was && JSON.stringify(was) === JSON.stringify(data) && old.x === Math.round(te.x) && old.y === Math.round(te.y)) return
+    }
+    const c = renderText(data)
+    const auto = (v: string) => v.slice(0, 24).replace(/\s+/g, ' ')
+    const wasAuto = old !== null && auto(textOf.get(old)?.value ?? '') === old.name
+    const l = new Layer(old && !wasAuto ? old.name : auto(data.value), c.width, c.height, Math.round(te.x), Math.round(te.y))
+    l.ctx.drawImage(c, 0, 0)
+    textOf.set(l, data)
+    if (old) {
+      l.visible = old.visible
+      l.opacity = old.opacity
+      l.blend = old.blend
+      const i = d.layers.indexOf(old)
+      ops.docEdit(d, history, () => {
+        d.layers.splice(i, 1, l)
+        d.active = i
+      })
+    } else {
+      ops.addLayer(d, history, l)
+    }
     stepDone()
+  }
+
+  function setTextFont(font: string): void {
+    textFont = font
+    if (textEdit) textEdit.font = font
+    textArea?.focus()
+  }
+
+  function setTextSize(size: number): void {
+    textSize = size
+    if (textEdit) textEdit.size = size
+  }
+
+  function setTextAlign(align: TextAlign): void {
+    textAlign = align
+    if (textEdit) textEdit.align = align
+    textArea?.focus()
   }
 
   // ---- pointer -------------------------------------------------------------------
@@ -1518,11 +1638,9 @@
         return
       }
       case 'text':
-        // No default: the mousedown would move focus to the page and the
-        // new field would close on blur at once.
+        // No default: the mousedown would move focus away from the new field.
         e.preventDefault()
-        textEdit = { x: p.x, y: p.y, value: '' }
-        requestAnimationFrame(() => textArea?.focus())
+        beginText(p, textLayerAt(p))
         return
     }
   }
@@ -1531,6 +1649,7 @@
     if (!doc) return
     const p = toDoc(e)
     cursor = p
+    overText = tool === 'text' && !textEdit && textLayerAt(p) !== null
     const g = gesture
     if (!g || g.id !== e.pointerId) {
       requestRender()
@@ -1841,6 +1960,20 @@
     return isEmpty(out) ? null : out
   }
 
+  function onDblClick(e: MouseEvent): void {
+    if (xform) commitTransform()
+    else if (cropRect) applyCrop()
+    else if (tool === 'polygon') closePolygon()
+    else if (tool === 'move') {
+      // A double-click on a text layer opens it for editing, as in Photoshop.
+      const hit = textLayerAt(toDoc(e))
+      if (hit) {
+        setTool('text')
+        beginText(toDoc(e), hit)
+      }
+    }
+  }
+
   function closePolygon(): void {
     const pg = polygon
     polygon = null
@@ -1871,6 +2004,7 @@
   const onScreen = screenGuard()
 
   function setTool(next: Tool): void {
+    if (textEdit) commitText()
     if (polygon && next !== 'polygon') polygon = null
     if (cropRect && next !== 'crop') cropRect = null
     tool = next
@@ -1880,8 +2014,10 @@
   function onKey(e: KeyboardEvent): void {
     if (!onScreen() || e.defaultPrevented) return
     if (isEditable(e.target)) {
+      // The font list's search field handles its own keys.
+      if ((e.target as Element).closest('.ctx-menu')) return
       if (textEdit && e.key === 'Escape') {
-        textEdit = null
+        cancelText()
         e.preventDefault()
         e.stopPropagation()
       } else if (textEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -2013,6 +2149,12 @@
 
   onMount(() => {
     void add(takePending())
+    ipc
+      .editorFonts()
+      .then((list) => {
+        if (list.length > 0) fonts = list
+      })
+      .catch(() => {})
     const off = onFiles((files) => void add(files))
     const ants = setInterval(() => {
       if (doc?.selection && onScreen()) {
@@ -2152,10 +2294,15 @@
     return { left, top }
   })
   const textScreen = $derived(textEdit ? { left: view.panX + textEdit.x * view.zoom, top: view.panY + textEdit.y * view.zoom } : null)
+  /** The font the text box shows: the one under the pointer in a font list, else its own. */
+  const textFace = $derived(textEdit ? fontSpec(fontPreview ?? textEdit.font, textEdit.size * view.zoom) : '')
 </script>
 
 <svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onpointerdown={(e) => {
-  if (menu && !(e.target as HTMLElement).closest('.menubar')) menu = null
+  const target = e.target as HTMLElement
+  if (menu && !target.closest('.menubar')) menu = null
+  // A press anywhere but the text box, its tool options or the canvas (which handles it) places the text.
+  if (textEdit && !target.closest('.text-box, .options, .screen')) commitText()
 }} />
 
 {#snippet range(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, unit = '')}
@@ -2267,11 +2414,8 @@
         {@render range(t('editor.opt.opacity'), Math.round(fillOpacity * 100), 1, 100, 1, (v) => (fillOpacity = v / 100), '%')}
         {@render check(t('editor.opt.toTransparent'), gradientToTransparent, (v) => (gradientToTransparent = v))}
       {:else if tool === 'text'}
-        <Dropdown value={textFont} label={t('editor.opt.font')} options={FONTS.map((f) => ({ value: f, label: f }))} onChange={(v) => (textFont = v)} />
-        {@render range(t('editor.opt.size'), textSize, 4, 500, 1, (v) => (textSize = v), 'px')}
-        {@render check(t('editor.opt.bold'), textBold, (v) => (textBold = v))}
-        {@render check(t('editor.opt.italic'), textItalic, (v) => (textItalic = v))}
-        <span class="muted hint">{t('editor.textHint')}</span>
+        <FontPicker value={textEdit?.font ?? textFont} {fonts} onPick={setTextFont} onPreview={(f) => (fontPreview = f)} />
+        {@render range(t('editor.opt.size'), textEdit?.size ?? textSize, 4, 500, 1, setTextSize, 'px')}
       {:else if tool === 'shape'}
         <div class="segments" role="group" aria-label={t('editor.opt.shape')}>
           {#each ['rect', 'ellipse', 'line'] as const as s (s)}
@@ -2318,6 +2462,7 @@
       class:panning={space || tool === 'hand' || gesture?.kind === 'pan'}
       class:cross={tool !== 'move' && tool !== 'hand' && tool !== 'zoom' && !space}
       class:zoom={tool === 'zoom'}
+      class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
       onpointerdown={onDown}
       onpointermove={onMove}
@@ -2328,20 +2473,62 @@
         requestRender()
       }}
       onwheel={onWheel}
-      ondblclick={() => (xform ? commitTransform() : cropRect ? applyCrop() : tool === 'polygon' && closePolygon())}
+      ondblclick={onDblClick}
     ></canvas>
     {#if textEdit && textScreen}
-      <textarea
-        bind:this={textArea}
-        class="text-edit"
-        style:left="{textScreen.left}px"
-        style:top="{textScreen.top}px"
-        style:font={fontSpec()}
-        style:font-size="{textSize * view.zoom}px"
-        style:color={hex(primary)}
-        bind:value={textEdit.value}
-        onblur={commitText}
-      ></textarea>
+      <div class="text-box" style:left="{textScreen.left}px" style:top="{textScreen.top}px">
+        <textarea
+          bind:this={textArea}
+          class="text-edit"
+          style:font={textFace}
+          style:color={hex(textEdit.color)}
+          style:text-align={textEdit.align}
+          spellcheck="false"
+          bind:value={textEdit.value}
+        ></textarea>
+        <!-- Pressing a control here must not take the caret out of the text. -->
+        <div
+          class="text-pop iron-frame"
+          role="toolbar"
+          tabindex="-1"
+          aria-label={t('editor.text.options')}
+          onpointerdown={(e) => {
+            if (!(e.target as Element).closest('input')) e.preventDefault()
+          }}
+        >
+          <div class="well text-row">
+            <button
+              class="btn swatch-btn"
+              style:background={hex(textEdit.color)}
+              title={t('editor.text.color')}
+              aria-label={t('editor.text.color')}
+              aria-pressed={textColorOpen}
+              onclick={() => (textColorOpen = !textColorOpen)}
+            ></button>
+            <FontPicker value={textEdit.font} {fonts} onPick={setTextFont} onPreview={(f) => (fontPreview = f)} />
+            <input
+              class="field num"
+              type="number"
+              min="4"
+              max="500"
+              title={t('editor.opt.size')}
+              value={textEdit.size}
+              onchange={(e) => setTextSize(Math.min(500, Math.max(4, Number(e.currentTarget.value) || 4)))}
+            />
+            <span class="muted">px</span>
+            <div class="segments" role="group" aria-label={t('editor.text.align')}>
+              {#each ['left', 'center', 'right'] as const as a (a)}
+                <button class="btn align-btn" aria-pressed={textEdit.align === a} title={t(`editor.text.${a}`)} aria-label={t(`editor.text.${a}`)} onclick={() => setTextAlign(a)}>
+                  <Icon d={ALIGN_ICONS[a]} size={14} />
+                </button>
+              {/each}
+            </div>
+          </div>
+          {#if textColorOpen}
+            <div class="text-color"><ColorField bind:color={textEdit.color} /></div>
+          {/if}
+        </div>
+      </div>
     {/if}
     {#if selBar}
       <div class="sel-bar iron-frame" bind:offsetWidth={selBarW} style:left="{selBar.left}px" style:top="{selBar.top}px">
@@ -2632,17 +2819,54 @@
     text-align: center;
   }
 
-  .text-edit {
+  .text-box {
     position: absolute;
     z-index: 5;
-    min-width: 120px;
-    min-height: 1.4em;
-    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .text-edit {
+    min-width: 40px;
+    min-height: 1.25em;
+    padding: 0 2px;
     border: 1px dashed var(--hazard);
     background: transparent;
     line-height: 1.25;
-    resize: both;
+    white-space: pre;
+    overflow: hidden;
+    resize: none;
     outline: none;
+    field-sizing: content;
+  }
+
+  .text-pop {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .text-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+  }
+
+  .swatch-btn {
+    width: 28px;
+    padding: 0;
+  }
+
+  .align-btn {
+    width: 28px;
+    padding: 0;
+  }
+
+  .text-color {
+    width: 260px;
   }
 
   .sel-bar {
@@ -2658,6 +2882,10 @@
 
   .screen.dragging {
     cursor: none;
+  }
+
+  .screen.texty {
+    cursor: text;
   }
 
   .busy {
