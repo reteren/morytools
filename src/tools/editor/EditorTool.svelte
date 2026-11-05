@@ -21,6 +21,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
+  import { rustStyle, seedOf } from '../../lib/rust'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
@@ -204,6 +205,96 @@
   let jobId = $state<string | null>(null)
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
+  type DialogKind = NonNullable<Dialog>
+  type DialogPosition = { kind: DialogKind; x: number; y: number }
+  let dialogPosition = $state<DialogPosition | null>(null)
+
+  function draggableDialog(node: HTMLDivElement, initialKind: DialogKind) {
+    const scrim = node.parentElement!
+    let kind = initialKind
+    let frame = 0
+    let drag: { id: number; x: number; y: number; left: number; top: number } | null = null
+
+    function savedPosition(): DialogPosition | null {
+      try {
+        const value = JSON.parse(localStorage.getItem(`morytools.editor.dialog.${kind}.position`) ?? 'null')
+        return Number.isFinite(value?.x) && Number.isFinite(value?.y) ? { kind, x: value.x, y: value.y } : null
+      } catch {
+        return null
+      }
+    }
+
+    function place(restore = false): void {
+      if (dialog !== kind) return
+      const current = restore ? savedPosition() : dialogPosition?.kind === kind ? dialogPosition : savedPosition()
+      const maxX = Math.max(0, scrim.clientWidth - node.offsetWidth)
+      const maxY = Math.max(0, scrim.clientHeight - node.offsetHeight)
+      dialogPosition = {
+        kind,
+        x: Math.max(0, Math.min(maxX, current?.x ?? maxX / 2)),
+        y: Math.max(0, Math.min(maxY, current?.y ?? maxY / 2)),
+      }
+    }
+
+    function schedulePlace(): void {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => place(true))
+    }
+
+    function pointerDown(e: PointerEvent): void {
+      if (e.button !== 0 || (e.target !== node && !(e.target instanceof HTMLElement && e.target.closest('h3')))) return
+      const rect = node.getBoundingClientRect()
+      const parent = scrim.getBoundingClientRect()
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left - parent.left, top: rect.top - parent.top }
+      node.setPointerCapture(e.pointerId)
+      e.preventDefault()
+    }
+
+    function pointerMove(e: PointerEvent): void {
+      if (!drag || e.pointerId !== drag.id) return
+      const maxX = Math.max(0, scrim.clientWidth - node.offsetWidth)
+      const maxY = Math.max(0, scrim.clientHeight - node.offsetHeight)
+      dialogPosition = {
+        kind,
+        x: Math.max(0, Math.min(maxX, drag.left + e.clientX - drag.x)),
+        y: Math.max(0, Math.min(maxY, drag.top + e.clientY - drag.y)),
+      }
+    }
+
+    function pointerEnd(e: PointerEvent): void {
+      if (!drag || e.pointerId !== drag.id) return
+      drag = null
+      if (dialogPosition?.kind === kind) {
+        localStorage.setItem(`morytools.editor.dialog.${kind}.position`, JSON.stringify({ x: dialogPosition.x, y: dialogPosition.y }))
+      }
+    }
+
+    const observer = new ResizeObserver(() => place())
+    observer.observe(scrim)
+    observer.observe(node)
+    node.addEventListener('pointerdown', pointerDown)
+    node.addEventListener('pointermove', pointerMove)
+    node.addEventListener('pointerup', pointerEnd)
+    node.addEventListener('pointercancel', pointerEnd)
+    schedulePlace()
+    return {
+      update(nextKind: DialogKind) {
+        if (kind !== nextKind) {
+          kind = nextKind
+          drag = null
+          schedulePlace()
+        }
+      },
+      destroy() {
+        cancelAnimationFrame(frame)
+        observer.disconnect()
+        node.removeEventListener('pointerdown', pointerDown)
+        node.removeEventListener('pointermove', pointerMove)
+        node.removeEventListener('pointerup', pointerEnd)
+        node.removeEventListener('pointercancel', pointerEnd)
+      },
+    }
+  }
   let space = $state(false)
   /** Alt is held: the brush, pencil and bucket pick colors meanwhile. */
   let alt = $state(false)
@@ -2950,7 +3041,16 @@
 
   {#if dialog}
     <div class="scrim" class:clear={dialog === 'filter'} role="presentation" onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : (dialog = null))}>
-      <div class="dialog plate" role="dialog" aria-modal="true">
+      <div
+        class="dialog plate rusted foundry-dialog"
+        role="dialog"
+        aria-modal="true"
+        use:draggableDialog={dialog}
+        style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
+        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : '50%'}
+        style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
+        style:transform={dialogPosition?.kind === dialog ? 'none' : 'translate(-50%, -50%)'}
+      >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
           <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" bind:value={dlgWidth} /></label>
@@ -3513,28 +3613,61 @@
     position: absolute;
     inset: 0;
     z-index: 40;
-    display: grid;
-    place-items: center;
     background: var(--scrim-1);
   }
 
   .scrim.clear {
-    place-items: start end;
-    padding: 12px 296px 0 0;
     background: none;
   }
 
   .dialog {
+    position: absolute;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    min-width: 340px;
+    min-width: min(340px, calc(100% - 2 * var(--beam)));
+    max-width: calc(100% - 2 * var(--beam));
+    max-height: calc(100% - 2 * var(--beam));
+    box-sizing: border-box;
+    overflow: auto;
     padding: 16px;
     box-shadow: var(--shadow-3);
   }
 
+  .foundry-dialog::before {
+    content: '';
+    position: absolute;
+    inset: var(--beam);
+    z-index: 0;
+    pointer-events: none;
+    background: var(--tx-rust-sheet) center / 768px 768px repeat;
+    mask-image: radial-gradient(ellipse at center, transparent 25%, rgb(0 0 0 / 0.15) 55%, rgb(0 0 0 / 0.65) 82%, black 100%);
+    opacity: 0.65;
+  }
+
+  .foundry-dialog::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background:
+      var(--tx-beam-h) left top / 384px var(--beam) repeat-x,
+      var(--tx-beam-h) left bottom / 384px var(--beam) repeat-x,
+      var(--tx-beam-v) left top / var(--beam) 384px repeat-y,
+      var(--tx-beam-v) right top / var(--beam) 384px repeat-y;
+  }
+
+  .foundry-dialog > * {
+    position: relative;
+    z-index: 1;
+  }
+
   .dialog h3 {
     margin: 0 0 4px;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
   }
 
   .row {
@@ -3545,10 +3678,22 @@
   }
 
   .actions {
+    position: relative;
     display: flex;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 6px;
+  }
+
+  .foundry-dialog .actions::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--beam));
+    z-index: -1;
+    pointer-events: none;
+    background: var(--tx-rust-sheet) center / 768px 768px repeat;
+    mask-image: radial-gradient(ellipse at center, black 0, rgb(0 0 0 / 0.45) 40%, transparent 75%);
+    opacity: 0.45;
   }
 
   .small {
