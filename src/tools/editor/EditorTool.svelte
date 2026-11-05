@@ -48,6 +48,7 @@
   import * as ops from './core/ops'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
+  import type { EffectRunner } from './core/composite'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
@@ -1055,6 +1056,19 @@
 
   async function stageCanvas(c: HTMLCanvasElement, name: string): Promise<string> {
     return ipc.editorPutPng(await canvasBlob(c), name)
+  }
+
+  /** Adapter used by the compositor for asynchronous Rust effects. */
+  const runEffect: EffectRunner = async (input, filter) => {
+    const staged = await stageCanvas(input, 'editor')
+    const out = await ipc.editorFilter(ipc.newJobId('editor'), staged, null, filter)
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.src = ipc.fileUrl(out)
+    await img.decode()
+    const c = newCanvas(img.naturalWidth, img.naturalHeight)
+    ctx2d(c).drawImage(img, 0, 0)
+    return c
   }
 
   async function save(): Promise<void> {
@@ -2682,7 +2696,7 @@
 
   $effect(() => {
     if (!screen) return
-    renderer = new Renderer(screen)
+    renderer = new Renderer(screen, runEffect, requestRender)
     const ro = new ResizeObserver(() => requestRender())
     ro.observe(screen)
     return () => ro.disconnect()

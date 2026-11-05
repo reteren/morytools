@@ -2,7 +2,8 @@
 // layers composited among themselves (blend modes see only the layers below,
 // never the checkerboard), then the overlays the tools add.
 
-import { compositeOp, ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
+import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
+import { composite, type CompositeCache, type EffectRunner } from './composite'
 
 export interface View {
   zoom: number
@@ -19,7 +20,13 @@ export class Renderer {
   private checker: CanvasPattern | null = null
   private checkerColors = ''
 
-  constructor(private readonly screen: HTMLCanvasElement) {}
+  private readonly effectCache: CompositeCache = new Map()
+
+  constructor(
+    private readonly screen: HTMLCanvasElement,
+    private readonly effectRunner?: EffectRunner,
+    private readonly onReady?: () => void,
+  ) {}
 
   private compositeCanvas(doc: EditorDoc): HTMLCanvasElement {
     if (!this.composite || this.composite.width !== doc.width || this.composite.height !== doc.height) {
@@ -61,30 +68,16 @@ export class Renderer {
 
     // The document's own pixels first, at 1:1, then scaled once.
     const comp = this.compositeCanvas(doc)
+    const rendered = composite(doc.layers, doc.width, doc.height, {
+      override,
+      effectRunner: this.effectRunner,
+      onReady: this.onReady,
+      cache: this.effectCache,
+    })
     const c = ctx2d(comp)
-    c.globalCompositeOperation = 'source-over'
+    c.globalCompositeOperation = 'copy'
     c.globalAlpha = 1
-    c.clearRect(0, 0, comp.width, comp.height)
-    let hasOverride = false
-    const overrides = new Map<number, { canvas: HTMLCanvasElement; x: number; y: number } | null>()
-    for (const layer of doc.layers) {
-      const value = override(layer)
-      overrides.set(layer.id, value)
-      if (value) hasOverride = true
-    }
-    if (!hasOverride) {
-      c.drawImage(doc.composite(), 0, 0)
-    }
-    const drawLayer = (layer: Layer): void => {
-      if (!hasOverride) return
-      if (!layer.visible || layer.opacity <= 0) return
-      const o = overrides.get(layer.id) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
-      c.globalAlpha = layer.opacity
-      c.globalCompositeOperation = compositeOp(layer.blend)
-      if (layer.kind === 'group') c.drawImage(doc.composite(layer.children), 0, 0)
-      else c.drawImage(o.canvas, o.x, o.y)
-    }
-    for (const layer of doc.layers) drawLayer(layer)
+    c.drawImage(rendered, 0, 0)
 
     const x = view.panX
     const y = view.panY

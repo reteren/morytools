@@ -7,6 +7,7 @@
 // in Photoshop. Index 0 of `layers` is the bottom layer.
 
 import type { Mask, Rect } from './mask'
+import { composite as compositeLayers } from './composite'
 
 export type Blend =
   | 'normal'
@@ -284,50 +285,7 @@ export class EditorDoc {
 
   /** Visible layers flattened into one document-sized canvas. */
   composite(layers: Layer[] = this.layers): HTMLCanvasElement {
-    const c = newCanvas(this.width, this.height)
-    const g = ctx2d(c)
-    const draw = (l: Layer): void => {
-      if (!l.visible || l.opacity <= 0) return
-      if (l.kind === 'modifier' || l.kind === 'effect') {
-        const filtered = newCanvas(this.width, this.height)
-        const fg = ctx2d(filtered)
-        const source = newCanvas(this.width, this.height)
-        ctx2d(source).drawImage(c, 0, 0)
-        const kind = l.filterKind ?? ''
-        const p = l.filterParams
-        fg.filter = kind === 'blur' || kind === 'gaussianBlur' ? `blur(${Number(p.radius ?? 4)}px)`
-          : kind === 'motionBlur' ? `blur(${Number(p.distance ?? 8)}px)`
-          : kind === 'invert' ? 'invert(1)'
-          : kind === 'desaturate' ? 'grayscale(1)'
-          : kind === 'brightness' ? `brightness(${Number(p.amount ?? 1)})`
-          : kind === 'brightnessContrast' ? `brightness(${1 + Number(p.brightness ?? 0)}) contrast(${1 + Number(p.contrast ?? 0)})`
-          : kind === 'hueSaturation' ? `hue-rotate(${Number(p.hue ?? 0)}deg) saturate(${1 + Number(p.saturation ?? 0)})`
-          : kind === 'sharpen' ? 'contrast(1.12)'
-          : kind === 'addNoise' ? 'contrast(1.08) brightness(1.03)'
-          : kind === 'twirl' || kind === 'spherize' || kind === 'pixelate' || kind === 'posterize' || kind === 'threshold' ? 'contrast(1.1)'
-          : 'none'
-        fg.drawImage(source, 0, 0)
-        g.globalAlpha = l.opacity
-        g.globalCompositeOperation = compositeOp(l.blend)
-        g.drawImage(filtered, 0, 0)
-        return
-      }
-      g.globalAlpha = l.opacity
-      g.globalCompositeOperation = compositeOp(l.blend)
-      if (l.kind === 'group') {
-        const nested = this.composite(l.children)
-        g.drawImage(nested, 0, 0)
-      } else if (l.mask) {
-        const masked = newCanvas(this.width, this.height)
-        const mg = ctx2d(masked)
-        mg.drawImage(l.canvas, l.x, l.y)
-        mg.globalCompositeOperation = 'destination-in'
-        mg.drawImage(l.mask, 0, 0)
-        g.drawImage(masked, 0, 0)
-      } else g.drawImage(l.canvas, l.x, l.y)
-    }
-    for (const l of layers) draw(l)
-    return c
+    return compositeLayers(layers, this.width, this.height)
   }
 }
 
