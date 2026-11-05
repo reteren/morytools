@@ -1797,14 +1797,21 @@
       return
     }
     if (e.key === 'Escape') {
+      // An open drop-down list or context menu closes itself on Esc; the
+      // default is taken so the app does not read it as "back".
+      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu')) {
+        e.preventDefault()
+        return
+      }
+      // Esc never leaves the Editor: it drops what is in progress, then the selection.
+      e.preventDefault()
+      e.stopPropagation()
       if (busy && jobId) cancelJob()
       else if (dialog === 'filter') closeFilter()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
-      else return
-      e.preventDefault()
-      e.stopPropagation()
+      else if (doc?.selection) select(null)
       requestRender()
       return
     }

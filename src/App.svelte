@@ -139,6 +139,8 @@
         navigate({ name: 'settings' })
         break
       case 'back':
+        // A tool that used Esc itself (closed a menu, dropped a selection) keeps the screen.
+        if (e.defaultPrevented) return
         keyNav = true
         if (app.route.name !== 'home') navigate({ name: 'home' })
         break
