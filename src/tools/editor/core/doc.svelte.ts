@@ -46,6 +46,8 @@ export const BLENDS: Blend[] = [
   'luminosity',
 ]
 
+export type LayerKind = 'raster' | 'group' | 'fill' | 'modifier' | 'effect'
+
 export function compositeOp(blend: Blend): GlobalCompositeOperation {
   return blend === 'normal' ? 'source-over' : blend
 }
@@ -72,6 +74,12 @@ export class Layer {
   opacity = $state(1)
   blend = $state<Blend>('normal')
   locked = $state(false)
+  kind = $state<LayerKind>('raster')
+  children = $state<Layer[]>([])
+  fillColor = $state('#000000')
+  mask: HTMLCanvasElement | null = null
+  filterKind = $state<string | null>(null)
+  filterParams = $state<Record<string, number | boolean>>({})
   x = $state(0)
   y = $state(0)
   /** Bumped on every pixel change: thumbnails and the view redraw on it. */
@@ -85,6 +93,21 @@ export class Layer {
     this.ctx = ctx2d(this.canvas)
     this.x = x
     this.y = y
+  }
+
+  static group(name: string): Layer {
+    const l = new Layer(name, 1, 1)
+    l.kind = 'group'
+    return l
+  }
+
+  static fill(name: string, width: number, height: number, color: string): Layer {
+    const l = new Layer(name, width, height)
+    l.kind = 'fill'
+    l.fillColor = color
+    l.ctx.fillStyle = color
+    l.ctx.fillRect(0, 0, width, height)
+    return l
   }
 
   get width(): number {
@@ -139,6 +162,15 @@ export class Layer {
     l.opacity = this.opacity
     l.blend = this.blend
     l.locked = this.locked
+    l.kind = this.kind
+    l.fillColor = this.fillColor
+    l.filterKind = this.filterKind
+    l.filterParams = { ...this.filterParams }
+    l.children = [...this.children]
+    if (this.mask) {
+      l.mask = newCanvas(this.mask.width, this.mask.height)
+      ctx2d(l.mask).drawImage(this.mask, 0, 0)
+    }
     return l
   }
 }
@@ -213,12 +245,16 @@ export class EditorDoc {
   composite(layers: Layer[] = this.layers): HTMLCanvasElement {
     const c = newCanvas(this.width, this.height)
     const g = ctx2d(c)
-    for (const l of layers) {
-      if (!l.visible || l.opacity <= 0) continue
+    const draw = (l: Layer): void => {
+      if (!l.visible || l.opacity <= 0) return
       g.globalAlpha = l.opacity
       g.globalCompositeOperation = compositeOp(l.blend)
-      g.drawImage(l.canvas, l.x, l.y)
+      if (l.kind === 'group') {
+        const nested = this.composite(l.children)
+        g.drawImage(nested, 0, 0)
+      } else g.drawImage(l.canvas, l.x, l.y)
     }
+    for (const l of layers) draw(l)
     return c
   }
 }

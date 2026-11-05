@@ -184,6 +184,26 @@ export function addLayer(doc: EditorDoc, history: History, layer: Layer, at = do
   })
 }
 
+/** Groups the picked top-level layers, preserving their stack order. */
+export function groupPicked(doc: EditorDoc, history: History, name: string): void {
+  const ids = new Set(doc.picked)
+  const picked = doc.layers.filter((l) => ids.has(l.id))
+  if (picked.length === 0) return
+  docEdit(doc, history, () => {
+    const first = doc.layers.findIndex((l) => ids.has(l.id))
+    doc.layers = doc.layers.filter((l) => !ids.has(l.id))
+    const group = Layer.group(name)
+    group.children = picked
+    doc.layers.splice(Math.max(0, first), 0, group)
+    doc.active = Math.max(0, first)
+    doc.picked = [group.id]
+  })
+}
+
+export function addFillLayer(doc: EditorDoc, history: History, name: string, color: string): void {
+  addLayer(doc, history, Layer.fill(name, doc.width, doc.height, color))
+}
+
 export function deleteLayer(doc: EditorDoc, history: History, index = doc.active): void {
   if (doc.layers.length <= 1) return
   docEdit(doc, history, () => {

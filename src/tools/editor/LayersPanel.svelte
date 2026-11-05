@@ -36,6 +36,7 @@
   let menu = $state<{ x: number; y: number } | null>(null)
   let menuNode = $state<HTMLDivElement>()
   let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
+  let fillColor = $state('#808080')
 
   const active = $derived(doc.layers[doc.active])
   /** Top first. */
@@ -239,6 +240,23 @@
       toast(errorText(ipc.asMoryError(error)))
     }
   }
+
+  function newGroup(): void {
+    const selected = doc.pickedLayers()
+    if (selected.length < 1) return
+    act(t('editor.newGroup'), () => ops.groupPicked(doc, history, t('editor.newGroup')))
+  }
+
+  function newFill(): void {
+    act(t('editor.newFill'), () => ops.addFillLayer(doc, history, t('editor.newFill'), fillColor))
+  }
+
+  function newSpecial(kind: 'modifier' | 'effect'): void {
+    const layer = new Layer(kind === 'modifier' ? t('editor.newModifier') : t('editor.newEffect'), doc.width, doc.height)
+    layer.kind = kind
+    layer.filterKind = kind === 'modifier' ? 'brightness' : 'blur'
+    act(kind === 'modifier' ? t('editor.newModifier') : t('editor.newEffect'), () => ops.addLayer(doc, history, layer))
+  }
 </script>
 
 <svelte:window
@@ -347,6 +365,16 @@
       </li>
     {/each}
   </ul>
+
+  <div class="layer-actions" role="toolbar" aria-label={t('editor.layers')}>
+    <button class="btn" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>＋</button>
+    <button class="btn" title={t('editor.newGroupTip')} aria-label={t('editor.newGroupTip')} onclick={newGroup}>▣</button>
+    <button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => newSpecial('modifier')}>◐</button>
+    <button class="btn" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => newSpecial('effect')}>◇</button>
+    <input class="fill-color" type="color" bind:value={fillColor} title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} />
+    <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}>■</button>
+    <span class="future-slot" aria-hidden="true"></span><span class="future-slot" aria-hidden="true"></span>
+  </div>
 
   {#if menu}
     <div bind:this={menuNode} class="ctx-menu iron-frame" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
@@ -486,6 +514,10 @@
   }
 
   .ctx-menu { position: fixed; z-index: 60; }
+  .layer-actions { display: flex; gap: 4px; align-items: center; min-height: 32px; }
+  .layer-actions .btn { width: 30px; padding: 0; }
+  .fill-color { width: 30px; height: 28px; padding: 2px; border: 1px solid var(--steel-0); background: var(--well-0); }
+  .future-slot { width: 30px; height: 28px; border: 1px dashed var(--steel-1); opacity: 0.4; }
   .menu { display: flex; flex-direction: column; min-width: 180px; padding: 3px; }
   .menu button { width: 100%; padding: 5px 9px; border: 0; background: transparent; color: var(--lcd-text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--well-3); color: var(--text-bright); box-shadow: inset 3px 0 0 var(--hazard); }

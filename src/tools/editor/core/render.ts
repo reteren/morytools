@@ -65,13 +65,15 @@ export class Renderer {
     c.globalCompositeOperation = 'source-over'
     c.globalAlpha = 1
     c.clearRect(0, 0, comp.width, comp.height)
-    for (const layer of doc.layers) {
-      if (!layer.visible || layer.opacity <= 0) continue
+    const drawLayer = (layer: Layer): void => {
+      if (!layer.visible || layer.opacity <= 0) return
       const o = override(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
       c.globalAlpha = layer.opacity
       c.globalCompositeOperation = compositeOp(layer.blend)
-      c.drawImage(o.canvas, o.x, o.y)
+      if (layer.kind === 'group') c.drawImage(doc.composite(layer.children), 0, 0)
+      else c.drawImage(o.canvas, o.x, o.y)
     }
+    for (const layer of doc.layers) drawLayer(layer)
 
     const x = view.panX
     const y = view.panY
