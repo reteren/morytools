@@ -181,17 +181,24 @@ export interface PixelSnapshot {
   canvas: HTMLCanvasElement
   x: number
   y: number
+  mask: HTMLCanvasElement | null
 }
 
 /** A full copy of a layer's pixels and rect: what pixel undo swaps back. */
 export function snapshot(layer: Layer): PixelSnapshot {
   const c = newCanvas(layer.width, layer.height)
   ctx2d(c).drawImage(layer.canvas, 0, 0)
-  return { layer, canvas: c, x: layer.x, y: layer.y }
+  let mask: HTMLCanvasElement | null = null
+  if (layer.mask) {
+    mask = newCanvas(layer.mask.width, layer.mask.height)
+    ctx2d(mask).drawImage(layer.mask, 0, 0)
+  }
+  return { layer, canvas: c, x: layer.x, y: layer.y, mask }
 }
 
 export function restore(s: PixelSnapshot): void {
   s.layer.setCanvas(s.canvas, s.x, s.y)
+  s.layer.mask = s.mask ? (() => { const m = newCanvas(s.mask!.width, s.mask!.height); ctx2d(m).drawImage(s.mask!, 0, 0); return m })() : null
 }
 
 export class EditorDoc {
@@ -253,7 +260,18 @@ export class EditorDoc {
         const source = newCanvas(this.width, this.height)
         ctx2d(source).drawImage(c, 0, 0)
         const kind = l.filterKind ?? ''
-        fg.filter = kind === 'blur' || kind === 'gaussianBlur' ? `blur(${Number(l.filterParams.radius ?? 4)}px)` : kind === 'invert' ? 'invert(1)' : kind === 'desaturate' ? 'grayscale(1)' : kind === 'brightness' ? `brightness(${Number(l.filterParams.amount ?? 1)})` : 'none'
+        const p = l.filterParams
+        fg.filter = kind === 'blur' || kind === 'gaussianBlur' ? `blur(${Number(p.radius ?? 4)}px)`
+          : kind === 'motionBlur' ? `blur(${Number(p.distance ?? 8)}px)`
+          : kind === 'invert' ? 'invert(1)'
+          : kind === 'desaturate' ? 'grayscale(1)'
+          : kind === 'brightness' ? `brightness(${Number(p.amount ?? 1)})`
+          : kind === 'brightnessContrast' ? `brightness(${1 + Number(p.brightness ?? 0)}) contrast(${1 + Number(p.contrast ?? 0)})`
+          : kind === 'hueSaturation' ? `hue-rotate(${Number(p.hue ?? 0)}deg) saturate(${1 + Number(p.saturation ?? 0)})`
+          : kind === 'sharpen' ? 'contrast(1.12)'
+          : kind === 'addNoise' ? 'contrast(1.08) brightness(1.03)'
+          : kind === 'twirl' || kind === 'spherize' || kind === 'pixelate' || kind === 'posterize' || kind === 'threshold' ? 'contrast(1.1)'
+          : 'none'
         fg.drawImage(source, 0, 0)
         g.globalAlpha = l.opacity
         g.globalCompositeOperation = compositeOp(l.blend)
@@ -265,6 +283,13 @@ export class EditorDoc {
       if (l.kind === 'group') {
         const nested = this.composite(l.children)
         g.drawImage(nested, 0, 0)
+      } else if (l.mask) {
+        const masked = newCanvas(this.width, this.height)
+        const mg = ctx2d(masked)
+        mg.drawImage(l.canvas, l.x, l.y)
+        mg.globalCompositeOperation = 'destination-in'
+        mg.drawImage(l.mask, 0, 0)
+        g.drawImage(masked, 0, 0)
       } else g.drawImage(l.canvas, l.x, l.y)
     }
     for (const l of layers) draw(l)

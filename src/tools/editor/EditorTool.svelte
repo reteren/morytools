@@ -1912,6 +1912,12 @@
       case 'eraser': {
         const l = paintable()
         if (!l) return
+        if (tool === 'eraser' && l.kind !== 'raster') {
+          l.mask ??= newCanvas(doc.width, doc.height)
+          const mg = ctx2d(l.mask)
+          mg.fillStyle = '#fff'
+          mg.fillRect(0, 0, doc.width, doc.height)
+        }
         const s = new Stroke(tool as StrokeKind, l, options, primary, doc.width, doc.height)
         const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 1
         if (e.shiftKey && lastPaint) s.to({ ...lastPaint, pressure })
@@ -2285,7 +2291,9 @@
         if (g.stroke.dirty()) {
           ops.pixelEdit(doc, history, l, () => {
             l.cover(doc!.bounds())
-            g.stroke.apply(l.ctx, l.x, l.y, clip)
+            const target = l.kind !== 'raster' && l.mask ? ctx2d(l.mask) : l.ctx
+            g.stroke.apply(target, l.x, l.y, clip)
+            if (l.kind !== 'raster') l.touch()
           })
           stepDone()
         }
