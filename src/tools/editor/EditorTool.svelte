@@ -204,7 +204,21 @@
     | { kind: 'stroke'; id: number; stroke: Stroke; scratch: HTMLCanvasElement }
     | { kind: 'rect'; id: number; tool: 'marquee' | 'ellipse' | 'shape' | 'gradient' | 'crop'; x0: number; y0: number; x1: number; y1: number; mode: CombineMode }
     | { kind: 'lasso'; id: number; points: { x: number; y: number }[]; mode: CombineMode }
-    | { kind: 'move'; id: number; layer: Layer; x0: number; y0: number; dx: number; dy: number; float: HTMLCanvasElement | null; clip: HTMLCanvasElement | null }
+    | {
+        kind: 'move'
+        id: number
+        layer: Layer
+        x0: number
+        y0: number
+        dx: number
+        dy: number
+        float: HTMLCanvasElement | null
+        clip: HTMLCanvasElement | null
+        /** Reused every frame while selected pixels are dragged. */
+        scratch: HTMLCanvasElement | null
+        /** Whole layers dragged together (the picked ones); empty when pixels are lifted. */
+        layers: Layer[]
+      }
     | { kind: 'pick'; id: number; secondary: boolean }
     | {
         kind: 'retouch'
@@ -393,10 +407,12 @@
           c.drawImage(x.source, x.state.box.x, x.state.box.y)
           return { canvas: s, x: 0, y: 0 }
         }
+        if (g?.kind === 'move' && !g.float && g.layers.includes(layer)) return { canvas: layer.canvas, x: layer.x + g.dx, y: layer.y + g.dy }
         if (g?.kind === 'move' && g.layer === layer) {
-          if (!g.float) return { canvas: layer.canvas, x: layer.x + g.dx, y: layer.y + g.dy }
-          const s = newCanvas(doc!.width, doc!.height)
+          if (!g.float || !g.scratch) return { canvas: layer.canvas, x: layer.x + g.dx, y: layer.y + g.dy }
+          const s = g.scratch
           const c = ctx2d(s)
+          c.clearRect(0, 0, s.width, s.height)
           c.drawImage(layer.canvas, layer.x, layer.y)
           if (g.clip) {
             // The lifted pixels leave a hole until they are dropped.
@@ -531,6 +547,9 @@
       ctx.lineTo(cx, cy + 7)
       ctx.stroke()
     }
+    // While a layer is dragged the system cursor is hidden and this one is
+    // drawn in the same frame as the pixels, so the two move together.
+    if (g?.kind === 'move' && cursor) drawMoveCursor(ctx, sx(cursor.x), sy(cursor.y))
     // Brush outline under the pointer.
     if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser' || isRetouch) && !space && !xform) {
       const r = (cursorSize * view.zoom) / 2
@@ -546,6 +565,33 @@
         ctx.stroke()
       }
     }
+    ctx.restore()
+  }
+
+  /** The four-arrow move cursor, white with a dark edge, centred on (x, y). */
+  function drawMoveCursor(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    const arm = 9
+    const head = 3.5
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const ex = x + dx * arm
+      const ey = y + dy * arm
+      ctx.moveTo(x, y)
+      ctx.lineTo(ex, ey)
+      ctx.moveTo(ex - dx * head + dy * head, ey - dy * head + dx * head)
+      ctx.lineTo(ex, ey)
+      ctx.lineTo(ex - dx * head - dy * head, ey - dy * head - dx * head)
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)'
+    ctx.lineWidth = 3.5
+    ctx.stroke()
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
     ctx.restore()
   }
 
@@ -1467,7 +1513,8 @@
           g.globalCompositeOperation = 'destination-in'
           g.drawImage(clip, 0, 0)
         }
-        gesture = { kind: 'move', id, layer: l, x0: p.x, y0: p.y, dx: 0, dy: 0, float, clip }
+        const layers = float ? [] : doc.pickedLayers().filter((x) => !x.locked)
+        gesture = { kind: 'move', id, layer: l, x0: p.x, y0: p.y, dx: 0, dy: 0, float, clip, scratch: float ? newCanvas(doc.width, doc.height) : null, layers }
         return
       }
       case 'text':
@@ -1755,7 +1802,7 @@
     if (g.dx === 0 && g.dy === 0) return
     const clip = g.clip
     if (!g.float || !clip || !doc.selection) {
-      ops.moveLayerBy(doc, history, g.layer, g.dx, g.dy)
+      ops.moveLayersBy(doc, history, g.layers.length > 0 ? g.layers : [g.layer], g.dx, g.dy)
       stepDone()
       return
     }
@@ -1937,7 +1984,8 @@
       const step = e.shiftKey ? 10 : 1
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-      ops.moveLayerBy(doc, history, doc.layer, dx, dy, `nudge:${doc.layer.id}`)
+      const layers = doc.pickedLayers().filter((l) => !l.locked)
+      ops.moveLayersBy(doc, history, layers, dx, dy, `nudge:${layers.map((l) => l.id).join(',')}`)
       stepDone()
     } else if (k === '[' || k === ']') {
       const o = isRetouch ? retouch : options
@@ -2270,6 +2318,7 @@
       class:panning={space || tool === 'hand' || gesture?.kind === 'pan'}
       class:cross={tool !== 'move' && tool !== 'hand' && tool !== 'zoom' && !space}
       class:zoom={tool === 'zoom'}
+      class:dragging={gesture?.kind === 'move'}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}
@@ -2605,6 +2654,10 @@
     display: flex;
     gap: 2px;
     padding: 2px;
+  }
+
+  .screen.dragging {
+    cursor: none;
   }
 
   .busy {
