@@ -102,8 +102,10 @@
     return { update: draw }
   }
 
-  function act(fn: () => void): void {
+  /** One undo step named `label` (the History panel shows it). */
+  function act(label: string, fn: () => void): void {
     beforeChange()
+    history.label = label
     fn()
     onChange()
   }
@@ -111,7 +113,7 @@
   function rename(layer: Layer, name: string): void {
     renaming = null
     const n = name.trim()
-    if (n) act(() => ops.setLayerProp(doc, history, layer, 'name', n))
+    if (n) act(t('editor.history.rename'), () => ops.setLayerProp(doc, history, layer, 'name', n))
   }
 
   function select(index: number, ctrl: boolean, shift: boolean): void {
@@ -160,7 +162,7 @@
       const visualFrom = doc.layers.length - 1 - from
       const visualTo = dropSlot > visualFrom ? dropSlot - 1 : dropSlot
       const to = doc.layers.length - 1 - visualTo
-      if (from >= 0 && to !== from) act(() => ops.moveLayer(doc, history, from, to))
+      if (from >= 0 && to !== from) act(t('editor.history.order'), () => ops.moveLayer(doc, history, from, to))
     }
     press = null
     dragging = null
@@ -197,7 +199,7 @@
     const layer = preview?.layer ?? active
     if (!layer) return
     previewBlend(null)
-    act(() => ops.setLayerProp(doc, history, layer, 'blend', value, false))
+    act(t('editor.history.blend'), () => ops.setLayerProp(doc, history, layer, 'blend', value, false))
   }
 
   function openMenu(e: MouseEvent, index: number): void {
@@ -208,9 +210,9 @@
     menu = { x: Math.max(0, Math.min(e.clientX, window.innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, window.innerHeight - 212)) }
   }
 
-  function menuAction(action: () => void): void {
+  function menuAction(label: string, action: () => void): void {
     menu = null
-    act(action)
+    act(label, action)
   }
 
   async function exportLayer(): Promise<void> {
@@ -268,7 +270,7 @@
           min="0"
           max="100"
           value={Math.round(active.opacity * 100)}
-          oninput={(e) => act(() => ops.setLayerProp(doc, history, active, 'opacity', Number(e.currentTarget.value) / 100))}
+          oninput={(e) => act(t('editor.history.opacity'), () => ops.setLayerProp(doc, history, active, 'opacity', Number(e.currentTarget.value) / 100))}
         />
         <span class="pct">{Math.round(active.opacity * 100)}%</span>
       </label>
@@ -301,7 +303,7 @@
           title={t('editor.toggleVisible')}
           onclick={(e) => {
             e.stopPropagation()
-            act(() => ops.setLayerProp(doc, history, layer, 'visible', !layer.visible))
+            act(t('editor.history.visibility'), () => ops.setLayerProp(doc, history, layer, 'visible', !layer.visible))
           }}
         >
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -335,7 +337,7 @@
           title={t('editor.toggleLock')}
           onclick={(e) => {
             e.stopPropagation()
-            act(() => ops.setLayerProp(doc, history, layer, 'locked', !layer.locked))
+            act(t('editor.history.lock'), () => ops.setLayerProp(doc, history, layer, 'locked', !layer.locked))
           }}
         >
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
@@ -349,12 +351,12 @@
   {#if menu}
     <div bind:this={menuNode} class="ctx-menu iron-frame" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
       <div class="menu well" role="menu" aria-label={t('editor.layers')}>
-        <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => menuAction(() => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
-        <button role="menuitem" onclick={() => menuAction(() => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
-        <button role="menuitem" onclick={() => menuAction(() => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
+        <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => menuAction(t('editor.context.merge'), () => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
+        <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
+        <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
         <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
-        <button role="menuitem" onclick={() => menuAction(() => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
+        <button role="menuitem" onclick={() => menuAction(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
       </div>
     </div>
   {/if}

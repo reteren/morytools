@@ -322,6 +322,22 @@
     requestRender()
   }
 
+  /** Runs `fn` with its History steps named `label`, then gives the outer name back. */
+  function labeled<T>(label: string, fn: () => T): T {
+    const outer = history.label
+    history.label = label
+    try {
+      return fn()
+    } finally {
+      history.label = outer
+    }
+  }
+
+  /** A menu item's name as a History step: without the dots of a dialog. */
+  function stepName(label: string): string {
+    return label.replace(/…$/, '')
+  }
+
   function token(name: string, fallback: string): string {
     if (!stage) return fallback
     return getComputedStyle(stage).getPropertyValue(name).trim() || fallback
@@ -813,6 +829,7 @@
           l.ctx.drawImage(img, 0, 0)
           // A pasted or dropped picture drops the selection (author, 2026-11-05).
           commitPending()
+          history.label = t('editor.history.addPicture')
           ops.addLayer(doc, history, l, undefined, true)
           stepDone()
         }
@@ -897,6 +914,7 @@
         setDoc(d)
       } else {
         const d = doc
+        history.label = t('editor.history.addPicture')
         ops.docEdit(d, history, () => {
           d.layers.splice(d.active + 1, 0, ...layers)
           d.active += layers.length
@@ -1150,6 +1168,7 @@
   }
 
   function deletePicked(): void {
+    history.label = t('editor.menu.deleteLayer')
     if (!doc) return
     commitPending()
     const ids = doc.pickedLayers().map((l) => l.id)
@@ -1165,6 +1184,7 @@
   }
 
   function select(mask: Mask | null): void {
+    if (!mask && history.label !== t('editor.menu.deselect')) return labeled(t('editor.menu.deselect'), () => select(null))
     if (!doc) return
     ops.setSelection(doc, history, mask && !isEmpty(mask) ? mask : null)
     stepDone()
@@ -1176,6 +1196,7 @@
   }
 
   function modifySelection(kind: 'feather' | 'grow' | 'shrink', amount: number): void {
+    history.label = stepName(t(`editor.menu.${kind}`))
     dialog = null
     const m = doc?.selection
     if (!m || amount <= 0) return
@@ -1183,6 +1204,7 @@
   }
 
   function applyCrop(): void {
+    history.label = t('editor.tool.crop')
     const r = cropRect
     cropRect = null
     if (!doc || !r) return
@@ -1235,6 +1257,7 @@
   let dlgBase: Rect | null = null
 
   function imageSize(): void {
+    history.label = stepName(t('editor.menu.imageSize'))
     dialog = null
     const base = dlgBase
     if (!doc || !base) return
@@ -1245,6 +1268,7 @@
   }
 
   function canvasSize(): void {
+    history.label = stepName(t('editor.menu.canvasSize'))
     dialog = null
     if (!doc) return
     const w = Math.max(1, Math.round(dlgWidth))
@@ -1295,6 +1319,33 @@
     if (gesture) return
     if (xform) return redoTransformStep()
     if (!history.redo()) return
+    stepDone()
+  }
+
+  // ---- History panel ---------------------------------------------------------------
+  // Photoshop's History (author, 2026-11-05): the arrow at the top right of the side
+  // panel flies it out. The first row is the document as opened; a click on a row
+  // goes back (or forward) to the state after that step. Undone steps stay greyed
+  // until a new step replaces them.
+
+  let historyOpen = $state(false)
+
+  const historyRows = $derived.by(() => {
+    void steps
+    void history
+    return history.steps.map((s) => {
+      const label = s.label ?? t('editor.history.edit')
+      const icon = TOOLS.find((tl) => t(`editor.tool.${tl.id}`) === label)?.icon ?? HISTORY_STEP_ICON
+      return { label, icon }
+    })
+  })
+  const historyAt = $derived((void steps, history.position))
+
+  function goToStep(position: number): void {
+    if (gesture) return
+    commitPending()
+    if (xform) return
+    history.goTo(Math.min(position, history.steps.length))
     stepDone()
   }
 
@@ -1503,6 +1554,7 @@
         filterInput = null
       }
     }
+    history.label = t(`editor.filter.${def.kind}`)
     ops.docEdit(d, history, () => {
       for (const [layer, r] of results) {
         const n = layer.clone(layer.name)
@@ -1586,6 +1638,10 @@
   }
 
   function commitText(): void {
+    labeled(t('editor.tool.text'), commitTextNow)
+  }
+
+  function commitTextNow(): void {
     const te = textEdit
     textEdit = null
     fontPreview = null
@@ -1679,6 +1735,7 @@
       return
     }
     const p = toDoc(e)
+    history.label = t(`editor.tool.${tool}`)
     screen.setPointerCapture(e.pointerId)
     const id = e.pointerId
     if (e.button === 1 || space || tool === 'hand') {
@@ -1990,6 +2047,10 @@
   }
 
   function commitTransform(): void {
+    labeled(t('editor.menu.transform'), commitTransformNow)
+  }
+
+  function commitTransformNow(): void {
     const x = xform
     xform = null
     if (!doc || !x) return
@@ -2235,7 +2296,17 @@
     requestRender()
   }
 
+  /** The menu item a shortcut stands for, as a History step name. */
+  function keyStepName(e: KeyboardEvent): string | null {
+    const name = e.key === 'Delete' ? 'Del' : e.key === 'Backspace' ? 'Backspace' : shortcutKey(e).toUpperCase()
+    const combo = [(e.ctrlKey || e.metaKey) && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt', name].filter(Boolean).join('+')
+    for (const m of menus) for (const item of m.items) if (item.key === combo) return stepName(item.label)
+    return null
+  }
+
   function onKey(e: KeyboardEvent): void {
+    // Every key starts a new user action: steps it makes get its name or none.
+    history.label = keyStepName(e)
     if (!onScreen() || e.defaultPrevented) return
     // Alt alone is taken: a bare Alt press and release left unhandled puts the
     // window into Windows menu mode, which swallows the wheel until the mouse
@@ -2362,6 +2433,7 @@
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
       const layers = doc.pickedLayers().filter((l) => !l.locked)
+      history.label = t('editor.tool.move')
       ops.moveLayersBy(doc, history, layers, dx, dy, `nudge:${layers.map((l) => l.id).join(',')}`)
       stepDone()
     } else if (k === '[' || k === ']') {
@@ -2544,7 +2616,7 @@
   const textFace = $derived(textEdit ? fontSpec(fontPreview ?? textEdit.font, textEdit.size * view.zoom) : '')
 </script>
 
-<svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onpointerdown={(e) => {
+<svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onpointerdowncapture={() => (history.label = null)} onpointerdown={(e) => {
   const target = e.target as HTMLElement
   if (menu && !target.closest('.menubar')) menu = null
   // A press anywhere but the text box, its tool options or the canvas (which handles it) places the text.
@@ -2590,6 +2662,7 @@
                 <li class:sep={item.sep}>
                   <button class="item" disabled={item.disabled} onclick={() => {
                     menu = null
+                    history.label = stepName(item.label)
                     item.run()
                   }}>
                     <span>{item.label}</span>{#if item.key}<span class="muted key">{item.key}</span>{/if}
@@ -2811,6 +2884,25 @@
         </div>
       </div>
     {/if}
+    {#if doc && historyOpen}
+      <section class="history iron-frame" aria-label={t('editor.history.title')}>
+        <h3 class="stamp">{t('editor.history.title')}</h3>
+        <ol class="well history-list">
+          <li>
+            <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
+              <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
+            </button>
+          </li>
+          {#each historyRows as row, i (i)}
+            <li>
+              <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
+                <Icon d={row.icon} size={16} /><span>{row.label}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      </section>
+    {/if}
     {#if busy}
       <div class="busy plate"><SawSpinner />{busy}{#if jobId}<button class="btn ghost" onclick={cancelJob}>{t('action.cancel')}</button>{/if}</div>
     {/if}
@@ -2823,6 +2915,13 @@
 
   <!-- colors and layers -->
   <aside class="side plate rusted beam-l">
+    {#if doc}
+      <div class="dock-bar">
+        <button class="btn ghost flyout-btn" aria-expanded={historyOpen} title={t('editor.history.title')} aria-label={t('editor.history.title')} onclick={() => (historyOpen = !historyOpen)}>
+          <Icon d={FLYOUT_ICON} size={14} />
+        </button>
+      </div>
+    {/if}
     <div class="color">
       {#if editing === 'primary'}
         <ColorField bind:color={primary} />
@@ -3288,6 +3387,84 @@
 
   .color {
     flex: none;
+  }
+
+  /* The strip at the top of the side panel; its arrow flies the History out. */
+  .dock-bar {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+    margin: -4px -4px -6px 0;
+  }
+
+  .flyout-btn {
+    width: 22px;
+    height: 18px;
+    padding: 0;
+  }
+
+  .flyout-btn[aria-expanded='true'] :global(svg) {
+    transform: scaleX(-1);
+  }
+
+  /* Flies out at the right edge of the canvas, next to the side panel, as in Photoshop. */
+  .history {
+    position: absolute;
+    top: 8px;
+    right: 22px;
+    bottom: 30px;
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 240px;
+    padding: 8px;
+  }
+
+  .history h3 {
+    margin: 0;
+  }
+
+  .history-list {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 2px;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  .history-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 6px;
+    border: 0;
+    background: none;
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .history-row:hover {
+    background: var(--surface-3);
+  }
+
+  .history-row[aria-current='step'] {
+    background: var(--surface-4);
+  }
+
+  .history-row.undone {
+    color: var(--text-3);
+  }
+
+  .history-row span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .scrim {
