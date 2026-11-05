@@ -420,6 +420,21 @@ fieldset.engraved legend {
   text-shadow: var(--stamp-shadow);
 }
 
+/* ---- iron frame -----------------------------------------------------------
+   A pop-up list (menu, context menu) held in a thin raised steel frame: the
+   frame is the plate, the list inside it is a sunken well.
+   <div class="iron-frame"><ul class="well">…</ul></div> */
+
+.iron-frame {
+  padding: 4px;
+  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  box-shadow: var(--raised), var(--shadow-2);
+}
+
+.iron-frame > .well {
+  margin: 0;
+}
+
 /* ---- buttons ----------------------------------------------------------- */
 
 .btn {

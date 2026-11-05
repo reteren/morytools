@@ -2058,7 +2058,7 @@
             {t(`editor.menu.${m.id}`)}
           </button>
           {#if menu === m.id}
-            <ul class="menu well">
+            <div class="menu iron-frame"><ul class="well menu-list">
               {#each m.items as item (item.label)}
                 <li class:sep={item.sep}>
                   <button class="item" disabled={item.disabled} onclick={() => {
@@ -2069,7 +2069,7 @@
                   </button>
                 </li>
               {/each}
-            </ul>
+            </ul></div>
           {/if}
         </div>
       {/each}
@@ -2331,9 +2331,11 @@
     left: 0;
     min-width: 240px;
     margin: 2px 0 0;
+  }
+
+  .menu-list {
     padding: 4px;
     list-style: none;
-    box-shadow: var(--shadow-2);
   }
 
   .item {
