@@ -218,6 +218,10 @@ fn record<'a>(r: &mut Reader<'a>) -> MoryResult<Record<'a>> {
             y,
             locked,
             file: String::new(),
+            kind: "raster".into(),
+            params: serde_json::Value::Null,
+            children: vec![],
+            mask: None,
         },
         width,
         height,
@@ -559,6 +563,10 @@ pub fn open_psd(
                 y: 0,
                 locked: false,
                 file: String::new(),
+                kind: "raster".into(),
+                params: serde_json::Value::Null,
+                children: vec![],
+                mask: None,
             };
             stage_layer(out_dir, &mut manifest, &mut paths, layer, &image)?;
         }
@@ -857,7 +865,7 @@ pub fn save_psd(
 ) -> MoryResult<()> {
     ctx.check()?;
     dimensions(manifest.width, manifest.height)?;
-    if manifest.version != 1
+    if !(1..=2).contains(&manifest.version)
         || manifest.layers.len() != layer_pngs.len()
         || manifest.layers.len() > MAX_LAYERS
     {
@@ -993,6 +1001,10 @@ mod tests {
             y,
             locked: false,
             file: String::new(),
+            kind: "raster".into(),
+            params: serde_json::Value::Null,
+            children: vec![],
+            mask: None,
         }
     }
 

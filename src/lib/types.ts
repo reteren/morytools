@@ -819,6 +819,10 @@ export interface ProjectLayer {
   y: number
   locked: boolean
   file: string
+  kind?: 'raster' | 'group' | 'fill' | 'modifier' | 'effect' | string
+  params?: Record<string, unknown>
+  children?: ProjectLayer[]
+  mask?: string | null
 }
 
 export interface ProjectManifest {

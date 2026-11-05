@@ -38,10 +38,20 @@ pub struct ProjectLayer {
     pub y: i32,
     pub locked: bool,
     pub file: String,
+    /// Layer tree metadata introduced in manifest version 2. Empty for v1 raster layers.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+    #[serde(default)]
+    pub children: Vec<ProjectLayer>,
+    /// Optional document-sized grayscale mask stored as a PNG entry.
+    #[serde(default)]
+    pub mask: Option<String>,
 }
 
 fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
-    if manifest.version != 1 {
+    if !(1..=2).contains(&manifest.version) {
         return Err(invalid("unsupported editor project version"));
     }
     if manifest.width == 0
@@ -53,9 +63,15 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
     if manifest.layers.len() > MAX_LAYERS {
         return Err(invalid("project exceeds 256 layers"));
     }
-    for layer in &manifest.layers {
+    fn validate_layer(layer: &ProjectLayer, depth: usize) -> MoryResult<()> {
+        if depth > 64 {
+            return Err(invalid("project layer tree is too deep"));
+        }
         if !layer.opacity.is_finite() || !(0.0..=1.0).contains(&layer.opacity) || layer.name.len() > 4096 {
             return Err(invalid("invalid layer opacity or name"));
+        }
+        if !matches!(layer.kind.as_str(), "" | "raster" | "group" | "fill" | "modifier" | "effect") {
+            return Err(invalid("unknown project layer kind"));
         }
         if !matches!(
             layer.blend.as_str(),
@@ -78,6 +94,13 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
         ) {
             return Err(invalid("unknown layer blend mode"));
         }
+        for child in &layer.children {
+            validate_layer(child, depth + 1)?;
+        }
+        Ok(())
+    }
+    for layer in &manifest.layers {
+        validate_layer(layer, 0)?;
     }
     Ok(())
 }
@@ -251,6 +274,10 @@ mod tests {
                 y: 5,
                 locked: true,
                 file: String::new(),
+                kind: "raster".into(),
+                params: serde_json::Value::Null,
+                children: vec![],
+                mask: None,
             }],
         }
     }
@@ -288,7 +315,7 @@ mod tests {
             assert!(!dir.path().join("out").exists());
         }
         let mut m = manifest();
-        m.version = 2;
+        m.version = 3;
         assert!(validate(&m).is_err());
         m.version = 1;
         m.layers[0].opacity = f32::NAN;

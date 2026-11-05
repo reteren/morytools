@@ -973,6 +973,13 @@
       l.opacity = meta.opacity
       l.blend = (BLENDS as string[]).includes(meta.blend) ? (meta.blend as Blend) : 'normal'
       l.locked = meta.locked
+      if (meta.kind) l.kind = meta.kind as Layer['kind']
+      const params = meta.params ?? {}
+      if (l.kind === 'fill' && typeof params.fillColor === 'string') l.fillColor = params.fillColor
+      if ((l.kind === 'modifier' || l.kind === 'effect') && typeof params.filterKind === 'string') {
+        l.filterKind = params.filterKind
+        l.filterParams = (params.filterParams as Record<string, number | boolean>) ?? {}
+      }
       layers.push(l)
     }
     return layers
@@ -1107,9 +1114,21 @@
     const layers: ProjectLayer[] = []
     for (const l of d.layers) {
       files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
-      layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: l.x, y: l.y, locked: l.locked, file: '' })
+      layers.push({
+        name: l.name,
+        visible: l.visible,
+        opacity: l.opacity,
+        blend: l.blend,
+        x: l.x,
+        y: l.y,
+        locked: l.locked,
+        file: '',
+        kind: l.kind,
+        params: l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: l.filterParams } : {},
+        children: l.children.map((child) => ({ name: child.name, visible: child.visible, opacity: child.opacity, blend: child.blend, x: child.x, y: child.y, locked: child.locked, file: '', kind: child.kind, params: {} })),
+      })
     }
-    return { manifest: { version: 1, width: d.width, height: d.height, layers }, files }
+    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files }
   }
 
   async function savePsd(dest: string): Promise<void> {
