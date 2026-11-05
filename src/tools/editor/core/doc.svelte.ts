@@ -138,6 +138,7 @@ export class Layer {
     l.visible = this.visible
     l.opacity = this.opacity
     l.blend = this.blend
+    l.locked = this.locked
     return l
   }
 }
@@ -166,6 +167,8 @@ export class EditorDoc {
   height = $state(1)
   layers = $state<Layer[]>([])
   active = $state(0)
+  /** Layer IDs picked in the stack. The active layer is always included. */
+  picked = $state<number[]>([])
   /** Document-sized coverage mask, or null: everything. */
   selection = $state.raw<Mask | null>(null)
   /** Bumped by anything that changes what the view shows. */
@@ -184,6 +187,17 @@ export class EditorDoc {
 
   get layer(): Layer | undefined {
     return this.layers[this.active]
+  }
+
+  pickedLayers(): Layer[] {
+    const ids = new Set(this.picked)
+    const active = this.layer
+    if (active) ids.add(active.id)
+    return this.layers.filter((layer) => ids.has(layer.id))
+  }
+
+  reconcilePicked(): void {
+    this.picked = this.pickedLayers().map((layer) => layer.id)
   }
 
   changed(): void {
@@ -207,4 +221,8 @@ export class EditorDoc {
     }
     return c
   }
+}
+
+export function pickedLayers(doc: EditorDoc): Layer[] {
+  return doc.pickedLayers()
 }

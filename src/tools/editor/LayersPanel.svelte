@@ -1,22 +1,30 @@
 <!--
   The Layers panel: top layer first, as in Photoshop. Eye, thumbnail, name
   (double-click to rename), lock; opacity and blend mode of the active layer
-  above the list; new / duplicate / merge down / delete below it. Every
+  above the list; stack actions in the row context menu. Every
   change is one undo step (core/ops.ts).
 -->
 <script lang="ts">
+  import { ask } from '@tauri-apps/plugin-dialog'
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import type { History } from '../../lib/history'
-  import { t } from '../../lib/i18n/index.svelte'
-  import { BLENDS, ctx2d, Layer, type Blend, type EditorDoc } from './core/doc.svelte'
+  import { errorText, t } from '../../lib/i18n/index.svelte'
+  import * as ipc from '../../lib/ipc'
+  import { toast } from '../../lib/stores/app.svelte'
+  import { BLENDS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
 
   let { doc, history, onChange }: { doc: EditorDoc; history: History; onChange: () => void } = $props()
 
   const THUMB = 36
   let renaming = $state<number | null>(null)
-  let dragFrom = $state<number | null>(null)
-  let dropAt = $state<number | null>(null)
+  let anchorId = $state<number | null>(null)
+  let press: { id: number; y: number; pointerId: number } | null = null
+  let dragging = $state<number | null>(null)
+  let dropSlot = $state<number | null>(null)
+  let menu = $state<{ x: number; y: number } | null>(null)
+  let menuNode = $state<HTMLDivElement>()
+  let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
 
   const active = $derived(doc.layers[doc.active])
   /** Top first. */
@@ -54,16 +62,137 @@
     if (n) act(() => ops.setLayerProp(doc, history, layer, 'name', n))
   }
 
-  function onDrop(): void {
-    if (dragFrom !== null && dropAt !== null && dragFrom !== dropAt) {
-      const from = dragFrom
-      const to = dropAt
-      act(() => ops.moveLayer(doc, history, from, to))
+  function select(index: number, ctrl: boolean, shift: boolean): void {
+    const layer = doc.layers[index]
+    if (!layer) return
+    if (shift && anchorId !== null) {
+      const anchor = doc.layers.findIndex((item) => item.id === anchorId)
+      if (anchor >= 0) {
+        doc.picked = doc.layers.slice(Math.min(index, anchor), Math.max(index, anchor) + 1).map((item) => item.id)
+        doc.active = index
+        return
+      }
     }
-    dragFrom = null
-    dropAt = null
+    if (ctrl) {
+      const current = doc.picked.length > 0 ? doc.picked : (doc.layer ? [doc.layer.id] : [])
+      if (current.includes(layer.id) && current.length > 1) {
+        doc.picked = current.filter((id) => id !== layer.id)
+        const remaining = doc.layers.findIndex((item) => item.id === doc.picked.at(-1))
+        doc.active = remaining >= 0 ? remaining : index
+      } else {
+        doc.picked = [...new Set([...current, layer.id])]
+        doc.active = index
+      }
+    } else {
+      doc.active = index
+      doc.picked = [layer.id]
+    }
+    anchorId = layer.id
+  }
+
+  function pointerMove(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointerId) return
+    if (dragging === null && Math.abs(e.clientY - press.y) < 5) return
+    dragging = press.id
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-layer-id]')
+    if (!hit || !hit.closest('.layers')) { dropSlot = null; return }
+    const visualIndex = rows.findIndex(({ layer }) => layer.id === Number(hit.dataset.layerId))
+    const bounds = hit.getBoundingClientRect()
+    dropSlot = visualIndex + (e.clientY >= bounds.top + bounds.height / 2 ? 1 : 0)
+  }
+
+  function pointerUp(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointerId) return
+    if (dragging !== null && dropSlot !== null) {
+      const from = doc.layers.findIndex((layer) => layer.id === dragging)
+      const visualFrom = doc.layers.length - 1 - from
+      const visualTo = dropSlot > visualFrom ? dropSlot - 1 : dropSlot
+      const to = doc.layers.length - 1 - visualTo
+      if (from >= 0 && to !== from) act(() => ops.moveLayer(doc, history, from, to))
+    }
+    press = null
+    dragging = null
+    dropSlot = null
+  }
+
+  function pointerCancel(e: PointerEvent): void {
+    if (!press || e.pointerId !== press.pointerId) return
+    press = null
+    dragging = null
+    dropSlot = null
+  }
+
+  function previewBlend(value: Blend | null): void {
+    if (value === null) {
+      if (preview) {
+        preview.layer.blend = preview.original
+        doc.rev++
+        doc.dirty = preview.dirty
+      }
+      preview = null
+      return
+    }
+    if (!preview || preview.layer !== active) {
+      previewBlend(null)
+      if (!active) return
+      preview = { layer: active, original: active.blend, dirty: doc.dirty }
+    }
+    preview.layer.blend = value
+    doc.rev++
+  }
+
+  function commitBlend(value: Blend): void {
+    const layer = preview?.layer ?? active
+    if (!layer) return
+    previewBlend(null)
+    act(() => ops.setLayerProp(doc, history, layer, 'blend', value, false))
+  }
+
+  function openMenu(e: MouseEvent, index: number): void {
+    e.preventDefault()
+    const layer = doc.layers[index]
+    if (!layer) return
+    if (!doc.picked.includes(layer.id)) select(index, false, false)
+    menu = { x: Math.max(0, Math.min(e.clientX, window.innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, window.innerHeight - 212)) }
+  }
+
+  function menuAction(action: () => void): void {
+    menu = null
+    act(action)
+  }
+
+  async function exportLayer(): Promise<void> {
+    menu = null
+    const layer = active
+    if (!layer) return
+    const canvas = newCanvas(doc.width, doc.height)
+    const g = ctx2d(canvas)
+    g.globalAlpha = layer.opacity
+    g.drawImage(layer.canvas, layer.x, layer.y)
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('toBlob failed')), 'image/png'))
+      const staged = await ipc.editorPutPng(blob, `${layer.name}.png`)
+      const args = { staged, source: null, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
+      let result = await ipc.saveResult(args)
+      if (result.kind === 'exists') {
+        const overwrite = await ask(t('result.exists', { path: result.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        if (!overwrite) return
+        result = await ipc.saveResult({ ...args, overwrite: true })
+      }
+      toast(t('result.saved', { path: result.path }))
+    } catch (error) {
+      toast(errorText(ipc.asMoryError(error)))
+    }
   }
 </script>
+
+<svelte:window
+  onpointermove={pointerMove}
+  onpointerup={pointerUp}
+  onpointercancel={pointerCancel}
+  onpointerdown={(e) => { if (menu && !menuNode?.contains(e.target as Node)) menu = null }}
+  onkeydown={(e) => { if (e.key === 'Escape') menu = null }}
+/>
 
 <section class="layers">
   <header class="head">
@@ -76,7 +205,8 @@
         value={active.blend}
         label={t('editor.blend')}
         options={BLENDS.map((b) => ({ value: b, label: t(`editor.blendMode.${b}`) }))}
-        onChange={(v: Blend) => act(() => ops.setLayerProp(doc, history, active, 'blend', v))}
+        onChange={commitBlend}
+        onPreview={previewBlend}
       />
       <label class="opacity" title={t('editor.opacity')}>
         <span class="label">{t('editor.opacityShort')}</span>
@@ -97,21 +227,20 @@
       <li
         class="row"
         class:active={index === doc.active}
-        class:drop={dropAt === index && dragFrom !== null && dragFrom !== index}
+        class:picked={doc.picked.includes(layer.id) || (doc.picked.length === 0 && index === doc.active)}
+        class:drop-top={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id)}
+        class:drop-bottom={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id) + 1}
+        data-layer-id={layer.id}
         role="option"
-        aria-selected={index === doc.active}
-        draggable={renaming !== layer.id}
-        ondragstart={() => (dragFrom = index)}
-        ondragover={(e) => {
-          e.preventDefault()
-          dropAt = index
+        tabindex="0"
+        aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && index === doc.active)}
+        oncontextmenu={(e) => openMenu(e, index)}
+        onpointerdown={(e) => {
+          if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
+          select(index, e.ctrlKey || e.metaKey, e.shiftKey)
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey) press = { id: layer.id, y: e.clientY, pointerId: e.pointerId }
         }}
-        ondrop={onDrop}
-        ondragend={() => {
-          dragFrom = null
-          dropAt = null
-        }}
-        onpointerdown={() => (doc.active = index)}
+        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(index, e.ctrlKey || e.metaKey, e.shiftKey) } }}
       >
         <button
           class="eye"
@@ -164,14 +293,18 @@
     {/each}
   </ul>
 
-  <div class="buttons">
-    <button class="btn" title={t('editor.menu.newLayer')} onclick={() => act(() => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>+</button>
-    <button class="btn" title={t('editor.duplicate')} disabled={!active} onclick={() => active && act(() => ops.addLayer(doc, history, active.clone(t('editor.copyOf', { name: active.name }))))}>⧉</button>
-    <button class="btn" title={t('editor.menu.mergeDown')} disabled={doc.active === 0} onclick={() => act(() => ops.mergeDown(doc, history))}>⤓</button>
-    <button class="btn" title={t('editor.moveUp')} disabled={doc.active >= doc.layers.length - 1} onclick={() => act(() => ops.moveLayer(doc, history, doc.active, doc.active + 1))}>▲</button>
-    <button class="btn" title={t('editor.moveDown')} disabled={doc.active === 0} onclick={() => act(() => ops.moveLayer(doc, history, doc.active, doc.active - 1))}>▼</button>
-    <button class="btn" title={t('editor.menu.deleteLayer')} disabled={doc.layers.length < 2} onclick={() => act(() => ops.deleteLayer(doc, history))}>✕</button>
-  </div>
+  {#if menu}
+    <div bind:this={menuNode} class="ctx-menu iron-frame" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
+      <div class="menu well" role="menu" aria-label={t('editor.layers')}>
+        <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => menuAction(() => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
+        <button role="menuitem" onclick={() => menuAction(() => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
+        <button role="menuitem" onclick={() => menuAction(() => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
+        <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
+        <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
+        <button role="menuitem" onclick={() => menuAction(() => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
+      </div>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -222,7 +355,10 @@
     padding: 3px 4px;
     border-bottom: 1px solid var(--well-0);
     cursor: default;
+    user-select: none;
   }
+
+  .row input { user-select: text; }
 
   .row.active {
     background: var(--well-3);
@@ -230,9 +366,13 @@
     color: var(--text-bright);
   }
 
-  .row.drop {
+  .row.picked:not(.active) { background: var(--well-2); }
+
+  .row.drop-top {
     box-shadow: inset 0 2px 0 var(--hazard);
   }
+
+  .row.drop-bottom { box-shadow: inset 0 -2px 0 var(--hazard); }
 
   .eye,
   .lock {
@@ -290,14 +430,9 @@
     font-size: var(--fs-2xs);
   }
 
-  .buttons {
-    display: flex;
-    gap: 3px;
-  }
-
-  .buttons .btn {
-    flex: 1;
-    height: 26px;
-    padding: 0;
-  }
+  .ctx-menu { position: fixed; z-index: 60; }
+  .menu { display: flex; flex-direction: column; min-width: 180px; padding: 3px; }
+  .menu button { width: 100%; padding: 5px 9px; border: 0; background: transparent; color: var(--lcd-text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--well-3); color: var(--text-bright); box-shadow: inset 3px 0 0 var(--hazard); }
+  .menu button:disabled { color: var(--text-3); cursor: default; }
 </style>

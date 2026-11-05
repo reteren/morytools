@@ -7,12 +7,14 @@
     value,
     options,
     onChange,
+    onPreview,
     label,
     disabled = false,
   }: {
     value: V
     options: { value: V; label: string }[]
     onChange: (value: V) => void
+    onPreview?: (value: V | null) => void
     /** Accessible name. */
     label: string
     disabled?: boolean
@@ -22,6 +24,7 @@
   let list = $state<HTMLUListElement>()
   let open = $state(false)
   let highlighted = $state(0)
+  let openedValue: V
   let place = $state<{ left: number; top: number | null; bottom: number | null; minWidth: number }>({
     left: 0,
     top: 0,
@@ -42,20 +45,24 @@
         ? { left: rect.left, top: rect.bottom + 4, bottom: null, minWidth: rect.width }
         : { left: rect.left, top: null, bottom: window.innerHeight - rect.top + 4, minWidth: rect.width }
     highlighted = Math.max(0, options.findIndex((o) => o.value === value))
+    openedValue = value
     open = true
+    onPreview?.(options[highlighted]?.value ?? null)
     await tick()
     list?.focus()
   }
 
-  function close(refocus = true): void {
+  function close(refocus = true, picked = false): void {
     open = false
+    if (!picked) onPreview?.(null)
     if (refocus) button.focus()
   }
 
   function pick(index: number): void {
     const option = options[index]
-    close()
-    if (option && option.value !== value) onChange(option.value)
+    close(true, true)
+    onPreview?.(null)
+    if (option && option.value !== openedValue) onChange(option.value)
   }
 
   function onButtonKey(e: KeyboardEvent): void {
@@ -68,6 +75,7 @@
 
   function onListKey(e: KeyboardEvent): void {
     const last = options.length - 1
+    const previous = highlighted
     if (e.key === 'ArrowDown') highlighted = Math.min(last, highlighted + 1)
     else if (e.key === 'ArrowUp') highlighted = Math.max(0, highlighted - 1)
     else if (e.key === 'Home') highlighted = 0
@@ -75,8 +83,9 @@
     else if (e.key === 'Enter' || e.key === ' ') pick(highlighted)
     else if (e.key === 'Escape' || e.key === 'Tab') close(e.key === 'Escape')
     else return
+    if (highlighted !== previous) onPreview?.(options[highlighted]?.value ?? null)
     // Keep Esc / Space / arrows away from the page shortcuts and the timeline.
-    e.preventDefault()
+    if (e.key !== 'Tab') e.preventDefault()
     e.stopPropagation()
   }
 </script>
@@ -124,7 +133,10 @@
         aria-selected={option.value === value}
         class:selected={option.value === value}
         class:highlighted={i === highlighted}
-        onpointerenter={() => (highlighted = i)}
+        onpointerenter={() => {
+          highlighted = i
+          onPreview?.(option.value)
+        }}
         onclick={() => pick(i)}
         onkeydown={() => {}}
       >
