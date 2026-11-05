@@ -35,7 +35,7 @@ impl Filter {
             Self::GaussianBlur { radius } => range(radius, 0.0, 4096.0),
             Self::MotionBlur { angle, distance } => angle.is_finite() && range(distance, 0.0, 4096.0),
             Self::Pixelate { cell } => cell > 0,
-            Self::Twirl { angle, radius } => range(angle, -999.0, 999.0) && range(radius, 0.0, 1.0),
+            Self::Twirl { angle, radius } => range(angle, -9999.0, 9999.0) && range(radius, 0.0, 3.0),
             Self::Spherize { amount } => range(amount, -1.0, 1.0),
             Self::Sharpen { amount, radius } => range(amount, 0.0, 10.0) && range(radius, 0.0, 4096.0),
             Self::AddNoise { amount, .. } => range(amount, 0.0, 1.0),
