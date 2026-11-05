@@ -27,6 +27,7 @@
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
+  import type { GradientValue } from './core/gradient'
   import { FILTERS, buildFilter, type FilterDef } from './core/filters'
   import {
     combine,
@@ -49,6 +50,7 @@
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
   import type { EffectRunner } from './core/composite'
+  import { compositeComplete } from './core/composite'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
@@ -990,6 +992,14 @@
       await img.decode()
       const l = new Layer(meta.name, img.naturalWidth, img.naturalHeight, meta.x, meta.y)
       l.ctx.drawImage(img, 0, 0)
+      if (meta.mask) {
+        const maskImage = new Image()
+        maskImage.crossOrigin = 'anonymous'
+        maskImage.src = ipc.fileUrl(files[fileIndex++]!)
+        await maskImage.decode()
+        l.mask = newCanvas(maskImage.naturalWidth, maskImage.naturalHeight)
+        ctx2d(l.mask).drawImage(maskImage, 0, 0)
+      }
       l.visible = meta.visible
       l.opacity = meta.opacity
       l.blend = (BLENDS as string[]).includes(meta.blend) ? (meta.blend as Blend) : 'normal'
@@ -1000,6 +1010,9 @@
       if ((l.kind === 'modifier' || l.kind === 'effect') && typeof params.filterKind === 'string') {
         l.filterKind = params.filterKind
         l.filterParams = (params.filterParams as Record<string, number | boolean>) ?? {}
+      }
+      if ((l.kind === 'gradient' || l.kind === 'gradientMap') && params.gradient && typeof params.style === 'string') {
+        l.gradientValue = params as unknown as GradientValue
       }
       l.children = await loadTree(meta.children ?? [])
       layers.push(l)
@@ -1090,11 +1103,16 @@
     return c
   }
 
+  async function completePicture(): Promise<HTMLCanvasElement> {
+    if (!doc) throw new Error('No document')
+    return compositeComplete(doc.layers, doc.width, doc.height, runEffect)
+  }
+
   async function save(): Promise<void> {
     if (!doc || busy) return
     busy = t('editor.saving')
     try {
-      const staged = await stageCanvas(doc.composite(), doc.name)
+      const staged = await stageCanvas(await completePicture(), doc.name)
       const args = { staged, source: doc.source, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
       let outcome = await ipc.saveResult(args)
       if (outcome.kind === 'exists') {
@@ -1127,7 +1145,7 @@
     if (ext === 'psd') return savePsd(dest)
     busy = t('editor.saving')
     try {
-      const staged = await stageCanvas(doc.composite(), doc.name)
+      const staged = await stageCanvas(await completePicture(), doc.name)
       let file = staged
       const format = (ext === 'jpeg' ? 'jpg' : ext === 'tif' ? 'tiff' : ext) as (typeof SAVE_FORMATS)[number]
       if (!SAVE_FORMATS.includes(format)) throw new Error(t('editor.badFormat', { ext }))
@@ -1146,13 +1164,15 @@
   }
 
   /** Every layer as a PNG in staging plus the manifest: what a project and a PSD are written from. */
-  async function stageLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[] }> {
+  async function stageLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[]; masks: Array<string | null> }> {
     const files: string[] = []
+    const masks: Array<string | null> = []
     const layers: ProjectLayer[] = []
     async function stageTree(nodes: Layer[]): Promise<ProjectLayer[]> {
       const result: ProjectLayer[] = []
       for (const l of nodes) {
       files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
+      masks.push(l.mask ? await stageCanvas(l.mask, `mask-${l.id}`) : null)
       const children = await stageTree(l.children)
       result.push({
         name: l.name,
@@ -1164,14 +1184,14 @@
         locked: l.locked,
         file: '',
         kind: l.kind,
-        params: l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: l.filterParams } : {},
+        params: l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...(l.gradientValue ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: l.filterParams } : {},
         children,
       })
       }
       return result
     }
     layers.push(...(await stageTree(d.layers)))
-    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files }
+    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files, masks }
   }
 
   async function savePsd(dest: string): Promise<void> {
@@ -1180,11 +1200,10 @@
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const staged = await stageLayers(doc)
-      const flat: ProjectLayer[] = []
-      const flatten = (nodes: ProjectLayer[]) => nodes.forEach((node) => { const { children, ...leaf } = node; flat.push(leaf); flatten(children ?? []) })
-      flatten(staged.manifest.layers)
-      await ipc.editorSavePsd(id, dest, { ...staged.manifest, layers: flat }, staged.files)
+      const merged = await completePicture()
+      const file = await stageCanvas(merged, `${doc.name}-merged`)
+      const manifest: ProjectManifest = { version: 2, width: doc.width, height: doc.height, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal', x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] }
+      await ipc.editorSavePsd(id, dest, manifest, [file])
       doc.dirty = false
       toast(t('result.saved', { path: dest }))
     } catch (e) {
@@ -1205,8 +1224,8 @@
     if (!path) return
     busy = t('editor.saving')
     try {
-      const { manifest, files } = await stageLayers(doc)
-      await ipc.editorSaveProject(path, manifest, files)
+      const { manifest, files, masks } = await stageLayers(doc)
+      await ipc.editorSaveProject(path, manifest, files, masks)
       projectPath = path
       doc.dirty = false
       toast(t('result.saved', { path }))
@@ -1239,7 +1258,7 @@
   async function copy(merged: boolean): Promise<void> {
     if (!doc) return
     const l = doc.layer
-    const src = merged ? { canvas: doc.composite(), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
+    const src = merged ? { canvas: await completePicture(), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
     if (!src) return
     const cut = cutOut(src)
     if (!cut) return
@@ -2539,7 +2558,15 @@
     if (g.dx === 0 && g.dy === 0) return
     const clip = g.clip
     if (!g.float || !clip || !doc.selection) {
-      ops.moveLayersBy(doc, history, g.layers.length > 0 ? g.layers : [g.layer], g.dx, g.dy)
+      const movedLayers = g.layers.length > 0 ? g.layers : [g.layer]
+      ops.moveLayersBy(doc, history, movedLayers, g.dx, g.dy)
+      for (const layer of movedLayers) {
+        if (layer.kind === 'gradient' && layer.gradientValue) {
+          const center = layer.gradientValue.params.center ?? { x: doc.width / 2, y: doc.height / 2 }
+          layer.gradientValue = { ...layer.gradientValue, params: { ...layer.gradientValue.params, center: { x: center.x + g.dx, y: center.y + g.dy } } }
+          layer.touch()
+        }
+      }
       stepDone()
       return
     }

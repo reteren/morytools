@@ -279,8 +279,8 @@ export async function editorPutPng(blob: Blob, name: string): Promise<string> {
 export const editorFilter = (jobId: string, input: string, selection: string | null, filter: EditorFilter) =>
   invoke<string>('editor_filter', { jobId, input, selection, filter })
 
-export const editorSaveProject = (path: string, manifest: ProjectManifest, layers: string[]) =>
-  invoke<void>('editor_save_project', { path, manifest, layers })
+export const editorSaveProject = (path: string, manifest: ProjectManifest, layers: string[], masks?: Array<string | null>) =>
+  invoke<void>('editor_save_project', { path, manifest, layers, masks })
 
 export const editorOpenProject = (path: string) => invoke<OpenedProject>('editor_open_project', { path })
 

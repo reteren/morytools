@@ -8,6 +8,7 @@
 
 import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
+import type { GradientValue } from './gradient'
 
 export type Blend =
   | 'normal'
@@ -47,7 +48,7 @@ export const BLENDS: Blend[] = [
   'luminosity',
 ]
 
-export type LayerKind = 'raster' | 'group' | 'fill' | 'modifier' | 'effect'
+export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect'
 
 export function compositeOp(blend: Blend): GlobalCompositeOperation {
   return blend === 'normal' ? 'source-over' : blend
@@ -81,6 +82,7 @@ export class Layer {
   mask: HTMLCanvasElement | null = null
   filterKind = $state<string | null>(null)
   filterParams = $state<Record<string, number | boolean>>({})
+  gradientValue = $state<GradientValue | null>(null)
   x = $state(0)
   y = $state(0)
   /** Bumped on every pixel change: thumbnails and the view redraw on it. */
@@ -108,6 +110,20 @@ export class Layer {
     l.fillColor = color
     l.ctx.fillStyle = color
     l.ctx.fillRect(0, 0, width, height)
+    return l
+  }
+
+  static gradient(name: string, width: number, height: number, value: GradientValue): Layer {
+    const l = new Layer(name, width, height)
+    l.kind = 'gradient'
+    l.gradientValue = structuredClone(value)
+    return l
+  }
+
+  static gradientMap(name: string, width: number, height: number, value: GradientValue): Layer {
+    const l = new Layer(name, width, height)
+    l.kind = 'gradientMap'
+    l.gradientValue = structuredClone(value)
     return l
   }
 
@@ -167,6 +183,7 @@ export class Layer {
     l.fillColor = this.fillColor
     l.filterKind = this.filterKind
     l.filterParams = { ...this.filterParams }
+    l.gradientValue = this.gradientValue ? structuredClone(this.gradientValue) : null
     l.children = [...this.children]
     if (this.mask) {
       l.mask = newCanvas(this.mask.width, this.mask.height)

@@ -70,7 +70,10 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
         if !layer.opacity.is_finite() || !(0.0..=1.0).contains(&layer.opacity) || layer.name.len() > 4096 {
             return Err(invalid("invalid layer opacity or name"));
         }
-        if !matches!(layer.kind.as_str(), "" | "raster" | "group" | "fill" | "modifier" | "effect") {
+        if !matches!(
+            layer.kind.as_str(),
+            "" | "raster" | "group" | "fill" | "gradient" | "gradientMap" | "modifier" | "effect"
+        ) {
             return Err(invalid("unknown project layer kind"));
         }
         if !matches!(
@@ -258,7 +261,7 @@ pub fn save_with_masks(
 /// every entry, write each layer to a fresh numbered file with create_new.
 pub fn open(path: &Path, out_dir: &Path) -> MoryResult<(ProjectManifest, Vec<PathBuf>)> {
     let mut zip = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
-    if zip.len() > MAX_LAYERS + 1 {
+    if zip.len() > MAX_LAYERS * 2 + 1 {
         return Err(invalid("too many project entries"));
     }
     let mut names = HashSet::new();
@@ -324,6 +327,18 @@ pub fn open(path: &Path, out_dir: &Path) -> MoryResult<(ProjectManifest, Vec<Pat
             let mut file = OpenOptions::new().write(true).create_new(true).open(&dest)?;
             paths.push(dest);
             file.write_all(&bytes)?;
+            if let Some(mask_name) = &layer.mask {
+                let mut mask_bytes = Vec::new();
+                zip.by_name(mask_name)
+                    .map_err(zip_error)?
+                    .take(MAX_PNG_BYTES + 1)
+                    .read_to_end(&mut mask_bytes)?;
+                validate_png(&mask_bytes, &mut pixels)?;
+                let mask_dest = out_dir.join(format!("{i}-mask.png"));
+                let mut mask_file = OpenOptions::new().write(true).create_new(true).open(&mask_dest)?;
+                paths.push(mask_dest);
+                mask_file.write_all(&mask_bytes)?;
+            }
         }
         Ok(())
     })();

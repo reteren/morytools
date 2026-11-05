@@ -69,9 +69,13 @@ pub async fn editor_save_project(
     path: String,
     manifest: ProjectManifest,
     layers: Vec<String>,
+    masks: Option<Vec<Option<String>>>,
 ) -> Result<(), MoryError> {
     tauri::async_runtime::spawn_blocking(move || {
-        project::save(Path::new(&path), &manifest, &layers.into_iter().map(PathBuf::from).collect::<Vec<_>>())
+        let layer_paths = layers.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let mask_paths =
+            masks.unwrap_or_default().into_iter().map(|p| p.map(PathBuf::from)).collect::<Vec<_>>();
+        project::save_with_masks(Path::new(&path), &manifest, &layer_paths, &mask_paths)
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?

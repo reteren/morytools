@@ -66,6 +66,8 @@ applyGradientMap(grey, half)
 near(grey.data[0]!, 178)
 near(grey.data[1]!, 50)
 assert.equal(grey.data[3], 77)
+const gradientValue = { gradient, style: 'diamond' as const, params: { angle: 31, scale: 140, reverse: true, center: { x: 17, y: 23 } } }
+assert.deepEqual(JSON.parse(JSON.stringify(gradientValue)), gradientValue)
 
 const size = 4000
 const large = new Uint8ClampedArray(size * size * 4)
