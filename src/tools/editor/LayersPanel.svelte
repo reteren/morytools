@@ -443,11 +443,11 @@
   <div class="layer-actions" role="toolbar" aria-label={t('editor.layers')}>
     <button class="btn" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}><Icon d="M12 5v14M5 12h14" size={18} /></button>
     <button class="btn" title={t('editor.newGroupTip')} aria-label={t('editor.newGroupTip')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
-    <div class="action-menu"><button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M4 12h16M12 4v16" size={18} /></button>
-      {#if createMenu === 'modifier'}<div class="kind-menu iron-frame">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<button class="item" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button>{/each}</div>{/if}
+    <div class="action-menu"><button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h4M12 11h6M12 15h5" size={18} /></button>
+      {#if createMenu === 'modifier'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
     <div class="action-menu"><button class="btn" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
-      {#if createMenu === 'effect'}<div class="kind-menu iron-frame">{#each FILTERS.filter((f) => f.group !== 'adjust') as def}<button class="item" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button>{/each}</div>{/if}
+      {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group !== 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
     <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}><Icon d="M4 4h16v16H4z" size={18} /></button>
     <button class="btn" title={t('editor.gradientTip')} aria-label={t('editor.gradientTip')} onclick={() => onCreateGradient('gradient')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
@@ -599,10 +599,13 @@
   }
 
   .ctx-menu { position: fixed; z-index: 60; }
-  .layer-actions { display: flex; gap: 4px; align-items: center; min-height: 32px; }
+  .layer-actions { position: relative; display: flex; gap: 4px; align-items: center; min-height: 32px; }
   .layer-actions .btn { width: 30px; padding: 0; }
-  .action-menu { position: relative; }
-  .kind-menu { position: absolute; z-index: 70; bottom: 34px; left: 0; min-width: 190px; padding: 4px; }
+  /* Kind menus open upward over the layer list, right-aligned with the panel, like the Editor's menus. */
+  .kind-menu { position: absolute; z-index: 70; right: 0; bottom: calc(100% + 4px); min-width: 210px; }
+  .kind-list { display: flex; flex-direction: column; margin: 0; padding: 4px; list-style: none; }
+  .kind-list .item { display: block; width: 100%; padding: 5px 8px; border: 0; background: none; color: var(--text-1); font: inherit; text-align: start; cursor: default; }
+  .kind-list .item:hover { background: var(--hover); color: var(--text-bright); }
   .menu { display: flex; flex-direction: column; min-width: 180px; padding: 3px; }
   .menu button { width: 100%; padding: 5px 9px; border: 0; background: transparent; color: var(--lcd-text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--well-3); color: var(--text-bright); box-shadow: inset 3px 0 0 var(--hazard); }

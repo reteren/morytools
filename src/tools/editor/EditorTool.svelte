@@ -1653,8 +1653,11 @@
       layer.filterKind = def.kind
       layer.filterParams = {}
       layer.touch()
+      if (created) commitDraft(layer, t(`editor.filter.${def.kind}`))
       requestRender()
       editingLayer = null
+      createdLayer = false
+      stepDone()
       return
     }
     layer.filterKind = def.kind
@@ -1663,15 +1666,38 @@
     requestRender()
   }
 
+  /**
+   * A layer made from the button row waits outside History while its dialog is
+   * open: OK records one step that adds it with its final settings, Cancel leaves
+   * nothing behind (author: one action, one History row).
+   */
+  function placeDraft(layer: Layer): void {
+    if (!doc) return
+    ops.addLayer(doc, new History(), layer)
+    doc.changed()
+    stepDone()
+  }
+
+  function dropDraft(layer: Layer): void {
+    if (!doc) return
+    ops.removeLayerById(doc, new History(), layer.id)
+    doc.changed()
+  }
+
+  function commitDraft(layer: Layer, label: string): void {
+    if (!doc) return
+    dropDraft(layer)
+    history.label = label
+    ops.addLayer(doc, history, layer)
+  }
+
   function createFilterLayer(kind: 'modifier' | 'effect', def: FilterDef): void {
     if (!doc) return
     const layer = new Layer(t(`editor.filter.${def.kind}`), doc.width, doc.height)
     layer.kind = kind
     layer.filterKind = def.kind
     layer.filterParams = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
-    history.label = t(`editor.filter.${def.kind}`)
-    ops.addLayer(doc, history, layer)
-    stepDone()
+    placeDraft(layer)
     openLayerFilter(layer, def, true)
   }
 
@@ -1693,10 +1719,8 @@
     fillColorValue = [parseInt(hexValue.slice(1, 3), 16), parseInt(hexValue.slice(3, 5), 16), parseInt(hexValue.slice(5, 7), 16)] as Rgb
     if (!layer) {
       const created = Layer.fill(t('editor.newFill'), doc.width, doc.height, hexValue)
-      history.label = t('editor.newFill')
-      ops.addLayer(doc, history, created)
+      placeDraft(created)
       fillLayer = created
-      stepDone()
     }
     dialog = 'fill'
   }
@@ -1707,8 +1731,12 @@
     const layer = fillLayer
     if (!layer || !doc) { dialog = null; return }
     if (cancel) {
-      if (createdFill) ops.removeLayerById(doc, history, layer.id)
+      if (createdFill) dropDraft(layer)
       else { layer.fillColor = originalFillColor; layer.ctx.clearRect(0, 0, layer.width, layer.height); layer.ctx.fillStyle = originalFillColor; layer.ctx.fillRect(0, 0, layer.width, layer.height); layer.touch() }
+    } else if (createdFill) {
+      layer.fillColor = fillHex()
+      layer.touch()
+      commitDraft(layer, t('editor.newFill'))
     } else {
       history.label = t('editor.newFill')
       const before = originalFillColor
@@ -1726,23 +1754,21 @@
 
   function defaultGradient(): GradientValue {
     const p = GRADIENT_PRESETS.find((x) => x.id === 'ink') ?? GRADIENT_PRESETS[0]!
-    return { gradient: structuredClone(p.gradient), style: 'linear', params: { angle: 0, scale: 100, reverse: false, center: { x: doc!.width / 2, y: doc!.height / 2 } } }
+    return { gradient: $state.snapshot(p.gradient), style: 'linear', params: { angle: 0, scale: 100, reverse: false, center: { x: doc!.width / 2, y: doc!.height / 2 } } }
   }
 
   function openGradient(layer?: Layer): void {
     if (!doc) return
     gradientLayer = layer ?? null
     createdGradient = !layer
-    originalGradientValue = layer?.gradientValue ? structuredClone(layer.gradientValue) : null
-    gradientValue = layer?.gradientValue ? structuredClone(layer.gradientValue) : defaultGradient()
+    originalGradientValue = layer?.gradientValue ? $state.snapshot(layer.gradientValue) : null
+    gradientValue = layer?.gradientValue ? $state.snapshot(layer.gradientValue) : defaultGradient()
     if (!layer) {
       const created = gradientValue && Layer.gradient(t('editor.gradientTip'), doc.width, doc.height, gradientValue)
       if (!created) return
       created.kind = 'gradient'
-      history.label = t('editor.gradientTip')
-      ops.addLayer(doc, history, created)
+      placeDraft(created)
       gradientLayer = created
-      stepDone()
     }
     dialog = 'gradient'
   }
@@ -1754,9 +1780,7 @@
     gradientLayer = layer
     gradientValue = value
     createdGradient = true
-    history.label = t(kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')
-    ops.addLayer(doc, history, layer)
-    stepDone()
+    placeDraft(layer)
     dialog = 'gradient'
   }
 
@@ -1765,14 +1789,18 @@
     const value = gradientValue
     if (!layer || !doc || !value) { dialog = null; return }
     if (cancel) {
-      if (createdGradient) ops.removeLayerById(doc, history, layer.id)
-      else if (originalGradientValue) { layer.gradientValue = structuredClone(originalGradientValue); layer.touch() }
+      if (createdGradient) dropDraft(layer)
+      else if (originalGradientValue) { layer.gradientValue = $state.snapshot(originalGradientValue); layer.touch() }
+    } else if (createdGradient) {
+      layer.gradientValue = $state.snapshot(value) as GradientValue
+      layer.touch()
+      commitDraft(layer, t(layer.kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip'))
     } else {
-      const before = originalGradientValue ? structuredClone(originalGradientValue) : null
-      const after = structuredClone(value)
+      const before = originalGradientValue ? $state.snapshot(originalGradientValue) : null
+      const after = $state.snapshot(value)
       const d = doc
       history.label = t(layer.kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')
-      history.execute({ do: () => { layer.gradientValue = structuredClone(after); layer.touch(); d.changed() }, undo: () => { if (before) layer.gradientValue = structuredClone(before); layer.touch(); d.changed() } })
+      history.execute({ do: () => { layer.gradientValue = $state.snapshot(after); layer.touch(); d.changed() }, undo: () => { if (before) layer.gradientValue = $state.snapshot(before); layer.touch(); d.changed() } })
     }
     gradientLayer = null
     gradientValue = null
@@ -1832,7 +1860,7 @@
     if (jobId) void ipc.cancelJob(jobId)
     jobId = null
     if (editingLayer && doc) {
-      if (createdLayer) ops.removeLayerById(doc, history, editingLayer.id)
+      if (createdLayer) dropDraft(editingLayer)
       else { editingLayer.filterParams = { ...originalLayerParams }; editingLayer.touch() }
       editingLayer = null
       stepDone()
@@ -1918,6 +1946,15 @@
 
   async function runFilter(): Promise<void> {
     const def = filterDef
+    if (editingLayer && doc && createdLayer) {
+      editingLayer.filterParams = { ...filterValues }
+      commitDraft(editingLayer, t(`editor.filter.${def?.kind ?? 'brightnessContrast'}`))
+      editingLayer = null
+      createdLayer = false
+      dialog = null
+      stepDone()
+      return
+    }
     if (editingLayer && doc) {
       history.label = t(`editor.filter.${def?.kind ?? 'brightnessContrast'}`)
       const layer = editingLayer
@@ -3482,7 +3519,7 @@
           <div class="actions"><button class="btn" onclick={() => finishFill(true)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => finishFill()}>{t('editor.apply')}</button></div>
         {:else if dialog === 'gradient' && gradientValue}
           <h3 class="stamp">{t(gradientLayer?.kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')}</h3>
-          <GradientEditor value={gradientValue} onChange={(next) => { gradientValue = next; if (gradientLayer) { gradientLayer.gradientValue = structuredClone(next); gradientLayer.touch(); requestRender() } }} mode={gradientLayer?.kind === 'gradientMap' ? 'map' : 'fill'} />
+          <GradientEditor value={gradientValue} onChange={(next) => { gradientValue = next; if (gradientLayer) { gradientLayer.gradientValue = $state.snapshot(next); gradientLayer.touch(); requestRender() } }} mode={gradientLayer?.kind === 'gradientMap' ? 'map' : 'fill'} />
           <div class="actions"><button class="btn" onclick={() => finishGradient(true)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => finishGradient()}>{t('editor.apply')}</button></div>
         {/if}
       </div>
