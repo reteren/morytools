@@ -47,6 +47,8 @@
     type Rect,
   } from './core/mask'
   import * as ops from './core/ops'
+  import { MagneticLasso } from './core/magnetic'
+  import { QuickSelect } from './core/quickselect'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
   import { isEffectKind, type EffectRunner } from './core/composite'
@@ -65,12 +67,16 @@
     | 'ellipse'
     | 'lasso'
     | 'polygon'
+    | 'magnetic'
     | 'wand'
+    | 'quickSelect'
     | 'brush'
     | 'pencil'
     | 'eraser'
+    | 'magicEraser'
     | 'smudge'
     | 'blurBrush'
+    | 'sharpen'
     | 'clone'
     | 'dodge'
     | 'bucket'
@@ -81,7 +87,7 @@
     | 'hand'
     | 'zoom'
   type Rgb = [number, number, number]
-  type ShapeKind = 'rect' | 'ellipse' | 'line'
+  type ShapeKind = 'rect' | 'triangle' | 'ellipse' | 'line' | 'hexagon'
   type TextAlign = 'left' | 'center' | 'right'
   /** What a text layer was typed from: a click on it opens it for editing again. */
   interface TextData {
@@ -105,28 +111,95 @@
   const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linejoin='round'><path d='${EYEDROPPER}' stroke='#000' stroke-width='3.4'/><path d='${EYEDROPPER}' stroke='#fff' stroke-width='1.6'/></svg>`,
   )}") 6 19, crosshair`
+  const ICON = {
+    move: 'M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3',
+    crop: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2',
+    marquee: 'M4 4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M4 7V4',
+    ellipse: 'M12 4a8 8 0 0 1 8 8M20 12a8 8 0 0 1-8 8M12 20a8 8 0 0 1-8-8M4 12a8 8 0 0 1 8-8',
+    lasso: 'M7 18c-3-1-4-4-3-7 2-5 10-7 14-4 3 2 2 6-2 7-3 1-7 1-9 0M7 18c0 2 1 3 3 3',
+    polygon: 'M4 18L8 5l7 4 5-3-2 13z',
+    magnetic: 'M7 17c-3-1-4-4-3-7 2-5 10-7 14-4M7 17c0 2 1 3 3 3M15 12v5a3 3 0 0 0 6 0v-5M15 14h2M19 14h2',
+    wand: 'M4 20L15 9M17 3v3M20 6h-3M21 10l-2-1M13 4l1 2M15 9l2 2',
+    quickSelect: 'M5 19c2-6 4-9 8-11M13 8c2-1 4-1 5 1M3 12a6 6 0 0 1 6-6M17 14l1.5 3 3 .5-2.2 2 .5 3-2.8-1.5-2.8 1.5.5-3-2.2-2 3-.5z',
+    brush: 'M9.5 14.5L19 5a1.4 1.4 0 0 1 2 2l-9.5 9.5M9.5 14.5c-2 0-4 1-4 3.5 0 1.5-1 2-2.5 2 2 1.5 7 1 8-1.5.5-1.4 0-3-1.5-4z',
+    pencil: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4',
+    eraser: 'M8 20h12M5 15l9-9 6 6-8 8H8zM9 11l6 6',
+    magicEraser: 'M8 20h12M5 15l7-7 6 6-6 6H8zM9 11l5 5M17 2v3M20 5h-3M21 9l-2-1',
+    smudge: 'M9 21c-2 0-3-1-3-3v-6a2 2 0 0 1 4 0V4a2 2 0 0 1 4 0v8l3-2a2 2 0 0 1 2 3l-4 6c-1 2-3 3-6 3z',
+    blurBrush: 'M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z',
+    sharpen: 'M12 3l6 13a6 6 0 0 1-12 0z',
+    clone: 'M9 14h6l1 3H8zM10 14V9a2 2 0 1 1 4 0v5M5 21h14M7 17h10v4H7z',
+    dodge: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 15v6M9 21h6',
+    bucket: 'M5 11l7-7 8 8-7 7zM5 11h15M20 16c0 2 1 3 1 4a1 1 0 0 1-2 0c0-1 1-2 1-4z',
+    gradient: 'M3 5h18v14H3zM7 5v14M11 5v14',
+    text: 'M5 6V4h14v2M12 4v16M9 20h6',
+    hand: 'M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5a1.5 1.5 0 0 1 3 0v8M17 12a1.5 1.5 0 0 1 3 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3l-3-5a1.5 1.5 0 0 1 2.5-1.5L8 15',
+    zoom: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-6-6M7 10h6M10 7v6',
+    rect: 'M4 5h16v14H4z',
+    triangle: 'M12 4l9 16H3z',
+    circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
+    line: 'M4 20L20 4',
+    hexagon: 'M7.5 4h9l4.5 8-4.5 8h-9L3 12z',
+  }
+  /** Every tool with its own shortcut and icon (also names History steps). */
   const TOOLS: { id: Tool; key: string; icon: string }[] = [
-    { id: 'move', key: 'V', icon: 'M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3' },
-    { id: 'crop', key: 'C', icon: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2' },
-    { id: 'marquee', key: 'M', icon: 'M4 4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M4 7V4' },
-    { id: 'ellipse', key: 'Shift+M', icon: 'M12 4a8 8 0 0 1 8 8M20 12a8 8 0 0 1-8 8M12 20a8 8 0 0 1-8-8M4 12a8 8 0 0 1 8-8' },
-    { id: 'lasso', key: 'L', icon: 'M7 18c-3-1-4-4-3-7 2-5 10-7 14-4 3 2 2 6-2 7-3 1-7 1-9 0M7 18c0 2 1 3 3 3' },
-    { id: 'polygon', key: 'Shift+L', icon: 'M4 18L8 5l7 4 5-3-2 13z' },
-    { id: 'wand', key: 'W', icon: 'M4 20L15 9M17 3v3M20 6h-3M21 10l-2-1M13 4l1 2M15 9l2 2' },
-    { id: 'brush', key: 'B', icon: 'M9.5 14.5L19 5a1.4 1.4 0 0 1 2 2l-9.5 9.5M9.5 14.5c-2 0-4 1-4 3.5 0 1.5-1 2-2.5 2 2 1.5 7 1 8-1.5.5-1.4 0-3-1.5-4z' },
-    { id: 'pencil', key: 'N', icon: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4' },
-    { id: 'eraser', key: 'E', icon: 'M8 20h12M5 15l9-9 6 6-8 8H8zM9 11l6 6' },
-    { id: 'smudge', key: 'R', icon: 'M9 21c-2 0-3-1-3-3v-6a2 2 0 0 1 4 0V4a2 2 0 0 1 4 0v8l3-2a2 2 0 0 1 2 3l-4 6c-1 2-3 3-6 3z' },
-    { id: 'blurBrush', key: 'Shift+R', icon: 'M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z' },
-    { id: 'clone', key: 'S', icon: 'M9 14h6l1 3H8zM10 14V9a2 2 0 1 1 4 0v5M5 21h14M7 17h10v4H7z' },
-    { id: 'dodge', key: 'O', icon: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 15v6M9 21h6' },
-    { id: 'bucket', key: 'G', icon: 'M5 11l7-7 8 8-7 7zM5 11h15M20 16c0 2 1 3 1 4a1 1 0 0 1-2 0c0-1 1-2 1-4z' },
-    { id: 'gradient', key: 'Shift+G', icon: 'M3 5h18v14H3zM7 5v14M11 5v14' },
+    { id: 'move', key: 'V', icon: ICON.move },
+    { id: 'marquee', key: 'M', icon: ICON.marquee },
+    { id: 'ellipse', key: 'M', icon: ICON.ellipse },
+    { id: 'lasso', key: 'L', icon: ICON.lasso },
+    { id: 'polygon', key: 'L', icon: ICON.polygon },
+    { id: 'magnetic', key: 'L', icon: ICON.magnetic },
+    { id: 'wand', key: 'W', icon: ICON.wand },
+    { id: 'quickSelect', key: 'W', icon: ICON.quickSelect },
+    { id: 'crop', key: 'C', icon: ICON.crop },
+    { id: 'brush', key: 'B', icon: ICON.brush },
+    { id: 'pencil', key: 'B', icon: ICON.pencil },
+    { id: 'eraser', key: 'E', icon: ICON.eraser },
+    { id: 'magicEraser', key: 'E', icon: ICON.magicEraser },
+    { id: 'bucket', key: 'G', icon: ICON.bucket },
+    { id: 'gradient', key: 'Shift+G', icon: ICON.gradient },
+    { id: 'blurBrush', key: 'R', icon: ICON.blurBrush },
+    { id: 'smudge', key: 'R', icon: ICON.smudge },
+    { id: 'sharpen', key: 'R', icon: ICON.sharpen },
+    { id: 'text', key: 'T', icon: ICON.text },
+    { id: 'shape', key: 'U', icon: ICON.rect },
+    { id: 'zoom', key: 'Z', icon: ICON.zoom },
+    // Not on the palette (author's list, 2026-11-05), still on their keys.
     { id: 'eyedropper', key: 'I', icon: EYEDROPPER },
-    { id: 'text', key: 'T', icon: 'M5 6V4h14v2M12 4v16M9 20h6' },
-    { id: 'shape', key: 'U', icon: 'M3 3h10v10H3zM16 11a5 5 0 1 1 0 10 5 5 0 0 1 0-10z' },
-    { id: 'hand', key: 'H', icon: 'M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5a1.5 1.5 0 0 1 3 0v8M17 12a1.5 1.5 0 0 1 3 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3l-3-5a1.5 1.5 0 0 1 2.5-1.5L8 15' },
-    { id: 'zoom', key: 'Z', icon: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-6-6M7 10h6M10 7v6' },
+    { id: 'clone', key: 'S', icon: ICON.clone },
+    { id: 'dodge', key: 'O', icon: ICON.dodge },
+    { id: 'hand', key: 'H', icon: ICON.hand },
+  ]
+  /** One entry of a palette slot: a tool, for shapes also which shape. */
+  interface PaletteItem {
+    key: string
+    tool: Tool
+    shape?: ShapeKind
+    icon: string
+    label: string
+  }
+  const item = (tool: Tool, label = `editor.tool.${tool}`): PaletteItem => ({ key: tool, tool, icon: TOOLS.find((x) => x.id === tool)!.icon, label })
+  const shapeItem = (shape: ShapeKind, icon: string): PaletteItem => ({ key: `shape:${shape}`, tool: 'shape', shape, icon, label: `editor.shape.${shape}` })
+  /**
+   * The tool palette as the author laid it out (2026-11-05), Photoshop style:
+   * one slot per group showing its last used tool; a corner mark means more
+   * tools behind it (right-click or hold to open them). The group's letter
+   * picks the slot, Shift+letter steps through the group.
+   */
+  const PALETTE: { letter: string; items: PaletteItem[]; start?: number }[] = [
+    { letter: 'V', items: [item('move')] },
+    { letter: 'M', items: [item('marquee'), item('ellipse')] },
+    { letter: 'L', items: [item('lasso'), item('polygon'), item('magnetic')] },
+    { letter: 'W', items: [item('wand'), item('quickSelect')] },
+    { letter: 'C', items: [item('crop')] },
+    { letter: 'B', items: [item('brush'), item('pencil')] },
+    { letter: 'E', items: [item('eraser'), item('magicEraser')] },
+    { letter: 'G', items: [item('bucket')] },
+    { letter: 'Shift+G', items: [item('gradient')] },
+    { letter: 'R', items: [item('blurBrush'), item('smudge'), item('sharpen')], start: 1 },
+    { letter: 'T', items: [item('text')] },
+    { letter: 'U', items: [shapeItem('rect', ICON.rect), shapeItem('triangle', ICON.triangle), shapeItem('ellipse', ICON.circle), shapeItem('line', ICON.line), shapeItem('hexagon', ICON.hexagon)] },
+    { letter: 'Z', items: [item('zoom')] },
   ]
   const ALIGN_ICONS = { left: 'M4 6h16M4 10h10M4 14h16M4 18h10', center: 'M4 6h16M7 10h10M4 14h16M7 18h10', right: 'M4 6h16M10 10h10M4 14h16M10 18h10' }
   const FONTS = ['Segoe UI', 'Arial', 'Tahoma', 'Verdana', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS']
@@ -154,7 +227,6 @@
   let pencil = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 1, hardness: 1 })
   let eraser = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 40, hardness: 0.6 })
   let retouch = $state({ size: 60, hardness: 0.5, strength: 0.5, frequency: 1 })
-  let blurMode = $state<'blur' | 'sharpen'>('blur')
   let toneMode = $state<'dodge' | 'burn' | 'sponge'>('dodge')
   let toneRange = $state<ToneRange>('midtones')
   let spongeMode = $state<SpongeMode>('desaturate')
@@ -359,6 +431,7 @@
   // Pointer gestures.
   type Gesture =
     | { kind: 'pan'; id: number; x: number; y: number; panX: number; panY: number }
+    | { kind: 'quick'; id: number; points: { x: number; y: number }[]; done: number; add: boolean; before: Mask | null; frame: number }
     | { kind: 'stroke'; id: number; stroke: Stroke; scratch: HTMLCanvasElement }
     | { kind: 'rect'; id: number; tool: 'marquee' | 'ellipse' | 'shape' | 'gradient' | 'crop'; x0: number; y0: number; x1: number; y1: number; mode: CombineMode }
     | { kind: 'lasso'; id: number; points: { x: number; y: number }[]; mode: CombineMode }
@@ -407,12 +480,33 @@
       }
   let gesture = $state.raw<Gesture | null>(null)
   let polygon = $state<{ points: { x: number; y: number }[]; mode: CombineMode } | null>(null)
+  /** Magnetic lasso in progress: the outline follows edges from the last anchor. */
+  let magnetic = $state.raw<{ lasso: MagneticLasso; path: { x: number; y: number }[]; mode: CombineMode } | null>(null)
+  /**
+   * Quick selection session: strokes keep adding to one QuickSelect while the
+   * selection is the one it made; any other change of selection starts anew.
+   */
+  let quick: { qs: QuickSelect; base: Mask | null; result: Mask | null } | null = null
   let lastPaint: { x: number; y: number } | null = null
 
   const options = $derived(tool === 'pencil' ? pencil : tool === 'eraser' ? eraser : brush)
-  const isRetouch = $derived(tool === 'smudge' || tool === 'blurBrush' || tool === 'clone' || tool === 'dodge')
+  const isRetouch = $derived(tool === 'smudge' || tool === 'blurBrush' || tool === 'sharpen' || tool === 'clone' || tool === 'dodge')
   /** Diameter of the circle drawn under the pointer. */
   const cursorSize = $derived(isRetouch ? retouch.size : options.size)
+  /**
+   * The pointer in screen pixels over the canvas. The brush outline is an
+   * element placed from it straight away, not drawn with the next frame: on a
+   * heavy picture or while the wheel scrolls, a ring drawn into the frame
+   * trailed the pointer and jumped to it (author, 2026-11-05). Over it the
+   * system crosshair is hidden.
+   */
+  let pointerAt = $state<{ left: number; top: number } | null>(null)
+  const ring = $derived.by(() => {
+    if (!pointerAt || !doc || space || xform || picking) return null
+    if (!(tool === 'brush' || tool === 'pencil' || tool === 'eraser' || tool === 'quickSelect' || isRetouch)) return null
+    const d = cursorSize * view.zoom
+    return d >= 6 ? { ...pointerAt, d } : null
+  })
   /** The pointer is a color picker: the tool itself, or Alt with a painting tool. */
   const picking = $derived(
     !!doc && !space && !xform && !textEdit && (tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
@@ -751,6 +845,9 @@
         ctx.lineTo(sx(g.x1), sy(g.y1))
       } else if (g.tool === 'ellipse' || (g.tool === 'shape' && shapeKind === 'ellipse')) {
         ctx.ellipse(sx(x + w / 2), sy(y + h / 2), (w * view.zoom) / 2, (h * view.zoom) / 2, 0, 0, Math.PI * 2)
+      } else if (g.tool === 'shape' && (shapeKind === 'triangle' || shapeKind === 'hexagon')) {
+        for (const [i, pt] of shapePoints(shapeKind, { x, y, width: w, height: h }).entries()) (i === 0 ? ctx.moveTo(sx(pt.x), sy(pt.y)) : ctx.lineTo(sx(pt.x), sy(pt.y)))
+        ctx.closePath()
       } else {
         ctx.rect(Math.round(sx(x)) + 0.5, Math.round(sy(y)) + 0.5, Math.round(w * view.zoom), Math.round(h * view.zoom))
       }
@@ -759,7 +856,7 @@
       ctx.lineDashOffset = 4
       ctx.stroke()
     }
-    const pts = g?.kind === 'lasso' ? g.points : polygon?.points
+    const pts = g?.kind === 'lasso' ? g.points : (polygon?.points ?? magnetic?.path)
     if (pts && pts.length > 0) {
       ctx.strokeStyle = '#000'
       ctx.setLineDash([4, 4])
@@ -835,21 +932,6 @@
     // While a layer is dragged the system cursor is hidden and this one is
     // drawn in the same frame as the pixels, so the two move together.
     if (g?.kind === 'move' && cursor) drawMoveCursor(ctx, sx(cursor.x), sy(cursor.y))
-    // Brush outline under the pointer.
-    if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser' || isRetouch) && !space && !xform && !picking) {
-      const r = (cursorSize * view.zoom) / 2
-      if (r >= 3) {
-        ctx.setLineDash([])
-        ctx.strokeStyle = 'rgba(0,0,0,0.8)'
-        ctx.beginPath()
-        ctx.arc(sx(cursor.x), sy(cursor.y), r, 0, Math.PI * 2)
-        ctx.stroke()
-        ctx.strokeStyle = 'rgba(255,255,255,0.8)'
-        ctx.beginPath()
-        ctx.arc(sx(cursor.x), sy(cursor.y), Math.max(1, r - 1), 0, Math.PI * 2)
-        ctx.stroke()
-      }
-    }
     ctx.restore()
   }
 
@@ -2218,7 +2300,7 @@
     if (e.button !== 0) return
     // A click on the empty area round the picture drops the selection. Tools that
     // drag a frame may start there; a plain click with them deselects anyway.
-    const framing = ['marquee', 'ellipse', 'lasso', 'polygon', 'crop', 'gradient', 'shape', 'zoom'].includes(tool)
+    const framing = ['marquee', 'ellipse', 'lasso', 'polygon', 'magnetic', 'quickSelect', 'crop', 'gradient', 'shape', 'zoom'].includes(tool)
     if (doc.selection && !xform && !framing && (p.x < 0 || p.y < 0 || p.x >= doc.width || p.y >= doc.height)) {
       select(null)
       return
@@ -2262,6 +2344,7 @@
       }
       case 'smudge':
       case 'blurBrush':
+      case 'sharpen':
       case 'clone':
       case 'dodge': {
         if (tool === 'clone' && e.altKey) {
@@ -2311,6 +2394,36 @@
         requestRender()
         return
       }
+      case 'magnetic': {
+        if (!magnetic) {
+          const src = selectionSource()
+          if (!src) return
+          const lasso = new MagneticLasso(src, { width: 10, contrast: 0.1, frequency: 57 })
+          lasso.start(p.x, p.y)
+          magnetic = { lasso, path: lasso.points(), mode: modeFrom(e) }
+        } else {
+          const first = magnetic.path[0]
+          const near = !!first && magnetic.path.length > 2 && Math.hypot((first.x - p.x) * view.zoom, (first.y - p.y) * view.zoom) < 8
+          if (near || e.detail >= 2) closeMagnetic()
+          else {
+            magnetic.lasso.anchor(p.x, p.y)
+            magnetic = { ...magnetic, path: magnetic.lasso.points() }
+          }
+        }
+        requestRender()
+        return
+      }
+      case 'quickSelect': {
+        if (!quick || quick.result !== doc.selection) {
+          const src = selectionSource()
+          if (!src) return
+          quick = { qs: new QuickSelect(src), base: e.shiftKey || selMode === 'add' ? doc.selection : null, result: null }
+        }
+        const qg: Extract<Gesture, { kind: 'quick' }> = { kind: 'quick', id, points: [p], done: 0, add: !e.altKey && selMode !== 'subtract', before: doc.selection, frame: 0 }
+        gesture = qg
+        quickStep(qg)
+        return
+      }
       case 'wand': {
         const src = wandAllLayers ? ctx2d(doc.composite()).getImageData(0, 0, doc.width, doc.height) : doc.layer ? layerPixels(doc.layer) : null
         if (!src) return
@@ -2318,6 +2431,31 @@
         const y = Math.floor(p.y)
         if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return
         applySelectionShape(magicWand(src, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias }), modeFrom(e))
+        return
+      }
+      case 'magicEraser': {
+        // Photoshop's magic eraser: the wand's area on this layer becomes transparent.
+        const l = paintable()
+        if (!l) return
+        const x = Math.floor(p.x)
+        const y = Math.floor(p.y)
+        if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return
+        ops.pixelEdit(doc, history, l, () => {
+          const img = layerPixels(l)
+          const m = magicWand(img, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias })
+          const b = maskBounds(m)
+          if (!b) return
+          const sel = doc!.selection?.data
+          for (let yy = b.y; yy < b.y + b.height; yy++) {
+            for (let xx = b.x; xx < b.x + b.width; xx++) {
+              const i = yy * m.width + xx
+              const k = (m.data[i]! / 255) * (sel ? sel[i]! / 255 : 1)
+              if (k > 0) img.data[i * 4 + 3] = img.data[i * 4 + 3]! * (1 - k)
+            }
+          }
+          l.ctx.putImageData(img, -l.x, -l.y, b.x, b.y, b.width, b.height)
+        })
+        stepDone()
         return
       }
       case 'bucket': {
@@ -2373,13 +2511,23 @@
 
   function onMove(e: PointerEvent): void {
     if (!doc) return
+    const box = screen!.getBoundingClientRect()
+    pointerAt = { left: e.clientX - box.left, top: e.clientY - box.top }
     const p = toDoc(e)
     cursor = p
     alt = e.altKey
     overText = tool === 'text' && !textEdit && textLayerAt(p) !== null
     const g = gesture
+    if (magnetic && tool === 'magnetic' && !g) {
+      magnetic = { ...magnetic, path: magnetic.lasso.move(p.x, p.y) }
+    }
     if (!g || g.id !== e.pointerId) {
       requestRender()
+      return
+    }
+    if (g.kind === 'quick') {
+      g.points.push(p)
+      if (!g.frame) g.frame = requestAnimationFrame(() => quickStep(g))
       return
     }
     switch (g.kind) {
@@ -2417,7 +2565,7 @@
         break
       case 'retouch': {
         if (g.released) break
-        const step = tool === 'smudge' ? retouch.frequency : Math.max(1, retouch.size * 0.25)
+        const step = tool === 'smudge' ? smudgeStep() : Math.max(1, retouch.size * 0.25)
         const dx = p.x - g.last.x
         const dy = p.y - g.last.y
         const dist = Math.hypot(dx, dy)
@@ -2466,14 +2614,29 @@
     return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y }
   }
 
+  /**
+   * Distance between smudge dabs. A dab costs the brush area, so a big brush at
+   * one dab a pixel fell far behind the pointer (author, 2026-11-05: two photos,
+   * two gradient maps, the finger crawled); at most 25 dabs a brush width.
+   */
+  function smudgeStep(): number {
+    return Math.max(retouch.frequency, retouch.size / 25)
+  }
+
   function retouchDab(g: Extract<Gesture, { kind: 'retouch' }>, x: number, y: number): Rect | null {
     const sel = doc?.selection ?? null
     const { size, hardness, strength } = retouch
     switch (tool) {
-      case 'smudge':
-        return g.smudge ? smudgeDab(g.smudge, g.img, x, y, size, hardness, strength, sel) : null
+      case 'smudge': {
+        // Fewer, stronger-carrying dabs on a big brush pull the paint as far as
+        // the frequency asked for: per pixel the carry fades by the same amount.
+        const k = Math.pow(strength, smudgeStep() / Math.max(1, retouch.frequency))
+        return g.smudge ? smudgeDab(g.smudge, g.img, x, y, size, hardness, k, sel) : null
+      }
       case 'blurBrush':
-        return blurMode === 'blur' ? blurDab(g.img, x, y, size, hardness, strength, sel) : sharpenDab(g.img, x, y, size, hardness, strength, sel)
+        return blurDab(g.img, x, y, size, hardness, strength, sel)
+      case 'sharpen':
+        return sharpenDab(g.img, x, y, size, hardness, strength, sel)
       case 'clone':
         return g.source && cloneOffset ? cloneDab(g.img, g.source, x, y, cloneOffset.x, cloneOffset.y, size, hardness, strength, sel) : null
       case 'dodge':
@@ -2664,6 +2827,16 @@
       return
     }
     gesture = null
+    if (g.kind === 'quick') {
+      cancelAnimationFrame(g.frame)
+      quickStep(g)
+      // One undo step per stroke, from the selection before it.
+      const result = doc.selection
+      doc.selection = g.before
+      select(result)
+      if (quick) quick.result = doc.selection
+      return
+    }
     switch (g.kind) {
       case 'stroke': {
         const l = g.stroke.layer
@@ -2759,13 +2932,29 @@
       c.stroke()
     } else {
       if (shapeKind === 'rect') c.rect(r.x, r.y, r.width, r.height)
-      else c.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2)
+      else if (shapeKind === 'ellipse') c.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2)
+      else for (const [i, pt] of shapePoints(shapeKind, r).entries()) (i === 0 ? c.moveTo(pt.x, pt.y) : c.lineTo(pt.x, pt.y))
+      c.closePath()
       if (shapeFill) c.fill()
       else c.stroke()
     }
     c.setTransform(1, 0, 0, 1, 0, 0)
     ops.addLayer(doc, history, l)
     stepDone()
+  }
+
+  /** Corners of a triangle (apex up) or a flat-sided hexagon inside the box. */
+  function shapePoints(kind: ShapeKind, r: { x: number; y: number; width: number; height: number }): { x: number; y: number }[] {
+    if (kind === 'triangle') return [{ x: r.x + r.width / 2, y: r.y }, { x: r.x + r.width, y: r.y + r.height }, { x: r.x, y: r.y + r.height }]
+    const q = r.width / 4
+    return [
+      { x: r.x + q, y: r.y },
+      { x: r.x + r.width - q, y: r.y },
+      { x: r.x + r.width, y: r.y + r.height / 2 },
+      { x: r.x + r.width - q, y: r.y + r.height },
+      { x: r.x + q, y: r.y + r.height },
+      { x: r.x, y: r.y + r.height / 2 },
+    ]
   }
 
   function finishMove(g: Extract<Gesture, { kind: 'move' }>): void {
@@ -2818,6 +3007,7 @@
     if (xform) commitTransform()
     else if (cropRect) applyCrop()
     else if (tool === 'polygon') closePolygon()
+    else if (tool === 'magnetic') closeMagnetic()
     else if (tool === 'move') {
       // A double-click on a text layer opens it for editing, as in Photoshop.
       const hit = textLayerAt(toDoc(e))
@@ -2836,6 +3026,34 @@
     requestRender()
   }
 
+  /** Pixels the selection tools look at: every layer, or the active one (wand's "All layers"). */
+  function selectionSource(): ImageData | null {
+    if (!doc) return null
+    return wandAllLayers ? ctx2d(doc.composite()).getImageData(0, 0, doc.width, doc.height) : doc.layer ? layerPixels(doc.layer) : null
+  }
+
+  function closeMagnetic(): void {
+    const m = magnetic
+    magnetic = null
+    if (!doc || !m) return
+    const pts = m.lasso.close()
+    if (pts.length > 2) applySelectionShape(polygonMask(doc.width, doc.height, pts, selAntialias), m.mode)
+    requestRender()
+  }
+
+  /** Feeds the stroke's new points to Quick Selection and shows the result (no undo step yet). */
+  function quickStep(g: Extract<Gesture, { kind: 'quick' }>): void {
+    g.frame = 0
+    if (!doc || !quick || g.done >= g.points.length) return
+    const from = Math.max(0, g.done - 1)
+    const m = quick.qs.stroke(g.points.slice(from), { size: options.size }, g.add)
+    g.done = g.points.length
+    const out = quick.base ? combine(quick.base, m, 'add') : m
+    doc.selection = isEmpty(out) ? null : out
+    doc.rev++
+    requestRender()
+  }
+
   function onWheel(e: WheelEvent): void {
     if (!doc || !screen) return
     e.preventDefault()
@@ -2850,6 +3068,8 @@
     } else {
       view = { ...view, panX: view.panX - e.deltaX * k, panY: view.panY - e.deltaY * k }
     }
+    // The pointer stays on the screen while the picture slides under it.
+    cursor = toDoc(e)
     requestRender()
   }
 
@@ -2857,10 +3077,96 @@
 
   const onScreen = screenGuard()
 
+  /** Per palette slot, the item it shows when another slot's tool is in use. */
+  let slotPick = $state<string[]>(PALETTE.map((g) => g.items[g.start ?? 0]!.key))
+  let flyout = $state<{ slot: number; left: number; top: number } | null>(null)
+  let holdTimer = 0
+  let held = false
+
+  function itemActive(it: PaletteItem): boolean {
+    return tool === it.tool && (!it.shape || shapeKind === it.shape)
+  }
+
+  function slotItem(i: number): PaletteItem {
+    const g = PALETTE[i]!
+    return g.items.find(itemActive) ?? g.items.find((x) => x.key === slotPick[i]) ?? g.items[0]!
+  }
+
+  function useItem(i: number, it: PaletteItem): void {
+    slotPick[i] = it.key
+    if (it.shape) shapeKind = it.shape
+    setTool(it.tool)
+    flyout = null
+  }
+
+  function openFlyout(i: number, el: HTMLElement): void {
+    if (PALETTE[i]!.items.length < 2) return
+    const r = el.getBoundingClientRect()
+    flyout = { slot: i, left: r.right + 4, top: r.top }
+  }
+
+  /** Holding the button down opens the group, as in Photoshop. */
+  function holdSlot(i: number, e: PointerEvent): void {
+    held = false
+    if (e.button !== 0 || PALETTE[i]!.items.length < 2) return
+    const el = e.currentTarget as HTMLElement
+    clearTimeout(holdTimer)
+    holdTimer = window.setTimeout(() => {
+      held = true
+      openFlyout(i, el)
+    }, 350)
+  }
+
+  function releaseSlot(): void {
+    clearTimeout(holdTimer)
+  }
+
+  $effect(() => {
+    if (!flyout) return
+    const close = (e: PointerEvent): void => {
+      if (!(e.target as Element | null)?.closest('.tool-fly')) flyout = null
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        flyout = null
+        e.stopPropagation()
+      }
+    }
+    window.addEventListener('pointerdown', close, true)
+    window.addEventListener('keydown', esc, true)
+    return () => {
+      window.removeEventListener('pointerdown', close, true)
+      window.removeEventListener('keydown', esc, true)
+    }
+  })
+
+  /** A letter picks its slot; Shift+letter steps through the slot's group. */
+  function toolKey(k: string, shift: boolean): boolean {
+    const combo = shift ? `shift+${k}` : k
+    const exact = PALETTE.findIndex((g) => g.letter.toLowerCase() === combo)
+    if (exact >= 0) {
+      useItem(exact, slotItem(exact))
+      return true
+    }
+    const group = shift ? PALETTE.findIndex((g) => g.letter.toLowerCase() === k) : -1
+    if (group >= 0) {
+      const items = PALETTE[group]!.items
+      const at = items.indexOf(slotItem(group))
+      const on = items.some(itemActive)
+      useItem(group, on ? items[(at + 1) % items.length]! : items[at]!)
+      return true
+    }
+    const hidden = TOOLS.find((tl) => (tl.id === 'eyedropper' || tl.id === 'clone' || tl.id === 'dodge' || tl.id === 'hand') && tl.key.toLowerCase() === combo)
+    if (hidden) setTool(hidden.id)
+    return !!hidden
+  }
+
   function setTool(next: Tool): void {
     if (gesture) return
     if (textEdit) commitText()
     if (polygon && next !== 'polygon') polygon = null
+    if (magnetic && next !== 'magnetic') magnetic = null
+    if (next !== 'quickSelect') quick = null
     if (cropRect && next !== 'crop') cropRect = null
     tool = next
     requestRender()
@@ -2940,6 +3246,7 @@
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
+      else if (magnetic) magnetic = null
       else if (doc?.selection) select(null)
       requestRender()
       return
@@ -2953,6 +3260,16 @@
     }
     if (e.key === 'Enter' && polygon) {
       closePolygon()
+      e.preventDefault()
+      return
+    }
+    if (magnetic && (e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Delete')) {
+      if (e.key === 'Enter') closeMagnetic()
+      else {
+        magnetic.lasso.undoAnchor()
+        magnetic = { ...magnetic, path: magnetic.lasso.points() }
+        requestRender()
+      }
       e.preventDefault()
       return
     }
@@ -3019,9 +3336,7 @@
       primary = [0, 0, 0]
       secondary = [255, 255, 255]
     } else {
-      const hit = TOOLS.find((tl) => tl.key.toLowerCase() === (e.shiftKey ? `shift+${k}` : k))
-      if (hit) setTool(hit.id)
-      else handled = false
+      handled = toolKey(k, e.shiftKey)
     }
     if (handled) e.preventDefault()
   }
@@ -3260,13 +3575,7 @@
         <button class="btn" onclick={cancelTransform}>{t('action.cancel')}</button>
         <button class="btn primary" onclick={commitTransform}>{t('editor.apply')}</button>
       {:else if isRetouch}
-        {#if tool === 'blurBrush'}
-          <div class="segments" role="group" aria-label={t('editor.opt.mode')}>
-            {#each ['blur', 'sharpen'] as const as m (m)}
-              <button class="btn" aria-pressed={blurMode === m} onclick={() => (blurMode = m)}>{t(`editor.retouch.${m}`)}</button>
-            {/each}
-          </div>
-        {:else if tool === 'dodge'}
+        {#if tool === 'dodge'}
           <div class="segments" role="group" aria-label={t('editor.opt.mode')}>
             {#each ['dodge', 'burn', 'sponge'] as const as m (m)}
               <button class="btn" aria-pressed={toneMode === m} onclick={() => (toneMode = m)}>{t(`editor.retouch.${m}`)}</button>
@@ -3297,7 +3606,7 @@
         {#if tool === 'eraser'}
           {@render check(t('editor.opt.hardEraser'), eraser.hardEraser, (v) => (eraser.hardEraser = v))}
         {/if}
-      {:else if tool === 'marquee' || tool === 'ellipse' || tool === 'lasso' || tool === 'polygon' || tool === 'wand'}
+      {:else if tool === 'marquee' || tool === 'ellipse' || tool === 'lasso' || tool === 'polygon' || tool === 'magnetic' || tool === 'wand' || tool === 'quickSelect'}
         <div class="segments" role="group" aria-label={t('editor.opt.selMode')}>
           {#each ['replace', 'add', 'subtract', 'intersect'] as const as m (m)}
             <button class="btn" aria-pressed={selMode === m} title={t(`editor.sel.${m}Tip`)} onclick={() => (selMode = m)}>{t(`editor.sel.${m}`)}</button>
@@ -3309,7 +3618,17 @@
           {@render check(t('editor.opt.contiguous'), wandContiguous, (v) => (wandContiguous = v))}
           {@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}
         {/if}
+        {#if tool === 'quickSelect'}
+          {@render range(t('editor.opt.size'), options.size, 1, 1000, 1, (v) => (options.size = v), 'px')}
+          {@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}
+        {/if}
+        {#if tool === 'magnetic'}{@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}{/if}
         {#if tool === 'polygon'}<span class="muted hint">{t('editor.polygonHint')}</span>{/if}
+        {#if tool === 'magnetic'}<span class="muted hint">{t('editor.magneticHint')}</span>{/if}
+      {:else if tool === 'magicEraser'}
+        {@render range(t('editor.opt.tolerance'), wandTolerance, 0, 255, 1, (v) => (wandTolerance = v))}
+        {@render check(t('editor.opt.contiguous'), wandContiguous, (v) => (wandContiguous = v))}
+        {@render check(t('editor.opt.antialias'), selAntialias, (v) => (selAntialias = v))}
       {:else if tool === 'bucket'}
         {@render range(t('editor.opt.tolerance'), bucketTolerance, 0, 255, 1, (v) => (bucketTolerance = v))}
         {@render range(t('editor.opt.opacity'), Math.round(fillOpacity * 100), 1, 100, 1, (v) => (fillOpacity = v / 100), '%')}
@@ -3324,7 +3643,7 @@
         {@render range(t('editor.opt.size'), textEdit?.size ?? textSize, 4, 500, 1, setTextSize, 'px')}
       {:else if tool === 'shape'}
         <div class="segments" role="group" aria-label={t('editor.opt.shape')}>
-          {#each ['rect', 'ellipse', 'line'] as const as s (s)}
+          {#each ['rect', 'triangle', 'ellipse', 'line', 'hexagon'] as const as s (s)}
             <button class="btn" aria-pressed={shapeKind === s} onclick={() => (shapeKind = s)}>{t(`editor.shape.${s}`)}</button>
           {/each}
         </div>
@@ -3342,9 +3661,27 @@
 
   <!-- tools -->
   <aside class="tools well beam-r">
-    {#each TOOLS as tl (tl.id)}
-      <button class="btn tool-btn" aria-pressed={tool === tl.id} title="{t(`editor.tool.${tl.id}`)} ({tl.key})" onclick={() => setTool(tl.id)}>
-        <Icon d={tl.icon} size={18} />
+    {#each PALETTE as g, i (g.letter)}
+      {@const it = slotItem(i)}
+      <button
+        class="btn tool-btn"
+        class:grouped={g.items.length > 1}
+        aria-pressed={itemActive(it)}
+        aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
+        title="{t(it.label)} ({g.letter})"
+        onclick={() => {
+          if (held) held = false
+          else useItem(i, it)
+        }}
+        oncontextmenu={(e) => {
+          e.preventDefault()
+          openFlyout(i, e.currentTarget)
+        }}
+        onpointerdown={(e) => holdSlot(i, e)}
+        onpointerup={releaseSlot}
+        onpointerleave={releaseSlot}
+      >
+        <Icon d={it.icon} size={18} />
       </button>
     {/each}
     <div class="swatches" title={t('editor.swatchesTip')}>
@@ -3352,6 +3689,19 @@
       <button class="swatch primary" style:background={hex(primary)} aria-label={t('editor.primary')} aria-pressed={editing === 'primary'} onclick={() => (editing = 'primary')}></button>
     </div>
   </aside>
+
+  {#if flyout}
+    {@const slot = flyout.slot}
+    <div class="tool-fly iron-frame" role="menu" style:left="{flyout.left}px" style:top="{flyout.top}px">
+      {#each PALETTE[slot]!.items as it (it.key)}
+        <button class="fly-item" role="menuitemradio" aria-checked={itemActive(it)} onclick={() => useItem(slot, it)}>
+          <Icon d={it.icon} size={16} />
+          <span class="fly-name">{t(it.label)}</span>
+          <span class="muted">{PALETTE[slot]!.letter}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
 
   <!-- canvas -->
   <main class="viewport well" bind:clientWidth={viewW} bind:clientHeight={viewH}>
@@ -3366,8 +3716,10 @@
       class="screen"
       class:hidden={!doc}
       class:panning={space || tool === 'hand' || gesture?.kind === 'pan'}
-      class:cross={tool !== 'move' && tool !== 'hand' && tool !== 'zoom' && !space}
-      class:zoom={tool === 'zoom'}
+      class:cross={tool !== 'move' && tool !== 'hand' && tool !== 'zoom' && !space && !ring}
+      class:ringed={!!ring}
+      class:zoom={tool === 'zoom' && !alt}
+      class:zoom-out={tool === 'zoom' && alt}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
       style:cursor={picking ? PICK_CURSOR : null}
@@ -3377,11 +3729,15 @@
       onpointercancel={onUp}
       onpointerleave={() => {
         cursor = null
+        pointerAt = null
         requestRender()
       }}
       onwheel={onWheel}
       ondblclick={onDblClick}
     ></canvas>
+    {#if ring}
+      <div class="brush-ring" style:left="{ring.left}px" style:top="{ring.top}px" style:width="{ring.d}px" style:height="{ring.d}px"></div>
+    {/if}
     {#if pickAt}
       <div class="pick-swatch well" style:left="{pickAt.left + 18}px" style:top="{pickAt.top - 46}px">
         <span class="pick-chip" style:background={pickAt.color ? hex(pickAt.color) : 'transparent'}></span>
@@ -3520,6 +3876,7 @@
     <div class="scrim" class:clear={dialog === 'filter'} role="presentation" onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : (dialog = null))}>
       <div
         class="dialog plate rusted foundry-dialog"
+        class:gradient-dialog={dialog === 'gradient'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
@@ -3748,6 +4105,56 @@
     padding: 0;
   }
 
+  /* More tools behind this one: a small corner triangle, as in Photoshop. */
+  .tool-btn.grouped {
+    position: relative;
+  }
+
+  .tool-btn.grouped::after {
+    content: '';
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    border-style: solid;
+    border-width: 0 0 5px 5px;
+    border-color: transparent transparent currentColor transparent;
+    opacity: 0.8;
+  }
+
+  .tool-fly {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    min-width: 190px;
+    padding: 4px;
+  }
+
+  .fly-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 0;
+    background: none;
+    color: var(--text-1);
+    font: inherit;
+    text-align: start;
+    cursor: default;
+  }
+
+  .fly-item:hover {
+    background: var(--overlay-1);
+  }
+
+  .fly-item[aria-checked='true'] {
+    color: var(--hazard);
+  }
+
+  .fly-name {
+    flex: 1;
+  }
+
   .swatches {
     position: relative;
     width: 38px;
@@ -3838,6 +4245,26 @@
 
   .screen.cross {
     cursor: crosshair;
+  }
+
+  .screen.ringed {
+    cursor: none;
+  }
+
+  /* Brush outline: dark ring with a light one inside, readable on any picture. */
+  .brush-ring {
+    position: absolute;
+    z-index: 2;
+    box-sizing: border-box;
+    border: 1px solid rgb(0 0 0 / 0.8);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.8);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  .screen.zoom-out {
+    cursor: zoom-out;
   }
 
   .screen.zoom {
@@ -4117,6 +4544,11 @@
     overflow: auto;
     padding: 16px;
     box-shadow: var(--shadow-3);
+  }
+
+  /* 340 px looked squeezed; the author asked for 60% more (2026-11-05). */
+  .gradient-dialog {
+    width: min(544px, calc(100% - 2 * var(--beam)));
   }
 
   .foundry-dialog::before {

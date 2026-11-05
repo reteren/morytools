@@ -121,7 +121,9 @@ SOFTWARE.
 - обратные преобразования Twirl и Spherize из `crates/algo/src/distort.rs` → `crates/mory-tools/src/editor/filters.rs`;
 - чтение и запись слоёв PSD, PackBits, перевод Lab из `crates/psd/src/{layer,compression,pixels,builder,tagged}.rs` и `crates/codecs/src/lab.rs` → `crates/mory-tools/src/editor/psd.rs`;
 - сложение масок и волшебная палочка из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
-- тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`.
+- тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`;
+- магнитное лассо из `crates/algo/src/magnetic.rs` → `src/tools/editor/core/magnetic.ts`;
+- быстрое выделение (модель минимального разреза и её константы) из `crates/algo/src/segment/quick.rs` → `src/tools/editor/core/quickselect.ts`.
 Остальные фильтры, проект `.mtproj`, кисть, слои и рендер написаны самостоятельно.
 Для этих фрагментов выбран MIT; исходное уведомление сохранено ниже.
 
