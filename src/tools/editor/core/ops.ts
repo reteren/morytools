@@ -200,6 +200,22 @@ export function groupPicked(doc: EditorDoc, history: History, name: string): voi
   })
 }
 
+export function ungroupPicked(doc: EditorDoc, history: History): void {
+  const groups = doc.layers.filter((l) => doc.picked.includes(l.id) && l.kind === 'group')
+  if (groups.length === 0) return
+  docEdit(doc, history, () => {
+    const ids = new Set(groups.map((g) => g.id))
+    const next: Layer[] = []
+    for (const layer of doc.layers) {
+      if (ids.has(layer.id)) next.push(...layer.children)
+      else next.push(layer)
+    }
+    doc.layers = next
+    doc.active = Math.min(doc.active, Math.max(0, next.length - 1))
+    doc.picked = groups.flatMap((g) => g.children.map((l) => l.id))
+  })
+}
+
 export function addFillLayer(doc: EditorDoc, history: History, name: string, color: string): void {
   addLayer(doc, history, Layer.fill(name, doc.width, doc.height, color))
 }
@@ -327,9 +343,10 @@ export function mergeLayersById(doc: EditorDoc, history: History, ids: number[])
   if (selected.length < 2) return
   const visible = selected.filter((layer) => layer.visible)
   const top = selected.at(-1)!
-  const merged = visible.length > 0
+  const merged = visible.length > 0 && selected.every((layer) => layer.kind === 'raster')
     ? mergeLayers(visible.map((layer) => source(layer)), top.name)
     : new Layer(top.name, doc.width, doc.height)
+  if (selected.some((layer) => layer.kind !== 'raster')) merged.ctx.drawImage(doc.composite(selected), 0, 0)
   merged.visible = visible.length > 0
   docEdit(doc, history, () => {
     const topIndex = doc.layers.indexOf(top)

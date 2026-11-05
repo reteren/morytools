@@ -65,9 +65,20 @@ export class Renderer {
     c.globalCompositeOperation = 'source-over'
     c.globalAlpha = 1
     c.clearRect(0, 0, comp.width, comp.height)
+    let hasOverride = false
+    const overrides = new Map<number, { canvas: HTMLCanvasElement; x: number; y: number } | null>()
+    for (const layer of doc.layers) {
+      const value = override(layer)
+      overrides.set(layer.id, value)
+      if (value) hasOverride = true
+    }
+    if (!hasOverride) {
+      c.drawImage(doc.composite(), 0, 0)
+    }
     const drawLayer = (layer: Layer): void => {
+      if (!hasOverride) return
       if (!layer.visible || layer.opacity <= 0) return
-      const o = override(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
+      const o = overrides.get(layer.id) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
       c.globalAlpha = layer.opacity
       c.globalCompositeOperation = compositeOp(layer.blend)
       if (layer.kind === 'group') c.drawImage(doc.composite(layer.children), 0, 0)

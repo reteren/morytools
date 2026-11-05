@@ -247,6 +247,19 @@ export class EditorDoc {
     const g = ctx2d(c)
     const draw = (l: Layer): void => {
       if (!l.visible || l.opacity <= 0) return
+      if (l.kind === 'modifier' || l.kind === 'effect') {
+        const filtered = newCanvas(this.width, this.height)
+        const fg = ctx2d(filtered)
+        const source = newCanvas(this.width, this.height)
+        ctx2d(source).drawImage(c, 0, 0)
+        const kind = l.filterKind ?? ''
+        fg.filter = kind === 'blur' || kind === 'gaussianBlur' ? `blur(${Number(l.filterParams.radius ?? 4)}px)` : kind === 'invert' ? 'invert(1)' : kind === 'desaturate' ? 'grayscale(1)' : kind === 'brightness' ? `brightness(${Number(l.filterParams.amount ?? 1)})` : 'none'
+        fg.drawImage(source, 0, 0)
+        g.globalAlpha = l.opacity
+        g.globalCompositeOperation = compositeOp(l.blend)
+        g.drawImage(filtered, 0, 0)
+        return
+      }
       g.globalAlpha = l.opacity
       g.globalCompositeOperation = compositeOp(l.blend)
       if (l.kind === 'group') {

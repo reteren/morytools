@@ -587,6 +587,10 @@
       toast(t('editor.layerHidden'))
       return null
     }
+    if (l.kind !== 'raster' && !(l.kind === 'fill' && tool === 'eraser')) {
+      toast(t('editor.nonRasterPaint'))
+      return null
+    }
     return l
   }
 

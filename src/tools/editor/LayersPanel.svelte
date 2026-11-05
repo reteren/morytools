@@ -33,14 +33,27 @@
   let press: { id: number; y: number; pointerId: number } | null = null
   let dragging = $state<number | null>(null)
   let dropSlot = $state<number | null>(null)
+  let dropGroupId = $state<number | null>(null)
   let menu = $state<{ x: number; y: number } | null>(null)
   let menuNode = $state<HTMLDivElement>()
   let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
   let fillColor = $state('#808080')
+  let expanded = $state<Set<number>>(new Set())
 
   const active = $derived(doc.layers[doc.active])
   /** Top first. */
-  const rows = $derived(doc.layers.map((layer, index) => ({ layer, index })).reverse())
+  type PanelRow = { layer: Layer; index: number; depth: number; parent: Layer | null }
+  const rows = $derived.by(() => {
+    const out: PanelRow[] = []
+    const visit = (layer: Layer, index: number, depth: number, parent: Layer | null): void => {
+      out.push({ layer, index, depth, parent })
+      if (layer.kind === 'group' && expanded.has(layer.id)) {
+        for (let i = layer.children.length - 1; i >= 0; i--) visit(layer.children[i]!, index, depth + 1, layer)
+      }
+    }
+    for (let i = doc.layers.length - 1; i >= 0; i--) visit(doc.layers[i]!, i, 0, null)
+    return out
+  })
 
   /** Side of the small copy a thumbnail measures the layer's content on. */
   const PROBE = 160
@@ -117,8 +130,8 @@
     if (n) act(t('editor.history.rename'), () => ops.setLayerProp(doc, history, layer, 'name', n))
   }
 
-  function select(index: number, ctrl: boolean, shift: boolean): void {
-    const layer = doc.layers[index]
+  function select(index: number, ctrl: boolean, shift: boolean, selectedLayer?: Layer): void {
+    const layer = selectedLayer ?? doc.layers[index]
     if (!layer) return
     if (shift && anchorId !== null) {
       const anchor = doc.layers.findIndex((item) => item.id === anchorId)
@@ -150,7 +163,14 @@
     if (dragging === null && Math.abs(e.clientY - press.y) < 5) return
     dragging = press.id
     const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-layer-id]')
-    if (!hit || !hit.closest('.layers')) { dropSlot = null; return }
+    if (!hit || !hit.closest('.layers')) { dropSlot = null; dropGroupId = null; return }
+    const target = rows.find(({ layer }) => layer.id === Number(hit.dataset.layerId))?.layer
+    if (target?.kind === 'group' && target.id !== dragging) {
+      dropGroupId = target.id
+      dropSlot = null
+      return
+    }
+    dropGroupId = null
     const visualIndex = rows.findIndex(({ layer }) => layer.id === Number(hit.dataset.layerId))
     const bounds = hit.getBoundingClientRect()
     dropSlot = visualIndex + (e.clientY >= bounds.top + bounds.height / 2 ? 1 : 0)
@@ -164,10 +184,23 @@
       const visualTo = dropSlot > visualFrom ? dropSlot - 1 : dropSlot
       const to = doc.layers.length - 1 - visualTo
       if (from >= 0 && to !== from) act(t('editor.history.order'), () => ops.moveLayer(doc, history, from, to))
+    } else if (dragging !== null && dropGroupId !== null) {
+      const from = doc.layers.findIndex((layer) => layer.id === dragging)
+      const target = doc.layers.find((layer) => layer.id === dropGroupId)
+      if (from >= 0 && target?.kind === 'group' && target.id !== dragging) {
+        act(t('editor.history.order'), () => {
+          const [layer] = doc.layers.splice(from, 1)
+          if (layer) target.children.push(layer)
+          doc.active = Math.max(0, doc.layers.indexOf(target))
+          doc.picked = [target.id]
+          doc.changed()
+        })
+      }
     }
     press = null
     dragging = null
     dropSlot = null
+    dropGroupId = null
   }
 
   function pointerCancel(e: PointerEvent): void {
@@ -175,6 +208,7 @@
     press = null
     dragging = null
     dropSlot = null
+    dropGroupId = null
   }
 
   function previewBlend(value: Blend | null): void {
@@ -257,14 +291,28 @@
     layer.filterKind = kind === 'modifier' ? 'brightness' : 'blur'
     act(kind === 'modifier' ? t('editor.newModifier') : t('editor.newEffect'), () => ops.addLayer(doc, history, layer))
   }
+
+  function toggleGroup(layer: Layer): void {
+    if (layer.kind !== 'group') return
+    const next = new Set(expanded)
+    if (next.has(layer.id)) next.delete(layer.id)
+    else next.add(layer.id)
+    expanded = next
+  }
 </script>
 
 <svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape') { menu = null; return }
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'g') return
+    e.preventDefault()
+    if (e.shiftKey) act(t('editor.ungroup'), () => ops.ungroupPicked(doc, history))
+    else newGroup()
+  }}
   onpointermove={pointerMove}
   onpointerup={pointerUp}
   onpointercancel={pointerCancel}
   onpointerdown={(e) => { if (menu && !menuNode?.contains(e.target as Node)) menu = null }}
-  onkeydown={(e) => { if (e.key === 'Escape') menu = null }}
 />
 
 <section class="layers">
@@ -296,13 +344,17 @@
   {/if}
 
   <ul class="list well" role="listbox" aria-label={t('editor.layers')}>
-    {#each rows as { layer, index } (layer.id)}
+    {#each rows as row (row.layer.id)}
+      {@const layer = row.layer}
+      {@const index = row.index}
       <li
         class="row"
+        style:padding-left={`${4 + row.depth * 14}px`}
         class:active={index === doc.active}
         class:picked={doc.picked.includes(layer.id) || (doc.picked.length === 0 && index === doc.active)}
         class:drop-top={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id)}
         class:drop-bottom={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id) + 1}
+        class:drop-group={dropGroupId === layer.id}
         data-layer-id={layer.id}
         role="option"
         tabindex="0"
@@ -310,11 +362,16 @@
         oncontextmenu={(e) => openMenu(e, index)}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
-          select(index, e.ctrlKey || e.metaKey, e.shiftKey)
+          select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)
           if (!e.ctrlKey && !e.metaKey && !e.shiftKey) press = { id: layer.id, y: e.clientY, pointerId: e.pointerId }
         }}
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(index, e.ctrlKey || e.metaKey, e.shiftKey) } }}
       >
+        {#if layer.kind === 'group'}
+          <button class="disclosure" aria-label={expanded.has(layer.id) ? t('editor.groupCollapse') : t('editor.groupExpand')} onclick={(e) => { e.stopPropagation(); toggleGroup(layer) }}>{expanded.has(layer.id) ? '▾' : '▸'}</button>
+        {:else}
+          <span class="disclosure-space" aria-hidden="true"></span>
+        {/if}
         <button
           class="eye"
           class:off={!layer.visible}
@@ -329,7 +386,17 @@
             {#if layer.visible}<circle cx="12" cy="12" r="3" fill="currentColor" />{/if}
           </svg>
         </button>
-        <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
+        {#if layer.kind === 'group'}
+          <span class="kind-thumb" aria-hidden="true">▣</span>
+        {:else if layer.kind === 'fill'}
+          <span class="kind-thumb color" style:background={layer.fillColor} aria-hidden="true"></span>
+        {:else if layer.kind === 'modifier'}
+          <span class="kind-thumb" aria-hidden="true">◐</span>
+        {:else if layer.kind === 'effect'}
+          <span class="kind-thumb" aria-hidden="true">◇</span>
+        {:else}
+          <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
+        {/if}
         {#if renaming === layer.id}
           <!-- svelte-ignore a11y_autofocus -->
           <input
@@ -456,6 +523,7 @@
   }
 
   .row.drop-bottom { box-shadow: inset 0 -2px 0 var(--hazard); }
+  .row.drop-group { box-shadow: inset 0 0 0 2px var(--hazard); }
 
   .eye,
   .lock {
@@ -493,6 +561,11 @@
     background-position: 0 0, 4px 4px;
     box-shadow: 0 0 0 1px var(--steel-0);
   }
+
+  .disclosure,
+  .disclosure-space { flex: none; width: 14px; height: 22px; padding: 0; border: 0; background: none; color: var(--text-2); text-align: center; }
+  .kind-thumb { display: grid; place-items: center; flex: none; width: 36px; height: 36px; color: var(--hazard); font-size: var(--fs-lg); background: var(--well-0); box-shadow: 0 0 0 1px var(--steel-0); }
+  .kind-thumb.color { border: 2px solid var(--steel-0); }
 
   .name {
     flex: 1;
