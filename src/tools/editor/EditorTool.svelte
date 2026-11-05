@@ -1315,13 +1315,15 @@
   /** A preview run is in flight; `previewAgain` asks for one more with the newest knob values. */
   let previewBusy = false
   let previewAgain = false
-  let previewing = $state(false)
 
   function openFilter(def: FilterDef): void {
     menu = null
     if (!doc?.layer || busy) return
     filterDef = def
     filterValues = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    filterSettled = filterValues
+    filterUndo = []
+    filterRedo = []
     filterInput = null
     filterPreview = null
     if (def.params.length === 0) void runFilter()
@@ -1333,6 +1335,33 @@
 
   function setFilterValue(key: string, v: number | boolean): void {
     filterValues = { ...filterValues, [key]: v }
+    requestPreview()
+  }
+
+  // Ctrl+Z / Ctrl+Y inside a filter dialog step through its knob values, one step per
+  // released slider or typed number. They live only as long as the dialog and never
+  // reach the History panel (author, 2026-11-05).
+  let filterUndo: Record<string, number | boolean>[] = []
+  let filterRedo: Record<string, number | boolean>[] = []
+  /** The values as of the last finished change: what one Ctrl+Z goes back to. */
+  let filterSettled: Record<string, number | boolean> = {}
+
+  function settleFilter(): void {
+    if (JSON.stringify(filterValues) === JSON.stringify(filterSettled)) return
+    filterUndo.push(filterSettled)
+    filterRedo = []
+    filterSettled = filterValues
+  }
+
+  function stepFilter(back: boolean): void {
+    settleFilter()
+    const from = back ? filterUndo : filterRedo
+    const to = back ? filterRedo : filterUndo
+    const values = from.pop()
+    if (!values) return
+    to.push(filterValues)
+    filterValues = values
+    filterSettled = values
     requestPreview()
   }
 
@@ -1354,7 +1383,6 @@
     previewAgain = false
     if (jobId) void ipc.cancelJob(jobId)
     jobId = null
-    previewing = false
     filterPreview = null
     filterInput = null
     if (dialog === 'filter') dialog = null
@@ -1414,7 +1442,6 @@
     const l = doc?.layer
     if (!def || !l || dialog !== 'filter') return
     previewBusy = true
-    previewing = true
     try {
       do {
         previewAgain = false
@@ -1429,7 +1456,6 @@
       if (err.code !== 'cancelled') toast(errorText(err))
     } finally {
       previewBusy = false
-      previewing = false
       // Another filter opened (or a knob moved) while this run was being cancelled.
       if (previewAgain && dialog === 'filter') void preview()
     }
@@ -2220,6 +2246,12 @@
       e.preventDefault()
       return
     }
+    if (dialog === 'filter' && (e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))) {
+      // Inside a filter dialog the knobs are undone, not the picture (and not a number's text).
+      stepFilter(shortcutKey(e) === 'z' && !e.shiftKey)
+      e.preventDefault()
+      return
+    }
     if (isEditable(e.target)) {
       // The font list's search field handles its own keys.
       if ((e.target as Element).closest('.ctx-menu')) return
@@ -2519,17 +2551,28 @@
   if (textEdit && !target.closest('.text-box, .options, .screen')) commitText()
 }} />
 
-{#snippet range(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, unit = '')}
+{#snippet range(label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, unit = '', settle?: () => void, track?: string)}
   <label class="opt">
     <span class="label">{label}</span>
-    <input type="range" {min} {max} {step} {value} oninput={(e) => set(Number(e.currentTarget.value))} />
-    <input class="num field" type="number" {min} {max} {step} {value} onchange={(e) => set(Math.min(max, Math.max(min, Number(e.currentTarget.value) || min)))} />
+    <input type="range" class:painted={!!track} style:--track={track} {min} {max} {step} {value} oninput={(e) => set(Number(e.currentTarget.value))} onchange={() => settle?.()} />
+    <input
+      class="num field"
+      type="number"
+      {min}
+      {max}
+      {step}
+      {value}
+      onchange={(e) => {
+        set(Math.min(max, Math.max(min, Number(e.currentTarget.value) || min)))
+        settle?.()
+      }}
+    />
     {#if unit}<span class="muted">{unit}</span>{/if}
   </label>
 {/snippet}
 
-{#snippet check(label: string, value: boolean, set: (v: boolean) => void)}
-  <label class="opt check"><input type="checkbox" checked={value} onchange={(e) => set(e.currentTarget.checked)} />{label}</label>
+{#snippet check(label: string, value: boolean, set: (v: boolean) => void, settle?: () => void)}
+  <label class="opt check"><input type="checkbox" checked={value} onchange={(e) => (set(e.currentTarget.checked), settle?.())} />{label}</label>
 {/snippet}
 
 <div class="editor" bind:this={stage}>
@@ -2826,14 +2869,15 @@
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => modifySelection(kind, dlgAmount)}>{t('editor.apply')}</button></div>
         {:else if dialog === 'filter' && filterDef}
           <h3 class="stamp">{t(`editor.filter.${filterDef.kind}`)}</h3>
-          {#each filterDef.params as p (p.key)}
-            {#if p.type === 'number'}
-              {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v))}
-            {:else}
-              {@render check(t(`editor.param.${p.key}`), Boolean(filterValues[p.key] ?? p.value), (v) => setFilterValue(p.key, v))}
-            {/if}
-          {/each}
-          <p class="muted small">{doc?.selection ? t('editor.filterSelection') : t('editor.filterLayer')}{#if previewing} · {t('editor.previewing')}{/if}</p>
+          <div class="knobs">
+            {#each filterDef.params as p (p.key)}
+              {#if p.type === 'number'}
+                {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v), '', settleFilter, p.track)}
+              {:else}
+                {@render check(t(`editor.param.${p.key}`), Boolean(filterValues[p.key] ?? p.value), (v) => setFilterValue(p.key, v), settleFilter)}
+              {/if}
+            {/each}
+          </div>
           <div class="actions"><button class="btn" onclick={closeFilter}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void runFilter()}>{t('editor.apply')}</button></div>
         {/if}
       </div>
@@ -2937,7 +2981,39 @@
   }
 
   .opt input[type='range'] {
-    width: 80px;
+    width: 120px;
+  }
+
+  /* Filter dialogs: the knobs in one column, long sliders, labels and numbers aligned. */
+  .knobs {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .knobs .opt {
+    display: contents;
+  }
+
+  .knobs .opt input[type='range'] {
+    width: 100%;
+    min-width: 280px;
+  }
+
+  .knobs .opt.check {
+    display: flex;
+    grid-column: 1 / -1;
+  }
+
+  /* A slider drawn on its own scale (Hue / Saturation), as in Photoshop. */
+  input[type='range'].painted::-webkit-slider-runnable-track {
+    height: 8px;
+    background: var(--track);
+  }
+
+  input[type='range'].painted::-webkit-slider-thumb {
+    margin-top: -4px;
   }
 
   .num {

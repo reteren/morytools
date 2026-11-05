@@ -7,7 +7,7 @@ import type { EditorFilter } from '../../../lib/types'
 export type FilterKind = EditorFilter['kind']
 
 export type FilterParam =
-  | { key: string; type: 'number'; min: number; max: number; step: number; value: number }
+  | { key: string; type: 'number'; min: number; max: number; step: number; value: number; track?: string }
   | { key: string; type: 'bool'; value: boolean }
 
 export interface FilterDef {
@@ -16,14 +16,20 @@ export interface FilterDef {
   params: FilterParam[]
 }
 
-const num = (key: string, min: number, max: number, step: number, value: number): FilterParam => ({
+const num = (key: string, min: number, max: number, step: number, value: number, track?: string): FilterParam => ({
   key,
   type: 'number',
   min,
   max,
   step,
   value,
+  track,
 })
+
+/** Scales drawn under the Hue / Saturation sliders, as in Photoshop: what each end does. */
+const HUE_TRACK = 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)'
+const SATURATION_TRACK = 'linear-gradient(to right, #808080, #f00)'
+const LIGHTNESS_TRACK = 'linear-gradient(to right, #000, #808080, #fff)'
 
 export const FILTERS: FilterDef[] = [
   { kind: 'gaussianBlur', group: 'blur', params: [num('radius', 0.5, 250, 0.5, 5)] },
@@ -41,7 +47,11 @@ export const FILTERS: FilterDef[] = [
   {
     kind: 'hueSaturation',
     group: 'adjust',
-    params: [num('hue', -180, 180, 1, 0), num('saturation', -1, 1, 0.01, 0), num('lightness', -1, 1, 0.01, 0)],
+    params: [
+      num('hue', -180, 180, 1, 0, HUE_TRACK),
+      num('saturation', -1, 1, 0.01, 0, SATURATION_TRACK),
+      num('lightness', -1, 1, 0.01, 0, LIGHTNESS_TRACK),
+    ],
   },
   { kind: 'posterize', group: 'adjust', params: [num('levels', 2, 32, 1, 4)] },
   { kind: 'threshold', group: 'adjust', params: [num('level', 1, 255, 1, 128)] },
