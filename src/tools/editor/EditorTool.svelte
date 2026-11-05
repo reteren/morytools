@@ -89,6 +89,16 @@
   type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'feather' | 'grow' | 'shrink' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
+  /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
+  const EYEDROPPER = 'M15.9 3.6a2.85 2.85 0 0 1 4.05 4.05l-2.25 2.25.9.9-1.5 1.5-.9-.9-7.5 7.5H5.85v-2.85l7.5-7.5-.9-.9 1.5-1.5.9.9z'
+  /** A step not made by a tool (a menu command, a layer change). */
+  const HISTORY_STEP_ICON = 'M5 4h10l4 4v12H5zM15 4v4h4M8 12h8M8 16h6'
+  /** The arrow that flies the History panel out. */
+  const FLYOUT_ICON = 'M15 6l-6 6 6 6'
+  /** The same icon as the pointer while picking: white on a dark edge, hot spot at the tip. */
+  const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linejoin='round'><path d='${EYEDROPPER}' stroke='#000' stroke-width='3.4'/><path d='${EYEDROPPER}' stroke='#fff' stroke-width='1.6'/></svg>`,
+  )}") 6 19, crosshair`
   const TOOLS: { id: Tool; key: string; icon: string }[] = [
     { id: 'move', key: 'V', icon: 'M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3' },
     { id: 'crop', key: 'C', icon: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2' },
@@ -106,7 +116,7 @@
     { id: 'dodge', key: 'O', icon: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 15v6M9 21h6' },
     { id: 'bucket', key: 'G', icon: 'M5 11l7-7 8 8-7 7zM5 11h15M20 16c0 2 1 3 1 4a1 1 0 0 1-2 0c0-1 1-2 1-4z' },
     { id: 'gradient', key: 'Shift+G', icon: 'M3 5h18v14H3zM7 5v14M11 5v14' },
-    { id: 'eyedropper', key: 'I', icon: 'M2 22l1-4L14 7l3 3L6 21zM14 7l3-3a2.1 2.1 0 0 1 3 3l-3 3' },
+    { id: 'eyedropper', key: 'I', icon: EYEDROPPER },
     { id: 'text', key: 'T', icon: 'M5 6V4h14v2M12 4v16M9 20h6' },
     { id: 'shape', key: 'U', icon: 'M3 3h10v10H3zM16 11a5 5 0 1 1 0 10 5 5 0 0 1 0-10z' },
     { id: 'hand', key: 'H', icon: 'M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5a1.5 1.5 0 0 1 3 0v8M17 12a1.5 1.5 0 0 1 3 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3l-3-5a1.5 1.5 0 0 1 2.5-1.5L8 15' },
@@ -194,6 +204,8 @@
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
   let space = $state(false)
+  /** Alt is held: the brush, pencil and bucket pick colors meanwhile. */
+  let alt = $state(false)
 
   // Dialog fields.
   let dlgWidth = $state(1920)
@@ -275,6 +287,17 @@
   const isRetouch = $derived(tool === 'smudge' || tool === 'blurBrush' || tool === 'clone' || tool === 'dodge')
   /** Diameter of the circle drawn under the pointer. */
   const cursorSize = $derived(isRetouch ? retouch.size : options.size)
+  /** The pointer is a color picker: the tool itself, or Alt with a painting tool. */
+  const picking = $derived(
+    !!doc && !space && !xform && !textEdit && (tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
+  )
+  /** The swatch beside the picker: the color under the pointer and where to draw it. */
+  const pickAt = $derived.by(() => {
+    if (!picking || !cursor) return null
+    void steps
+    const color = sample(cursor)
+    return { left: cursor.x * view.zoom + view.panX, top: cursor.y * view.zoom + view.panY, color }
+  })
   const canUndo = $derived.by(() => {
     void steps
     return history.canUndo
@@ -664,7 +687,7 @@
     // drawn in the same frame as the pixels, so the two move together.
     if (g?.kind === 'move' && cursor) drawMoveCursor(ctx, sx(cursor.x), sy(cursor.y))
     // Brush outline under the pointer.
-    if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser' || isRetouch) && !space && !xform) {
+    if (cursor && (tool === 'brush' || tool === 'pencil' || tool === 'eraser' || isRetouch) && !space && !xform && !picking) {
       const r = (cursorSize * view.zoom) / 2
       if (r >= 3) {
         ctx.setLineDash([])
@@ -1786,6 +1809,7 @@
     if (!doc) return
     const p = toDoc(e)
     cursor = p
+    alt = e.altKey
     overText = tool === 'text' && !textEdit && textLayerAt(p) !== null
     const g = gesture
     if (!g || g.id !== e.pointerId) {
@@ -2191,6 +2215,8 @@
     // window into Windows menu mode, which swallows the wheel until the mouse
     // moves or clicks (author, 2026-11-05: Alt+wheel zoom, then the wheel died).
     if (e.key === 'Alt') {
+      alt = true
+      requestRender()
       e.preventDefault()
       return
     }
@@ -2326,6 +2352,10 @@
 
   function onKeyUp(e: KeyboardEvent): void {
     if (e.code === 'Space') space = false
+    if (e.key === 'Alt') {
+      alt = false
+      requestRender()
+    }
     if (e.key === 'Alt' && onScreen()) e.preventDefault()
   }
 
@@ -2648,6 +2678,7 @@
       class:zoom={tool === 'zoom'}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
+      style:cursor={picking ? PICK_CURSOR : null}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}
@@ -2659,6 +2690,12 @@
       onwheel={onWheel}
       ondblclick={onDblClick}
     ></canvas>
+    {#if pickAt}
+      <div class="pick-swatch well" style:left="{pickAt.left + 18}px" style:top="{pickAt.top - 46}px">
+        <span class="pick-chip" style:background={pickAt.color ? hex(pickAt.color) : 'transparent'}></span>
+        <span class="pick-hex">{pickAt.color ? hex(pickAt.color).toUpperCase() : '—'}</span>
+      </div>
+    {/if}
     {#if doc}
       <div class="hscroll" bind:this={hScroll} bind:clientWidth={hTrack} onscroll={onHScroll}>
         <div style:width="{hTrack + hAxis.range}px" style:height="1px"></div>
@@ -3111,6 +3148,32 @@
 
   .screen.dragging {
     cursor: none;
+  }
+
+  /* Up and to the right of the color picker: the color under it and its hex. */
+  .pick-swatch {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    color: var(--text-1);
+    font-size: var(--fs-xs);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .pick-chip {
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border-1);
+    box-shadow: inset 0 0 0 1px var(--overlay-1);
+  }
+
+  .pick-hex {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .screen.texty {
