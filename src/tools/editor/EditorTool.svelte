@@ -164,6 +164,8 @@
   /** Free transform (Ctrl+T) of the active layer or of the selected pixels. */
   let xform = $state.raw<{
     layer: Layer
+    gradient: boolean
+    gradientBase: GradientValue | null
     /** Pixels being transformed; pixel (0, 0) sits at state.box.x/y. */
     source: HTMLCanvasElement
     /** Selection clip when pixels were lifted out of the layer (the hole they leave). */
@@ -656,6 +658,7 @@
         }
         if (filterPreview && filterPreview.layer === layer) return filterPreview
         if (textEdit?.layer === layer) return { canvas: EMPTY, x: 0, y: 0 }
+        if (xform?.gradient && xform.layer === layer) return null
         if (xform && xform.layer === layer) {
           const x = xform
           const s = newCanvas(doc!.width, doc!.height)
@@ -2422,7 +2425,18 @@
         // A few pixels of hand shake on a click must not nudge or turn the box.
         if (!g.dragged && Math.hypot((p.x - g.from.x) * view.zoom, (p.y - g.from.y) * view.zoom) < 3) break
         g.dragged = true
-        if (xform) xform = { ...xform, state: dragTransform(g.start, g.handle, g.from, p, { shift: e.shiftKey, alt: e.altKey }) }
+        if (xform) {
+          const state = dragTransform(g.start, g.handle, g.from, p, { shift: e.shiftKey, alt: e.altKey })
+          xform = { ...xform, state }
+          if (xform.gradient && xform.gradientBase) {
+            const c = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
+            const moved = { x: state.m.a * c.x + state.m.c * c.y + state.m.e, y: state.m.b * c.x + state.m.d * c.y + state.m.f }
+            const value = $state.snapshot(xform.gradientBase)
+            value.params = { ...value.params, angle: (xform.gradientBase.params.angle + Math.atan2(state.m.b, state.m.a) * 180 / Math.PI + 3600) % 360, scale: Math.max(10, Math.min(1000, xform.gradientBase.params.scale * Math.max(0.01, Math.hypot(state.m.a, state.m.b)))), center: moved }
+            xform.layer.gradientValue = value
+            xform.layer.touch()
+          }
+        }
         break
     }
     requestRender()
@@ -2496,8 +2510,20 @@
   // ---- free transform ---------------------------------------------------------------
 
   function startTransform(): void {
+    const active = doc?.layer
+    if (!doc || xform || gesture) return
+    if (active?.kind === 'gradient' && active.gradientValue) {
+      const value = active.gradientValue
+      const scale = Math.max(0.1, value.params.scale / 100)
+      const box = { x: (doc.width - doc.width * scale) / 2, y: (doc.height - doc.height * scale) / 2, width: doc.width * scale, height: doc.height * scale }
+      xform = { layer: active, source: newCanvas(1, 1), clip: null, gradient: true, gradientBase: $state.snapshot(value), state: fromBox(box) }
+      xformUndo = []
+      xformRedo = []
+      requestRender()
+      return
+    }
     const l = paintable()
-    if (!doc || !l || xform || gesture) return
+    if (!l) return
     polygon = null
     const clip = selectionClip()
     const r = doc.selection ? maskBounds(doc.selection) : contentBounds(l)
@@ -2512,13 +2538,17 @@
       g.globalCompositeOperation = 'destination-in'
       g.drawImage(clip, -r.x, -r.y)
     }
-    xform = { layer: l, source, clip, state: fromBox(r) }
+    xform = { layer: l, source, clip, gradient: false, gradientBase: null, state: fromBox(r) }
     xformUndo = []
     xformRedo = []
     requestRender()
   }
 
   function cancelTransform(): void {
+    if (xform?.gradient && xform.gradientBase) {
+      xform.layer.gradientValue = $state.snapshot(xform.gradientBase)
+      xform.layer.touch()
+    }
     xform = null
     requestRender()
   }
@@ -2552,6 +2582,21 @@
     const x = xform
     xform = null
     if (!doc || !x) return
+    if (x.gradient && x.gradientBase) {
+      const m = x.state.m
+      const center = { x: x.state.box.x + x.state.box.width / 2, y: x.state.box.y + x.state.box.height / 2 }
+      const moved = { x: m.a * center.x + m.c * center.y + m.e, y: m.b * center.x + m.d * center.y + m.f }
+      const factor = Math.max(0.01, Math.hypot(m.a, m.b))
+      const angle = (x.gradientBase.params.angle + Math.atan2(m.b, m.a) * 180 / Math.PI + 3600) % 360
+      const value = $state.snapshot(x.gradientBase)
+      value.params = { ...value.params, angle, scale: Math.max(10, Math.min(1000, x.gradientBase.params.scale * factor)), center: moved }
+      const layer = x.layer
+      layer.gradientValue = $state.snapshot(x.gradientBase)
+      layer.touch()
+      ops.docEdit(doc, history, () => { layer.gradientValue = value; layer.touch() })
+      stepDone()
+      return
+    }
     const m = x.state.m
     const b = transformedBounds(x.state)
     let selection: Mask | null = doc.selection

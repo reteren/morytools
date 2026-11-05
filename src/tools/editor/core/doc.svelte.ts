@@ -116,14 +116,14 @@ export class Layer {
   static gradient(name: string, width: number, height: number, value: GradientValue): Layer {
     const l = new Layer(name, width, height)
     l.kind = 'gradient'
-    l.gradientValue = structuredClone(value)
+    l.gradientValue = $state.snapshot(value)
     return l
   }
 
   static gradientMap(name: string, width: number, height: number, value: GradientValue): Layer {
     const l = new Layer(name, width, height)
     l.kind = 'gradientMap'
-    l.gradientValue = structuredClone(value)
+    l.gradientValue = $state.snapshot(value)
     return l
   }
 
@@ -183,7 +183,7 @@ export class Layer {
     l.fillColor = this.fillColor
     l.filterKind = this.filterKind
     l.filterParams = { ...this.filterParams }
-    l.gradientValue = this.gradientValue ? structuredClone(this.gradientValue) : null
+    l.gradientValue = this.gradientValue ? $state.snapshot(this.gradientValue) : null
     l.children = [...this.children]
     if (this.mask) {
       l.mask = newCanvas(this.mask.width, this.mask.height)

@@ -160,7 +160,7 @@
 <section class="gradient-editor plate" bind:this={root} aria-label={t('editor.gradient.title')}>
   <div class="presets" role="group" aria-label={t('editor.gradient.presets')}>
     {#each GRADIENT_PRESETS as preset (preset.id)}
-      <button class="btn" type="button" onclick={() => changeGradient(structuredClone(preset.gradient))}>{t(`editor.gradient.preset.${preset.id}`)}</button>
+      <button class="btn" type="button" onclick={() => changeGradient($state.snapshot(preset.gradient))}>{t(`editor.gradient.preset.${preset.id}`)}</button>
     {/each}
   </div>
   <p class="hint">{t('editor.gradient.hint')}</p>
