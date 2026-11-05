@@ -1541,6 +1541,13 @@
       return
     }
     if (e.button !== 0) return
+    // A click on the empty area round the picture drops the selection. Tools that
+    // drag a frame may start there; a plain click with them deselects anyway.
+    const framing = ['marquee', 'ellipse', 'lasso', 'polygon', 'crop', 'gradient', 'shape', 'zoom'].includes(tool)
+    if (doc.selection && !xform && !framing && (p.x < 0 || p.y < 0 || p.x >= doc.width || p.y >= doc.height)) {
+      select(null)
+      return
+    }
     if (xform) {
       // Outside the box drags rotate, as in Photoshop.
       const handle = hitHandle(xform.state, p, view.zoom) ?? 'rotate'
