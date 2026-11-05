@@ -15,7 +15,7 @@
 
 import type { EditorFilter } from '../../../lib/types'
 import type { Blend, Layer } from './doc.svelte'
-import { applyGradientMap, renderGradient } from './gradient'
+import { gradientLut, renderGradient, type GradientValue } from './gradient'
 
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
 /** Runs one filter. `signal` aborts a run whose result nobody wants any more. */
@@ -207,13 +207,72 @@ function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer:
   return t1
 }
 
+// Gradient maps run on the GPU as an SVG filter on a canvas draw (author,
+// 2026-11-05: smudging under two gradient maps crawled; the per-pixel loop in
+// JS cost ~70 ms a map on 3000x2000, the filter ~2 ms). Luma (BT.601, as
+// before) goes through the 256-entry LUT per channel; the LUT's opacity mixes
+// the mapped colour over the original (atop keeps the original alpha).
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const mapFilters = new Map<string, string>()
+let mapHost: SVGSVGElement | null = null
+let mapSerial = 0
+
+function mapFilter(value: GradientValue): string {
+  const key = JSON.stringify([value.gradient, !!value.params.reverse])
+  const known = mapFilters.get(key)
+  if (known) {
+    mapFilters.delete(key)
+    mapFilters.set(key, known)
+    return known
+  }
+  if (!mapHost) {
+    mapHost = document.createElementNS(SVG_NS, 'svg')
+    mapHost.setAttribute('width', '0')
+    mapHost.setAttribute('height', '0')
+    mapHost.setAttribute('aria-hidden', 'true')
+    mapHost.style.position = 'absolute'
+    mapHost.style.pointerEvents = 'none'
+    document.body.appendChild(mapHost)
+  }
+  const lut = gradientLut(value.gradient, 256)
+  const table = (k: number): string => {
+    const v = Array.from({ length: 256 }, (_, i) => (lut[(value.params.reverse ? 255 - i : i) * 4 + k]! / 255).toFixed(4))
+    return v.join(' ')
+  }
+  const id = `mory-gmap-${++mapSerial}`
+  const luma = '0.299 0.587 0.114 0 0'
+  const f = document.createElementNS(SVG_NS, 'filter')
+  f.id = id
+  f.setAttribute('color-interpolation-filters', 'sRGB')
+  f.setAttribute('x', '0')
+  f.setAttribute('y', '0')
+  f.setAttribute('width', '100%')
+  f.setAttribute('height', '100%')
+  f.innerHTML =
+    `<feColorMatrix in="SourceGraphic" type="matrix" values="${luma} ${luma} ${luma} 0 0 0 0 1" result="l"/>` +
+    `<feComponentTransfer in="l" result="c"><feFuncR type="table" tableValues="${table(0)}"/><feFuncG type="table" tableValues="${table(1)}"/><feFuncB type="table" tableValues="${table(2)}"/></feComponentTransfer>` +
+    `<feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${luma}" result="y"/>` +
+    `<feComponentTransfer in="y" result="a"><feFuncA type="table" tableValues="${table(3)}"/></feComponentTransfer>` +
+    `<feComposite in="c" in2="a" operator="in" result="m"/>` +
+    `<feComposite in="m" in2="SourceGraphic" operator="atop"/>`
+  mapHost.appendChild(f)
+  const url = `url(#${id})`
+  mapFilters.set(key, url)
+  // A slider drag makes a new map per step: keep the last few only.
+  while (mapFilters.size > 24) {
+    const [oldKey, oldUrl] = mapFilters.entries().next().value!
+    mapFilters.delete(oldKey)
+    mapHost.querySelector(`#${oldUrl.slice(5, -1)}`)?.remove()
+  }
+  return url
+}
+
 function gradientMapped(acc: HTMLCanvasElement, layer: Layer): HTMLCanvasElement {
-  const value = layer.gradientValue!
-  const g = acc.getContext('2d', { willReadFrequently: true }) ?? context(acc)
-  const image = g.getImageData(0, 0, acc.width, acc.height)
-  const mapped = applyGradientMap(image, value.gradient, { reverse: value.params.reverse })
   const out = canvas(acc.width, acc.height)
-  context(out).putImageData(mapped, 0, 0)
+  const g = context(out)
+  g.filter = mapFilter(layer.gradientValue!)
+  g.drawImage(acc, 0, 0)
+  g.filter = 'none'
   return out
 }
 
