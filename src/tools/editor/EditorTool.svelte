@@ -2843,7 +2843,7 @@
         {@render range(t('editor.opt.opacity'), Math.round(fillOpacity * 100), 1, 100, 1, (v) => (fillOpacity = v / 100), '%')}
         {@render check(t('editor.opt.toTransparent'), gradientToTransparent, (v) => (gradientToTransparent = v))}
       {:else if tool === 'text'}
-        <FontPicker value={textEdit?.font ?? textFont} {fonts} onPick={setTextFont} onPreview={(f) => (fontPreview = f)} />
+        <FontPicker value={textEdit?.font ?? textFont} {fonts} floating onPick={setTextFont} onPreview={(f) => (fontPreview = f)} />
         {@render range(t('editor.opt.size'), textEdit?.size ?? textSize, 4, 500, 1, setTextSize, 'px')}
       {:else if tool === 'shape'}
         <div class="segments" role="group" aria-label={t('editor.opt.shape')}>

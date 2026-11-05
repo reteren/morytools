@@ -12,11 +12,13 @@
   let {
     value,
     fonts,
+    floating = false,
     onPick,
     onPreview,
   }: {
     value: string
     fonts: string[]
+    floating?: boolean
     onPick: (font: string) => void
     onPreview: (font: string | null) => void
   } = $props()
@@ -26,6 +28,9 @@
   let root: HTMLDivElement
   let search: HTMLInputElement | undefined = $state()
   let list: HTMLUListElement | undefined = $state()
+  let pop: HTMLDivElement | undefined = $state()
+  let popLeft = $state(0)
+  let popTop = $state(0)
 
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase()
@@ -36,8 +41,18 @@
     open = true
     filter = ''
     await tick()
+    positionPop()
     search?.focus()
     list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'center' })
+  }
+
+  function positionPop(): void {
+    if (!floating || !open || !pop) return
+    const button = root.querySelector('button.trigger')
+    if (!button) return
+    const rect = button.getBoundingClientRect()
+    popLeft = Math.max(0, Math.min(rect.left, window.innerWidth - pop.offsetWidth))
+    popTop = rect.bottom + 4
   }
 
   function close(): void {
@@ -53,6 +68,7 @@
 </script>
 
 <svelte:window
+  onresize={positionPop}
   onpointerdown={(e) => {
     if (open && !root.contains(e.target as Node)) close()
   }}
@@ -63,7 +79,7 @@
     <span class="value">{value}</span>
   </button>
   {#if open}
-    <div class="iron-frame ctx-menu pop">
+    <div bind:this={pop} class:fixed={floating} class="iron-frame ctx-menu pop" style:left={floating ? `${popLeft}px` : undefined} style:top={floating ? `${popTop}px` : undefined}>
       <input
         bind:this={search}
         class="field search"
@@ -80,7 +96,7 @@
           }
         }}
       />
-      <ul class="well list" role="listbox" aria-label={t('editor.opt.font')} bind:this={list} onpointerleave={() => onPreview(null)}>
+      <ul class="well list" role="listbox" aria-label={t('editor.opt.font')} data-spark-density="0.5" bind:this={list} onpointerleave={() => onPreview(null)}>
         {#each shown as font (font)}
           <li role="option" aria-selected={font === value}>
             <button type="button" class="item" style:font-family={`"${font}"`} onpointerenter={() => onPreview(font)} onclick={() => pick(font)}>{font}</button>
@@ -117,6 +133,10 @@
     flex-direction: column;
     gap: 4px;
     width: 260px;
+  }
+
+  .pop.fixed {
+    position: fixed;
   }
 
   .search {

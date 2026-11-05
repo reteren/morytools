@@ -102,6 +102,7 @@
       if (reduced()) return
       const box = el.getBoundingClientRect()
       const style = getComputedStyle(el)
+      const density = Math.max(0, Math.min(1, Number(el.getAttribute('data-spark-density') ?? 1)))
       const borderL = parseFloat(style.borderLeftWidth) || 0
       const borderT = parseFloat(style.borderTopWidth) || 0
       // Vertical slider: only when the box shows a vertical scrollbar.
@@ -113,7 +114,7 @@
         const down = dTop > 0
         // Moving down, the iron drags away from its top end: sparks fly up off it.
         const y = box.top + borderT + (down ? at : at + thumb)
-        emit(x, y, 0, down ? -1 : 1, Math.min(18, 4 + Math.round(Math.abs(dTop) / 10)))
+        emit(x, y, 0, down ? -1 : 1, Math.round(Math.min(18, 4 + Math.round(Math.abs(dTop) / 10)) * density))
       }
       if (dLeft !== 0 && el.scrollWidth > el.clientWidth && (el as HTMLElement).offsetHeight - el.clientHeight - borderT * 2 >= BAR - 1) {
         const track = el.clientWidth
@@ -122,7 +123,7 @@
         const y = box.top + borderT + el.clientHeight + BAR / 2
         const right = dLeft > 0
         const x = box.left + borderL + (right ? at : at + thumb)
-        emit(x, y, right ? -1 : 1, 0, Math.min(18, 4 + Math.round(Math.abs(dLeft) / 10)))
+        emit(x, y, right ? -1 : 1, 0, Math.round(Math.min(18, 4 + Math.round(Math.abs(dLeft) / 10)) * density))
       }
     }
 
