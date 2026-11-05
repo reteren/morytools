@@ -287,7 +287,27 @@ export async function editorFilterRaw(jobId: string, image: ImageData, filter: E
   return new Uint8ClampedArray(out)
 }
 
-export const editorSaveProject =(path: string, manifest: ProjectManifest, layers: string[], masks?: Array<string | null>) =>
+/** One gradient of the `.grd` preset folder. */
+export interface GradientPreset {
+  file: string
+  index: number
+  name: string
+  gradient: import('../tools/editor/core/gradient').Gradient
+}
+
+/** `folder` null: the folder from settings, else Documents\morytools\Gradients (created). */
+export const editorGradientPresets = (folder: string | null = null) =>
+  invoke<{ folder: string; presets: GradientPreset[]; broken: string[] }>('editor_gradient_presets', { folder })
+
+export const editorSaveGradient = (name: string, gradient: GradientPreset['gradient'], folder: string | null = null) =>
+  invoke<string>('editor_save_gradient', { folder, name, gradient })
+
+export const editorImportGradients = (files: string[], folder: string | null = null) =>
+  invoke<number>('editor_import_gradients', { folder, files })
+
+export const editorDeleteGradient = (file: string, index: number) => invoke<void>('editor_delete_gradient', { file, index })
+
+export const editorSaveProject = (path: string, manifest: ProjectManifest, layers: string[], masks?: Array<string | null>) =>
   invoke<void>('editor_save_project', { path, manifest, layers, masks })
 
 export const editorOpenProject = (path: string) => invoke<OpenedProject>('editor_open_project', { path })

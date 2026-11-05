@@ -117,6 +117,8 @@ export interface Settings {
   performance: { gpuIndex: number | null; upscaleTile: number; upscaleModels: string | null; threads: number }
   shell: { contextMenu: boolean; tools: ToolId[]; quickProgress: boolean }
   updates: { checkOnStart: boolean }
+  /** `gradientFolder` null: Documents\morytools\Gradients. */
+  editor: { gradientFolder: string | null }
   hotkeys: Record<string, string>
 }
 

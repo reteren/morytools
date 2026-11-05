@@ -43,6 +43,7 @@ pub struct Settings {
     pub performance: PerformanceSettings,
     pub shell: ShellSettings,
     pub updates: UpdateSettings,
+    pub editor: EditorSettings,
     /// Action id → accelerator, e.g. `"save": "Ctrl+S"`. Missing entries use
     /// the defaults from docs/UX.md; only user overrides are stored.
     pub hotkeys: BTreeMap<String, String>,
@@ -59,6 +60,7 @@ impl Default for Settings {
             performance: PerformanceSettings::default(),
             shell: ShellSettings::default(),
             updates: UpdateSettings::default(),
+            editor: EditorSettings::default(),
             hotkeys: BTreeMap::new(),
         }
     }
@@ -179,6 +181,14 @@ impl Default for ShellSettings {
             quick_progress: true,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EditorSettings {
+    /// Folder of Photoshop `.grd` gradient presets the Editor lists and saves
+    /// into. `None` = `Documents\morytools\Gradients`.
+    pub gradient_folder: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

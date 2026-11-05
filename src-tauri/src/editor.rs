@@ -91,6 +91,70 @@ pub async fn editor_filter_raw(
     Ok(tauri::ipc::Response::new(result.map_err(|e| MoryError::Other(e.to_string()))??))
 }
 
+/// The `.grd` preset folder: the one in settings, else Documents\morytools\Gradients.
+fn gradient_folder(app: &AppHandle, state: &AppState, folder: Option<String>) -> Result<PathBuf, MoryError> {
+    use tauri::Manager;
+    if let Some(f) = folder.filter(|f| !f.trim().is_empty()) {
+        return Ok(PathBuf::from(f));
+    }
+    if let Some(f) = state.settings().editor.gradient_folder {
+        return Ok(f);
+    }
+    let docs = app.path().document_dir().map_err(|e| MoryError::Other(e.to_string()))?;
+    Ok(docs.join("morytools").join("Gradients"))
+}
+
+/// Every gradient of every `.grd` in the preset folder (created if missing).
+#[tauri::command]
+pub async fn editor_gradient_presets(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: Option<String>,
+) -> Result<editor::grd::PresetFolder, MoryError> {
+    let dir = gradient_folder(&app, &state, folder)?;
+    tauri::async_runtime::spawn_blocking(move || editor::grd::list_folder(&dir))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_save_gradient(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: Option<String>,
+    name: String,
+    gradient: editor::grd::Gradient,
+) -> Result<String, MoryError> {
+    let dir = gradient_folder(&app, &state, folder)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        editor::grd::save_preset(&dir, &name, &gradient).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_import_gradients(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: Option<String>,
+    files: Vec<String>,
+) -> Result<usize, MoryError> {
+    let dir = gradient_folder(&app, &state, folder)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        editor::grd::import(&dir, &files.into_iter().map(PathBuf::from).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn editor_delete_gradient(file: String, index: usize) -> Result<(), MoryError> {
+    tauri::async_runtime::spawn_blocking(move || editor::grd::delete_preset(Path::new(&file), index))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
 #[tauri::command]
 pub async fn editor_save_project(
     path: String,

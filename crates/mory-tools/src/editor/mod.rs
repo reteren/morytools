@@ -2,6 +2,7 @@
 
 pub mod filters;
 pub mod fonts;
+pub mod grd;
 pub mod project;
 pub mod psd;
 

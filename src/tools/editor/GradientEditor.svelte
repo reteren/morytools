@@ -1,8 +1,13 @@
 <!-- Adapted from Regradient (MIT, reteren): two stop lanes and midpoint handles. -->
 <script lang="ts">
+  import { ask, open } from '@tauri-apps/plugin-dialog'
+  import { revealItemInDir } from '@tauri-apps/plugin-opener'
+  import { onMount } from 'svelte'
   import ColorField from '../../lib/components/ColorField.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
-  import { t } from '../../lib/i18n/index.svelte'
+  import { errorText, t } from '../../lib/i18n/index.svelte'
+  import * as ipc from '../../lib/ipc'
+  import { app, saveSettingsSoon, toast } from '../../lib/stores/app.svelte'
   import {
     GRADIENT_PRESETS,
     sampleGradient,
@@ -19,6 +24,102 @@
   let ramp: HTMLDivElement
 
   const styles: GradientStyle[] = ['linear', 'radial', 'angle', 'reflected', 'diamond']
+
+  // ---- .grd presets (author, 2026-11-05) -------------------------------------
+  // A folder of Photoshop .grd files (settings: editor.gradientFolder, default
+  // Documents\morytools\Gradients) is listed under the built-in presets, for
+  // gradients and gradient maps alike. Save writes the current gradient there
+  // as a .grd Photoshop opens; Import copies other .grd files in.
+  let folder = $state('')
+  let presets = $state<ipc.GradientPreset[]>([])
+  let picked = $state<string | null>(null)
+  let naming = $state<string | null>(null)
+
+  const presetKey = (p: ipc.GradientPreset) => `${p.file}#${p.index}`
+  const pickedPreset = $derived(presets.find((p) => presetKey(p) === picked))
+
+  function swatch(g: Gradient): string {
+    const stops = Array.from({ length: 9 }, (_, i) => {
+      const [r, gr, b, a] = sampleGradient(g, i / 8)
+      return `rgba(${r}, ${gr}, ${b}, ${a}) ${(i / 8) * 100}%`
+    })
+    return `linear-gradient(to right, ${stops.join(', ')})`
+  }
+
+  async function loadPresets(): Promise<void> {
+    try {
+      const r = await ipc.editorGradientPresets(app.settings?.editor?.gradientFolder ?? null)
+      folder = r.folder
+      presets = r.presets
+      if (r.broken.length > 0) toast(t('editor.gradient.broken', { count: r.broken.length }))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  onMount(() => void loadPresets())
+
+  function usePreset(p: ipc.GradientPreset): void {
+    picked = presetKey(p)
+    selected = { lane: 'color', index: 0 }
+    changeGradient($state.snapshot(p.gradient) as Gradient, 'preset')
+  }
+
+  async function chooseFolder(): Promise<void> {
+    const dir = await open({ directory: true, defaultPath: folder || undefined })
+    if (typeof dir !== 'string' || !app.settings) return
+    app.settings.editor = { ...(app.settings.editor ?? {}), gradientFolder: dir }
+    saveSettingsSoon()
+    picked = null
+    try {
+      const r = await ipc.editorGradientPresets(dir)
+      folder = r.folder
+      presets = r.presets
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function importFiles(): Promise<void> {
+    const files = await open({ multiple: true, filters: [{ name: t('editor.gradient.importFilter'), extensions: ['grd'] }] })
+    const list = Array.isArray(files) ? files : typeof files === 'string' ? [files] : []
+    if (list.length === 0) return
+    try {
+      const n = await ipc.editorImportGradients(list, folder || null)
+      toast(t('editor.gradient.imported', { count: n }))
+      await loadPresets()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function savePreset(): Promise<void> {
+    const name = (naming ?? '').trim() || t('editor.gradient.newName')
+    naming = null
+    try {
+      const path = await ipc.editorSaveGradient(name, withOpacityEnds($state.snapshot(value.gradient) as Gradient), folder || null)
+      toast(t('editor.gradient.saved', { path }))
+      await loadPresets()
+      const mine = presets.find((p) => p.file === path)
+      if (mine) picked = presetKey(mine)
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function deletePreset(): Promise<void> {
+    const p = pickedPreset
+    if (!p) return
+    const file = p.file.split(/[\\/]/).pop() ?? p.file
+    if (!(await ask(t('editor.gradient.deleteConfirm', { name: p.name, file }), { kind: 'warning' }))) return
+    try {
+      await ipc.editorDeleteGradient(p.file, p.index)
+      picked = null
+      await loadPresets()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
   const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, Number.isFinite(n) ? n : min))
   const selectedColor = $derived(selected.lane === 'color' ? value.gradient.colorStops[selected.index] : undefined)
   const selectedOpacity = $derived(selected.lane === 'opacity' ? value.gradient.opacityStops[selected.index] : undefined)
@@ -206,10 +307,28 @@
 
 <svelte:window onkeydowncapture={keydown} />
 <section class="gradient-editor plate" bind:this={root} aria-label={t('editor.gradient.title')}>
-  <div class="presets" role="group" aria-label={t('editor.gradient.presets')}>
+  <div class="library well" role="listbox" aria-label={t('editor.gradient.presets')}>
     {#each GRADIENT_PRESETS as preset (preset.id)}
-      <button class="btn" type="button" onclick={() => changeGradient($state.snapshot(preset.gradient), 'preset')}>{t(`editor.gradient.preset.${preset.id}`)}</button>
+      <button class="swatch" type="button" role="option" aria-selected={picked === preset.id} class:on={picked === preset.id} title={`${t(`editor.gradient.preset.${preset.id}`)} · ${t('editor.gradient.builtIn')}`} style:--swatch={swatch(preset.gradient)} onclick={() => { picked = preset.id; changeGradient($state.snapshot(preset.gradient), 'preset') }}></button>
     {/each}
+    {#each presets as preset (presetKey(preset))}
+      <button class="swatch" type="button" role="option" aria-selected={picked === presetKey(preset)} class:on={picked === presetKey(preset)} title={preset.name} style:--swatch={swatch(preset.gradient)} onclick={() => usePreset(preset)}></button>
+    {/each}
+    {#if presets.length === 0}<span class="empty">{t('editor.gradient.empty')}</span>{/if}
+  </div>
+  <div class="library-actions">
+    {#if naming !== null}
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="field name" aria-label={t('editor.gradient.presetName')} placeholder={t('editor.gradient.newName')} bind:value={naming} autofocus onkeydown={(e) => { if (e.key === 'Enter') void savePreset(); else if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); naming = null } }} />
+      <button class="btn" type="button" onclick={() => void savePreset()}>{t('editor.gradient.save')}</button>
+      <button class="btn" type="button" onclick={() => (naming = null)}>{t('editor.gradient.cancel')}</button>
+    {:else}
+      <button class="btn" type="button" title={t('editor.gradient.saveAsTip')} onclick={() => (naming = pickedPreset?.name ?? '')}>{t('editor.gradient.saveAs')}</button>
+      <button class="btn" type="button" title={t('editor.gradient.importTip')} onclick={() => void importFiles()}>{t('editor.gradient.import')}</button>
+      <button class="btn" type="button" title={t('editor.gradient.changeFolderTip')} onclick={() => void chooseFolder()}>{t('editor.gradient.changeFolder')}</button>
+      <button class="btn" type="button" title={t('editor.gradient.folderTip', { path: folder })} disabled={!folder} onclick={() => void revealItemInDir(folder)}>{t('editor.gradient.openFolder')}</button>
+      <button class="btn" type="button" disabled={!pickedPreset} onclick={() => void deletePreset()}>{t('editor.gradient.deletePreset')}</button>
+    {/if}
   </div>
   <p class="hint">{t('editor.gradient.hint')}</p>
   <div class="stop-ramp" bind:this={ramp}>
@@ -258,7 +377,14 @@
 
 <style>
   .gradient-editor { display: flex; flex-direction: column; gap: var(--grid-gap); padding: var(--grid-pad); min-width: 0; }
-  .presets { display: flex; flex-wrap: wrap; gap: var(--grid-gap); }
+  /* Swatches like Photoshop's preset grid: the ramp itself, name on hover. */
+  .library { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; max-height: calc(var(--group-header-h) * 4.4); padding: 4px; overflow-y: auto; }
+  .swatch { width: calc(var(--group-header-h) * 1.6); height: calc(var(--group-header-h) * 0.9); padding: 0; border: 0; background: var(--swatch), repeating-conic-gradient(var(--steel-4) 0 25%, var(--steel-2) 0 50%) 0 0 / 8px 8px; box-shadow: 0 0 0 1px var(--steel-0); cursor: pointer; }
+  .swatch:hover { box-shadow: 0 0 0 1px var(--text-2); }
+  .swatch.on { outline: var(--bevel) solid var(--hazard); outline-offset: 1px; }
+  .empty { padding: 4px; color: var(--text-3); font-size: var(--fs-sm); }
+  .library-actions { display: flex; flex-wrap: wrap; gap: var(--grid-gap); align-items: center; }
+  .library-actions .name { flex: 1; min-width: 140px; width: auto; }
   .hint { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
   .stop-ramp { position: relative; margin-inline: var(--beam); }
   .opacity-lane, .color-lane { position: relative; height: var(--group-header-h); cursor: crosshair; }

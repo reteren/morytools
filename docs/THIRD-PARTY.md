@@ -90,7 +90,7 @@
 
 ## Адаптированный код Фазы 14
 
-**Regradient** — https://github.com/reteren/Regradient, **MIT**, автор reteren. С прямого разрешения автора адаптированы формула смещения середины, RGB/opacity LUT и перевод яркости в градиентную карту из `src/colormath.ts` и `src-tauri/src/gradient.rs` → `src/tools/editor/core/gradient.ts`; двухрядный редактор точек из `src/editor.ts` → `src/tools/editor/GradientEditor.svelte`. Для этих фрагментов выбран MIT; уведомление исходника:
+**Regradient** — https://github.com/reteren/Regradient, **MIT**, автор reteren. С прямого разрешения автора адаптированы формула смещения середины, RGB/opacity LUT и перевод яркости в градиентную карту из `src/colormath.ts` и `src-tauri/src/gradient.rs` → `src/tools/editor/core/gradient.ts`; двухрядный редактор точек из `src/editor.ts` → `src/tools/editor/GradientEditor.svelte`; чтение дескрипторов `.grd` из `src-tauri/src/grd.rs` → `crates/mory-tools/src/editor/grd.rs` (запись `.grd` написана заново); восемь примеров `gradients/*.grd` → `crates/mory-tools/tests/data/grd/` (только для тестов). Для этих фрагментов выбран MIT; уведомление исходника:
 
 ```text
 MIT License
