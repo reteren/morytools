@@ -149,7 +149,7 @@
   let brush = $state<BrushOptions>({ ...DEFAULT_BRUSH })
   let pencil = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 1, hardness: 1 })
   let eraser = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 40, hardness: 0.6 })
-  let retouch = $state({ size: 60, hardness: 0.5, strength: 0.5 })
+  let retouch = $state({ size: 60, hardness: 0.5, strength: 0.5, frequency: 1 })
   let blurMode = $state<'blur' | 'sharpen'>('blur')
   let toneMode = $state<'dodge' | 'burn' | 'sponge'>('dodge')
   let toneRange = $state<ToneRange>('midtones')
@@ -356,9 +356,14 @@
         img: ImageData
         source: ImageData | null
         before: PixelSnapshot
+        label: string | null
         last: { x: number; y: number }
         carry: number
         smudge: SmudgeState | null
+        pending: { x: number; y: number }[]
+        pendingIndex: number
+        frame: number
+        released: boolean
       }
     | {
         kind: 'xform'
@@ -1827,7 +1832,7 @@
   }
 
   function onDown(e: PointerEvent): void {
-    if (!doc || !screen || busy) return
+    if (!doc || !screen || busy || gesture) return
     menu = null
     if (textEdit) {
       commitText()
@@ -1904,7 +1909,7 @@
         const img = layerPixels(l)
         const source = tool === 'clone' ? new ImageData(new Uint8ClampedArray(img.data), img.width, img.height) : null
         const smudge = tool === 'smudge' ? createSmudge(img, p.x, p.y, retouch.size) : null
-        const g: Extract<Gesture, { kind: 'retouch' }> = { kind: 'retouch', id, layer: l, img, source, before, last: p, carry: 0, smudge }
+        const g: Extract<Gesture, { kind: 'retouch' }> = { kind: 'retouch', id, layer: l, img, source, before, label: history.label, last: p, carry: 0, smudge, pending: [], pendingIndex: 0, frame: 0, released: false }
         gesture = g
         if (tool !== 'smudge') flushDab(g, retouchDab(g, p.x, p.y))
         return
@@ -2032,8 +2037,8 @@
         gesture = { ...g, dx: Math.round(p.x - g.x0), dy: Math.round(p.y - g.y0) }
         break
       case 'retouch': {
-        // Dabs every quarter of the brush along the way.
-        const step = Math.max(1, retouch.size * 0.25)
+        if (g.released) break
+        const step = tool === 'smudge' ? retouch.frequency : Math.max(1, retouch.size * 0.25)
         const dx = p.x - g.last.x
         const dy = p.y - g.last.y
         const dist = Math.hypot(dx, dy)
@@ -2041,12 +2046,16 @@
         let dirty: Rect | null = null
         while (walked <= dist) {
           const k = walked / dist
-          dirty = union(dirty, retouchDab(g, g.last.x + dx * k, g.last.y + dy * k))
+          const x = g.last.x + dx * k
+          const y = g.last.y + dy * k
+          if (g.smudge) g.pending.push({ x, y })
+          else dirty = union(dirty, retouchDab(g, x, y))
           walked += step
         }
         g.carry = dist - (walked - step)
         g.last = p
-        if (dirty) flushDab(g, dirty)
+        if (g.smudge) scheduleSmudge(g)
+        else if (dirty) flushDab(g, dirty)
         break
       }
       case 'xform':
@@ -2091,6 +2100,36 @@
     const l = g.layer
     l.ctx.putImageData(g.img, -l.x, -l.y, r.x, r.y, r.width, r.height)
     l.touch()
+    requestRender()
+  }
+
+  function scheduleSmudge(g: Extract<Gesture, { kind: 'retouch' }>): void {
+    if (g.frame || g.pendingIndex >= g.pending.length) return
+    g.frame = requestAnimationFrame(() => {
+      g.frame = 0
+      // A one-pixel stroke can contain many expensive dabs; yield between batches.
+      const start = performance.now()
+      let dirty: Rect | null = null
+      do {
+        const p = g.pending[g.pendingIndex++]!
+        dirty = union(dirty, retouchDab(g, p.x, p.y))
+      } while (g.pendingIndex < g.pending.length && performance.now() - start < 8)
+      flushDab(g, dirty)
+      if (g.pendingIndex < g.pending.length) scheduleSmudge(g)
+      else {
+        g.pending = []
+        g.pendingIndex = 0
+        if (g.released) finishRetouch(g)
+      }
+    })
+  }
+
+  function finishRetouch(g: Extract<Gesture, { kind: 'retouch' }>): void {
+    gesture = null
+    if (!doc) return
+    history.label = g.label
+    ops.endPixelEdit(doc, history, g.before)
+    stepDone()
     requestRender()
   }
 
@@ -2195,8 +2234,14 @@
   function onUp(e: PointerEvent): void {
     const g = gesture
     if (!g || g.id !== e.pointerId || !doc) return
-    gesture = null
     if (screen?.hasPointerCapture(e.pointerId)) screen.releasePointerCapture(e.pointerId)
+    if (g.kind === 'retouch' && g.smudge) {
+      g.released = true
+      if (g.pendingIndex === g.pending.length) finishRetouch(g)
+      else scheduleSmudge(g)
+      return
+    }
+    gesture = null
     switch (g.kind) {
       case 'stroke': {
         const l = g.stroke.layer
@@ -2221,8 +2266,7 @@
         finishMove(g)
         break
       case 'retouch':
-        ops.endPixelEdit(doc, history, g.before)
-        stepDone()
+        finishRetouch(g)
         break
       case 'xform':
         if (xform && xform.state !== g.start) {
@@ -2388,6 +2432,7 @@
   const onScreen = screenGuard()
 
   function setTool(next: Tool): void {
+    if (gesture) return
     if (textEdit) commitText()
     if (polygon && next !== 'polygon') polygon = null
     if (cropRect && next !== 'crop') cropRect = null
@@ -2583,6 +2628,7 @@
       off()
       clearInterval(ants)
       if (raf) cancelAnimationFrame(raf)
+      if (gesture?.kind === 'retouch' && gesture.frame) cancelAnimationFrame(gesture.frame)
     }
   })
 
@@ -2807,6 +2853,9 @@
         {@render range(t('editor.opt.size'), retouch.size, 1, 1000, 1, (v) => (retouch.size = v), 'px')}
         {@render range(t('editor.opt.hardness'), Math.round(retouch.hardness * 100), 0, 100, 1, (v) => (retouch.hardness = v / 100), '%')}
         {@render range(t('editor.opt.strength'), Math.round(retouch.strength * 100), 1, 100, 1, (v) => (retouch.strength = v / 100), '%')}
+        {#if tool === 'smudge'}
+          {@render range(t('editor.opt.frequency'), retouch.frequency, 1, 100, 1, (v) => (retouch.frequency = v), 'px')}
+        {/if}
         {#if tool === 'clone'}<span class="muted hint">{t('editor.cloneHint')}</span>{/if}
       {:else if tool === 'brush' || tool === 'pencil' || tool === 'eraser'}
         {@render range(t('editor.opt.size'), options.size, 1, 1000, 1, (v) => (options.size = v), 'px')}

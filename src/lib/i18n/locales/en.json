@@ -1125,6 +1125,7 @@
   "editor.opt.mode": "Mode",
   "editor.opt.range": "Range",
   "editor.opt.strength": "Strength",
+  "editor.opt.frequency": "Frequency",
   "editor.retouch.blur": "Blur",
   "editor.retouch.sharpen": "Sharpen",
   "editor.retouch.dodge": "Dodge",

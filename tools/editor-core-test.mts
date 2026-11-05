@@ -531,6 +531,12 @@ for (const [name, operation] of benchmarks) {
   )
 }
 
+resetPatch()
+smearState = createSmudge(retouchImage, 2000, 2000, 200)
+const smudgeStrokeStart = performance.now()
+for (let x = 2001; x <= 2028; x++) smudgeDab(smearState, retouchImage, x, 2000, 200, 0.5, 0.5)
+console.log(`4000x4000 smudge stroke 28 px, size 200, frequency 1: ${(performance.now() - smudgeStrokeStart).toFixed(2)} ms total`)
+
 if (process.argv.includes('--large')) {
   const huge = pixels(8000, 8000)
   const selected = timed('8000x8000 magic wand, contiguous, AA off', () => magicWand(huge, 4000, 4000, hard))
