@@ -124,6 +124,14 @@ fn layer_name(name: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn mask_name(name: &str) -> bool {
+    safe_name(name)
+        && name
+            .strip_prefix("masks/")
+            .and_then(|s| s.strip_suffix(".png"))
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn validate_png(bytes: &[u8], pixels: &mut u64) -> MoryResult<()> {
     let image = super::decode_png(std::io::Cursor::new(bytes))?;
     *pixels += u64::from(image.width()) * u64::from(image.height());
@@ -136,13 +144,57 @@ fn validate_png(bytes: &[u8], pixels: &mut u64) -> MoryResult<()> {
 /// Write alongside the destination, flush, then atomically replace it. A failed
 /// save never truncates the prior project; each concurrent save has its own temp.
 pub fn save(path: &Path, manifest: &ProjectManifest, layer_pngs: &[PathBuf]) -> MoryResult<()> {
+    save_with_masks(path, manifest, layer_pngs, &[])
+}
+
+/// Save a tree and optional grayscale mask PNGs. `mask_pngs` follows the same
+/// depth-first layer order as `layer_pngs`; an empty slice preserves the legacy API.
+pub fn save_with_masks(
+    path: &Path,
+    manifest: &ProjectManifest,
+    layer_pngs: &[PathBuf],
+    mask_pngs: &[Option<PathBuf>],
+) -> MoryResult<()> {
     validate(manifest)?;
-    if manifest.layers.len() != layer_pngs.len() {
-        return Err(invalid("layer count does not match project"));
-    }
     let mut manifest = manifest.clone();
-    for (i, layer) in manifest.layers.iter_mut().enumerate() {
-        layer.file = format!("layers/{i}.png");
+    fn assign_files(layers: &mut [ProjectLayer], next: &mut usize) {
+        for layer in layers {
+            layer.file = format!("layers/{}.png", *next);
+            *next += 1;
+            assign_files(&mut layer.children, next);
+        }
+    }
+    let mut next_file = 0;
+    assign_files(&mut manifest.layers, &mut next_file);
+    fn count_nodes(layers: &[ProjectLayer]) -> usize {
+        layers.iter().map(|l| 1 + count_nodes(&l.children)).sum()
+    }
+    if !mask_pngs.is_empty() && mask_pngs.len() != count_nodes(&manifest.layers) {
+        return Err(invalid("mask count does not match project layers"));
+    }
+    fn collect<'a>(layers: &'a [ProjectLayer], out: &mut Vec<&'a ProjectLayer>) {
+        for layer in layers {
+            out.push(layer);
+            collect(&layer.children, out);
+        }
+    }
+    if !mask_pngs.is_empty() {
+        fn assign_masks(layers: &mut [ProjectLayer], masks: &[Option<PathBuf>], next: &mut usize) {
+            for layer in layers {
+                if masks[*next].is_some() {
+                    layer.mask = Some(format!("masks/{}.png", *next));
+                }
+                *next += 1;
+                assign_masks(&mut layer.children, masks, next);
+            }
+        }
+        let mut next = 0;
+        assign_masks(&mut manifest.layers, mask_pngs, &mut next);
+    }
+    let mut flat = Vec::new();
+    collect(&manifest.layers, &mut flat);
+    if flat.len() != layer_pngs.len() {
+        return Err(invalid("layer count does not match project"));
     }
     let json = serde_json::to_vec(&manifest).map_err(|e| invalid(e.to_string()))?;
     if json.len() as u64 > MAX_MANIFEST {
@@ -161,7 +213,7 @@ pub fn save(path: &Path, manifest: &ProjectManifest, layer_pngs: &[PathBuf]) -> 
         zip.start_file("manifest.json", options).map_err(zip_error)?;
         zip.write_all(&json)?;
         let (mut total, mut pixels) = (0, 0);
-        for (layer, source) in manifest.layers.iter().zip(layer_pngs) {
+        for (index, (layer, source)) in flat.iter().zip(layer_pngs).enumerate() {
             let mut file = File::open(source)?;
             let size = file.metadata()?.len();
             total += size;
@@ -176,6 +228,21 @@ pub fn save(path: &Path, manifest: &ProjectManifest, layer_pngs: &[PathBuf]) -> 
             validate_png(&bytes, &mut pixels)?;
             zip.start_file(&layer.file, options).map_err(zip_error)?;
             zip.write_all(&bytes)?;
+            if let Some(mask_source) = mask_pngs.get(index).and_then(|m| m.as_ref()) {
+                let mut mask = File::open(mask_source)?;
+                let size = mask.metadata()?.len();
+                if size > MAX_PNG_BYTES || total + size > MAX_TOTAL_BYTES {
+                    return Err(invalid("project mask data exceeds size limits"));
+                }
+                let mut bytes = Vec::new();
+                (&mut mask).take(MAX_PNG_BYTES + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 != size {
+                    return Err(invalid("mask changed during save"));
+                }
+                validate_png(&bytes, &mut pixels)?;
+                zip.start_file(layer.mask.as_deref().unwrap(), options).map_err(zip_error)?;
+                zip.write_all(&bytes)?;
+            }
         }
         zip.finish().map_err(zip_error)?.sync_all()?;
         fs::rename(&temporary, path)?;
@@ -201,7 +268,7 @@ pub fn open(path: &Path, out_dir: &Path) -> MoryResult<(ProjectManifest, Vec<Pat
         let entry_name = entry.name().map_err(zip_error)?;
         let name = entry_name.as_ref();
         if !safe_name(name)
-            || (name != "manifest.json" && !layer_name(name))
+            || (name != "manifest.json" && !layer_name(name) && !mask_name(name))
             || !names.insert(name.to_owned())
             || entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000)
         {
@@ -220,20 +287,33 @@ pub fn open(path: &Path, out_dir: &Path) -> MoryResult<(ProjectManifest, Vec<Pat
     }
     let manifest: ProjectManifest = serde_json::from_slice(&json).map_err(|e| invalid(e.to_string()))?;
     validate(&manifest)?;
+    fn collect<'a>(layers: &'a [ProjectLayer], out: &mut Vec<&'a ProjectLayer>) {
+        for layer in layers {
+            out.push(layer);
+            collect(&layer.children, out);
+        }
+    }
+    let mut flat = Vec::new();
+    collect(&manifest.layers, &mut flat);
     let mut referenced = HashSet::new();
-    for layer in &manifest.layers {
+    for layer in &flat {
         if !layer_name(&layer.file) || !names.contains(&layer.file) || !referenced.insert(&layer.file) {
             return Err(invalid("invalid or duplicate layer file reference"));
         }
+        if let Some(mask) = &layer.mask {
+            if !mask_name(mask) || !names.contains(mask) || !referenced.insert(mask) {
+                return Err(invalid("invalid or duplicate mask file reference"));
+            }
+        }
     }
-    if names.len() != manifest.layers.len() + 1 {
+    if names.len() != referenced.len() + 1 {
         return Err(invalid("unreferenced project entries"));
     }
     fs::create_dir_all(out_dir)?;
     let mut paths = Vec::new();
     let result = (|| {
         let mut pixels = 0;
-        for (i, layer) in manifest.layers.iter().enumerate() {
+        for (i, layer) in flat.iter().enumerate() {
             let mut bytes = Vec::new();
             zip.by_name(&layer.file).map_err(zip_error)?.take(MAX_PNG_BYTES + 1).read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_PNG_BYTES {
@@ -320,5 +400,86 @@ mod tests {
         m.version = 1;
         m.layers[0].opacity = f32::NAN;
         assert!(validate(&m).is_err());
+    }
+
+    #[test]
+    fn nested_tree_round_trip_preserves_order_and_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..3)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.png"));
+                image::RgbaImage::from_pixel(2, 2, image::Rgba([i as u8, 20, 30, 255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let manifest = ProjectManifest {
+            version: 2,
+            width: 2,
+            height: 2,
+            layers: vec![ProjectLayer {
+                name: "Group".into(),
+                visible: true,
+                opacity: 1.0,
+                blend: "normal".into(),
+                x: 0,
+                y: 0,
+                locked: false,
+                file: String::new(),
+                kind: "group".into(),
+                params: serde_json::json!({"collapsed": true}),
+                mask: None,
+                children: vec![ProjectLayer {
+                    name: "Nested".into(),
+                    visible: false,
+                    opacity: 0.5,
+                    blend: "screen".into(),
+                    x: -1,
+                    y: 1,
+                    locked: true,
+                    file: String::new(),
+                    kind: "fill".into(),
+                    params: serde_json::json!({"fillColor":"#112233"}),
+                    mask: None,
+                    children: vec![ProjectLayer {
+                        name: "Leaf".into(),
+                        visible: true,
+                        opacity: 0.25,
+                        blend: "multiply".into(),
+                        x: 2,
+                        y: 3,
+                        locked: false,
+                        file: String::new(),
+                        kind: "raster".into(),
+                        params: serde_json::Value::Null,
+                        children: vec![],
+                        mask: None,
+                    }],
+                }],
+            }],
+        };
+        let archive = dir.path().join("nested.mtproj");
+        save(&archive, &manifest, &files).unwrap();
+        let (opened, paths) = open(&archive, &dir.path().join("out")).unwrap();
+        assert_eq!(paths.len(), 3);
+        assert_eq!(opened.layers[0].children[0].children[0].name, "Leaf");
+        assert_eq!(opened.layers[0].children[0].params["fillColor"], "#112233");
+        assert_eq!(opened.layers[0].children[0].children[0].blend, "multiply");
+    }
+
+    #[test]
+    fn optional_mask_png_is_archived_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let layer = dir.path().join("layer.png");
+        let mask = dir.path().join("mask.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255])).save(&layer).unwrap();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 255, 255, 255])).save(&mask).unwrap();
+        let mut manifest = manifest();
+        manifest.version = 2;
+        let archive = dir.path().join("mask.mtproj");
+        save_with_masks(&archive, &manifest, &[layer], &[Some(mask)]).unwrap();
+        let zip = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+        assert!(zip.file_names().flatten().any(|name| name == "masks/0.png"));
+        let (opened, _) = open(&archive, &dir.path().join("out-mask")).unwrap();
+        assert_eq!(opened.layers[0].mask.as_deref(), Some("masks/0.png"));
     }
 }

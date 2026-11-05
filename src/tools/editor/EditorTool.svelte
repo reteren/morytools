@@ -960,12 +960,13 @@
 
   /** Layers from a manifest and its PNGs (a project or a PSD), bottom first. */
   async function loadLayers(m: ProjectManifest, files: string[]): Promise<Layer[]> {
-    const layers: Layer[] = []
-    for (let i = 0; i < m.layers.length; i++) {
-      const meta = m.layers[i]!
+    let fileIndex = 0
+    async function loadTree(nodes: ProjectLayer[]): Promise<Layer[]> {
+      const layers: Layer[] = []
+      for (const meta of nodes) {
       const img = new Image()
       img.crossOrigin = 'anonymous'
-      img.src = ipc.fileUrl(files[i]!)
+      img.src = ipc.fileUrl(files[fileIndex++]!)
       await img.decode()
       const l = new Layer(meta.name, img.naturalWidth, img.naturalHeight, meta.x, meta.y)
       l.ctx.drawImage(img, 0, 0)
@@ -980,9 +981,12 @@
         l.filterKind = params.filterKind
         l.filterParams = (params.filterParams as Record<string, number | boolean>) ?? {}
       }
+      l.children = await loadTree(meta.children ?? [])
       layers.push(l)
+      }
+      return layers
     }
-    return layers
+    return loadTree(m.layers)
   }
 
   async function openProject(path: string): Promise<void> {
@@ -1112,9 +1116,12 @@
   async function stageLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[] }> {
     const files: string[] = []
     const layers: ProjectLayer[] = []
-    for (const l of d.layers) {
+    async function stageTree(nodes: Layer[]): Promise<ProjectLayer[]> {
+      const result: ProjectLayer[] = []
+      for (const l of nodes) {
       files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
-      layers.push({
+      const children = await stageTree(l.children)
+      result.push({
         name: l.name,
         visible: l.visible,
         opacity: l.opacity,
@@ -1125,9 +1132,12 @@
         file: '',
         kind: l.kind,
         params: l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: l.filterParams } : {},
-        children: l.children.map((child) => ({ name: child.name, visible: child.visible, opacity: child.opacity, blend: child.blend, x: child.x, y: child.y, locked: child.locked, file: '', kind: child.kind, params: {} })),
+        children,
       })
+      }
+      return result
     }
+    layers.push(...(await stageTree(d.layers)))
     return { manifest: { version: 2, width: d.width, height: d.height, layers }, files }
   }
 
@@ -1137,8 +1147,11 @@
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const { manifest, files } = await stageLayers(doc)
-      await ipc.editorSavePsd(id, dest, manifest, files)
+      const staged = await stageLayers(doc)
+      const flat: ProjectLayer[] = []
+      const flatten = (nodes: ProjectLayer[]) => nodes.forEach((node) => { const { children, ...leaf } = node; flat.push(leaf); flatten(children ?? []) })
+      flatten(staged.manifest.layers)
+      await ipc.editorSavePsd(id, dest, { ...staged.manifest, layers: flat }, staged.files)
       doc.dirty = false
       toast(t('result.saved', { path: dest }))
     } catch (e) {
