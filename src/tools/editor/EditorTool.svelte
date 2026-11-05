@@ -337,8 +337,10 @@
   // ---- scrollbars -------------------------------------------------------------------
   // Native scroll strips under and beside the canvas (author, 2026-11-05), so they
   // get the app's steel slider. They map to the pan: the picture can go until
-  // SCROLL_PAD px of pasteboard show past its far edge; a picture that fits stays
-  // centred. Panning past that (hand tool) pins the slider to its end.
+  // SCROLL_PAD px of pasteboard show past its far edge. A picture that fits can still
+  // be moved, from one side of the viewport to the other, so the slider never loses its
+  // thumb at small zoom (author, 2026-11-05); its middle keeps the picture centred.
+  // Panning past that (hand tool) pins the slider to its end.
 
   const SCROLL_PAD = 48
   /** Thickness of a strip: the ::-webkit-scrollbar size in global.css. */
@@ -354,8 +356,11 @@
   /** Pan range on one axis: `hi` is the pan at the start of the strip, `range` its length. */
   function scrollAxis(size: number, viewport: number): { hi: number; range: number } {
     const centre = (viewport - size) / 2
-    const hi = Math.max(SCROLL_PAD, centre)
-    const lo = Math.min(viewport - size - SCROLL_PAD, centre)
+    const far = viewport - size - SCROLL_PAD
+    // At least SCROLL_PAD of travel either side of centre, so a picture that just
+    // fits does not get a strip with nothing to drag.
+    const hi = Math.max(SCROLL_PAD, far, centre + SCROLL_PAD)
+    const lo = Math.min(SCROLL_PAD, far, centre - SCROLL_PAD)
     return { hi, range: Math.max(0, hi - lo) }
   }
 
