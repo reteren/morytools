@@ -726,7 +726,9 @@
           const y = same ? lastCopy!.y : Math.round((doc.height - h) / 2)
           const l = new Layer(stem(info.name), w, h, x, y)
           l.ctx.drawImage(img, 0, 0)
-          ops.addLayer(doc, history, l)
+          // A pasted or dropped picture drops the selection (author, 2026-11-05).
+          commitPending()
+          ops.addLayer(doc, history, l, undefined, true)
           stepDone()
         }
       } catch (e) {

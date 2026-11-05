@@ -173,12 +173,14 @@ export function uniqueName(doc: EditorDoc, base: string): string {
   }
 }
 
-export function addLayer(doc: EditorDoc, history: History, layer: Layer, at = doc.active + 1): void {
+/** `deselect`: the selection goes in the same undo step (a paste, as in Photoshop). */
+export function addLayer(doc: EditorDoc, history: History, layer: Layer, at = doc.active + 1, deselect = false): void {
   docEdit(doc, history, () => {
     const i = Math.max(0, Math.min(doc.layers.length, at))
     doc.layers.splice(i, 0, layer)
     doc.active = i
     doc.picked = [layer.id]
+    if (deselect) doc.selection = null
   })
 }
 
