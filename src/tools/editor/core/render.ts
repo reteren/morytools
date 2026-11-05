@@ -3,7 +3,7 @@
 // never the checkerboard), then the overlays the tools add.
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
-import { composite, type CompositeCache, type EffectRunner } from './composite'
+import { composite, CompositeCache, type EffectRunner } from './composite'
 
 export interface View {
   zoom: number
@@ -16,24 +16,17 @@ export interface View {
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
 
 export class Renderer {
-  private composite: HTMLCanvasElement | null = null
   private checker: CanvasPattern | null = null
   private checkerColors = ''
 
-  private readonly effectCache: CompositeCache = new Map()
+  /** Pictures, effect results and gradients kept between frames (core/composite.ts). */
+  readonly cache = new CompositeCache()
 
   constructor(
     private readonly screen: HTMLCanvasElement,
     private readonly effectRunner?: EffectRunner,
     private readonly onReady?: () => void,
   ) {}
-
-  private compositeCanvas(doc: EditorDoc): HTMLCanvasElement {
-    if (!this.composite || this.composite.width !== doc.width || this.composite.height !== doc.height) {
-      this.composite = newCanvas(doc.width, doc.height)
-    }
-    return this.composite
-  }
 
   private pattern(g: CanvasRenderingContext2D, light: string, dark: string): CanvasPattern | null {
     const key = light + dark
@@ -66,18 +59,13 @@ export class Renderer {
     g.clearRect(0, 0, w, h)
     g.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-    // The document's own pixels first, at 1:1, then scaled once.
-    const comp = this.compositeCanvas(doc)
-    const rendered = composite(doc.layers, doc.width, doc.height, {
+    // The document's own pixels first, at 1:1 (cached between frames), then scaled once.
+    const comp = composite(doc.layers, doc.width, doc.height, {
       override,
       effectRunner: this.effectRunner,
       onReady: this.onReady,
-      cache: this.effectCache,
+      cache: this.cache,
     })
-    const c = ctx2d(comp)
-    c.globalCompositeOperation = 'copy'
-    c.globalAlpha = 1
-    c.drawImage(rendered, 0, 0)
 
     const x = view.panX
     const y = view.panY

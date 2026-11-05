@@ -10,18 +10,30 @@ interface DocState {
   width: number
   height: number
   layers: Layer[]
+  /**
+   * Every group's children as they were. Moving a layer into, out of or inside
+   * a group edits those lists in place, so undo must put them back too
+   * (author, 2026-11-05: History jumps broke groups).
+   */
+  groups: Map<Layer, Layer[]>
   activeId: number | null
   picked: number[]
   selection: Mask | null
 }
 
 function capture(doc: EditorDoc): DocState {
-  return { width: doc.width, height: doc.height, layers: [...doc.layers], activeId: doc.activeId, picked: [...doc.picked], selection: doc.selection }
+  const groups = new Map<Layer, Layer[]>()
+  const visit = (layers: Layer[]): void => {
+    for (const l of layers) if (l.kind === 'group') { groups.set(l, [...l.children]); visit(l.children) }
+  }
+  visit(doc.layers)
+  return { width: doc.width, height: doc.height, layers: [...doc.layers], groups, activeId: doc.activeId, picked: [...doc.picked], selection: doc.selection }
 }
 
 function apply(doc: EditorDoc, s: DocState): void {
   doc.width = s.width
   doc.height = s.height
+  for (const [group, children] of s.groups) group.children = [...children]
   doc.layers = [...s.layers]
   doc.activeId = s.activeId
   doc.picked = [...s.picked]
@@ -134,18 +146,21 @@ export function moveLayerBy(doc: EditorDoc, history: History, layer: Layer, dx: 
 /** Move a selection of layers as a single reversible command. */
 export function moveLayersBy(doc: EditorDoc, history: History, layers: Layer[], dx: number, dy: number, key?: string): void {
   if ((dx === 0 && dy === 0) || layers.length === 0) return
-  const positions = [...new Set(layers)].map((layer) => ({ layer, x: layer.x, y: layer.y }))
-  history.execute({
-    key,
-    do: () => {
-      for (const { layer, x, y } of positions) { layer.x = x + dx; layer.y = y + dy }
-      doc.changed()
-    },
-    undo: () => {
-      for (const { layer, x, y } of positions) { layer.x = x; layer.y = y }
-      doc.changed()
-    },
-  })
+  // A gradient layer is drawn from its parameters: moving it moves its centre.
+  const centre = (layer: Layer) => layer.gradientValue?.params.center ?? { x: doc.width / 2, y: doc.height / 2 }
+  const positions = [...new Set(layers)].map((layer) => ({ layer, x: layer.x, y: layer.y, c: layer.kind === 'gradient' && layer.gradientValue ? centre(layer) : null }))
+  const place = (k: number) => {
+    for (const { layer, x, y, c } of positions) {
+      layer.x = x + dx * k
+      layer.y = y + dy * k
+      if (c && layer.gradientValue) {
+        layer.gradientValue = { ...layer.gradientValue, params: { ...layer.gradientValue.params, center: { x: c.x + dx * k, y: c.y + dy * k } } }
+        layer.touch()
+      }
+    }
+    doc.changed()
+  }
+  history.execute({ key, do: () => place(1), undo: () => place(0) })
 }
 
 export function setSelection(doc: EditorDoc, history: History, mask: Mask | null): void {
@@ -267,18 +282,26 @@ export function moveLayer(doc: EditorDoc, history: History, from: number, to: nu
   })
 }
 
+/**
+ * Puts `layer` into `parent` (null: the top level) so that it ends up at
+ * `index` of that list counted before the move, bottom first: inserting into
+ * the list it already is in accounts for the gap it leaves.
+ */
 export function moveLayerToParent(doc: EditorDoc, history: History, layer: Layer, parent: Layer | null, index: number): void {
-  if (parent === layer || (parent?.kind === 'group' && parent.children.some((child) => child.id === layer.id))) return
+  if (parent === layer) return
   const contains = (root: Layer, id: number): boolean => root.children.some((child) => child.id === id || (child.kind === 'group' && contains(child, id)))
   if (parent && layer.kind === 'group' && contains(layer, parent.id)) return
   const from = doc.siblings(layer)
   const to = parent?.children ?? doc.layers
-  if (from === to && from.indexOf(layer) === index) return
+  const old = from.indexOf(layer)
+  let at = Math.max(0, Math.min(index, to.length))
+  if (from === to && old >= 0 && old < at) at--
+  if (from === to && old === at) return
   docEdit(doc, history, () => {
-    const old = from.indexOf(layer)
     if (old >= 0) from.splice(old, 1)
-    to.splice(Math.max(0, Math.min(index, to.length)), 0, layer)
+    to.splice(Math.max(0, Math.min(at, to.length)), 0, layer)
     doc.activeId = layer.id
+    doc.picked = [layer.id]
   })
 }
 
@@ -298,11 +321,18 @@ export function duplicateLayersById(doc: EditorDoc, history: History, ids: numbe
   const chosen = new Set(ids)
   if (!doc.walk().some((layer) => chosen.has(layer.id))) return
   docEdit(doc, history, () => {
-    const next: Layer[] = []
     const copies: Layer[] = []
-    const cloneIn = (layers: Layer[]): void => { for (const layer of layers) { next.push(layer); if (chosen.has(layer.id)) { const copy = layer.clone(copyName(layer.name)); next.push(copy); copies.push(copy) } } }
-    cloneIn(doc.layers)
-    doc.layers = next
+    // Copies sit right above their originals, inside the same group.
+    const cloneIn = (layers: Layer[]): Layer[] => {
+      const next: Layer[] = []
+      for (const layer of layers) {
+        if (layer.kind === 'group' && !chosen.has(layer.id)) layer.children = cloneIn(layer.children)
+        next.push(layer)
+        if (chosen.has(layer.id)) { const copy = layer.clone(copyName(layer.name)); next.push(copy); copies.push(copy) }
+      }
+      return next
+    }
+    doc.layers = cloneIn(doc.layers)
     doc.activeId = copies.at(-1)?.id ?? doc.activeId
     doc.picked = copies.map((layer) => layer.id)
   })
@@ -503,4 +533,38 @@ export function resizeImage(doc: EditorDoc, history: History, width: number, hei
 /** Canvas size / crop: the document grows or shrinks around `anchor`; layers keep their pixels. */
 export function resizeCanvas(doc: EditorDoc, history: History, width: number, height: number, offsetX: number, offsetY: number): void {
   transformAll(doc, history, width, height, (l) => rebuilt(l, l.canvas, l.x + offsetX, l.y + offsetY))
+}
+
+/**
+ * Bakes an effect, modifier or gradient map (author, 2026-11-05): its settings
+ * are frozen and it becomes a picture of where it acts, a white document-sized
+ * sheet (its eraser mask folded in), which the eraser, the move tool and free
+ * transform then edit like any layer. It keeps filtering what is below.
+ */
+export function bakeFilter(doc: EditorDoc, history: History, layer: Layer): void {
+  if (layer.baked || !['modifier', 'effect', 'gradientMap'].includes(layer.kind)) return
+  const before = snapshot(layer)
+  const sheet = newCanvas(doc.width, doc.height)
+  const g = ctx2d(sheet)
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, doc.width, doc.height)
+  if (layer.mask) {
+    g.globalCompositeOperation = 'destination-in'
+    g.drawImage(layer.mask, 0, 0)
+  }
+  const bake = () => {
+    layer.setCanvas(sheet, 0, 0)
+    layer.mask = null
+    layer.baked = true
+    doc.changed()
+  }
+  history.execute({
+    do: bake,
+    undo: () => {
+      restore(before)
+      layer.baked = false
+      layer.touch()
+      doc.changed()
+    },
+  })
 }

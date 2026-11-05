@@ -64,6 +64,33 @@ pub async fn editor_filter(
     .await
 }
 
+/// Live effect layers: raw RGBA in (headers carry the size, the filter and a
+/// job id the webview can cancel), raw RGBA out. No PNG, no staging file (D-062).
+#[tauri::command]
+pub async fn editor_filter_raw(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, MoryError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(MoryError::InvalidParams("expected raw RGBA bytes".into()));
+    };
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let width: u32 = header("x-width").parse().map_err(|_| MoryError::InvalidParams("x-width".into()))?;
+    let height: u32 = header("x-height").parse().map_err(|_| MoryError::InvalidParams("x-height".into()))?;
+    let filter: Filter =
+        serde_json::from_str(header("x-filter")).map_err(|e| MoryError::InvalidParams(e.to_string()))?;
+    let job_id = header("x-job").to_string();
+    let pixels = bytes.clone();
+    let token = state.start_job(&job_id);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = mory_core::JobContext::new(token, |_| {});
+        editor::filters::apply_rgba(width, height, pixels, &filter, &ctx)
+    })
+    .await;
+    state.finish_job(&job_id);
+    Ok(tauri::ipc::Response::new(result.map_err(|e| MoryError::Other(e.to_string()))??))
+}
+
 #[tauri::command]
 pub async fn editor_save_project(
     path: String,

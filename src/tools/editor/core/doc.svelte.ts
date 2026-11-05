@@ -83,6 +83,13 @@ export class Layer {
   filterKind = $state<string | null>(null)
   filterParams = $state<Record<string, number | boolean>>({})
   gradientValue = $state<GradientValue | null>(null)
+  /**
+   * A baked filter (author, 2026-11-05: "запечённый фильтр"): an effect,
+   * modifier or gradient map whose settings are frozen. It still filters what
+   * is below, but only where its own pixels are, so it can be erased, moved,
+   * transformed and faded like a picture.
+   */
+  baked = $state(false)
   x = $state(0)
   y = $state(0)
   /** Bumped on every pixel change: thumbnails and the view redraw on it. */
@@ -184,7 +191,8 @@ export class Layer {
     l.filterKind = this.filterKind
     l.filterParams = { ...this.filterParams }
     l.gradientValue = this.gradientValue ? $state.snapshot(this.gradientValue) : null
-    l.children = [...this.children]
+    l.baked = this.baked
+    l.children = this.children.map((child) => child.clone(child.name))
     if (this.mask) {
       l.mask = newCanvas(this.mask.width, this.mask.height)
       ctx2d(l.mask).drawImage(this.mask, 0, 0)

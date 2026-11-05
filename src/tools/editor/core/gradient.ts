@@ -120,6 +120,56 @@ export function renderGradientPixels(out: Uint8ClampedArray, gradient: Gradient,
   }
 }
 
+/** Samples along the ramp a native gradient gets: enough to carry midpoints and opacity stops. */
+const NATIVE_STOPS = 128
+
+/**
+ * The same picture as `renderGradientPixels`, drawn by the canvas itself (on
+ * the GPU) for every style but diamond. Author, 2026-11-05: a plain gradient
+ * dragged around ran at ~5 FPS when every frame filled pixels in JavaScript.
+ * Same geometry: centre on the pixel centre, same extent, radius and angle.
+ */
+function nativeGradient(ctx: CanvasRenderingContext2D, gradient: Gradient, style: GradientStyle, params: GradientParams, width: number, height: number): boolean {
+  const cx = (params.center?.x ?? (width - 1) / 2) + 0.5
+  const cy = (params.center?.y ?? (height - 1) / 2) + 0.5
+  const radians = (params.angle * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  const factor = Math.max(10, Math.min(1000, params.scale)) / 100
+  const extent = Math.max(1, (Math.abs(cos) * (width - 1) + Math.abs(sin) * (height - 1)) * factor)
+  const radius = Math.max(1, Math.hypot((width - 1) / 2, (height - 1) / 2) * factor)
+  let fill: CanvasGradient
+  let tAt: (s: number) => number = (s) => s
+  if (style === 'linear' || style === 'reflected') {
+    const hx = (cos * extent) / 2
+    const hy = (sin * extent) / 2
+    fill = ctx.createLinearGradient(cx - hx, cy - hy, cx + hx, cy + hy)
+    if (style === 'reflected') tAt = (s) => Math.abs(2 * s - 1)
+  } else if (style === 'radial') {
+    fill = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius)
+  } else if (typeof ctx.createConicGradient === 'function') {
+    fill = ctx.createConicGradient(radians, cx, cy)
+  } else {
+    return false
+  }
+  const colors = sorted(gradient.colorStops)
+  const opacity = sorted(gradient.opacityStops)
+  for (let i = 0; i <= NATIVE_STOPS; i++) {
+    const s = i / NATIVE_STOPS
+    const t = clamp01(params.reverse ? 1 - tAt(s) : tAt(s))
+    const c = colorAt(colors, t)
+    fill.addColorStop(s, `rgba(${c[0]},${c[1]},${c[2]},${opacityAt(opacity, t)})`)
+  }
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalCompositeOperation = 'copy'
+  ctx.globalAlpha = 1
+  ctx.fillStyle = fill
+  ctx.fillRect(0, 0, width, height)
+  ctx.restore()
+  return true
+}
+
 /** Renders a document-sized gradient into a Canvas 2D context or canvas. */
 export function renderGradient(target: CanvasRenderingContext2D | HTMLCanvasElement, gradient: Gradient, style: GradientStyle, params: GradientParams, width: number, height: number): void {
   const canvas = typeof HTMLCanvasElement !== 'undefined' && target instanceof HTMLCanvasElement ? target : null
@@ -129,6 +179,7 @@ export function renderGradient(target: CanvasRenderingContext2D | HTMLCanvasElem
   }
   const ctx = canvas ? canvas.getContext('2d') : target as CanvasRenderingContext2D
   if (!ctx) throw new Error('Canvas 2D context is unavailable')
+  if (style !== 'diamond' && nativeGradient(ctx, gradient, style, params, width, height)) return
   const image = ctx.createImageData(width, height)
   renderGradientPixels(image.data, gradient, style, params, width, height)
   ctx.putImageData(image, 0, 0)
@@ -152,9 +203,17 @@ export function applyGradientMap(src: ImageData, gradient: Gradient, opts: Gradi
   return src
 }
 
+/** Every gradient starts with an opacity stop at each end, both at 100% (author, 2026-11-05). */
+const OPAQUE: OpacityStop[] = [{ position: 0, alpha: 1 }, { position: 1, alpha: 1 }]
+
+/** Adds the two end opacity stops a gradient without any opacity stops implies. */
+export function withOpacityEnds(gradient: Gradient): Gradient {
+  return gradient.opacityStops.length >= 2 ? gradient : { ...gradient, opacityStops: gradient.opacityStops.length === 1 ? [{ ...gradient.opacityStops[0]!, position: 0 }, { ...gradient.opacityStops[0]!, position: 1 }] : OPAQUE.map((s) => ({ ...s })) }
+}
+
 export const GRADIENT_PRESETS: { id: 'ink' | 'transparent' | 'iron' | 'sunset'; gradient: Gradient }[] = [
-  { id: 'ink', gradient: { colorStops: [{ position: 0, color: [0, 0, 0] }, { position: 1, color: [255, 255, 255] }], opacityStops: [] } },
+  { id: 'ink', gradient: { colorStops: [{ position: 0, color: [0, 0, 0] }, { position: 1, color: [255, 255, 255] }], opacityStops: OPAQUE } },
   { id: 'transparent', gradient: { colorStops: [{ position: 0, color: [0, 0, 0] }, { position: 1, color: [0, 0, 0] }], opacityStops: [{ position: 0, alpha: 1 }, { position: 1, alpha: 0 }] } },
-  { id: 'iron', gradient: { colorStops: [{ position: 0, color: [26, 28, 30] }, { position: 0.48, color: [112, 120, 124] }, { position: 1, color: [221, 224, 223] }], opacityStops: [] } },
-  { id: 'sunset', gradient: { colorStops: [{ position: 0, color: [31, 24, 67] }, { position: 0.48, color: [178, 71, 89] }, { position: 1, color: [253, 200, 109] }], opacityStops: [] } },
+  { id: 'iron', gradient: { colorStops: [{ position: 0, color: [26, 28, 30] }, { position: 0.48, color: [112, 120, 124] }, { position: 1, color: [221, 224, 223] }], opacityStops: OPAQUE } },
+  { id: 'sunset', gradient: { colorStops: [{ position: 0, color: [31, 24, 67] }, { position: 0.48, color: [178, 71, 89] }, { position: 1, color: [253, 200, 109] }], opacityStops: OPAQUE } },
 ]

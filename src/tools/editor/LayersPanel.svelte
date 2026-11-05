@@ -44,14 +44,18 @@
   let anchorId = $state<number | null>(null)
   let press: { id: number; y: number; pointerId: number } | null = null
   let dragging = $state<number | null>(null)
-  let dropSlot = $state<number | null>(null)
-  let dropGroupId = $state<number | null>(null)
+  /** Where a dragged layer lands: above or below a row, or into a group (top of it). */
+  let drop = $state<{ id: number; pos: 'above' | 'below' | 'into'; end?: boolean } | null>(null)
   let menu = $state<{ x: number; y: number } | null>(null)
   let menuNode = $state<HTMLDivElement>()
   let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
   let expanded = $state<Set<number>>(new Set())
   function gradientThumb(value: unknown): string { return value ? 'linear-gradient(90deg,#111,#eee)' : 'var(--well-0)' }
-  let createMenu = $state<'modifier' | 'effect' | null>(null)
+  let createMenu = $state<'modifier' | 'effect' | 'content' | null>(null)
+  /** Live filters have no place or opacity of their own until baked (author, 2026-11-05). */
+  const live = (layer: Layer | undefined) => !!layer && (layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradientMap') && !layer.baked
+  /** Motion blur is a one-off from the Filter menu only (author, 2026-11-05). */
+  const EFFECT_LAYER_FILTERS = FILTERS.filter((f) => f.group !== 'adjust' && f.kind !== 'motionBlur')
 
   const active = $derived(doc.layer)
   /** Top first. */
@@ -171,52 +175,64 @@
     anchorId = layer.id
   }
 
+  /** True when `id` is `root` or lies inside it. */
+  function within(root: Layer, id: number): boolean {
+    return root.id === id || (root.kind === 'group' && root.children.some((c) => within(c, id)))
+  }
+
   function pointerMove(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointerId) return
     if (dragging === null && Math.abs(e.clientY - press.y) < 5) return
     dragging = press.id
-    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-layer-id]')
-    if (!hit || !hit.closest('.layers')) { dropSlot = null; dropGroupId = null; return }
-    const target = rows.find(({ layer }) => layer.id === Number(hit.dataset.layerId))?.layer
-    if (target?.kind === 'group' && target.id !== dragging) {
-      dropGroupId = target.id
-      dropSlot = null
+    const moved = doc.find(dragging)
+    const el = document.elementFromPoint(e.clientX, e.clientY)
+    const hit = el?.closest<HTMLElement>('[data-layer-id]')
+    if (!moved || !el?.closest('.list')) { drop = null; return }
+    if (!hit) {
+      // Under the last row: the very bottom of the stack.
+      const bottom = doc.layers[0]
+      drop = bottom && !within(moved, bottom.id) ? { id: bottom.id, pos: 'below', end: true } : null
       return
     }
-    dropGroupId = null
-    const visualIndex = rows.findIndex(({ layer }) => layer.id === Number(hit.dataset.layerId))
-    const bounds = hit.getBoundingClientRect()
-    dropSlot = visualIndex + (e.clientY >= bounds.top + bounds.height / 2 ? 1 : 0)
+    const row = rows.find(({ layer }) => layer.id === Number(hit.dataset.layerId))
+    if (!row || within(moved, row.layer.id)) { drop = null; return }
+    const b = hit.getBoundingClientRect()
+    const f = (e.clientY - b.top) / b.height
+    // A group row has three bands: above it, into it, below it.
+    if (row.layer.kind === 'group') drop = { id: row.layer.id, pos: f < 0.3 ? 'above' : f > 0.7 && !expanded.has(row.layer.id) ? 'below' : 'into' }
+    else drop = { id: row.layer.id, pos: f < 0.5 ? 'above' : 'below' }
   }
 
   function pointerUp(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointerId) return
-    if (dragging !== null && dropSlot !== null) {
-      const moved = doc.find(dragging)
-      const targetRow = rows[Math.min(dropSlot, rows.length - 1)]
-      if (moved && targetRow && targetRow.layer !== moved) {
-        const parent = targetRow.parent
+    const moved = dragging !== null ? doc.find(dragging) : undefined
+    const target = drop ? doc.find(drop.id) : undefined
+    if (moved && target && drop) {
+      // Lists are bottom first, the panel top first: "above" is index + 1.
+      let parent: Layer | null
+      let index: number
+      if (drop.pos === 'into') {
+        parent = target
+        index = target.children.length
+        if (!expanded.has(target.id)) expanded = new Set([...expanded, target.id])
+      } else {
+        parent = doc.parentOf(target)
         const siblings = parent?.children ?? doc.layers
-        const targetIndex = siblings.indexOf(targetRow.layer) + (dropSlot > rows.indexOf(targetRow) ? 1 : 0)
-        act(t('editor.history.order'), () => ops.moveLayerToParent(doc, history, moved, parent, targetIndex))
+        index = siblings.indexOf(target) + (drop.pos === 'above' ? 1 : 0)
       }
-    } else if (dragging !== null && dropGroupId !== null) {
-      const moved = doc.find(dragging)
-      const target = doc.find(dropGroupId)
-      if (moved && target?.kind === 'group' && target.id !== dragging) act(t('editor.history.order'), () => ops.moveLayerToParent(doc, history, moved, target, 0))
+      const p = parent
+      act(t('editor.history.order'), () => ops.moveLayerToParent(doc, history, moved, p, index))
     }
     press = null
     dragging = null
-    dropSlot = null
-    dropGroupId = null
+    drop = null
   }
 
   function pointerCancel(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointerId) return
     press = null
     dragging = null
-    dropSlot = null
-    dropGroupId = null
+    drop = null
   }
 
   function previewBlend(value: Blend | null): void {
@@ -283,13 +299,23 @@
     }
   }
 
-  function newGroup(): void {
+  /** Ctrl+G: the picked layers go into a new group. */
+  function groupPicked(): void {
     const selected = doc.pickedLayers()
     if (selected.length < 1) return
     act(t('editor.newGroup'), () => ops.groupPicked(doc, history, t('editor.newGroup')))
   }
 
-  function newFill(): void { onCreateFill() }
+  /** The button: an empty group right above the active layer (author, 2026-11-05). */
+  function newGroup(): void {
+    act(t('editor.newGroup'), () => ops.addLayer(doc, history, Layer.group(ops.uniqueName(doc, t('editor.group')))))
+  }
+
+  function createContent(kind: 'fill' | 'gradient' | 'gradientMap'): void {
+    createMenu = null
+    if (kind === 'fill') onCreateFill()
+    else onCreateGradient(kind)
+  }
 
   function chooseFilter(kind: 'modifier' | 'effect', def: FilterDef): void {
     createMenu = null
@@ -311,7 +337,7 @@
     if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'g') return
     e.preventDefault()
     if (e.shiftKey) act(t('editor.ungroup'), () => ops.ungroupPicked(doc, history))
-    else newGroup()
+    else groupPicked()
   }}
   onpointermove={pointerMove}
   onpointerup={pointerUp}
@@ -339,6 +365,7 @@
           type="range"
           min="0"
           max="100"
+          disabled={live(active)}
           value={Math.round(active.opacity * 100)}
           oninput={(e) => act(t('editor.history.opacity'), () => ops.setLayerProp(doc, history, active, 'opacity', Number(e.currentTarget.value) / 100))}
         />
@@ -347,7 +374,7 @@
     </div>
   {/if}
 
-  <ul class="list well" role="listbox" aria-label={t('editor.layers')}>
+  <ul class="list well" class:drop-end={dragging !== null && drop?.end} role="listbox" aria-label={t('editor.layers')}>
     {#each rows as row (row.layer.id)}
       {@const layer = row.layer}
       {@const index = row.index}
@@ -356,15 +383,15 @@
         style:padding-left={`${4 + row.depth * 14}px`}
         class:active={layer.id === doc.activeId}
         class:picked={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
-        class:drop-top={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id)}
-        class:drop-bottom={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id) + 1}
-        class:drop-group={dropGroupId === layer.id}
+        class:drop-top={dragging !== null && drop?.id === layer.id && drop.pos === 'above'}
+        class:drop-bottom={dragging !== null && drop?.id === layer.id && drop.pos === 'below' && !drop.end}
+        class:drop-group={dragging !== null && drop?.id === layer.id && drop.pos === 'into'}
         data-layer-id={layer.id}
         role="option"
         tabindex="0"
         aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
         oncontextmenu={(e) => openMenu(e, index, layer)}
-        ondblclick={() => (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradient' || layer.kind === 'gradientMap') && onEditLayer(layer)}
+        ondblclick={() => !layer.baked && (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradient' || layer.kind === 'gradientMap') && onEditLayer(layer)}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
           select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)
@@ -373,7 +400,7 @@
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(index, e.ctrlKey || e.metaKey, e.shiftKey) } }}
       >
         {#if layer.kind === 'group'}
-          <button class="disclosure" aria-label={expanded.has(layer.id) ? t('editor.groupCollapse') : t('editor.groupExpand')} onclick={(e) => { e.stopPropagation(); toggleGroup(layer) }}>{expanded.has(layer.id) ? '▾' : '▸'}</button>
+          <button class="disclosure" aria-label={expanded.has(layer.id) ? t('editor.groupCollapse') : t('editor.groupExpand')} onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); toggleGroup(layer) }}><Icon d={expanded.has(layer.id) ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6'} size={20} /></button>
         {:else}
           <span class="disclosure-space" aria-hidden="true"></span>
         {/if}
@@ -391,7 +418,9 @@
             {#if layer.visible}<circle cx="12" cy="12" r="3" fill="currentColor" />{/if}
           </svg>
         </button>
-        {#if layer.kind === 'group'}
+        {#if layer.baked}
+          <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
+        {:else if layer.kind === 'group'}
           <span class="kind-thumb" aria-hidden="true"><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></span>
         {:else if layer.kind === 'fill'}
           <span class="kind-thumb color" style:background={layer.fillColor} aria-hidden="true"></span>
@@ -420,8 +449,9 @@
             }}
           />
         {:else}
-          <span class="name" role="presentation" ondblclick={() => layer.kind === 'raster' || layer.kind === 'group' ? (renaming = layer.id) : onEditLayer(layer)}>{layer.name}</span>
+          <span class="name" role="presentation" ondblclick={() => layer.kind === 'raster' || layer.kind === 'group' || layer.baked ? (renaming = layer.id) : onEditLayer(layer)}>{layer.name}</span>
         {/if}
+        {#if layer.baked}<span class="tag muted">{t('editor.bakedTag')}</span>{/if}
         {#if layer.blend !== 'normal'}<span class="tag muted">{t(`editor.blendMode.${layer.blend}`)}</span>{/if}
         <button
           class="lock"
@@ -442,16 +472,20 @@
 
   <div class="layer-actions" role="toolbar" aria-label={t('editor.layers')}>
     <button class="btn" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}><Icon d="M12 5v14M5 12h14" size={18} /></button>
-    <button class="btn" title={t('editor.newGroupTip')} aria-label={t('editor.newGroupTip')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
+    <button class="btn" title={t('editor.newGroup')} aria-label={t('editor.newGroup')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
     <div class="action-menu"><button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h4M12 11h6M12 15h5" size={18} /></button>
       {#if createMenu === 'modifier'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
     <div class="action-menu"><button class="btn" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
-      {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group !== 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
+      {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each EFFECT_LAYER_FILTERS as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
-    <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}><Icon d="M4 4h16v16H4z" size={18} /></button>
-    <button class="btn" title={t('editor.gradientTip')} aria-label={t('editor.gradientTip')} onclick={() => onCreateGradient('gradient')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
-    <button class="btn" title={t('editor.gradientMapTip')} aria-label={t('editor.gradientMapTip')} onclick={() => onCreateGradient('gradientMap')}><Icon d="M4 5h16v14H4zM5 16l5-5 4 3 5-7" size={18} /></button>
+    <div class="action-menu"><button class="btn" title={t('editor.newContentTip')} aria-label={t('editor.newContentTip')} onclick={() => (createMenu = createMenu === 'content' ? null : 'content')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
+      {#if createMenu === 'content'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">
+        <li><button class="item" role="menuitem" onclick={() => createContent('fill')}>{t('editor.newColor')}</button></li>
+        <li><button class="item" role="menuitem" onclick={() => createContent('gradient')}>{t('editor.gradientTip')}</button></li>
+        <li><button class="item" role="menuitem" onclick={() => createContent('gradientMap')}>{t('editor.gradientMapTip')}</button></li>
+      </ul></div>{/if}
+    </div>
   </div>
 
   {#if menu}
@@ -461,7 +495,8 @@
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
-        {#if active && active.kind !== 'raster' && active.kind !== 'group'}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
+        {#if active && active.kind !== 'raster' && active.kind !== 'group' && !active.baked}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
+        {#if live(active)}<button role="menuitem" onclick={() => menuAction(t('editor.context.bake'), () => ops.bakeFilter(doc, history, active!))}>{t('editor.context.bake')}</button>{/if}
         <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
       </div>
@@ -535,6 +570,8 @@
   }
 
   .row.drop-bottom { box-shadow: inset 0 -2px 0 var(--hazard); }
+  /* Under the last row: the bottom of the whole stack. */
+  .list.drop-end li:last-child { box-shadow: inset 0 -2px 0 var(--hazard); }
   .row.drop-group { box-shadow: inset 0 0 0 2px var(--hazard); }
 
   .eye,
@@ -574,8 +611,10 @@
     box-shadow: 0 0 0 1px var(--steel-0);
   }
 
+  /* 2.5x the old 14 px arrow: easy to hit (author, 2026-11-05). */
   .disclosure,
-  .disclosure-space { flex: none; width: 14px; height: 22px; padding: 0; border: 0; background: none; color: var(--text-2); text-align: center; }
+  .disclosure-space { display: grid; place-items: center; flex: none; width: 28px; height: 36px; padding: 0; border: 0; background: none; color: var(--text-2); }
+  .disclosure:hover { color: var(--text-bright); background: var(--hover); }
   .kind-thumb { display: grid; place-items: center; flex: none; width: 36px; height: 36px; color: var(--hazard); font-size: var(--fs-lg); background: var(--well-0); box-shadow: 0 0 0 1px var(--steel-0); }
   .kind-thumb.color { border: 2px solid var(--steel-0); }
 

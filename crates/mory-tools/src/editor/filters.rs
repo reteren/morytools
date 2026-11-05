@@ -56,6 +56,21 @@ impl Filter {
     }
 }
 
+/// The Editor's live path: pixels arrive as raw RGBA from the webview and go
+/// back the same way, so no PNG is encoded or written per preview (D-062).
+pub fn apply_rgba(
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    filter: &Filter,
+    ctx: &JobContext,
+) -> MoryResult<Vec<u8>> {
+    filter.validate()?;
+    let src = RgbaImage::from_raw(width, height, pixels)
+        .ok_or_else(|| invalid("pixel buffer does not match the size"))?;
+    Ok(render(&src, filter, ctx)?.into_raw())
+}
+
 pub fn apply(
     input: &Path,
     selection: Option<&Path>,
@@ -241,9 +256,49 @@ fn render(src: &RgbaImage, filter: &Filter, ctx: &JobContext) -> MoryResult<Rgba
     let blurred =
         if let Filter::Sharpen { radius, .. } = *filter { Some(blur(src, radius, ctx)?) } else { None };
     let (cx, cy) = ((src.width() as f32 - 1.0) / 2.0, (src.height() as f32 - 1.0) / 2.0);
-    for y in 0..src.height() {
+    let width = src.width();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let band = (src.height() as usize).div_ceil(threads).max(1);
+    let row_bytes = width as usize * 4;
+    let blurred = blurred.as_ref();
+    // Every output pixel depends only on the source, so bands of rows run on
+    // all cores at once (a live preview waits on this).
+    std::thread::scope(|scope| -> MoryResult<()> {
+        let jobs: Vec<_> = out
+            .chunks_mut(band * row_bytes)
+            .enumerate()
+            .map(|(i, chunk)| {
+                scope.spawn(move || {
+                    pixel_band(src, blurred, filter, ctx, chunk, (i * band) as u32, width, cx, cy)
+                })
+            })
+            .collect();
+        for job in jobs {
+            job.join().map_err(|_| invalid("filter thread panicked"))??;
+        }
+        Ok(())
+    })?;
+    ctx.progress(0.9);
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pixel_band(
+    src: &RgbaImage,
+    blurred: Option<&RgbaImage>,
+    filter: &Filter,
+    ctx: &JobContext,
+    chunk: &mut [u8],
+    y0: u32,
+    width: u32,
+    cx: f32,
+    cy: f32,
+) -> MoryResult<()> {
+    let rows = chunk.len() as u32 / (width * 4);
+    for row in 0..rows {
+        let y = y0 + row;
         ctx.check()?;
-        for x in 0..src.width() {
+        for x in 0..width {
             let p = src.get_pixel(x, y);
             let mut q = *p;
             match *filter {
@@ -286,7 +341,7 @@ fn render(src: &RgbaImage, filter: &Filter, ctx: &JobContext) -> MoryResult<Rgba
                     }
                 }
                 Filter::Sharpen { amount, .. } => {
-                    let b = blurred.as_ref().expect("sharpen blur").get_pixel(x, y);
+                    let b = blurred.expect("sharpen blur").get_pixel(x, y);
                     for c in 0..3 {
                         q[c] = byte(f32::from(p[c]) + amount * (f32::from(p[c]) - f32::from(b[c])));
                     }
@@ -328,11 +383,11 @@ fn render(src: &RgbaImage, filter: &Filter, ctx: &JobContext) -> MoryResult<Rgba
                 }
                 _ => {}
             }
-            out.put_pixel(x, y, q);
+            let i = ((row * width + x) * 4) as usize;
+            chunk[i..i + 4].copy_from_slice(&q.0);
         }
-        ctx.progress(0.75 + 0.15 * y as f32 / src.height() as f32);
     }
-    Ok(out)
+    Ok(())
 }
 
 fn noise(seed: u32, x: u32, y: u32, c: u32) -> f32 {

@@ -279,7 +279,15 @@ export async function editorPutPng(blob: Blob, name: string): Promise<string> {
 export const editorFilter = (jobId: string, input: string, selection: string | null, filter: EditorFilter) =>
   invoke<string>('editor_filter', { jobId, input, selection, filter })
 
-export const editorSaveProject = (path: string, manifest: ProjectManifest, layers: string[], masks?: Array<string | null>) =>
+/** Live effect layers: raw RGBA both ways, cancellable with `cancelJob(jobId)` (D-062). */
+export async function editorFilterRaw(jobId: string, image: ImageData, filter: EditorFilter): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  const out = await invoke<ArrayBuffer>('editor_filter_raw', new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength), {
+    headers: { 'x-width': String(image.width), 'x-height': String(image.height), 'x-filter': JSON.stringify(filter), 'x-job': jobId },
+  })
+  return new Uint8ClampedArray(out)
+}
+
+export const editorSaveProject =(path: string, manifest: ProjectManifest, layers: string[], masks?: Array<string | null>) =>
   invoke<void>('editor_save_project', { path, manifest, layers, masks })
 
 export const editorOpenProject = (path: string) => invoke<OpenedProject>('editor_open_project', { path })

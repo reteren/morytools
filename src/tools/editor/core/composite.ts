@@ -1,27 +1,97 @@
 // Exact layer compositing for the editor. Effects are asynchronous because
-// their implementation lives in mory-tools; callers receive the last ready
-// result while a newer one is being computed.
+// their implementation lives in mory-tools.
+//
+// Speed (author, 2026-11-05: "a few filters and the program is unusable"):
+// every layer gets a signature (its id, version, place, look and, for a group,
+// its children's). A scope's running signature names the picture after each
+// layer, and finished pictures are kept (checkpoints) under it, so panning,
+// zooming or editing a layer high in the stack reuses everything below.
+//
+// Correctness (author: "old frames and deleted effects come back"): an effect
+// result is stored under the exact signature of its input. While an effect
+// below is still being computed, the picture above it is provisional: nothing
+// above is sent to Rust and nothing is kept as a checkpoint, so a result made
+// from a stale input can never be shown later as if it were current.
 
 import type { EditorFilter } from '../../../lib/types'
 import type { Blend, Layer } from './doc.svelte'
 import { applyGradientMap, renderGradient } from './gradient'
 
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
-export type EffectRunner = (input: HTMLCanvasElement, filter: EditorFilter) => Promise<HTMLCanvasElement>
+/** Runs one filter. `signal` aborts a run whose result nobody wants any more. */
+export type EffectRunner = (input: HTMLCanvasElement, filter: EditorFilter, signal?: AbortSignal) => Promise<HTMLCanvasElement>
 
-interface Entry {
-  key: string
-  canvas: HTMLCanvasElement | null
-  pending?: string
+const EFFECT_KINDS = new Set(['modifier', 'effect', 'gradientMap'])
+
+export function isEffectKind(layer: Layer): boolean {
+  return EFFECT_KINDS.has(layer.kind)
+}
+
+interface EffectEntry {
+  /** The last finished result, shown while a newer one is computed. */
+  last: HTMLCanvasElement | null
+  inflight: { key: string; abort: AbortController } | null
+  failed: string | null
+}
+
+/** Least-recently-used store of document-sized canvases, bounded in bytes. */
+class CanvasStore {
+  private readonly items = new Map<string, HTMLCanvasElement>()
+  constructor(private readonly budget: number) {}
+
+  get(key: string): HTMLCanvasElement | undefined {
+    const c = this.items.get(key)
+    if (c) {
+      this.items.delete(key)
+      this.items.set(key, c)
+    }
+    return c
+  }
+
+  has(key: string): boolean {
+    return this.items.has(key)
+  }
+
+  set(key: string, c: HTMLCanvasElement): void {
+    this.items.delete(key)
+    this.items.set(key, c)
+    let bytes = 0
+    for (const v of this.items.values()) bytes += v.width * v.height * 4
+    for (const [k, v] of this.items) {
+      if (bytes <= this.budget || this.items.size <= 3) break
+      bytes -= v.width * v.height * 4
+      this.items.delete(k)
+    }
+  }
+
+  clear(): void {
+    this.items.clear()
+  }
+}
+
+export class CompositeCache {
+  readonly store = new CanvasStore(384 * 1024 * 1024)
+  readonly effects = new Map<number, EffectEntry>()
+  readonly gradients = new Map<number, { key: string; canvas: HTMLCanvasElement }>()
+  running = 0
+
+  clear(): void {
+    this.store.clear()
+    for (const e of this.effects.values()) e.inflight?.abort.abort()
+    this.effects.clear()
+    this.gradients.clear()
+  }
 }
 
 export interface CompositeOptions {
   override?: LayerOverride
   effectRunner?: EffectRunner
   onReady?: () => void
-  cache?: Map<number, Entry>
-  gradientCache?: Map<number, { key: string; canvas: HTMLCanvasElement }>
+  cache?: CompositeCache
 }
+
+/** At most this many effects are computed at once; the rest wait for the next frame. */
+const MAX_RUNNING = 2
 
 function canvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas')
@@ -46,14 +116,31 @@ function copy(src: HTMLCanvasElement): HTMLCanvasElement {
   return out
 }
 
-function maskLayer(base: HTMLCanvasElement, layer: Layer, width: number, height: number): HTMLCanvasElement {
-  if (!layer.mask) return base
-  const out = canvas(width, height)
-  const g = context(out)
-  g.drawImage(base, 0, 0)
-  g.globalCompositeOperation = 'destination-in'
-  g.drawImage(layer.mask, 0, 0)
-  return out
+function amountOf(layer: Layer): number {
+  return Math.max(0, Math.min(1, layer.opacity))
+}
+
+/** Draws `src` (already in document space) onto `acc` with the layer's opacity, blend and mask. */
+function drawOnto(acc: HTMLCanvasElement, src: HTMLCanvasElement, x: number, y: number, layer: Layer): void {
+  let source = src
+  let sx = x
+  let sy = y
+  if (layer.mask) {
+    const m = canvas(acc.width, acc.height)
+    const g = context(m)
+    g.drawImage(src, x, y)
+    g.globalCompositeOperation = 'destination-in'
+    g.drawImage(layer.mask, 0, 0)
+    source = m
+    sx = 0
+    sy = 0
+  }
+  const target = context(acc)
+  target.globalAlpha = amountOf(layer)
+  target.globalCompositeOperation = op(layer.blend)
+  target.drawImage(source, sx, sy)
+  target.globalAlpha = 1
+  target.globalCompositeOperation = 'source-over'
 }
 
 function filterFor(layer: Layer): EditorFilter | null {
@@ -61,242 +148,297 @@ function filterFor(layer: Layer): EditorFilter | null {
   return { kind: layer.filterKind, ...layer.filterParams } as EditorFilter
 }
 
-function stateKey(layers: Layer[], width: number, height: number): string {
-  const walk = (nodes: Layer[]): unknown[] => nodes.map((l) => ({
-    id: l.id,
-    version: l.version,
-    x: l.x,
-    y: l.y,
-    opacity: l.opacity,
-    blend: l.blend,
-    visible: l.visible,
-    kind: l.kind,
-    params: l.filterParams,
-    mask: l.mask ? `${l.mask.width}x${l.mask.height}` : '',
-    children: l.kind === 'group' ? walk(l.children) : undefined,
-  }))
-  return `${width}x${height}:${JSON.stringify(walk(layers))}`
-}
-
-function coverage(base: HTMLCanvasElement, mask: HTMLCanvasElement | null, alpha: number): HTMLCanvasElement {
-  const out = canvas(base.width, base.height)
+/**
+ * Where an effect layer acts, with its opacity: a baked filter acts where its
+ * own pixels are (moved, rotated or erased like any layer), an unbaked one
+ * everywhere its mask lets it. Null means "everywhere, fully".
+ */
+function coverage(layer: Layer, width: number, height: number, source: { canvas: HTMLCanvasElement; x: number; y: number } | null): HTMLCanvasElement | null {
+  const alpha = amountOf(layer)
+  if (!layer.baked && !layer.mask && alpha >= 1) return null
+  const out = canvas(width, height)
   const g = context(out)
-  if (mask) g.drawImage(mask, 0, 0)
-  else {
+  if (layer.baked) {
+    const s = source ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
+    g.drawImage(s.canvas, s.x, s.y)
+    if (layer.mask) {
+      g.globalCompositeOperation = 'destination-in'
+      g.drawImage(layer.mask, 0, 0)
+    }
+  } else if (layer.mask) {
+    g.drawImage(layer.mask, 0, 0)
+  } else {
     g.fillStyle = '#fff'
-    g.fillRect(0, 0, out.width, out.height)
+    g.fillRect(0, 0, width, height)
   }
-  if (alpha !== 1) {
-    g.globalCompositeOperation = 'source-in'
+  if (alpha < 1) {
+    g.globalCompositeOperation = 'destination-in'
     g.globalAlpha = alpha
     g.fillStyle = '#fff'
-    g.fillRect(0, 0, out.width, out.height)
-    g.globalAlpha = 1
+    g.fillRect(0, 0, width, height)
   }
   return out
 }
 
-/** Composite one scope, bottom to top. A modifier only sees the accumulator below it. */
-export function composite(layers: Layer[], width: number, height: number, options: CompositeOptions = {}): HTMLCanvasElement {
-  const result = canvas(width, height)
-  const cache = options.cache ?? new Map<number, Entry>()
-  const gradientCache = options.gradientCache ?? new Map<number, { key: string; canvas: HTMLCanvasElement }>()
-  const override = options.override
-
-  const drawRaster = (acc: HTMLCanvasElement, layer: Layer): void => {
-    const source = override?.(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
-    const temp = canvas(width, height)
-    context(temp).drawImage(source.canvas, source.x, source.y)
-    const masked = maskLayer(temp, layer, width, height)
-    const target = context(acc)
-    target.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-    target.globalCompositeOperation = op(layer.blend)
-    target.drawImage(masked, 0, 0)
-    target.globalAlpha = 1
-    target.globalCompositeOperation = 'source-over'
+/**
+ * The effect's result put over what is below: blended with the layer's blend
+ * mode, then mixed in by its coverage. Never returns `acc` or `filtered`
+ * themselves, so the caller may keep drawing on the result.
+ */
+function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer: Layer, cov: HTMLCanvasElement | null): HTMLCanvasElement {
+  let blended = filtered
+  if (layer.blend !== 'normal') {
+    blended = copy(acc)
+    const g = context(blended)
+    g.globalCompositeOperation = op(layer.blend)
+    g.drawImage(filtered, 0, 0)
   }
-
-  const applyEffect = (acc: HTMLCanvasElement, layer: Layer, below: Layer[]): HTMLCanvasElement => {
-    if (layer.kind === 'gradientMap' && layer.gradientValue) {
-      const image = context(acc).getImageData(0, 0, width, height)
-      const mapped = applyGradientMap(image, layer.gradientValue.gradient, { reverse: layer.gradientValue.params.reverse })
-      const filtered = canvas(width, height)
-      context(filtered).putImageData(mapped, 0, 0)
-      return blendEffect(acc, filtered, layer)
-    }
-    const filter = filterFor(layer)
-    if (!filter) return acc
-    const key = `${width}x${height}:${stateKey(below, width, height)}:${layer.id}:${layer.version}:${layer.opacity}:${layer.blend}:${JSON.stringify(filter)}`
-    let entry = cache.get(layer.id)
-    if (!entry || entry.key !== key) {
-      entry = { key, canvas: entry?.canvas ?? null }
-      cache.set(layer.id, entry)
-      if (options.effectRunner && entry.pending !== key) {
-        entry.pending = key
-        const input = copy(acc)
-        void options.effectRunner(input, filter).then((filtered) => {
-          const current = cache.get(layer.id)
-          if (current?.key !== key || current.pending !== key) return
-          current.canvas = filtered
-          current.pending = undefined
-          options.onReady?.()
-        }).catch(() => {
-          const current = cache.get(layer.id)
-          if (current?.key === key) current.pending = undefined
-        })
-      }
-    }
-    const filtered = entry.canvas ?? acc
-    const amount = Math.max(0, Math.min(1, layer.opacity))
-    if (filtered === acc && amount >= 1 && !layer.mask) return acc
-    return blendEffect(acc, filtered, layer)
-  }
-
-  const blendEffect = (acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer: Layer): HTMLCanvasElement => {
-    const amount = Math.max(0, Math.min(1, layer.opacity))
-    if (filtered === acc && amount >= 1 && !layer.mask) return acc
-    const cov = coverage(acc, layer.mask, amount)
-    const t1 = copy(acc)
-    const a = context(t1)
-    a.globalCompositeOperation = 'destination-out'
-    a.drawImage(cov, 0, 0)
-    const t2 = copy(filtered)
-    const b = context(t2)
-    b.globalCompositeOperation = 'destination-in'
-    b.drawImage(cov, 0, 0)
-    const out = canvas(width, height)
-    const o = context(out)
-    o.drawImage(t1, 0, 0)
-    o.globalCompositeOperation = layer.blend === 'normal' ? 'lighter' : op(layer.blend)
-    o.drawImage(t2, 0, 0)
-    return out
-  }
-
-  const drawGradient = (acc: HTMLCanvasElement, layer: Layer): void => {
-    const value = layer.gradientValue
-    if (!value) return
-    const key = JSON.stringify(value)
-    let entry = gradientCache.get(layer.id)
-    if (!entry || entry.key !== key || entry.canvas.width !== width || entry.canvas.height !== height) {
-      const out = canvas(width, height)
-      renderGradient(out, value.gradient, value.style, value.params, width, height)
-      entry = { key, canvas: out }
-      gradientCache.set(layer.id, entry)
-    }
-    const masked = maskLayer(entry.canvas, layer, width, height)
-    const target = context(acc)
-    target.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-    target.globalCompositeOperation = op(layer.blend)
-    target.drawImage(masked, 0, 0)
-    target.globalAlpha = 1
-    target.globalCompositeOperation = 'source-over'
-  }
-
-  const walk = (nodes: Layer[], acc: HTMLCanvasElement): HTMLCanvasElement => {
-    for (let i = 0; i < nodes.length; i++) {
-      const layer = nodes[i]!
-      if (!layer.visible || layer.opacity <= 0) continue
-      if (layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradientMap') {
-        const below = nodes.slice(0, i).filter((l) => l.visible)
-        const next = applyEffect(acc, layer, below)
-        acc = next
-      } else if (layer.kind === 'group') {
-        const nested = walk(layer.children, canvas(width, height))
-        const target = context(acc)
-        target.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-        target.globalCompositeOperation = op(layer.blend)
-        target.drawImage(nested, 0, 0)
-        target.globalAlpha = 1
-        target.globalCompositeOperation = 'source-over'
-      } else if (layer.kind === 'gradient') {
-        drawGradient(acc, layer)
-      } else {
-        drawRaster(acc, layer)
-      }
-    }
-    return acc
-  }
-
-  return walk(layers, result)
+  if (!cov) return blended === filtered ? copy(filtered) : blended
+  const t1 = copy(acc)
+  const a = context(t1)
+  a.globalCompositeOperation = 'destination-out'
+  a.drawImage(cov, 0, 0)
+  const t2 = copy(blended)
+  const b = context(t2)
+  b.globalCompositeOperation = 'destination-in'
+  b.drawImage(cov, 0, 0)
+  a.globalCompositeOperation = 'lighter'
+  a.drawImage(t2, 0, 0)
+  return t1
 }
 
-export type CompositeCache = Map<number, Entry>
+function gradientMapped(acc: HTMLCanvasElement, layer: Layer): HTMLCanvasElement {
+  const value = layer.gradientValue!
+  const g = acc.getContext('2d', { willReadFrequently: true }) ?? context(acc)
+  const image = g.getImageData(0, 0, acc.width, acc.height)
+  const mapped = applyGradientMap(image, value.gradient, { reverse: value.params.reverse })
+  const out = canvas(acc.width, acc.height)
+  context(out).putImageData(mapped, 0, 0)
+  return out
+}
 
-/** Export path: waits for every effect and never uses a stale cache entry. */
+function gradientCanvas(layer: Layer, width: number, height: number, cache: CompositeCache, shift: { x: number; y: number } | null = null): HTMLCanvasElement {
+  let value = layer.gradientValue!
+  if (shift && (shift.x || shift.y)) {
+    // Being dragged by the move tool: the centre follows the pointer.
+    const c = value.params.center ?? { x: width / 2, y: height / 2 }
+    value = { ...value, params: { ...value.params, center: { x: c.x + shift.x, y: c.y + shift.y } } }
+  }
+  const key = `${width}x${height}:${JSON.stringify(value)}`
+  let entry = cache.gradients.get(layer.id)
+  if (!entry || entry.key !== key) {
+    const out = canvas(width, height)
+    renderGradient(out, value.gradient, value.style, value.params, width, height)
+    entry = { key, canvas: out }
+    cache.gradients.set(layer.id, entry)
+  }
+  return entry.canvas
+}
+
+/** Short stable hash of a string (cyrb53). */
+function hash(s: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
+}
+
+function shows(layer: Layer): boolean {
+  return layer.visible && layer.opacity > 0
+}
+
+let volatileSerial = 0
+
+/** Composite one scope, bottom to top. A modifier only sees the accumulator below it. */
+export function composite(layers: Layer[], width: number, height: number, options: CompositeOptions = {}): HTMLCanvasElement {
+  const cache = options.cache ?? new CompositeCache()
+  const override = options.override
+  const sources = new Map<Layer, { canvas: HTMLCanvasElement; x: number; y: number }>()
+
+  // Signatures first: cheap, no pixels. A layer a tool is drawing right now is
+  // "volatile": it gets a one-off signature, so nothing above it is cached.
+  const sigs = new Map<Layer, { sig: string; volatile: boolean }>()
+  const sigOf = (layer: Layer): { sig: string; volatile: boolean } => {
+    let volatile = false
+    let content = ''
+    if (layer.kind === 'group') {
+      const r = chain(layer.children, `g${layer.id}`)
+      content = r.sig
+      volatile = r.volatile
+    } else {
+      const o = override?.(layer)
+      if (o) {
+        sources.set(layer, o)
+        volatile = true
+      }
+    }
+    const parts = [
+      layer.id, layer.kind, layer.version, layer.x, layer.y, layer.opacity, layer.blend, layer.baked ? 1 : 0,
+      layer.filterKind ?? '', JSON.stringify(layer.filterParams), layer.gradientValue ? JSON.stringify(layer.gradientValue) : '',
+      layer.kind === 'fill' ? layer.fillColor : '', layer.mask ? 'm' : '', content,
+      volatile ? `v${++volatileSerial}` : '',
+    ]
+    const r = { sig: hash(parts.join(',')), volatile }
+    sigs.set(layer, r)
+    return r
+  }
+  const chainSigs = new Map<Layer[], { at: string[]; sig: string; volatile: boolean }>()
+  const chain = (nodes: Layer[], base: string): { sig: string; volatile: boolean } => {
+    let s = base
+    let volatile = false
+    const at: string[] = []
+    for (const layer of nodes) {
+      if (shows(layer)) {
+        const r = sigOf(layer)
+        volatile ||= r.volatile
+        s = hash(`${s}|${r.sig}`)
+      }
+      at.push(s)
+    }
+    chainSigs.set(nodes, { at, sig: s, volatile })
+    return { sig: s, volatile }
+  }
+  chain(layers, `${width}x${height}`)
+
+  // Forget effects of layers that are gone.
+  const alive = new Set<number>()
+  const collect = (nodes: Layer[]): void => { for (const l of nodes) { alive.add(l.id); if (l.kind === 'group') collect(l.children) } }
+  collect(layers)
+  for (const [id, e] of cache.effects) if (!alive.has(id)) { e.inflight?.abort.abort(); cache.effects.delete(id) }
+
+  const schedule = (layer: Layer, key: string, input: HTMLCanvasElement, filter: EditorFilter): void => {
+    const runner = options.effectRunner
+    if (!runner) return
+    let entry = cache.effects.get(layer.id)
+    if (!entry) cache.effects.set(layer.id, (entry = { last: null, inflight: null, failed: null }))
+    if (entry.failed === key || entry.inflight?.key === key) return
+    if (entry.inflight) {
+      // Latest wins: the old run's input is history now.
+      entry.inflight.abort.abort()
+      return
+    }
+    if (cache.running >= MAX_RUNNING) return
+    const abort = new AbortController()
+    const run = { key, abort }
+    entry.inflight = run
+    cache.running++
+    const e = entry
+    runner(copy(input), filter, abort.signal)
+      .then((out) => {
+        if (abort.signal.aborted) return
+        cache.store.set(`e${layer.id}:${key}`, out)
+        e.last = out
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) e.failed = key
+      })
+      .finally(() => {
+        cache.running--
+        if (e.inflight === run) e.inflight = null
+        options.onReady?.()
+      })
+  }
+
+  /** Returns the new accumulator and whether it is provisional. */
+  const applyEffect = (acc: HTMLCanvasElement, layer: Layer, inputSig: string, inputProv: boolean): { acc: HTMLCanvasElement; prov: boolean } => {
+    const cov = coverage(layer, width, height, sources.get(layer) ?? null)
+    if (layer.kind === 'gradientMap') {
+      if (!layer.gradientValue) return { acc, prov: inputProv }
+      const key = `m${layer.id}:${inputSig}:${JSON.stringify(layer.gradientValue)}`
+      let filtered = cache.store.get(key)
+      if (!filtered) {
+        filtered = gradientMapped(acc, layer)
+        if (!inputProv) cache.store.set(key, filtered)
+      }
+      return { acc: blendEffect(acc, filtered, layer, cov), prov: inputProv }
+    }
+    const filter = filterFor(layer)
+    if (!filter) return { acc, prov: inputProv }
+    const key = `${inputSig}:${JSON.stringify(filter)}`
+    const exact = cache.store.get(`e${layer.id}:${key}`)
+    if (exact) return { acc: blendEffect(acc, exact, layer, cov), prov: inputProv }
+    if (!inputProv) schedule(layer, key, acc, filter)
+    const last = cache.effects.get(layer.id)?.last
+    return { acc: last ? blendEffect(acc, last, layer, cov) : acc, prov: true }
+  }
+
+  const walk = (nodes: Layer[]): { canvas: HTMLCanvasElement; prov: boolean } => {
+    const info = chainSigs.get(nodes)!
+    // Start from the highest picture already made.
+    let start = -1
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (cache.store.has(`c${info.at[i]}`)) { start = i; break }
+    }
+    if (start === nodes.length - 1) return { canvas: cache.store.get(`c${info.at[start]}`)!, prov: false }
+    let acc = start >= 0 ? copy(cache.store.get(`c${info.at[start]}`)!) : canvas(width, height)
+    let prov = false
+    let prevSig = start >= 0 ? info.at[start]! : ''
+    const keep = (sig: string): void => {
+      cache.store.set(`c${sig}`, acc)
+      acc = copy(acc)
+    }
+    for (let i = start + 1; i < nodes.length; i++) {
+      const layer = nodes[i]!
+      if (!shows(layer)) continue
+      const own = sigs.get(layer)!
+      // The picture under a layer a tool is busy with stays put while it moves.
+      if (own.volatile && !prov && prevSig && !cache.store.has(`c${prevSig}`)) keep(prevSig)
+      if (isEffectKind(layer)) {
+        const r = applyEffect(acc, layer, prevSig || `empty${width}x${height}`, prov)
+        acc = r.acc
+        prov = r.prov
+        if (!prov && i < nodes.length - 1) keep(info.at[i]!)
+      } else if (layer.kind === 'group') {
+        const nested = walk(layer.children)
+        drawOnto(acc, nested.canvas, 0, 0, layer)
+        prov ||= nested.prov
+      } else if (layer.kind === 'gradient') {
+        const s = sources.get(layer)
+        const shift = s ? { x: s.x - layer.x, y: s.y - layer.y } : null
+        if (layer.gradientValue) drawOnto(acc, gradientCanvas(layer, width, height, cache, shift), 0, 0, layer)
+      } else {
+        const s = sources.get(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
+        drawOnto(acc, s.canvas, s.x, s.y, layer)
+      }
+      if (own.volatile) prov = true
+      prevSig = info.at[i]!
+    }
+    if (!prov && nodes.length > 0) cache.store.set(`c${info.sig}`, acc)
+    return { canvas: acc, prov }
+  }
+
+  return walk(layers).canvas
+}
+
+/** Export path: waits for every effect and never uses a stale result. */
 export async function compositeComplete(
   layers: Layer[],
   width: number,
   height: number,
   runner: EffectRunner,
 ): Promise<HTMLCanvasElement> {
-  const blend = (base: HTMLCanvasElement, filtered: HTMLCanvasElement, layer: Layer): HTMLCanvasElement => {
-    const amount = Math.max(0, Math.min(1, layer.opacity))
-    if (amount >= 1 && !layer.mask && layer.blend === 'normal') return filtered
-    const cov = coverage(base, layer.mask, amount)
-    const t1 = copy(base)
-    const a = context(t1)
-    a.globalCompositeOperation = 'destination-out'
-    a.drawImage(cov, 0, 0)
-    const t2 = copy(filtered)
-    const b = context(t2)
-    b.globalCompositeOperation = 'destination-in'
-    b.drawImage(cov, 0, 0)
-    const out = canvas(width, height)
-    const o = context(out)
-    o.drawImage(t1, 0, 0)
-    o.globalCompositeOperation = layer.blend === 'normal' ? 'lighter' : op(layer.blend)
-    o.drawImage(t2, 0, 0)
-    return out
-  }
-  const draw = (acc: HTMLCanvasElement, layer: Layer): void => {
-    if (layer.kind === 'gradient') {
-      if (!layer.gradientValue) return
-      const rendered = canvas(width, height)
-      renderGradient(rendered, layer.gradientValue.gradient, layer.gradientValue.style, layer.gradientValue.params, width, height)
-      const masked = maskLayer(rendered, layer, width, height)
-      const g = context(acc)
-      g.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-      g.globalCompositeOperation = op(layer.blend)
-      g.drawImage(masked, 0, 0)
-      g.globalAlpha = 1
-      g.globalCompositeOperation = 'source-over'
-      return
-    }
-    const source = canvas(width, height)
-    if (layer.kind === 'group') return
-    context(source).drawImage(layer.canvas, layer.x, layer.y)
-    const masked = maskLayer(source, layer, width, height)
-    const g = context(acc)
-    g.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-    g.globalCompositeOperation = op(layer.blend)
-    g.drawImage(masked, 0, 0)
-    g.globalAlpha = 1
-    g.globalCompositeOperation = 'source-over'
-  }
+  const gradients = new CompositeCache()
   const walk = async (nodes: Layer[]): Promise<HTMLCanvasElement> => {
     let acc = canvas(width, height)
-    for (let i = 0; i < nodes.length; i++) {
-      const layer = nodes[i]!
-      if (!layer.visible || layer.opacity <= 0) continue
+    for (const layer of nodes) {
+      if (!shows(layer)) continue
       if (layer.kind === 'group') {
-        const nested = await walk(layer.children)
-        const g = context(acc)
-        g.globalAlpha = Math.max(0, Math.min(1, layer.opacity))
-        g.globalCompositeOperation = op(layer.blend)
-        g.drawImage(nested, 0, 0)
-        g.globalAlpha = 1
-        g.globalCompositeOperation = 'source-over'
-      } else if (layer.kind === 'gradientMap' && layer.gradientValue) {
-        const image = context(acc).getImageData(0, 0, width, height)
-        const mapped = applyGradientMap(image, layer.gradientValue.gradient, { reverse: layer.gradientValue.params.reverse })
-        const filtered = canvas(width, height)
-        context(filtered).putImageData(mapped, 0, 0)
-        acc = blend(acc, filtered, layer)
+        drawOnto(acc, await walk(layer.children), 0, 0, layer)
+      } else if (layer.kind === 'gradientMap') {
+        if (layer.gradientValue) acc = blendEffect(acc, gradientMapped(acc, layer), layer, coverage(layer, width, height, null))
       } else if (layer.kind === 'modifier' || layer.kind === 'effect') {
         const filter = filterFor(layer)
-        if (filter) acc = blend(acc, await runner(copy(acc), filter), layer)
+        if (filter) acc = blendEffect(acc, await runner(copy(acc), filter), layer, coverage(layer, width, height, null))
+      } else if (layer.kind === 'gradient') {
+        if (layer.gradientValue) drawOnto(acc, gradientCanvas(layer, width, height, gradients), 0, 0, layer)
       } else {
-        draw(acc, layer)
+        drawOnto(acc, layer.canvas, layer.x, layer.y, layer)
       }
     }
     return acc

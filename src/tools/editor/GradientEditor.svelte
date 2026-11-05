@@ -6,6 +6,7 @@
   import {
     GRADIENT_PRESETS,
     sampleGradient,
+    withOpacityEnds,
     type Gradient,
     type GradientStyle,
     type GradientValue,
@@ -30,21 +31,57 @@
     return ordered.slice(0, -1).map((a, i) => ({ index: a.index, position: a.stop.position + (ordered[i + 1]!.stop.position - a.stop.position) * (a.stop.midpoint ?? 0.5) }))
   })
 
-  function changeGradient(gradient: Gradient): void {
-    onChange({ ...value, gradient })
+  // The dialog's own undo (author, 2026-11-05: Ctrl+Z inside the gradient
+  // editor). A burst of changes of one kind (a drag) is one step.
+  let past: GradientValue[] = []
+  let future: GradientValue[] = []
+  let lastKind = ''
+  let lastAt = 0
+
+  function emit(next: GradientValue, kind: string): void {
+    const now = performance.now()
+    if (kind !== lastKind || now - lastAt > 600) {
+      past = [...past.slice(-99), $state.snapshot(value) as GradientValue]
+      future = []
+    }
+    lastKind = kind
+    lastAt = now
+    onChange(next)
+  }
+
+  function step(back: boolean): void {
+    const from = back ? past : future
+    const to = back ? future : past
+    const next = from.at(-1)
+    if (!next) return
+    to.push($state.snapshot(value) as GradientValue)
+    from.pop()
+    lastKind = ''
+    const n = selected.lane === 'color' ? next.gradient.colorStops.length : next.gradient.opacityStops.length
+    if (selected.index >= n) selected = { lane: 'color', index: 0 }
+    onChange(next)
+  }
+
+  // Older gradients without opacity stops get their two ends shown.
+  $effect.pre(() => {
+    if (value.gradient.opacityStops.length < 2) onChange({ ...value, gradient: withOpacityEnds(value.gradient) })
+  })
+
+  function changeGradient(gradient: Gradient, kind = 'stops'): void {
+    emit({ ...value, gradient: withOpacityEnds(gradient) }, kind)
   }
 
   function changeParams(patch: Partial<GradientValue['params']>): void {
-    onChange({ ...value, params: { ...value.params, ...patch } })
+    emit({ ...value, params: { ...value.params, ...patch } }, `params:${Object.keys(patch).join()}`)
   }
 
   function changeStop(lane: 'color' | 'opacity', index: number, patch: Record<string, number | Rgb>): void {
     if (lane === 'color') {
       const colorStops = value.gradient.colorStops.map((stop, i) => i === index ? { ...stop, ...patch } : stop)
-      changeGradient({ ...value.gradient, colorStops })
+      changeGradient({ ...value.gradient, colorStops }, `${lane}${index}:${Object.keys(patch).join()}`)
     } else {
       const opacityStops = value.gradient.opacityStops.map((stop, i) => i === index ? { ...stop, ...patch } : stop)
-      changeGradient({ ...value.gradient, opacityStops })
+      changeGradient({ ...value.gradient, opacityStops }, `${lane}${index}:${Object.keys(patch).join()}`)
     }
   }
 
@@ -68,20 +105,21 @@
     if (lane === 'color') {
       const colorStops = [...value.gradient.colorStops, { position, color: [sample[0], sample[1], sample[2]] as Rgb, midpoint: 0.5 }]
       selected = { lane, index: colorStops.length - 1 }
-      changeGradient({ ...value.gradient, colorStops })
+      changeGradient({ ...value.gradient, colorStops }, 'add')
     } else {
       const opacityStops = [...value.gradient.opacityStops, { position, alpha: sample[3], midpoint: 0.5 }]
       selected = { lane, index: opacityStops.length - 1 }
-      changeGradient({ ...value.gradient, opacityStops })
+      changeGradient({ ...value.gradient, opacityStops }, 'add')
     }
   }
 
   function removeStop(lane: 'color' | 'opacity', index: number): void {
     if (lane === 'color') {
       if (value.gradient.colorStops.length <= 2) return
-      changeGradient({ ...value.gradient, colorStops: value.gradient.colorStops.filter((_, i) => i !== index) })
+      changeGradient({ ...value.gradient, colorStops: value.gradient.colorStops.filter((_, i) => i !== index) }, 'remove')
     } else {
-      changeGradient({ ...value.gradient, opacityStops: value.gradient.opacityStops.filter((_, i) => i !== index) })
+      if (value.gradient.opacityStops.length <= 2) return
+      changeGradient({ ...value.gradient, opacityStops: value.gradient.opacityStops.filter((_, i) => i !== index) }, 'remove')
     }
     selected = { lane: 'color', index: 0 }
   }
@@ -149,18 +187,28 @@
     dialAngle(e, dial)
   }
 
+  /**
+   * Runs before the Editor's own keys (capture), so Delete removes the selected
+   * stop instead of clearing the layer, and Ctrl+Z / Ctrl+Y step this dialog.
+   * Typing in a number field keeps its own keys.
+   */
   function keydown(e: KeyboardEvent): void {
-    if (e.key !== 'Delete' || !root?.contains(e.target as Node) || e.target instanceof HTMLInputElement) return
-    removeStop(selected.lane, selected.index)
+    if (!root?.isConnected || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+    const ctrl = e.ctrlKey || e.metaKey
+    const k = e.code === 'KeyZ' ? 'z' : e.code === 'KeyY' ? 'y' : ''
+    if (e.key === 'Delete' || e.key === 'Backspace') removeStop(selected.lane, selected.index)
+    else if (ctrl && k) step(k === 'z' && !e.shiftKey)
+    else return
     e.preventDefault()
+    e.stopPropagation()
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydowncapture={keydown} />
 <section class="gradient-editor plate" bind:this={root} aria-label={t('editor.gradient.title')}>
   <div class="presets" role="group" aria-label={t('editor.gradient.presets')}>
     {#each GRADIENT_PRESETS as preset (preset.id)}
-      <button class="btn" type="button" onclick={() => changeGradient($state.snapshot(preset.gradient))}>{t(`editor.gradient.preset.${preset.id}`)}</button>
+      <button class="btn" type="button" onclick={() => changeGradient($state.snapshot(preset.gradient), 'preset')}>{t(`editor.gradient.preset.${preset.id}`)}</button>
     {/each}
   </div>
   <p class="hint">{t('editor.gradient.hint')}</p>
@@ -186,14 +234,14 @@
     {#if selectedOpacity}
       <label><span class="label">{t('editor.gradient.opacity')}</span><input class="field" type="number" min="0" max="100" value={Math.round(selectedOpacity.alpha * 100)} onchange={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /></label>
     {/if}
-    <button class="btn" type="button" disabled={selected.lane === 'color' && value.gradient.colorStops.length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
+    <button class="btn" type="button" disabled={(selected.lane === 'color' ? value.gradient.colorStops : value.gradient.opacityStops).length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
   </div>
   {#if selectedColor}
     <ColorField bind:color={colorBinding, changeColor} />
   {/if}
   {#if mode === 'fill'}
     <div class="fill-fields">
-      <label><span class="label">{t('editor.gradient.style')}</span><Dropdown value={value.style} label={t('editor.gradient.style')} options={styles.map((style) => ({ value: style, label: t(`editor.gradient.style.${style}`) }))} onChange={(style) => onChange({ ...value, style })} /></label>
+      <label><span class="label">{t('editor.gradient.style')}</span><Dropdown value={value.style} label={t('editor.gradient.style')} options={styles.map((style) => ({ value: style, label: t(`editor.gradient.style.${style}`) }))} onChange={(style) => emit({ ...value, style }, 'style')} /></label>
       <label><span class="label">{t('editor.gradient.angle')}</span><div class="dial well" role="slider" tabindex="0" aria-label={t('editor.gradient.angle')} aria-valuemin="0" aria-valuemax="359" aria-valuenow={Math.round(value.params.angle)} onpointerdown={dragDial} onkeydown={(e) => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') changeParams({ angle: (value.params.angle + 359) % 360 })
         else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') changeParams({ angle: (value.params.angle + 1) % 360 })

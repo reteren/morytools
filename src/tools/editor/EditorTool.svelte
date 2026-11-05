@@ -49,7 +49,7 @@
   import * as ops from './core/ops'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
-  import type { EffectRunner } from './core/composite'
+  import { isEffectKind, type EffectRunner } from './core/composite'
   import { compositeComplete } from './core/composite'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
@@ -616,8 +616,10 @@
       toast(t('editor.layerHidden'))
       return null
     }
-    if (l.kind !== 'raster' && !(l.kind === 'fill' && tool === 'eraser')) {
-      toast(t('editor.nonRasterPaint'))
+    // A baked filter is a picture of where it acts; fills and gradients are
+    // objects the eraser can cut; a live filter has to be baked first (author).
+    if (l.kind !== 'raster' && !l.baked && !((l.kind === 'fill' || l.kind === 'gradient') && tool === 'eraser')) {
+      toast(t(isEffectKind(l) ? 'editor.bakeFirst' : 'editor.nonRasterPaint'))
       return null
     }
     return l
@@ -1020,8 +1022,10 @@
         l.filterParams = (params.filterParams as Record<string, number | boolean>) ?? {}
       }
       if ((l.kind === 'gradient' || l.kind === 'gradientMap') && params.gradient && typeof params.style === 'string') {
-        l.gradientValue = params as unknown as GradientValue
+        const { baked: _baked, ...value } = params
+        l.gradientValue = value as unknown as GradientValue
       }
+      l.baked = params.baked === true && (l.kind === 'modifier' || l.kind === 'effect' || l.kind === 'gradientMap')
       l.children = await loadTree(meta.children ?? [])
       layers.push(l)
       }
@@ -1099,16 +1103,21 @@
   }
 
   /** Adapter used by the compositor for asynchronous Rust effects. */
-  const runEffect: EffectRunner = async (input, filter) => {
-    const staged = await stageCanvas(input, 'editor')
-    const out = await ipc.editorFilter(ipc.newJobId('editor'), staged, null, filter)
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.src = ipc.fileUrl(out)
-    await img.decode()
-    const c = newCanvas(img.naturalWidth, img.naturalHeight)
-    ctx2d(c).drawImage(img, 0, 0)
-    return c
+  const runEffect: EffectRunner = async (input, filter, signal) => {
+    // Raw RGBA both ways (D-062): a PNG encode and decode per preview cost more
+    // than most filters themselves.
+    const image = (input.getContext('2d', { willReadFrequently: true }) ?? ctx2d(input)).getImageData(0, 0, input.width, input.height)
+    const jobId = ipc.newJobId('editor')
+    const cancel = () => void ipc.cancelJob(jobId).catch(() => {})
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      const pixels = await ipc.editorFilterRaw(jobId, image, filter)
+      const c = newCanvas(input.width, input.height)
+      ctx2d(c).putImageData(new ImageData(pixels, input.width, input.height), 0, 0)
+      return c
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
   }
 
   async function completePicture(): Promise<HTMLCanvasElement> {
@@ -1219,7 +1228,10 @@
         locked: l.locked,
         file: '',
         kind: l.kind,
-        params: l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...(l.gradientValue ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: l.filterParams } : {},
+        params: {
+          ...(l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...($state.snapshot(l.gradientValue) ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: $state.snapshot(l.filterParams) } : {}),
+          ...(l.baked ? { baked: true } : {}),
+        },
         children,
       })
       }
@@ -2233,8 +2245,8 @@
       case 'eraser': {
         const l = paintable()
         if (!l) return
-        if (tool === 'eraser' && l.kind !== 'raster') {
-          l.mask ??= newCanvas(doc.width, doc.height)
+        if (tool === 'eraser' && l.kind !== 'raster' && !l.baked && !l.mask) {
+          l.mask = newCanvas(doc.width, doc.height)
           const mg = ctx2d(l.mask)
           mg.fillStyle = '#fff'
           mg.fillRect(0, 0, doc.width, doc.height)
@@ -2334,6 +2346,10 @@
           if (l?.locked) toast(t('editor.layerLocked'))
           return
         }
+        if (isEffectKind(l) && !l.baked) {
+          toast(t('editor.bakeFirst'))
+          return
+        }
         let float: HTMLCanvasElement | null = null
         const clip = selectionClip()
         if (clip) {
@@ -2343,7 +2359,7 @@
           g.globalCompositeOperation = 'destination-in'
           g.drawImage(clip, 0, 0)
         }
-        const layers = float ? [] : doc.pickedLayers().filter((x) => !x.locked)
+        const layers = float ? [] : doc.pickedLayers().filter((x) => !x.locked && !(isEffectKind(x) && !x.baked))
         gesture = { kind: 'move', id, layer: l, x0: p.x, y0: p.y, dx: 0, dy: 0, float, clip, scratch: float ? newCanvas(doc.width, doc.height) : null, layers }
         return
       }
@@ -2655,7 +2671,7 @@
         if (g.stroke.dirty()) {
           ops.pixelEdit(doc, history, l, () => {
             l.cover(doc!.bounds())
-            const target = l.kind !== 'raster' && l.mask ? ctx2d(l.mask) : l.ctx
+            const target = l.kind !== 'raster' && !l.baked && l.mask ? ctx2d(l.mask) : l.ctx
             g.stroke.apply(target, l.x, l.y, clip)
             if (l.kind !== 'raster') l.touch()
           })
@@ -2759,13 +2775,6 @@
     if (!g.float || !clip || !doc.selection) {
       const movedLayers = g.layers.length > 0 ? g.layers : [g.layer]
       ops.moveLayersBy(doc, history, movedLayers, g.dx, g.dy)
-      for (const layer of movedLayers) {
-        if (layer.kind === 'gradient' && layer.gradientValue) {
-          const center = layer.gradientValue.params.center ?? { x: doc.width / 2, y: doc.height / 2 }
-          layer.gradientValue = { ...layer.gradientValue, params: { ...layer.gradientValue.params, center: { x: center.x + g.dx, y: center.y + g.dy } } }
-          layer.touch()
-        }
-      }
       stepDone()
       return
     }
@@ -2878,6 +2887,8 @@
       e.preventDefault()
       return
     }
+    // The gradient dialog owns Delete (a stop) and Ctrl+Z / Ctrl+Y (its own steps).
+    if (dialog === 'gradient' && (e.key === 'Delete' || e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))))) return
     if (dialog === 'filter' && (e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))) {
       // Inside a filter dialog the knobs are undone, not the picture (and not a number's text).
       stepFilter(shortcutKey(e) === 'z' && !e.shiftKey)

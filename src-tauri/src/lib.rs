@@ -96,6 +96,7 @@ pub fn run() {
             editor::editor_fonts,
             editor::editor_put_png,
             editor::editor_filter,
+            editor::editor_filter_raw,
             editor::editor_save_project,
             editor::editor_open_project,
             editor::editor_export,
