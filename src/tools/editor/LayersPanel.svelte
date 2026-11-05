@@ -41,22 +41,62 @@
   /** Top first. */
   const rows = $derived(doc.layers.map((layer, index) => ({ layer, index })).reverse())
 
-  /** The other fields are there so the action re-draws when the pixels, place or document size change. */
+  /** Side of the small copy a thumbnail measures the layer's content on. */
+  const PROBE = 160
+
+  /**
+   * Box of the non-transparent pixels of a layer, layer coordinates, found on a
+   * small copy so it stays cheap on big layers; null when the layer is empty.
+   */
+  function contentBox(l: Layer): { x: number; y: number; width: number; height: number } | null {
+    const s = Math.min(1, PROBE / Math.max(l.width, l.height))
+    const pw = Math.max(1, Math.ceil(l.width * s))
+    const ph = Math.max(1, Math.ceil(l.height * s))
+    const probe = document.createElement('canvas')
+    probe.width = pw
+    probe.height = ph
+    const g = probe.getContext('2d', { willReadFrequently: true })!
+    g.drawImage(l.canvas, 0, 0, pw, ph)
+    const d = g.getImageData(0, 0, pw, ph).data
+    let x0 = pw
+    let y0 = ph
+    let x1 = -1
+    let y1 = -1
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        if (d[(y * pw + x) * 4 + 3] === 0) continue
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        y1 = y
+      }
+    }
+    if (x1 < 0) return null
+    const bx = Math.max(0, Math.floor(x0 / s))
+    const by = Math.max(0, Math.floor(y0 / s))
+    return { x: bx, y: by, width: Math.min(l.width, Math.ceil((x1 + 1) / s)) - bx, height: Math.min(l.height, Math.ceil((y1 + 1) / s)) - by }
+  }
+
+  /**
+   * The layer's own content, cropped to its pixels and scaled to fill the square
+   * (author, 2026-11-05: the whole document shrunk to 36 px showed nothing of
+   * most layers). Drawn at the screen's pixel density. The other fields are there
+   * so the action re-draws when the pixels, place or document size change.
+   */
   function thumb(canvas: HTMLCanvasElement, arg: { layer: Layer; v: number; x: number; y: number; w: number; h: number }): { update: (a: typeof arg) => void } {
     const draw = ({ layer: l }: typeof arg) => {
+      const px = Math.round(THUMB * (window.devicePixelRatio || 1))
+      if (canvas.width !== px) canvas.width = px
+      if (canvas.height !== px) canvas.height = px
       const g = ctx2d(canvas)
-      g.clearRect(0, 0, THUMB, THUMB)
-      // The layer as it sits in the document, scaled to fit.
-      const s = Math.min(THUMB / doc.width, THUMB / doc.height)
-      const ox = (THUMB - doc.width * s) / 2
-      const oy = (THUMB - doc.height * s) / 2
-      g.save()
-      g.beginPath()
-      g.rect(ox, oy, doc.width * s, doc.height * s)
-      g.clip()
+      g.clearRect(0, 0, px, px)
+      const b = contentBox(l)
+      if (!b) return
+      const s = Math.min(px / b.width, px / b.height)
+      const w = b.width * s
+      const h = b.height * s
       g.imageSmoothingQuality = 'high'
-      g.drawImage(l.canvas, ox + l.x * s, oy + l.y * s, l.width * s, l.height * s)
-      g.restore()
+      g.drawImage(l.canvas, b.x, b.y, b.width, b.height, (px - w) / 2, (px - h) / 2, w, h)
     }
     draw(arg)
     return { update: draw }
