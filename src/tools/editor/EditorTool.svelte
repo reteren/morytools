@@ -1034,6 +1034,15 @@
     stepDone()
   }
 
+  function deletePicked(): void {
+    if (!doc) return
+    commitPending()
+    const ids = doc.pickedLayers().map((l) => l.id)
+    if (ids.length === 0) return
+    ops.deleteLayersById(doc, history, ids, t('editor.layer'))
+    stepDone()
+  }
+
   function newLayer(): void {
     if (!doc) return
     ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height))
@@ -2140,7 +2149,9 @@
       if (e.key === 'Backspace') fillSelection(primary)
       else handled = false
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      clearPixels()
+      // With a selection Del clears its pixels; without one it removes the picked layers.
+      if (doc.selection) clearPixels()
+      else deletePicked()
     } else if (e.key.startsWith('Arrow') && tool === 'move' && doc.layer && !doc.layer.locked) {
       const step = e.shiftKey ? 10 : 1
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
