@@ -119,6 +119,12 @@
   }
 
   function onKey(e: KeyboardEvent): void {
+    // Ctrl+R / Ctrl+Shift+R / F5 would reload the webview and drop unsaved work
+    // (author, 2026-11-05). WebView2 skips its reload when the page cancels the key.
+    if ((e.code === 'KeyR' && (e.ctrlKey || e.metaKey)) || e.key === 'F5') {
+      e.preventDefault()
+      return
+    }
     // F11: full screen, as in a browser (D-058). Works from any screen and field.
     if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
       e.preventDefault()
