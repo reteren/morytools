@@ -205,7 +205,7 @@ export class EditorDoc {
   width = $state(1)
   height = $state(1)
   layers = $state<Layer[]>([])
-  active = $state(0)
+  activeId = $state<number | null>(null)
   /** Layer IDs picked in the stack. The active layer is always included. */
   picked = $state<number[]>([])
   /** Document-sized coverage mask, or null: everything. */
@@ -224,19 +224,53 @@ export class EditorDoc {
     this.source = source
   }
 
+  /** Compatibility index for old callers; new code should use activeId/find. */
+  get active(): number { return this.layers.findIndex((l) => l.id === this.activeId) }
+  set active(index: number) { this.activeId = this.layers[index]?.id ?? null }
+
+  find(id: number | null): Layer | undefined {
+    if (id === null) return undefined
+    return this.walk().find((layer) => layer.id === id)
+  }
+
+  parentOf(target: Layer): Layer | null {
+    const visit = (layers: Layer[], parent: Layer | null): Layer | null => {
+      if (layers.includes(target)) return parent
+      for (const layer of layers) if (layer.kind === 'group') {
+        const found = visit(layer.children, layer)
+        if (found || layer.children.includes(target)) return found ?? layer
+      }
+      return null
+    }
+    return visit(this.layers, null)
+  }
+
+  siblings(target: Layer): Layer[] {
+    return this.parentOf(target)?.children ?? this.layers
+  }
+
+  walk(): Layer[] {
+    const out: Layer[] = []
+    const visit = (layers: Layer[]) => { for (const layer of layers) { out.push(layer); if (layer.kind === 'group') visit(layer.children) } }
+    visit(this.layers)
+    return out
+  }
+
   get layer(): Layer | undefined {
-    return this.layers[this.active]
+    const active = this.find(this.activeId)
+    if (active) return active
+    const layers = this.walk()
+    return layers.at(-1)
   }
 
   pickedLayers(): Layer[] {
     const ids = new Set(this.picked)
-    const active = this.layer
-    if (active) ids.add(active.id)
-    return this.layers.filter((layer) => ids.has(layer.id))
+    if (this.activeId !== null) ids.add(this.activeId)
+    return this.walk().filter((layer) => ids.has(layer.id))
   }
 
   reconcilePicked(): void {
-    this.picked = this.pickedLayers().map((layer) => layer.id)
+    this.picked = this.walk().filter((layer) => this.picked.includes(layer.id) || layer.id === this.activeId).map((layer) => layer.id)
   }
 
   changed(): void {

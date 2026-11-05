@@ -10,20 +10,20 @@ interface DocState {
   width: number
   height: number
   layers: Layer[]
-  active: number
+  activeId: number | null
   picked: number[]
   selection: Mask | null
 }
 
 function capture(doc: EditorDoc): DocState {
-  return { width: doc.width, height: doc.height, layers: [...doc.layers], active: doc.active, picked: [...doc.picked], selection: doc.selection }
+  return { width: doc.width, height: doc.height, layers: [...doc.layers], activeId: doc.activeId, picked: [...doc.picked], selection: doc.selection }
 }
 
 function apply(doc: EditorDoc, s: DocState): void {
   doc.width = s.width
   doc.height = s.height
   doc.layers = [...s.layers]
-  doc.active = Math.min(s.active, s.layers.length - 1)
+  doc.activeId = s.activeId
   doc.picked = [...s.picked]
   doc.reconcilePicked()
   doc.selection = s.selection
@@ -166,7 +166,7 @@ export function setSelection(doc: EditorDoc, history: History, mask: Mask | null
 // ---- layer stack ------------------------------------------------------------
 
 export function uniqueName(doc: EditorDoc, base: string): string {
-  const names = new Set(doc.layers.map((l) => l.name))
+  const names = new Set(doc.walk().map((l) => l.name))
   for (let i = 1; ; i++) {
     const n = `${base} ${i}`
     if (!names.has(n)) return n
@@ -174,11 +174,13 @@ export function uniqueName(doc: EditorDoc, base: string): string {
 }
 
 /** `deselect`: the selection goes in the same undo step (a paste, as in Photoshop). */
-export function addLayer(doc: EditorDoc, history: History, layer: Layer, at = doc.active + 1, deselect = false): void {
+export function addLayer(doc: EditorDoc, history: History, layer: Layer, at?: number, deselect = false): void {
   docEdit(doc, history, () => {
-    const i = Math.max(0, Math.min(doc.layers.length, at))
-    doc.layers.splice(i, 0, layer)
-    doc.active = i
+    const active = doc.layer
+    const siblings = active ? doc.siblings(active) : doc.layers
+    const i = at ?? (active ? siblings.indexOf(active) + 1 : siblings.length)
+    siblings.splice(Math.max(0, Math.min(siblings.length, i)), 0, layer)
+    doc.activeId = layer.id
     doc.picked = [layer.id]
     if (deselect) doc.selection = null
   })
@@ -187,31 +189,35 @@ export function addLayer(doc: EditorDoc, history: History, layer: Layer, at = do
 /** Groups the picked top-level layers, preserving their stack order. */
 export function groupPicked(doc: EditorDoc, history: History, name: string): void {
   const ids = new Set(doc.picked)
-  const picked = doc.layers.filter((l) => ids.has(l.id))
+  const active = doc.layer
+  const siblings = active ? doc.siblings(active) : doc.layers
+  const picked = siblings.filter((l) => ids.has(l.id))
   if (picked.length === 0) return
   docEdit(doc, history, () => {
-    const first = doc.layers.findIndex((l) => ids.has(l.id))
-    doc.layers = doc.layers.filter((l) => !ids.has(l.id))
+    const first = siblings.findIndex((l) => ids.has(l.id))
+    const remaining = siblings.filter((l) => !ids.has(l.id))
     const group = Layer.group(name)
     group.children = picked
-    doc.layers.splice(Math.max(0, first), 0, group)
-    doc.active = Math.max(0, first)
+    remaining.splice(Math.max(0, first), 0, group)
+    if (siblings === doc.layers) doc.layers = remaining
+    else {
+      const parent = active ? doc.parentOf(active) : null
+      if (parent) parent.children = remaining
+    }
+    doc.activeId = group.id
     doc.picked = [group.id]
   })
 }
 
 export function ungroupPicked(doc: EditorDoc, history: History): void {
-  const groups = doc.layers.filter((l) => doc.picked.includes(l.id) && l.kind === 'group')
+  const groups = doc.walk().filter((l) => doc.picked.includes(l.id) && l.kind === 'group')
   if (groups.length === 0) return
   docEdit(doc, history, () => {
-    const ids = new Set(groups.map((g) => g.id))
-    const next: Layer[] = []
-    for (const layer of doc.layers) {
-      if (ids.has(layer.id)) next.push(...layer.children)
-      else next.push(layer)
+    for (const group of groups) {
+      const siblings = doc.siblings(group)
+      const i = siblings.indexOf(group)
+      siblings.splice(i, 1, ...group.children)
     }
-    doc.layers = next
-    doc.active = Math.min(doc.active, Math.max(0, next.length - 1))
     doc.picked = groups.flatMap((g) => g.children.map((l) => l.id))
   })
 }
@@ -220,51 +226,67 @@ export function addFillLayer(doc: EditorDoc, history: History, name: string, col
   addLayer(doc, history, Layer.fill(name, doc.width, doc.height, color))
 }
 
-export function deleteLayer(doc: EditorDoc, history: History, index = doc.active): void {
-  if (doc.layers.length <= 1) return
+export function deleteLayer(doc: EditorDoc, history: History, index?: number): void {
+  const target = index === undefined ? doc.layer : doc.layers[index]
+  if (!target) return
   docEdit(doc, history, () => {
-    doc.layers.splice(index, 1)
-    doc.active = Math.max(0, Math.min(index - 1, doc.layers.length - 1))
-    doc.picked = [doc.layers[doc.active]!.id]
+    const siblings = doc.siblings(target)
+    const i = siblings.indexOf(target)
+    siblings.splice(i, 1)
+    const replacement = siblings[Math.max(0, i - 1)] ?? doc.walk().find((l) => l !== target)
+    doc.activeId = replacement?.id ?? null
+    doc.picked = replacement ? [replacement.id] : []
   })
 }
 
 export function moveLayer(doc: EditorDoc, history: History, from: number, to: number): void {
-  if (to < 0 || to >= doc.layers.length || from === to) return
+  const active = doc.layer
+  const siblings = active ? doc.siblings(active) : doc.layers
+  if (to < 0 || to >= siblings.length || from === to) return
   docEdit(doc, history, () => {
-    const [l] = doc.layers.splice(from, 1)
-    if (l) doc.layers.splice(to, 0, l)
-    doc.active = to
+    const [l] = siblings.splice(from, 1)
+    if (l) siblings.splice(to, 0, l)
+    doc.activeId = l?.id ?? doc.activeId
+  })
+}
+
+export function moveLayerToParent(doc: EditorDoc, history: History, layer: Layer, parent: Layer | null, index: number): void {
+  if (parent === layer || (parent?.kind === 'group' && parent.children.some((child) => child.id === layer.id))) return
+  const contains = (root: Layer, id: number): boolean => root.children.some((child) => child.id === id || (child.kind === 'group' && contains(child, id)))
+  if (parent && layer.kind === 'group' && contains(layer, parent.id)) return
+  const from = doc.siblings(layer)
+  const to = parent?.children ?? doc.layers
+  if (from === to && from.indexOf(layer) === index) return
+  docEdit(doc, history, () => {
+    const old = from.indexOf(layer)
+    if (old >= 0) from.splice(old, 1)
+    to.splice(Math.max(0, Math.min(index, to.length)), 0, layer)
+    doc.activeId = layer.id
   })
 }
 
 export function deleteLayersById(doc: EditorDoc, history: History, ids: number[], blankName: string): void {
   const chosen = new Set(ids)
-  if (!doc.layers.some((layer) => chosen.has(layer.id))) return
+  if (!doc.walk().some((layer) => chosen.has(layer.id))) return
   docEdit(doc, history, () => {
-    doc.layers = doc.layers.filter((layer) => !chosen.has(layer.id))
+    const remove = (layers: Layer[]): void => { for (const layer of [...layers]) { if (chosen.has(layer.id)) layers.splice(layers.indexOf(layer), 1); else if (layer.kind === 'group') remove(layer.children) } }
+    remove(doc.layers)
     if (doc.layers.length === 0) doc.layers = [new Layer(uniqueName(doc, blankName), doc.width, doc.height)]
-    doc.active = Math.min(doc.active, doc.layers.length - 1)
-    doc.picked = [doc.layers[doc.active]!.id]
+    doc.activeId = doc.walk()[0]?.id ?? null
+    doc.picked = doc.activeId === null ? [] : [doc.activeId]
   })
 }
 
 export function duplicateLayersById(doc: EditorDoc, history: History, ids: number[], copyName: (name: string) => string): void {
   const chosen = new Set(ids)
-  if (!doc.layers.some((layer) => chosen.has(layer.id))) return
+  if (!doc.walk().some((layer) => chosen.has(layer.id))) return
   docEdit(doc, history, () => {
     const next: Layer[] = []
     const copies: Layer[] = []
-    for (const layer of doc.layers) {
-      next.push(layer)
-      if (chosen.has(layer.id)) {
-        const copy = layer.clone(copyName(layer.name))
-        next.push(copy)
-        copies.push(copy)
-      }
-    }
+    const cloneIn = (layers: Layer[]): void => { for (const layer of layers) { next.push(layer); if (chosen.has(layer.id)) { const copy = layer.clone(copyName(layer.name)); next.push(copy); copies.push(copy) } } }
+    cloneIn(doc.layers)
     doc.layers = next
-    doc.active = doc.layers.indexOf(copies.at(-1)!)
+    doc.activeId = copies.at(-1)?.id ?? doc.activeId
     doc.picked = copies.map((layer) => layer.id)
   })
 }
@@ -303,9 +325,11 @@ function source(l: Layer, opacity = l.opacity, blend: Blend = l.blend): MergeSou
 }
 
 export function mergeDown(doc: EditorDoc, history: History): void {
-  const i = doc.active
-  const top = doc.layers[i]
-  const below = doc.layers[i - 1]
+  const top = doc.layer
+  if (!top) return
+  const siblings = doc.siblings(top)
+  const i = siblings.indexOf(top)
+  const below = siblings[i - 1]
   if (!top || !below) return
   // The lower layer keeps its own opacity and mode on the result, as in Photoshop.
   const pool = top.visible ? [source(below, 1, 'normal'), source(top)] : [source(below, 1, 'normal')]
@@ -314,8 +338,8 @@ export function mergeDown(doc: EditorDoc, history: History): void {
   merged.blend = below.blend
   merged.visible = below.visible
   docEdit(doc, history, () => {
-    doc.layers.splice(i - 1, 2, merged)
-    doc.active = i - 1
+    siblings.splice(i - 1, 2, merged)
+    doc.activeId = merged.id
     doc.picked = [merged.id]
   })
 }
@@ -339,7 +363,7 @@ export function mergeVisible(doc: EditorDoc, history: History): void {
 /** Flatten picked layers in stack order and insert the result at the highest picked position. */
 export function mergeLayersById(doc: EditorDoc, history: History, ids: number[]): void {
   const chosen = new Set(ids)
-  const selected = doc.layers.filter((layer) => chosen.has(layer.id))
+  const selected = doc.walk().filter((layer) => chosen.has(layer.id))
   if (selected.length < 2) return
   const visible = selected.filter((layer) => layer.visible)
   const top = selected.at(-1)!
@@ -349,11 +373,12 @@ export function mergeLayersById(doc: EditorDoc, history: History, ids: number[])
   if (selected.some((layer) => layer.kind !== 'raster')) merged.ctx.drawImage(doc.composite(selected), 0, 0)
   merged.visible = visible.length > 0
   docEdit(doc, history, () => {
-    const topIndex = doc.layers.indexOf(top)
-    const insertion = doc.layers.slice(0, topIndex).filter((layer) => !chosen.has(layer.id)).length
-    doc.layers = doc.layers.filter((layer) => !chosen.has(layer.id))
-    doc.layers.splice(insertion, 0, merged)
-    doc.active = insertion
+    const siblings = doc.siblings(top)
+    const topIndex = siblings.indexOf(top)
+    const insertion = siblings.slice(0, topIndex).filter((layer) => !chosen.has(layer.id)).length
+    for (const layer of [...siblings]) if (chosen.has(layer.id)) siblings.splice(siblings.indexOf(layer), 1)
+    siblings.splice(insertion, 0, merged)
+    doc.activeId = merged.id
     doc.picked = [merged.id]
   })
 }

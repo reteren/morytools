@@ -40,7 +40,7 @@
   let fillColor = $state('#808080')
   let expanded = $state<Set<number>>(new Set())
 
-  const active = $derived(doc.layers[doc.active])
+  const active = $derived(doc.layer)
   /** Top first. */
   type PanelRow = { layer: Layer; index: number; depth: number; parent: Layer | null }
   const rows = $derived.by(() => {
@@ -137,7 +137,7 @@
       const anchor = doc.layers.findIndex((item) => item.id === anchorId)
       if (anchor >= 0) {
         doc.picked = doc.layers.slice(Math.min(index, anchor), Math.max(index, anchor) + 1).map((item) => item.id)
-        doc.active = index
+        doc.activeId = layer.id
         return
       }
     }
@@ -146,13 +146,13 @@
       if (current.includes(layer.id) && current.length > 1) {
         doc.picked = current.filter((id) => id !== layer.id)
         const remaining = doc.layers.findIndex((item) => item.id === doc.picked.at(-1))
-        doc.active = remaining >= 0 ? remaining : index
+        doc.activeId = remaining >= 0 ? doc.layers[remaining]!.id : layer.id
       } else {
         doc.picked = [...new Set([...current, layer.id])]
-        doc.active = index
+        doc.activeId = layer.id
       }
     } else {
-      doc.active = index
+      doc.activeId = layer.id
       doc.picked = [layer.id]
     }
     anchorId = layer.id
@@ -179,23 +179,18 @@
   function pointerUp(e: PointerEvent): void {
     if (!press || e.pointerId !== press.pointerId) return
     if (dragging !== null && dropSlot !== null) {
-      const from = doc.layers.findIndex((layer) => layer.id === dragging)
-      const visualFrom = doc.layers.length - 1 - from
-      const visualTo = dropSlot > visualFrom ? dropSlot - 1 : dropSlot
-      const to = doc.layers.length - 1 - visualTo
-      if (from >= 0 && to !== from) act(t('editor.history.order'), () => ops.moveLayer(doc, history, from, to))
-    } else if (dragging !== null && dropGroupId !== null) {
-      const from = doc.layers.findIndex((layer) => layer.id === dragging)
-      const target = doc.layers.find((layer) => layer.id === dropGroupId)
-      if (from >= 0 && target?.kind === 'group' && target.id !== dragging) {
-        act(t('editor.history.order'), () => {
-          const [layer] = doc.layers.splice(from, 1)
-          if (layer) target.children.push(layer)
-          doc.active = Math.max(0, doc.layers.indexOf(target))
-          doc.picked = [target.id]
-          doc.changed()
-        })
+      const moved = doc.find(dragging)
+      const targetRow = rows[Math.min(dropSlot, rows.length - 1)]
+      if (moved && targetRow && targetRow.layer !== moved) {
+        const parent = targetRow.parent
+        const siblings = parent?.children ?? doc.layers
+        const targetIndex = siblings.indexOf(targetRow.layer) + (dropSlot > rows.indexOf(targetRow) ? 1 : 0)
+        act(t('editor.history.order'), () => ops.moveLayerToParent(doc, history, moved, parent, targetIndex))
       }
+    } else if (dragging !== null && dropGroupId !== null) {
+      const moved = doc.find(dragging)
+      const target = doc.find(dropGroupId)
+      if (moved && target?.kind === 'group' && target.id !== dragging) act(t('editor.history.order'), () => ops.moveLayerToParent(doc, history, moved, target, 0))
     }
     press = null
     dragging = null
@@ -237,11 +232,11 @@
     act(t('editor.history.blend'), () => ops.setLayerProp(doc, history, layer, 'blend', value, false))
   }
 
-  function openMenu(e: MouseEvent, index: number): void {
+  function openMenu(e: MouseEvent, index: number, selectedLayer?: Layer): void {
     e.preventDefault()
-    const layer = doc.layers[index]
+    const layer = selectedLayer ?? doc.layers[index]
     if (!layer) return
-    if (!doc.picked.includes(layer.id)) select(index, false, false)
+    if (!doc.picked.includes(layer.id)) select(index, false, false, layer)
     menu = { x: Math.max(0, Math.min(e.clientX, window.innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, window.innerHeight - 212)) }
   }
 
@@ -350,16 +345,16 @@
       <li
         class="row"
         style:padding-left={`${4 + row.depth * 14}px`}
-        class:active={index === doc.active}
-        class:picked={doc.picked.includes(layer.id) || (doc.picked.length === 0 && index === doc.active)}
+        class:active={layer.id === doc.activeId}
+        class:picked={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
         class:drop-top={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id)}
         class:drop-bottom={dragging !== null && dropSlot === rows.findIndex((row) => row.layer.id === layer.id) + 1}
         class:drop-group={dropGroupId === layer.id}
         data-layer-id={layer.id}
         role="option"
         tabindex="0"
-        aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && index === doc.active)}
-        oncontextmenu={(e) => openMenu(e, index)}
+        aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
+        oncontextmenu={(e) => openMenu(e, index, layer)}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
           select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)

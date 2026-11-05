@@ -1378,8 +1378,9 @@
     const keep = new Set(all.map((l) => l.id))
     ops.docEdit(d, history, () => {
       for (const [l, n] of pairs) {
-        const i = d.layers.indexOf(l)
-        if (i >= 0) d.layers.splice(i, 1, n)
+        const siblings = d.siblings(l)
+        const i = siblings.indexOf(l)
+        if (i >= 0) siblings.splice(i, 1, n)
       }
       d.picked = [...pairs.map(([, n]) => n.id), ...d.picked.filter((id) => keep.has(id))]
     })
@@ -1701,8 +1702,9 @@
         n.cover({ x: r.x, y: r.y, width: r.canvas.width, height: r.canvas.height })
         n.ctx.clearRect(r.x - n.x, r.y - n.y, r.canvas.width, r.canvas.height)
         n.ctx.drawImage(r.canvas, r.x - n.x, r.y - n.y)
-        const i = d.layers.indexOf(layer)
-        if (i >= 0) d.layers.splice(i, 1, n)
+        const siblings = d.siblings(layer)
+        const i = siblings.indexOf(layer)
+        if (i >= 0) siblings.splice(i, 1, n)
         d.picked = d.picked.map((id) => (id === layer.id ? n.id : id))
       }
     })
@@ -1743,8 +1745,7 @@
   /** The topmost visible text layer under a document point. */
   function textLayerAt(p: { x: number; y: number }): Layer | null {
     if (!doc) return null
-    for (let i = doc.layers.length - 1; i >= 0; i--) {
-      const l = doc.layers[i]!
+    for (const l of doc.walk().reverse()) {
       if (!l.visible || !textOf.has(l)) continue
       if (p.x >= l.x && p.y >= l.y && p.x < l.x + l.width && p.y < l.y + l.height) return l
     }
@@ -1761,7 +1762,7 @@
         return
       }
       textEdit = { ...d, color: [...d.color], x: layer.x, y: layer.y, layer }
-      doc.active = doc.layers.indexOf(layer)
+      doc.activeId = layer.id
     } else {
       textEdit = { value: '', font: textFont, size: textSize, color: [...primary], align: textAlign, x: p.x, y: p.y, layer: null }
     }
@@ -1789,11 +1790,11 @@
     if (!doc || !te) return
     const d = doc
     const data: TextData = { value: te.value, font: te.font, size: te.size, color: [...te.color], align: te.align }
-    const old = te.layer && d.layers.includes(te.layer) ? te.layer : null
+    const old = te.layer && d.find(te.layer.id) ? te.layer : null
     if (data.value.trim() === '') {
       // An emptied text layer goes away.
       if (old && d.layers.length > 1) {
-        ops.deleteLayer(d, history, d.layers.indexOf(old))
+        ops.deleteLayer(d, history)
         stepDone()
       }
       return
@@ -1812,10 +1813,11 @@
       l.visible = old.visible
       l.opacity = old.opacity
       l.blend = old.blend
-      const i = d.layers.indexOf(old)
       ops.docEdit(d, history, () => {
-        d.layers.splice(i, 1, l)
-        d.active = i
+        const siblings = d.siblings(old)
+        const i = siblings.indexOf(old)
+        siblings.splice(i, 1, l)
+        d.activeId = l.id
       })
     } else {
       ops.addLayer(d, history, l)
@@ -2266,8 +2268,9 @@
       n.ctx.imageSmoothingQuality = 'high'
       n.ctx.drawImage(x.source, x.state.box.x, x.state.box.y)
       n.ctx.restore()
-      const i = doc!.layers.indexOf(l)
-      if (i >= 0) doc!.layers.splice(i, 1, n)
+      const siblings = doc!.siblings(l)
+      const i = siblings.indexOf(l)
+      if (i >= 0) siblings.splice(i, 1, n)
       doc!.selection = selection
     })
     stepDone()
@@ -2412,8 +2415,9 @@
       n.ctx.drawImage(clip, -n.x, -n.y)
       n.ctx.restore()
       n.ctx.drawImage(float, g.dx - n.x, g.dy - n.y)
-      const i = doc!.layers.indexOf(l)
-      doc!.layers.splice(i, 1, n)
+      const siblings = doc!.siblings(l)
+      const i = siblings.indexOf(l)
+      if (i >= 0) siblings.splice(i, 1, n)
       doc!.selection = moved
     })
     stepDone()
@@ -2748,7 +2752,7 @@
         { label: t('editor.menu.newLayer'), key: 'Ctrl+Shift+N', run: newLayer, disabled: !doc },
         { label: t('editor.menu.viaCopy'), key: 'Ctrl+J', run: layerViaCopy, disabled: !doc },
         { label: t('editor.menu.deleteLayer'), run: () => doc && (ops.deleteLayer(doc, history), stepDone()), disabled: !doc || doc.layers.length < 2 },
-        { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || doc.active === 0 },
+        { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || !doc.layer || doc.siblings(doc.layer).indexOf(doc.layer) === 0 },
         { label: t('editor.menu.mergeVisible'), key: 'Ctrl+Shift+E', run: () => doc && (ops.mergeVisible(doc, history), stepDone()), disabled: !doc },
         { label: t('editor.menu.flatten'), run: () => doc && (ops.flatten(doc, history, t('editor.background'), null), stepDone()), disabled: !doc },
       ],
