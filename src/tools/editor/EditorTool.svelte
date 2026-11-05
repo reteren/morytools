@@ -107,6 +107,8 @@
   const SAVE_FORMATS = ['png', 'jpg', 'webp', 'bmp', 'tiff'] as const
   const PROJECT_EXT = 'mtproj'
   const HISTORY_LIMIT = 40
+  /** The wheel scrolls and zooms this many times slower than its raw step. */
+  const WHEEL_DAMPING = 2.5
 
   // ---- state --------------------------------------------------------------------
 
@@ -1744,13 +1746,16 @@
   function onWheel(e: WheelEvent): void {
     if (!doc || !screen) return
     e.preventDefault()
-    if (e.ctrlKey || e.altKey) {
+    // Alt zooms, Ctrl (or Shift) scrolls sideways, the plain wheel scrolls; all
+    // 2.5 times gentler than the raw wheel step (author, 2026-11-05).
+    const k = 1 / WHEEL_DAMPING
+    if (e.altKey) {
       const r = screen.getBoundingClientRect()
-      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top)
-    } else if (e.shiftKey) {
-      view = { ...view, panX: view.panX - e.deltaY }
+      zoomAt(Math.exp(-(e.deltaY || e.deltaX) * 0.0015 * k), e.clientX - r.left, e.clientY - r.top)
+    } else if (e.ctrlKey || e.shiftKey) {
+      view = { ...view, panX: view.panX - (e.deltaY || e.deltaX) * k }
     } else {
-      view = { ...view, panX: view.panX - e.deltaX, panY: view.panY - e.deltaY }
+      view = { ...view, panX: view.panX - e.deltaX * k, panY: view.panY - e.deltaY * k }
     }
     requestRender()
   }
