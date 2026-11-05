@@ -49,6 +49,7 @@
   import { Renderer, type View } from './core/render'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
+  import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import LayersPanel from './LayersPanel.svelte'
 
   type Tool =
@@ -995,12 +996,48 @@
     fit()
   }
 
+  /** The layers the Image menu, filters and adjustments work on: the picked ones. */
+  function targetLayers(): Layer[] {
+    return doc?.pickedLayers() ?? []
+  }
+
+  /** Replaces every target layer by `make(layer)` as one undo step. */
+  function layerEdit(make: (l: Layer) => Layer | null): void {
+    if (!doc) return
+    const all = targetLayers()
+    const targets = all.filter((l) => !l.locked)
+    if (targets.length === 0) {
+      if (all.length > 0) toast(t('editor.layerLocked'))
+      return
+    }
+    const pairs = targets.map((l) => [l, make(l)] as const).filter((p): p is readonly [Layer, Layer] => p[1] !== null)
+    if (pairs.length === 0) {
+      toast(t('editor.nothingToTransform'))
+      return
+    }
+    const d = doc
+    const keep = new Set(all.map((l) => l.id))
+    ops.docEdit(d, history, () => {
+      for (const [l, n] of pairs) {
+        const i = d.layers.indexOf(l)
+        if (i >= 0) d.layers.splice(i, 1, n)
+      }
+      d.picked = [...pairs.map(([, n]) => n.id), ...d.picked.filter((id) => keep.has(id))]
+    })
+    stepDone()
+  }
+
+  /** Image size: the content of the target layers, scaled from its top-left corner. */
+  let dlgBase: Rect | null = null
+
   function imageSize(): void {
     dialog = null
-    if (!doc) return
-    ops.resizeImage(doc, history, Math.max(1, Math.round(dlgWidth)), Math.max(1, Math.round(dlgHeight)), dlgSmooth)
-    stepDone()
-    fit()
+    const base = dlgBase
+    if (!doc || !base) return
+    const sx = Math.max(1, Math.round(dlgWidth)) / base.width
+    const sy = Math.max(1, Math.round(dlgHeight)) / base.height
+    if (sx === 1 && sy === 1) return
+    layerEdit((l) => scaleLayer(l, sx, sy, { x: base.x, y: base.y }, dlgSmooth))
   }
 
   function canvasSize(): void {
@@ -1015,19 +1052,31 @@
 
   function openSizeDialog(kind: 'imageSize' | 'canvasSize'): void {
     if (!doc) return
-    dlgWidth = doc.width
-    dlgHeight = doc.height
+    menu = null
+    if (kind === 'imageSize') {
+      const base = unionRects(targetLayers().map(contentBounds).filter((r): r is Rect => r !== null))
+      if (!base) {
+        toast(t('editor.nothingToTransform'))
+        return
+      }
+      dlgBase = base
+      dlgWidth = base.width
+      dlgHeight = base.height
+    } else {
+      dlgWidth = doc.width
+      dlgHeight = doc.height
+    }
     dialog = kind
     menu = null
   }
 
   function setDlgWidth(v: number): void {
-    if (dialog === 'imageSize' && dlgKeep && doc) dlgHeight = Math.max(1, Math.round((v * doc.height) / doc.width))
+    if (dialog === 'imageSize' && dlgKeep && dlgBase) dlgHeight = Math.max(1, Math.round((v * dlgBase.height) / dlgBase.width))
     dlgWidth = v
   }
 
   function setDlgHeight(v: number): void {
-    if (dialog === 'imageSize' && dlgKeep && doc) dlgWidth = Math.max(1, Math.round((v * doc.width) / doc.height))
+    if (dialog === 'imageSize' && dlgKeep && dlgBase) dlgWidth = Math.max(1, Math.round((v * dlgBase.width) / dlgBase.height))
     dlgHeight = v
   }
 
@@ -1185,11 +1234,37 @@
     }
     closeFilter()
     if (!result || !doc) return
-    const r = result
-    ops.pixelEdit(doc, history, l, () => {
-      l.cover({ x: r.x, y: r.y, width: r.canvas.width, height: r.canvas.height })
-      l.ctx.clearRect(r.x - l.x, r.y - l.y, r.canvas.width, r.canvas.height)
-      l.ctx.drawImage(r.canvas, r.x - l.x, r.y - l.y)
+    const d = doc
+    // The other picked layers get the same filter (the preview showed the active one).
+    const results = new Map<Layer, { canvas: HTMLCanvasElement; x: number; y: number }>([[l, result]])
+    const others = d.pickedLayers().filter((x) => x !== l && !x.locked && x.visible)
+    if (others.length > 0) {
+      busy = t(`editor.filter.${def.kind}`)
+      try {
+        for (const o of others) {
+          const r = await computeFilter(def, o)
+          if (!r) return
+          results.set(o, r)
+        }
+      } catch (e) {
+        const err = ipc.asMoryError(e)
+        if (err.code !== 'cancelled') toast(errorText(err))
+        return
+      } finally {
+        busy = null
+        filterInput = null
+      }
+    }
+    ops.docEdit(d, history, () => {
+      for (const [layer, r] of results) {
+        const n = layer.clone(layer.name)
+        n.cover({ x: r.x, y: r.y, width: r.canvas.width, height: r.canvas.height })
+        n.ctx.clearRect(r.x - n.x, r.y - n.y, r.canvas.width, r.canvas.height)
+        n.ctx.drawImage(r.canvas, r.x - n.x, r.y - n.y)
+        const i = d.layers.indexOf(layer)
+        if (i >= 0) d.layers.splice(i, 1, n)
+        d.picked = d.picked.map((id) => (id === layer.id ? n.id : id))
+      }
     })
     stepDone()
   }
@@ -1508,27 +1583,6 @@
   }
 
   // ---- free transform ---------------------------------------------------------------
-
-  /** Tight box of the non-transparent pixels of a layer, document coordinates. */
-  function contentBounds(l: Layer): Rect | null {
-    const d = l.ctx.getImageData(0, 0, l.width, l.height).data
-    let x0 = l.width
-    let y0 = l.height
-    let x1 = -1
-    let y1 = -1
-    for (let y = 0; y < l.height; y++) {
-      const row = y * l.width * 4
-      for (let x = 0; x < l.width; x++) {
-        if (d[row + x * 4 + 3] === 0) continue
-        if (x < x0) x0 = x
-        if (x > x1) x1 = x
-        if (y < y0) y0 = y
-        y1 = y
-      }
-    }
-    if (x1 < 0) return null
-    return { x: l.x + x0, y: l.y + y0, width: x1 - x0 + 1, height: y1 - y0 + 1 }
-  }
 
   function startTransform(): void {
     const l = paintable()
@@ -1977,11 +2031,11 @@
         { label: t('editor.menu.imageSize'), run: () => openSizeDialog('imageSize'), disabled: !doc },
         { label: t('editor.menu.canvasSize'), run: () => openSizeDialog('canvasSize'), disabled: !doc },
         { label: t('editor.menu.crop'), run: cropToSelection, disabled: !doc?.selection, sep: true },
-        { label: t('editor.menu.rotateCw'), run: () => doc && (ops.rotate(doc, history, 1), stepDone(), fit()), disabled: !doc },
-        { label: t('editor.menu.rotateCcw'), run: () => doc && (ops.rotate(doc, history, 3), stepDone(), fit()), disabled: !doc },
-        { label: t('editor.menu.rotate180'), run: () => doc && (ops.rotate(doc, history, 2), stepDone()), disabled: !doc },
-        { sep: true, label: t('editor.menu.flipH'), run: () => doc && (ops.flip(doc, history, true), stepDone()), disabled: !doc },
-        { label: t('editor.menu.flipV'), run: () => doc && (ops.flip(doc, history, false), stepDone()), disabled: !doc },
+        { label: t('editor.menu.rotateCw'), run: () => layerEdit((l) => rotateLayer(l, 1)), disabled: !doc },
+        { label: t('editor.menu.rotateCcw'), run: () => layerEdit((l) => rotateLayer(l, 3)), disabled: !doc },
+        { label: t('editor.menu.rotate180'), run: () => layerEdit((l) => rotateLayer(l, 2)), disabled: !doc },
+        { sep: true, label: t('editor.menu.flipH'), run: () => layerEdit((l) => flipLayer(l, true)), disabled: !doc },
+        { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
