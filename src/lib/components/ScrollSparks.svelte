@@ -29,6 +29,7 @@
     const sparks: Spark[] = []
     const lastTop = new WeakMap<Element, number>()
     const lastLeft = new WeakMap<Element, number>()
+    const lastRangeValue = new WeakMap<HTMLInputElement, number>()
     let raf = 0
     let last = 0
 
@@ -127,10 +128,40 @@
       }
     }
 
+    const rememberRangeValue = (event: Event) => {
+      const input = event.target
+      if (input instanceof HTMLInputElement && input.type === 'range') lastRangeValue.set(input, input.valueAsNumber)
+    }
+
+    const onRangeInput = (event: Event) => {
+      const input = event.target
+      if (!(input instanceof HTMLInputElement) || input.type !== 'range') return
+      const value = input.valueAsNumber
+      const previous = lastRangeValue.get(input) ?? Number(input.defaultValue)
+      lastRangeValue.set(input, value)
+      const min = Number(input.min || 0)
+      const max = Number(input.max || 100)
+      if (reduced() || !Number.isFinite(previous) || !Number.isFinite(value) || max <= min || value === previous) return
+      const box = input.getBoundingClientRect()
+      if (box.width <= 0 || box.height <= 0) return
+      const thumbWidth = Math.min(box.width, Math.max(12, Math.min(20, box.height)))
+      const fraction = Math.max(0, Math.min(1, (value - min) / (max - min)))
+      const x = box.left + thumbWidth / 2 + fraction * (box.width - thumbWidth)
+      const y = box.top + box.height / 2
+      const count = Math.min(4, Math.max(1, Math.ceil(Math.abs(value - previous) / (max - min) * 20)))
+      emit(x, y, value > previous ? -1 : 1, 0, count)
+    }
+
     document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    document.addEventListener('pointerdown', rememberRangeValue, { capture: true, passive: true })
+    document.addEventListener('focusin', rememberRangeValue, true)
+    document.addEventListener('input', onRangeInput, true)
     window.addEventListener('resize', resize)
     return () => {
       document.removeEventListener('scroll', onScroll, { capture: true })
+      document.removeEventListener('pointerdown', rememberRangeValue, { capture: true })
+      document.removeEventListener('focusin', rememberRangeValue, true)
+      document.removeEventListener('input', onRangeInput, true)
       window.removeEventListener('resize', resize)
       cancelAnimationFrame(raf)
     }

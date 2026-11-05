@@ -1,7 +1,6 @@
 <!-- Adapted from Regradient (MIT, reteren): two stop lanes and midpoint handles. -->
 <script lang="ts">
-  import { ask, open } from '@tauri-apps/plugin-dialog'
-  import { revealItemInDir } from '@tauri-apps/plugin-opener'
+  import { open } from '@tauri-apps/plugin-dialog'
   import { onMount } from 'svelte'
   import ColorField from '../../lib/components/ColorField.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
@@ -107,20 +106,11 @@
     }
   }
 
-  async function deletePreset(): Promise<void> {
-    const p = pickedPreset
-    if (!p) return
-    const file = p.file.split(/[\\/]/).pop() ?? p.file
-    if (!(await ask(t('editor.gradient.deleteConfirm', { name: p.name, file }), { kind: 'warning' }))) return
-    try {
-      await ipc.editorDeleteGradient(p.file, p.index)
-      picked = null
-      await loadPresets()
-    } catch (e) {
-      toast(errorText(ipc.asMoryError(e)))
-    }
-  }
   const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, Number.isFinite(n) ? n : min))
+  const opacityGray = (alpha: number) => {
+    const value = Math.round(255 * (1 - clamp(alpha, 0, 1)))
+    return `rgb(${value}, ${value}, ${value})`
+  }
   const selectedColor = $derived(selected.lane === 'color' ? value.gradient.colorStops[selected.index] : undefined)
   const selectedOpacity = $derived(selected.lane === 'opacity' ? value.gradient.opacityStops[selected.index] : undefined)
   const preview = $derived(Array.from({ length: 17 }, (_, i) => {
@@ -307,14 +297,16 @@
 
 <svelte:window onkeydowncapture={keydown} />
 <section class="gradient-editor plate" bind:this={root} aria-label={t('editor.gradient.title')}>
-  <div class="library well" role="listbox" aria-label={t('editor.gradient.presets')}>
-    {#each GRADIENT_PRESETS as preset (preset.id)}
-      <button class="swatch" type="button" role="option" aria-selected={picked === preset.id} class:on={picked === preset.id} title={`${t(`editor.gradient.preset.${preset.id}`)} · ${t('editor.gradient.builtIn')}`} style:--swatch={swatch(preset.gradient)} onclick={() => { picked = preset.id; changeGradient($state.snapshot(preset.gradient), 'preset') }}></button>
-    {/each}
-    {#each presets as preset (presetKey(preset))}
-      <button class="swatch" type="button" role="option" aria-selected={picked === presetKey(preset)} class:on={picked === presetKey(preset)} title={preset.name} style:--swatch={swatch(preset.gradient)} onclick={() => usePreset(preset)}></button>
-    {/each}
-    {#if presets.length === 0}<span class="empty">{t('editor.gradient.empty')}</span>{/if}
+  <div class="library-slot">
+    <div class="library well" role="listbox" aria-label={t('editor.gradient.presets')}>
+      {#each GRADIENT_PRESETS as preset (preset.id)}
+        <button class="swatch" type="button" role="option" aria-selected={picked === preset.id} class:on={picked === preset.id} title={`${t(`editor.gradient.preset.${preset.id}`)} · ${t('editor.gradient.builtIn')}`} style:--swatch={swatch(preset.gradient)} onclick={() => { picked = preset.id; changeGradient($state.snapshot(preset.gradient), 'preset') }}></button>
+      {/each}
+      {#each presets as preset (presetKey(preset))}
+        <button class="swatch" type="button" role="option" aria-selected={picked === presetKey(preset)} class:on={picked === presetKey(preset)} title={preset.name} style:--swatch={swatch(preset.gradient)} onclick={() => usePreset(preset)}></button>
+      {/each}
+      {#if presets.length === 0}<span class="empty">{t('editor.gradient.empty')}</span>{/if}
+    </div>
   </div>
   <div class="library-actions">
     {#if naming !== null}
@@ -326,15 +318,12 @@
       <button class="btn" type="button" title={t('editor.gradient.saveAsTip')} onclick={() => (naming = pickedPreset?.name ?? '')}>{t('editor.gradient.saveAs')}</button>
       <button class="btn" type="button" title={t('editor.gradient.importTip')} onclick={() => void importFiles()}>{t('editor.gradient.import')}</button>
       <button class="btn" type="button" title={t('editor.gradient.changeFolderTip')} onclick={() => void chooseFolder()}>{t('editor.gradient.changeFolder')}</button>
-      <button class="btn" type="button" title={t('editor.gradient.folderTip', { path: folder })} disabled={!folder} onclick={() => void revealItemInDir(folder)}>{t('editor.gradient.openFolder')}</button>
-      <button class="btn" type="button" disabled={!pickedPreset} onclick={() => void deletePreset()}>{t('editor.gradient.deletePreset')}</button>
     {/if}
   </div>
-  <p class="hint">{t('editor.gradient.hint')}</p>
   <div class="stop-ramp" bind:this={ramp}>
     <div class="opacity-lane" role="presentation" onpointerdown={(e) => addStop('opacity', e)}>
       {#each value.gradient.opacityStops as stop, i (i)}
-        <button class="marker opacity" class:selected={selected.lane === 'opacity' && selected.index === i} type="button" style:left="{stop.position * 100}%" aria-label={t('editor.gradient.opacityStop', { n: i + 1 })} onpointerdown={(e) => dragStop(e, 'opacity', i)}></button>
+        <button class="marker opacity" class:selected={selected.lane === 'opacity' && selected.index === i} type="button" style:left="{stop.position * 100}%" style:--stop-gray={opacityGray(stop.alpha)} style:--stop-outline={stop.alpha >= 0.5 ? 'var(--text-bright)' : 'var(--steel-0)'} aria-label={t('editor.gradient.opacityStop', { n: i + 1 })} onpointerdown={(e) => dragStop(e, 'opacity', i)}></button>
       {/each}
     </div>
     <div class="bar" style:--gradient="linear-gradient(to right, {preview})" aria-label={t('editor.gradient.bar')}>
@@ -378,24 +367,26 @@
 <style>
   .gradient-editor { display: flex; flex-direction: column; gap: var(--grid-gap); padding: var(--grid-pad); min-width: 0; }
   /* Swatches like Photoshop's preset grid: the ramp itself, name on hover. */
-  .library { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; max-height: calc(var(--group-header-h) * 4.4); padding: 4px; overflow-y: auto; }
-  .swatch { width: calc(var(--group-header-h) * 1.6); height: calc(var(--group-header-h) * 0.9); padding: 0; border: 0; background: var(--swatch), repeating-conic-gradient(var(--steel-4) 0 25%, var(--steel-2) 0 50%) 0 0 / 8px 8px; box-shadow: 0 0 0 1px var(--steel-0); cursor: pointer; }
+  .library-slot { position: relative; height: calc(var(--group-header-h) * 0.9 + 8px); }
+  .library { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; height: calc(var(--group-header-h) * 0.9 + 8px); padding: 4px; box-sizing: border-box; overflow: hidden; }
+  .library:hover { height: auto; max-height: calc(var(--group-header-h) * 0.9 * 7 + 4px * 6 + 8px); overflow-y: auto; }
+  .swatch { flex: none; width: calc(var(--group-header-h) * 1.6); height: calc(var(--group-header-h) * 0.9); padding: 0; border: 0; background: var(--swatch), repeating-conic-gradient(var(--steel-4) 0 25%, var(--steel-2) 0 50%) 0 0 / 8px 8px; box-shadow: 0 0 0 1px var(--steel-0); cursor: pointer; }
   .swatch:hover { box-shadow: 0 0 0 1px var(--text-2); }
   .swatch.on { outline: var(--bevel) solid var(--hazard); outline-offset: 1px; }
   .empty { padding: 4px; color: var(--text-3); font-size: var(--fs-sm); }
   .library-actions { display: flex; flex-wrap: wrap; gap: var(--grid-gap); align-items: center; }
   .library-actions .name { flex: 1; min-width: 140px; width: auto; }
-  .hint { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
   .stop-ramp { position: relative; margin-inline: var(--beam); }
   .opacity-lane, .color-lane { position: relative; height: var(--group-header-h); cursor: crosshair; }
   .bar { position: relative; height: var(--group-header-h); background: var(--gradient), repeating-conic-gradient(var(--steel-4) 0 25%, var(--steel-2) 0 50%) 0 0 / var(--beam) var(--beam); box-shadow: var(--sunken); }
   .marker { position: absolute; z-index: 1; width: var(--beam); height: calc(var(--beam) * 1.5); padding: 0; border: 0; background: var(--tx-plate) center / 256px 256px var(--steel-3); box-shadow: var(--raised); transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
   .marker.selected { outline: var(--bevel) solid var(--hazard); outline-offset: var(--bevel); }
-  .marker.opacity { bottom: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  .marker.opacity { bottom: 0; background: var(--stop-outline); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+  .marker.opacity::before { content: ''; position: absolute; inset: 1px; background: var(--stop-gray); clip-path: polygon(0 0, 100% 0, 50% 100%); }
   .marker.color { top: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); background: var(--stop-color); }
   .midpoint { position: absolute; top: 50%; width: var(--beam); height: var(--beam); padding: 0; border: var(--bevel) solid var(--steel-0); background: var(--steel-5); transform: translate(-50%, -50%) rotate(45deg); cursor: ew-resize; touch-action: none; }
   .stop-fields, .fill-fields { display: flex; flex-wrap: wrap; gap: var(--grid-gap); align-items: center; }
-  label { display: flex; align-items: center; gap: var(--grid-gap); }
+  label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--grid-gap); min-width: 0; }
   .field { width: calc(var(--group-header-h) * 2); }
   .dial { position: relative; width: calc(var(--group-header-h) * 2); height: calc(var(--group-header-h) * 2); border-radius: var(--r-pill); cursor: crosshair; touch-action: none; }
   .needle { position: absolute; inset: 50% auto auto 50%; width: calc(var(--group-header-h) * 0.8); height: var(--bevel); transform-origin: left center; background: var(--hazard); pointer-events: none; }

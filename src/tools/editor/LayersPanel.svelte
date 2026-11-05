@@ -1,6 +1,6 @@
 <!--
   The Layers panel: top layer first, as in Photoshop. Eye, thumbnail, name
-  (double-click to rename), lock; opacity and blend mode of the active layer
+  (double-click to rename); opacity and blend mode of the active layer
   above the list; stack actions in the row context menu. Every
   change is one undo step (core/ops.ts).
 -->
@@ -453,19 +453,6 @@
         {/if}
         {#if layer.baked}<span class="tag muted">{t('editor.bakedTag')}</span>{/if}
         {#if layer.blend !== 'normal'}<span class="tag muted">{t(`editor.blendMode.${layer.blend}`)}</span>{/if}
-        <button
-          class="lock"
-          class:on={layer.locked}
-          title={t('editor.toggleLock')}
-          onclick={(e) => {
-            e.stopPropagation()
-            act(t('editor.history.lock'), () => ops.setLayerProp(doc, history, layer, 'locked', !layer.locked))
-          }}
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <path d={layer.locked ? 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3' : 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 7.5-2'} fill="none" stroke="currentColor" stroke-width="1.7" />
-          </svg>
-        </button>
       </li>
     {/each}
   </ul>
@@ -574,8 +561,7 @@
   .list.drop-end li:last-child { box-shadow: inset 0 -2px 0 var(--hazard); }
   .row.drop-group { box-shadow: inset 0 0 0 2px var(--hazard); }
 
-  .eye,
-  .lock {
+  .eye {
     display: grid;
     place-items: center;
     width: 22px;
@@ -588,14 +574,6 @@
 
   .eye.off {
     color: var(--text-3);
-  }
-
-  .lock {
-    color: var(--text-3);
-  }
-
-  .lock.on {
-    color: var(--hazard);
   }
 
   .thumb {
@@ -639,7 +617,9 @@
 
   .ctx-menu { position: fixed; z-index: 60; }
   .layer-actions { position: relative; display: flex; gap: 4px; align-items: center; min-height: 32px; }
-  .layer-actions .btn { width: 30px; padding: 0; }
+  .layer-actions > .btn, .layer-actions > .action-menu { flex: 1; min-width: 0; }
+  .layer-actions .action-menu { display: flex; }
+  .layer-actions .btn { display: grid; place-items: center; width: 100%; padding: 0; }
   /* Kind menus open upward over the layer list, right-aligned with the panel, like the Editor's menus. */
   .kind-menu { position: absolute; z-index: 70; right: 0; bottom: calc(100% + 4px); min-width: 210px; }
   .kind-list { display: flex; flex-direction: column; margin: 0; padding: 4px; list-style: none; }
