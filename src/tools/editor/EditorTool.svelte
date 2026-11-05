@@ -154,6 +154,9 @@
     clip: HTMLCanvasElement | null
     state: TransformState
   } | null>(null)
+  /** Steps inside one free transform: Ctrl+Z / Ctrl+Y walk them before it is applied. */
+  let xformUndo: TransformState[] = []
+  let xformRedo: TransformState[] = []
   /** Crop tool: the frame waiting for Enter. */
   let cropRect = $state<Rect | null>(null)
   let selMode = $state<CombineMode>('replace')
@@ -253,7 +256,17 @@
         carry: number
         smudge: SmudgeState | null
       }
-    | { kind: 'xform'; id: number; handle: Handle; from: { x: number; y: number }; start: TransformState }
+    | {
+        kind: 'xform'
+        id: number
+        handle: Handle
+        from: { x: number; y: number }
+        start: TransformState
+        /** Pressed outside the box: a click there (no drag) applies the transform and drops the selection. */
+        outside: boolean
+        /** The pointer has gone past the click slop; until then the box stays put. */
+        dragged: boolean
+      }
   let gesture = $state.raw<Gesture | null>(null)
   let polygon = $state<{ points: { x: number; y: number }[]; mode: CombineMode } | null>(null)
   let lastPaint: { x: number; y: number } | null = null
@@ -1170,12 +1183,16 @@
   }
 
   function undo(): void {
-    if (gesture || xform || !history.undo()) return
+    if (gesture) return
+    if (xform) return undoTransformStep()
+    if (!history.undo()) return
     stepDone()
   }
 
   function redo(): void {
-    if (gesture || xform || !history.redo()) return
+    if (gesture) return
+    if (xform) return redoTransformStep()
+    if (!history.redo()) return
     stepDone()
   }
 
@@ -1550,8 +1567,8 @@
     }
     if (xform) {
       // Outside the box drags rotate, as in Photoshop.
-      const handle = hitHandle(xform.state, p, view.zoom) ?? 'rotate'
-      gesture = { kind: 'xform', id, handle, from: p, start: xform.state }
+      const hit = hitHandle(xform.state, p, view.zoom)
+      gesture = { kind: 'xform', id, handle: hit ?? 'rotate', from: p, start: xform.state, outside: hit === null, dragged: false }
       return
     }
     if (tool === 'zoom') {
@@ -1748,6 +1765,9 @@
         break
       }
       case 'xform':
+        // A few pixels of hand shake on a click must not nudge or turn the box.
+        if (!g.dragged && Math.hypot((p.x - g.from.x) * view.zoom, (p.y - g.from.y) * view.zoom) < 3) break
+        g.dragged = true
         if (xform) xform = { ...xform, state: dragTransform(g.start, g.handle, g.from, p, { shift: e.shiftKey, alt: e.altKey }) }
         break
     }
@@ -1809,11 +1829,34 @@
       g.drawImage(clip, -r.x, -r.y)
     }
     xform = { layer: l, source, clip, state: fromBox(r) }
+    xformUndo = []
+    xformRedo = []
     requestRender()
   }
 
   function cancelTransform(): void {
     xform = null
+    requestRender()
+  }
+
+  /** Ctrl+Z inside a free transform: the last drag goes back; with none left, the transform is dropped. */
+  function undoTransformStep(): void {
+    if (!xform) return
+    const prev = xformUndo.pop()
+    if (!prev) {
+      cancelTransform()
+      return
+    }
+    xformRedo.push(xform.state)
+    xform = { ...xform, state: prev }
+    requestRender()
+  }
+
+  function redoTransformStep(): void {
+    const next = xformRedo.pop()
+    if (!xform || !next) return
+    xformUndo.push(xform.state)
+    xform = { ...xform, state: next }
     requestRender()
   }
 
@@ -1891,6 +1934,17 @@
       case 'retouch':
         ops.endPixelEdit(doc, history, g.before)
         stepDone()
+        break
+      case 'xform':
+        if (xform && xform.state !== g.start) {
+          xformUndo.push(g.start)
+          xformRedo = []
+        } else if (!g.dragged && g.outside) {
+          // One click beside the box: the transform is applied and the selection goes,
+          // instead of a double-click to apply and a third click to deselect.
+          commitTransform()
+          select(null)
+        }
         break
     }
     requestRender()
