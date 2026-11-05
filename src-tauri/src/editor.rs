@@ -184,10 +184,12 @@ pub async fn editor_save_psd(
     path: String,
     manifest: ProjectManifest,
     layers: Vec<String>,
+    merged: Option<String>,
 ) -> Result<(), MoryError> {
     let layers: Vec<PathBuf> = layers.into_iter().map(PathBuf::from).collect();
+    let merged = merged.map(PathBuf::from);
     run_job(&app, &state, &job_id, move |ctx| {
-        editor::psd::save_psd(Path::new(&path), &manifest, &layers, ctx)
+        editor::psd::save_psd_with_merged(Path::new(&path), &manifest, &layers, merged.as_deref(), ctx)
     })
     .await
 }

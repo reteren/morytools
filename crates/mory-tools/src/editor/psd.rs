@@ -863,6 +863,16 @@ pub fn save_psd(
     layer_pngs: &[PathBuf],
     ctx: &JobContext,
 ) -> MoryResult<()> {
+    save_psd_with_merged(path, manifest, layer_pngs, None, ctx)
+}
+
+pub fn save_psd_with_merged(
+    path: &Path,
+    manifest: &ProjectManifest,
+    layer_pngs: &[PathBuf],
+    merged_path: Option<&Path>,
+    ctx: &JobContext,
+) -> MoryResult<()> {
     ctx.check()?;
     dimensions(manifest.width, manifest.height)?;
     if !(1..=2).contains(&manifest.version)
@@ -952,6 +962,12 @@ pub fn save_psd(
                 return Err(invalid("PSD exceeds 2 GiB"));
             }
             ctx.progress(0.1 + 0.7 * (i + 1) as f32 / manifest.layers.len().max(1) as f32);
+        }
+        if let Some(path) = merged_path {
+            merged = load_png(path)?;
+            if merged.dimensions() != (manifest.width, manifest.height) {
+                return Err(invalid("merged PSD preview dimensions do not match document"));
+            }
         }
         if (out.stream_position()? - info_at - 4) % 2 != 0 {
             out.write_all(&[0])?;

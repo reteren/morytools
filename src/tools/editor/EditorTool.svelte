@@ -1200,10 +1200,12 @@
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const merged = await completePicture()
-      const file = await stageCanvas(merged, `${doc.name}-merged`)
-      const manifest: ProjectManifest = { version: 2, width: doc.width, height: doc.height, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal', x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] }
-      await ipc.editorSavePsd(id, dest, manifest, [file])
+      const staged = await stagePsdLayers(doc)
+      const merged = await stageCanvas(await completePicture(), `${doc.name}-merged`)
+      const manifest = staged.files.length > 0 ? staged.manifest : { ...staged.manifest, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal' as Blend, x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] }
+      const files = staged.files.length > 0 ? staged.files : [merged]
+      await ipc.editorSavePsd(id, dest, manifest, files, merged)
+      if (staged.skipped > 0) toast(t('editor.psdExportSkipped', { count: staged.skipped }))
       doc.dirty = false
       toast(t('result.saved', { path: dest }))
     } catch (e) {
@@ -1213,6 +1215,32 @@
       if (jobId === id) jobId = null
       busy = null
     }
+  }
+
+  async function stagePsdLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[]; skipped: number }> {
+    const files: string[] = []
+    const layers: ProjectLayer[] = []
+    let skipped = 0
+    async function visit(nodes: Layer[]): Promise<void> {
+      for (const l of nodes) {
+        if (l.kind === 'group') { await visit(l.children); continue }
+        if (l.kind === 'modifier' || l.kind === 'effect' || l.kind === 'gradientMap') { skipped++; continue }
+        let pixels = newCanvas(l.width, l.height)
+        if (l.kind === 'gradient' && l.gradientValue) {
+          renderGradient(pixels, l.gradientValue.gradient, l.gradientValue.style, l.gradientValue.params, l.width, l.height)
+        } else ctx2d(pixels).drawImage(l.canvas, 0, 0)
+        if (l.mask) {
+          const g = ctx2d(pixels)
+          g.globalCompositeOperation = 'destination-in'
+          g.drawImage(l.mask, -l.x, -l.y)
+          g.globalCompositeOperation = 'source-over'
+        }
+        files.push(await stageCanvas(pixels, `psd-layer-${l.id}`))
+        layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: l.x, y: l.y, locked: l.locked, file: '', kind: 'raster', params: {}, children: [] })
+      }
+    }
+    await visit(d.layers)
+    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files, skipped }
   }
 
   async function saveProject(dest?: string): Promise<void> {

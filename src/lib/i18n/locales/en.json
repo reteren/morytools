@@ -1157,6 +1157,7 @@
   "editor.psdEmpty": "The PSD has no layers this editor can show",
   "editor.psdComposite": "This PSD is 16/32-bit, CMYK, Lab or indexed: opened as one merged layer",
   "editor.psdNotes": "PSD opened: groups flattened into layers: {groups}; layers skipped or shown as Normal: {skipped}",
+  "editor.psdExportSkipped": "PSD export left out {count} adjustment/effect layer(s); the merged preview contains them",
   "editor.gradient.title": "Gradient editor",
   "editor.gradient.presets": "Presets",
   "editor.gradient.preset.ink": "Black to white",

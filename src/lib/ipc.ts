@@ -295,7 +295,7 @@ export const editorDecode = (path: string) => invoke<StagedResult>('editor_decod
 
 export const editorOpenPsd = (jobId: string, path: string) => invoke<OpenedPsd>('editor_open_psd', { jobId, path })
 
-export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[]) =>
-  invoke<void>('editor_save_psd', { jobId, path, manifest, layers })
+export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[], merged?: string) =>
+  invoke<void>('editor_save_psd', { jobId, path, manifest, layers, merged })
 
 export const editorFonts = () => invoke<string[]>('editor_fonts')
