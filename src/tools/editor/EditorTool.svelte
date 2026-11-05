@@ -970,7 +970,18 @@
     clearPixels()
   }
 
+  /**
+   * A free transform shows its pixels before they are in the layer: anything
+   * that copies, merges or removes layers places it first, so a duplicate is
+   * the layer as it looks, not as it was before Ctrl+T.
+   */
+  function commitPending(): void {
+    if (xform) commitTransform()
+    if (textEdit) commitText()
+  }
+
   function layerViaCopy(): void {
+    commitPending()
     const l = doc?.layer
     if (!doc || !l) return
     if (!doc.selection) {
@@ -2572,7 +2583,7 @@
       {/if}
     </div>
     {#if doc}
-      <LayersPanel {doc} {history} onChange={stepDone} />
+      <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} />
     {/if}
   </aside>
 

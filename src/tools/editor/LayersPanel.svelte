@@ -14,7 +14,18 @@
   import { BLENDS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
 
-  let { doc, history, onChange }: { doc: EditorDoc; history: History; onChange: () => void } = $props()
+  let {
+    doc,
+    history,
+    onChange,
+    beforeChange = () => {},
+  }: {
+    doc: EditorDoc
+    history: History
+    onChange: () => void
+    /** Places what is still in progress on the canvas (a free transform) before the stack changes. */
+    beforeChange?: () => void
+  } = $props()
 
   const THUMB = 36
   let renaming = $state<number | null>(null)
@@ -52,6 +63,7 @@
   }
 
   function act(fn: () => void): void {
+    beforeChange()
     fn()
     onChange()
   }
@@ -163,6 +175,7 @@
 
   async function exportLayer(): Promise<void> {
     menu = null
+    beforeChange()
     const layer = active
     if (!layer) return
     const canvas = newCanvas(doc.width, doc.height)
