@@ -197,13 +197,7 @@
     line-height: 1.35;
     white-space: pre-line;
     overflow-wrap: anywhere;
+    /* Appears at once, with no flicker-in, everywhere (author, 2026-11-05). */
     pointer-events: none;
-    animation: lamp-on var(--dur-med) steps(3);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .tooltip {
-      animation: none;
-    }
   }
 </style>
