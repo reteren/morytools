@@ -334,6 +334,63 @@
     requestRender()
   }
 
+  // ---- scrollbars -------------------------------------------------------------------
+  // Native scroll strips under and beside the canvas (author, 2026-11-05), so they
+  // get the app's steel slider. They map to the pan: the picture can go until
+  // SCROLL_PAD px of pasteboard show past its far edge; a picture that fits stays
+  // centred. Panning past that (hand tool) pins the slider to its end.
+
+  const SCROLL_PAD = 48
+  /** Thickness of a strip: the ::-webkit-scrollbar size in global.css. */
+  const SCROLL_BAR = 14
+  let hScroll: HTMLDivElement | undefined = $state()
+  let vScroll: HTMLDivElement | undefined = $state()
+  let hTrack = $state(0)
+  let vTrack = $state(0)
+  /** scrollLeft/Top this code set last: their scroll events are not the user's. */
+  let hSet = -1
+  let vSet = -1
+
+  /** Pan range on one axis: `hi` is the pan at the start of the strip, `range` its length. */
+  function scrollAxis(size: number, viewport: number): { hi: number; range: number } {
+    const centre = (viewport - size) / 2
+    const hi = Math.max(SCROLL_PAD, centre)
+    const lo = Math.min(viewport - size - SCROLL_PAD, centre)
+    return { hi, range: Math.max(0, hi - lo) }
+  }
+
+  const hAxis = $derived(doc && screen ? scrollAxis(doc.width * view.zoom, viewW - SCROLL_BAR) : { hi: 0, range: 0 })
+  const vAxis = $derived(doc && screen ? scrollAxis(doc.height * view.zoom, viewH - SCROLL_BAR) : { hi: 0, range: 0 })
+
+  $effect(() => {
+    const x = Math.min(hAxis.range, Math.max(0, hAxis.hi - view.panX))
+    const y = Math.min(vAxis.range, Math.max(0, vAxis.hi - view.panY))
+    void hTrack
+    void vTrack
+    if (hScroll && Math.abs(hScroll.scrollLeft - x) >= 1) {
+      hScroll.scrollLeft = x
+      hSet = hScroll.scrollLeft
+    }
+    if (vScroll && Math.abs(vScroll.scrollTop - y) >= 1) {
+      vScroll.scrollTop = y
+      vSet = vScroll.scrollTop
+    }
+  })
+
+  function onHScroll(): void {
+    if (!hScroll || Math.abs(hScroll.scrollLeft - hSet) < 1) return
+    hSet = hScroll.scrollLeft
+    view = { ...view, panX: hAxis.hi - hScroll.scrollLeft }
+    requestRender()
+  }
+
+  function onVScroll(): void {
+    if (!vScroll || Math.abs(vScroll.scrollTop - vSet) < 1) return
+    vSet = vScroll.scrollTop
+    view = { ...view, panY: vAxis.hi - vScroll.scrollTop }
+    requestRender()
+  }
+
   function actualSize(): void {
     if (!doc || !screen) return
     view = { zoom: 1, panX: Math.round((screen.clientWidth - doc.width) / 2), panY: Math.round((screen.clientHeight - doc.height) / 2) }
@@ -2597,6 +2654,15 @@
       onwheel={onWheel}
       ondblclick={onDblClick}
     ></canvas>
+    {#if doc}
+      <div class="hscroll" bind:this={hScroll} bind:clientWidth={hTrack} onscroll={onHScroll}>
+        <div style:width="{hTrack + hAxis.range}px" style:height="1px"></div>
+      </div>
+      <div class="vscroll" bind:this={vScroll} bind:clientHeight={vTrack} onscroll={onVScroll}>
+        <div style:height="{vTrack + vAxis.range}px" style:width="1px"></div>
+      </div>
+      <div class="scroll-corner"></div>
+    {/if}
     {#if textEdit && textScreen}
       <div class="text-box" style:left="{textScreen.left}px" style:top="{textScreen.top}px">
         <textarea
@@ -2906,12 +2972,48 @@
     overflow: hidden;
   }
 
+  /* The strips take 14 px (the ::-webkit-scrollbar size) on the right and at the bottom. */
   .screen {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    left: 0;
+    top: 0;
+    /* A canvas is a replaced element: insets do not stretch it, a size does. */
+    width: calc(100% - 14px);
+    height: calc(100% - 14px);
     touch-action: none;
+  }
+
+  .hscroll,
+  .vscroll,
+  .scroll-corner {
+    position: absolute;
+    z-index: 1;
+  }
+
+  .hscroll {
+    left: 0;
+    right: 14px;
+    bottom: 0;
+    height: 14px;
+    overflow-x: scroll;
+    overflow-y: hidden;
+  }
+
+  .vscroll {
+    top: 0;
+    right: 0;
+    bottom: 14px;
+    width: 14px;
+    overflow-x: hidden;
+    overflow-y: scroll;
+  }
+
+  .scroll-corner {
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    background: var(--well-0);
   }
 
   .screen.hidden {
@@ -3025,7 +3127,7 @@
   .status {
     position: absolute;
     left: 8px;
-    bottom: 6px;
+    bottom: 20px;
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
     pointer-events: none;
