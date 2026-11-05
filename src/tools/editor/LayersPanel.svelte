@@ -7,24 +7,32 @@
 <script lang="ts">
   import { ask } from '@tauri-apps/plugin-dialog'
   import Dropdown from '../../lib/components/Dropdown.svelte'
+  import Icon from '../../lib/components/Icon.svelte'
   import type { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { toast } from '../../lib/stores/app.svelte'
   import { BLENDS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
+  import { FILTERS, type FilterDef } from './core/filters'
 
   let {
     doc,
     history,
     onChange,
     beforeChange = () => {},
+    onCreateFilter = () => {},
+    onCreateFill = () => {},
+    onEditLayer = () => {},
   }: {
     doc: EditorDoc
     history: History
     onChange: () => void
     /** Places what is still in progress on the canvas (a free transform) before the stack changes. */
     beforeChange?: () => void
+    onCreateFilter?: (kind: 'modifier' | 'effect', def: FilterDef) => void
+    onCreateFill?: () => void
+    onEditLayer?: (layer: Layer) => void
   } = $props()
 
   const THUMB = 36
@@ -37,8 +45,8 @@
   let menu = $state<{ x: number; y: number } | null>(null)
   let menuNode = $state<HTMLDivElement>()
   let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
-  let fillColor = $state('#808080')
   let expanded = $state<Set<number>>(new Set())
+  let createMenu = $state<'modifier' | 'effect' | null>(null)
 
   const active = $derived(doc.layer)
   /** Top first. */
@@ -276,15 +284,11 @@
     act(t('editor.newGroup'), () => ops.groupPicked(doc, history, t('editor.newGroup')))
   }
 
-  function newFill(): void {
-    act(t('editor.newFill'), () => ops.addFillLayer(doc, history, t('editor.newFill'), fillColor))
-  }
+  function newFill(): void { onCreateFill() }
 
-  function newSpecial(kind: 'modifier' | 'effect'): void {
-    const layer = new Layer(kind === 'modifier' ? t('editor.newModifier') : t('editor.newEffect'), doc.width, doc.height)
-    layer.kind = kind
-    layer.filterKind = kind === 'modifier' ? 'brightness' : 'blur'
-    act(kind === 'modifier' ? t('editor.newModifier') : t('editor.newEffect'), () => ops.addLayer(doc, history, layer))
+  function chooseFilter(kind: 'modifier' | 'effect', def: FilterDef): void {
+    createMenu = null
+    onCreateFilter(kind, def)
   }
 
   function toggleGroup(layer: Layer): void {
@@ -355,6 +359,7 @@
         tabindex="0"
         aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
         oncontextmenu={(e) => openMenu(e, index, layer)}
+        ondblclick={() => (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect') && onEditLayer(layer)}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
           select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)
@@ -382,13 +387,13 @@
           </svg>
         </button>
         {#if layer.kind === 'group'}
-          <span class="kind-thumb" aria-hidden="true">▣</span>
+          <span class="kind-thumb" aria-hidden="true"><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></span>
         {:else if layer.kind === 'fill'}
           <span class="kind-thumb color" style:background={layer.fillColor} aria-hidden="true"></span>
         {:else if layer.kind === 'modifier'}
-          <span class="kind-thumb" aria-hidden="true">◐</span>
+          <span class="kind-thumb" aria-hidden="true"><Icon d="M4 12h16M12 4v16M7 7l10 10M17 7L7 17" size={18} /></span>
         {:else if layer.kind === 'effect'}
-          <span class="kind-thumb" aria-hidden="true">◇</span>
+          <span class="kind-thumb" aria-hidden="true"><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></span>
         {:else}
           <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
         {/if}
@@ -408,7 +413,7 @@
             }}
           />
         {:else}
-          <span class="name" role="presentation" ondblclick={() => (renaming = layer.id)}>{layer.name}</span>
+          <span class="name" role="presentation" ondblclick={() => layer.kind === 'raster' || layer.kind === 'group' ? (renaming = layer.id) : onEditLayer(layer)}>{layer.name}</span>
         {/if}
         {#if layer.blend !== 'normal'}<span class="tag muted">{t(`editor.blendMode.${layer.blend}`)}</span>{/if}
         <button
@@ -429,13 +434,17 @@
   </ul>
 
   <div class="layer-actions" role="toolbar" aria-label={t('editor.layers')}>
-    <button class="btn" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>＋</button>
-    <button class="btn" title={t('editor.newGroupTip')} aria-label={t('editor.newGroupTip')} onclick={newGroup}>▣</button>
-    <button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => newSpecial('modifier')}>◐</button>
-    <button class="btn" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => newSpecial('effect')}>◇</button>
-    <input class="fill-color" type="color" bind:value={fillColor} title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} />
-    <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}>■</button>
-    <span class="future-slot" aria-hidden="true"></span><span class="future-slot" aria-hidden="true"></span>
+    <button class="btn" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}><Icon d="M12 5v14M5 12h14" size={18} /></button>
+    <button class="btn" title={t('editor.newGroupTip')} aria-label={t('editor.newGroupTip')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
+    <div class="action-menu"><button class="btn" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M4 12h16M12 4v16" size={18} /></button>
+      {#if createMenu === 'modifier'}<div class="kind-menu iron-frame">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<button class="item" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button>{/each}</div>{/if}
+    </div>
+    <div class="action-menu"><button class="btn" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
+      {#if createMenu === 'effect'}<div class="kind-menu iron-frame">{#each FILTERS.filter((f) => f.group !== 'adjust') as def}<button class="item" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button>{/each}</div>{/if}
+    </div>
+    <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}><Icon d="M4 4h16v16H4z" size={18} /></button>
+    <button class="btn" disabled title={t('editor.gradientTip')} aria-label={t('editor.gradientTip')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
+    <button class="btn" disabled title={t('editor.gradientMapTip')} aria-label={t('editor.gradientMapTip')}><Icon d="M4 5h16v14H4zM5 16l5-5 4 3 5-7" size={18} /></button>
   </div>
 
   {#if menu}
@@ -445,6 +454,7 @@
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
+        {#if active && active.kind !== 'raster' && active.kind !== 'group'}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
         <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
       </div>
@@ -584,8 +594,8 @@
   .ctx-menu { position: fixed; z-index: 60; }
   .layer-actions { display: flex; gap: 4px; align-items: center; min-height: 32px; }
   .layer-actions .btn { width: 30px; padding: 0; }
-  .fill-color { width: 30px; height: 28px; padding: 2px; border: 1px solid var(--steel-0); background: var(--well-0); }
-  .future-slot { width: 30px; height: 28px; border: 1px dashed var(--steel-1); opacity: 0.4; }
+  .action-menu { position: relative; }
+  .kind-menu { position: absolute; z-index: 70; bottom: 34px; left: 0; min-width: 190px; padding: 4px; }
   .menu { display: flex; flex-direction: column; min-width: 180px; padding: 3px; }
   .menu button { width: 100%; padding: 5px 9px; border: 0; background: transparent; color: var(--lcd-text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--well-3); color: var(--text-bright); box-shadow: inset 3px 0 0 var(--hazard); }

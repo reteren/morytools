@@ -226,8 +226,25 @@ export function addFillLayer(doc: EditorDoc, history: History, name: string, col
   addLayer(doc, history, Layer.fill(name, doc.width, doc.height, color))
 }
 
-export function deleteLayer(doc: EditorDoc, history: History, index?: number): void {
-  const target = index === undefined ? doc.layer : doc.layers[index]
+/** Change a fill colour as one undoable property edit. */
+export function setFillColor(doc: EditorDoc, history: History, layer: Layer, color: string): void {
+  const before = layer.fillColor
+  if (before === color) return
+  history.execute({
+    do: () => { layer.fillColor = color; layer.touch(); doc.changed() },
+    undo: () => { layer.fillColor = before; layer.touch(); doc.changed() },
+  })
+}
+
+/** Remove a specific layer, retaining the current tree selection where possible. */
+export function removeLayerById(doc: EditorDoc, history: History, id: number): void {
+  const target = doc.find(id)
+  if (!target) return
+  deleteLayer(doc, history, undefined, target)
+}
+
+export function deleteLayer(doc: EditorDoc, history: History, index?: number, explicit?: Layer): void {
+  const target = explicit ?? (index === undefined ? doc.layer : doc.layers[index])
   if (!target) return
   docEdit(doc, history, () => {
     const siblings = doc.siblings(target)

@@ -88,7 +88,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'feather' | 'grow' | 'shrink' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'feather' | 'grow' | 'shrink' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -309,6 +309,25 @@
   let dlgAmount = $state(4)
   let filterDef = $state<FilterDef | null>(null)
   let filterValues = $state<Record<string, number | boolean>>({})
+  let editingLayer = $state<Layer | null>(null)
+  let originalLayerParams: Record<string, number | boolean> = {}
+  let createdLayer = false
+  let fillLayer = $state<Layer | null>(null)
+  let fillColorValue = $state<Rgb>([128, 128, 128])
+  let originalFillColor = ''
+  let createdFill = false
+  $effect(() => {
+    const layer = fillLayer
+    if (!layer || dialog !== 'fill') return
+    const color = fillHex()
+    if (layer.fillColor === color) return
+    layer.fillColor = color
+    layer.ctx.clearRect(0, 0, layer.width, layer.height)
+    layer.ctx.fillStyle = color
+    layer.ctx.fillRect(0, 0, layer.width, layer.height)
+    layer.touch()
+    requestRender()
+  })
 
   /** The text being typed: a new one, or `layer` opened again (that layer is hidden meanwhile). */
   let textEdit = $state<(TextData & { x: number; y: number; layer: Layer | null }) | null>(null)
@@ -1539,8 +1558,95 @@
     }
   }
 
+  function openLayerFilter(layer: Layer, def: FilterDef, created = false): void {
+    if (!doc || busy) return
+    editingLayer = layer
+    createdLayer = created
+    filterDef = def
+    originalLayerParams = { ...layer.filterParams }
+    filterValues = Object.fromEntries(def.params.map((p) => [p.key, layer.filterParams[p.key] ?? p.value]))
+    filterSettled = { ...filterValues }
+    filterUndo = []
+    filterRedo = []
+    filterInput = null
+    filterPreview = null
+    if (def.params.length === 0) {
+      layer.filterKind = def.kind
+      layer.filterParams = {}
+      layer.touch()
+      requestRender()
+      editingLayer = null
+      return
+    }
+    layer.filterKind = def.kind
+    layer.filterParams = { ...filterValues }
+    dialog = 'filter'
+    requestRender()
+  }
+
+  function createFilterLayer(kind: 'modifier' | 'effect', def: FilterDef): void {
+    if (!doc) return
+    const layer = new Layer(t(`editor.filter.${def.kind}`), doc.width, doc.height)
+    layer.kind = kind
+    layer.filterKind = def.kind
+    layer.filterParams = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    history.label = t(`editor.filter.${def.kind}`)
+    ops.addLayer(doc, history, layer)
+    stepDone()
+    openLayerFilter(layer, def, true)
+  }
+
+  function editLayer(layer: Layer): void {
+    if (layer.kind === 'fill') return openFill(layer)
+    if ((layer.kind === 'modifier' || layer.kind === 'effect') && layer.filterKind) {
+      const def = FILTERS.find((f) => f.kind === layer.filterKind)
+      if (def) openLayerFilter(layer, def)
+    }
+  }
+
+  function openFill(layer?: Layer): void {
+    if (!doc) return
+    fillLayer = layer ?? null
+    createdFill = !layer
+    originalFillColor = layer?.fillColor ?? '#808080'
+    const hexValue = layer?.fillColor ?? '#808080'
+    fillColorValue = [parseInt(hexValue.slice(1, 3), 16), parseInt(hexValue.slice(3, 5), 16), parseInt(hexValue.slice(5, 7), 16)] as Rgb
+    if (!layer) {
+      const created = Layer.fill(t('editor.newFill'), doc.width, doc.height, hexValue)
+      history.label = t('editor.newFill')
+      ops.addLayer(doc, history, created)
+      fillLayer = created
+      stepDone()
+    }
+    dialog = 'fill'
+  }
+
+  function fillHex(): string { return '#' + fillColorValue.map((n) => n.toString(16).padStart(2, '0')).join('') }
+
+  function finishFill(cancel = false): void {
+    const layer = fillLayer
+    if (!layer || !doc) { dialog = null; return }
+    if (cancel) {
+      if (createdFill) ops.removeLayerById(doc, history, layer.id)
+      else { layer.fillColor = originalFillColor; layer.ctx.clearRect(0, 0, layer.width, layer.height); layer.ctx.fillStyle = originalFillColor; layer.ctx.fillRect(0, 0, layer.width, layer.height); layer.touch() }
+    } else {
+      history.label = t('editor.newFill')
+      const before = originalFillColor
+      const after = fillHex()
+      const d = doc
+      history.execute({
+        do: () => { layer.fillColor = after; layer.touch(); d.changed() },
+        undo: () => { layer.fillColor = before; layer.ctx.clearRect(0, 0, layer.width, layer.height); layer.ctx.fillStyle = before; layer.ctx.fillRect(0, 0, layer.width, layer.height); layer.touch(); d.changed() },
+      })
+    }
+    fillLayer = null
+    dialog = null
+    stepDone()
+  }
+
   function setFilterValue(key: string, v: number | boolean): void {
     filterValues = { ...filterValues, [key]: v }
+    if (editingLayer) { editingLayer.filterParams = { ...filterValues }; editingLayer.touch(); requestRender() }
     requestPreview()
   }
 
@@ -1589,6 +1695,12 @@
     previewAgain = false
     if (jobId) void ipc.cancelJob(jobId)
     jobId = null
+    if (editingLayer && doc) {
+      if (createdLayer) ops.removeLayerById(doc, history, editingLayer.id)
+      else { editingLayer.filterParams = { ...originalLayerParams }; editingLayer.touch() }
+      editingLayer = null
+      stepDone()
+    }
     filterPreview = null
     filterInput = null
     if (dialog === 'filter') dialog = null
@@ -1645,6 +1757,7 @@
 
   async function preview(): Promise<void> {
     const def = filterDef
+    if (editingLayer) return
     const l = doc?.layer
     if (!def || !l || dialog !== 'filter') return
     previewBusy = true
@@ -1669,6 +1782,22 @@
 
   async function runFilter(): Promise<void> {
     const def = filterDef
+    if (editingLayer && doc) {
+      history.label = t(`editor.filter.${def?.kind ?? 'brightnessContrast'}`)
+      const layer = editingLayer
+      const before = { ...originalLayerParams }
+      const after = { ...filterValues }
+      const d = doc
+      history.execute({
+        do: () => { layer.filterParams = { ...after }; layer.touch(); d.changed() },
+        undo: () => { layer.filterParams = { ...before }; layer.touch(); d.changed() },
+      })
+      editingLayer = null
+      createdLayer = false
+      dialog = null
+      stepDone()
+      return
+    }
     const l = paintable()
     previewAgain = false
     if (!doc || !l || !def || busy) return closeFilter()
@@ -3146,7 +3275,7 @@
       {/if}
     </div>
     {#if doc}
-      <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} />
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onEditLayer={editLayer} />
     {/if}
   </aside>
 
@@ -3203,6 +3332,10 @@
             {/each}
           </div>
           <div class="actions"><button class="btn" onclick={closeFilter}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void runFilter()}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'fill'}
+          <h3 class="stamp">{t('editor.newFill')}</h3>
+          <ColorField bind:color={fillColorValue} />
+          <div class="actions"><button class="btn" onclick={() => finishFill(true)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => finishFill()}>{t('editor.apply')}</button></div>
         {/if}
       </div>
     </div>
