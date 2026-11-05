@@ -2121,7 +2121,6 @@
         {#if tool === 'eraser'}
           {@render check(t('editor.opt.hardEraser'), eraser.hardEraser, (v) => (eraser.hardEraser = v))}
         {/if}
-        {@render check(t('editor.opt.pressure'), options.pressureSize, (v) => (options.pressureSize = v))}
       {:else if tool === 'marquee' || tool === 'ellipse' || tool === 'lasso' || tool === 'polygon' || tool === 'wand'}
         <div class="segments" role="group" aria-label={t('editor.opt.selMode')}>
           {#each ['replace', 'add', 'subtract', 'intersect'] as const as m (m)}

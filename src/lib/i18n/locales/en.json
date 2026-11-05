@@ -1029,7 +1029,6 @@
   "editor.opt.opacity": "Opacity",
   "editor.opt.flow": "Flow",
   "editor.opt.hardEraser": "Hard edges",
-  "editor.opt.pressure": "Pen pressure",
   "editor.opt.selMode": "Selection mode",
   "editor.opt.antialias": "Anti-alias",
   "editor.opt.tolerance": "Tolerance",
