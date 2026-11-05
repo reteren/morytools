@@ -163,6 +163,11 @@
   let shapeStroke = $state(4)
 
   let view = $state<View>({ zoom: 1, panX: 0, panY: 0 })
+  /** Size of the canvas area, CSS pixels. */
+  let viewW = $state(0)
+  let viewH = $state(0)
+  /** Width of the bar under the selection, once it is drawn. */
+  let selBarW = $state(0)
   let cursor = $state<{ x: number; y: number } | null>(null)
   let busy = $state<string | null>(null)
   let jobId = $state<string | null>(null)
@@ -2028,6 +2033,22 @@
     },
   ])
 
+  /** Bounds of the selection, document pixels. */
+  const selBounds = $derived(doc?.selection ? maskBounds(doc.selection) : null)
+  /** The small bar under the selection (Deselect · Invert), kept inside the canvas area. */
+  const selBar = $derived.by(() => {
+    const b = selBounds
+    if (!b || !doc || gesture || xform || textEdit || dialog || cropRect || polygon) return null
+    const BAR_W = selBarW || 140
+    const BAR_H = 40
+    let left = view.panX + (b.x + b.width / 2) * view.zoom - BAR_W / 2
+    let top = view.panY + (b.y + b.height) * view.zoom + 8
+    // No room under it: above it; no room there either: inside, at the bottom.
+    if (top + BAR_H > viewH - 28) top = view.panY + b.y * view.zoom - BAR_H - 8
+    if (top < 4) top = viewH - BAR_H - 28
+    left = Math.max(4, Math.min(viewW - BAR_W - 4, left))
+    return { left, top }
+  })
   const textScreen = $derived(textEdit ? { left: view.panX + textEdit.x * view.zoom, top: view.panY + textEdit.y * view.zoom } : null)
 </script>
 
@@ -2181,7 +2202,7 @@
   </aside>
 
   <!-- canvas -->
-  <main class="viewport well">
+  <main class="viewport well" bind:clientWidth={viewW} bind:clientHeight={viewH}>
     {#if !doc}
       <div class="empty">
         <EmptyIntake />
@@ -2218,6 +2239,14 @@
         bind:value={textEdit.value}
         onblur={commitText}
       ></textarea>
+    {/if}
+    {#if selBar}
+      <div class="sel-bar iron-frame" bind:offsetWidth={selBarW} style:left="{selBar.left}px" style:top="{selBar.top}px">
+        <div class="well sel-row">
+          <button class="btn ghost" onclick={() => select(null)}>{t('editor.menu.deselect')}</button>
+          <button class="btn ghost" onclick={() => doc?.selection && select(invertMask(doc.selection))}>{t('editor.menu.inverse')}</button>
+        </div>
+      </div>
     {/if}
     {#if busy}
       <div class="busy plate"><SawSpinner />{busy}{#if jobId}<button class="btn ghost" onclick={cancelJob}>{t('action.cancel')}</button>{/if}</div>
@@ -2511,6 +2540,17 @@
     line-height: 1.25;
     resize: both;
     outline: none;
+  }
+
+  .sel-bar {
+    position: absolute;
+    z-index: 4;
+  }
+
+  .sel-row {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
   }
 
   .busy {
