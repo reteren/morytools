@@ -483,6 +483,21 @@
         return c
       })
     }
+    // Under a free transform of selected pixels the outline goes through the same
+    // matrix, so it stays round the pixels (it is the selection after Enter anyway).
+    if (xform?.clip && lines.length > 0) {
+      const m = xform.state.m
+      lines = lines.map((l) => {
+        const c = new Float32Array(l.length)
+        for (let i = 0; i < l.length; i += 2) {
+          const x = l[i]!
+          const y = l[i + 1]!
+          c[i] = m.a * x + m.c * y + m.e
+          c[i + 1] = m.b * x + m.d * y + m.f
+        }
+        return c
+      })
+    }
     renderer.ants(lines, view, antsPhase)
 
     const sx = (x: number) => view.panX + x * view.zoom
