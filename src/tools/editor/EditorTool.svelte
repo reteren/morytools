@@ -1173,7 +1173,9 @@
   let filterInput: FilterInput | null = null
   /** The filtered layer shown in place of the real one while the dialog is open. */
   let filterPreview = $state.raw<{ layer: Layer; canvas: HTMLCanvasElement; x: number; y: number; key: string } | null>(null)
-  let previewTimer: ReturnType<typeof setTimeout> | undefined
+  /** A preview run is in flight; `previewAgain` asks for one more with the newest knob values. */
+  let previewBusy = false
+  let previewAgain = false
   let previewing = $state(false)
 
   function openFilter(def: FilterDef): void {
@@ -1186,26 +1188,31 @@
     if (def.params.length === 0) void runFilter()
     else {
       dialog = 'filter'
-      schedulePreview(0)
+      requestPreview()
     }
   }
 
   function setFilterValue(key: string, v: number | boolean): void {
     filterValues = { ...filterValues, [key]: v }
-    schedulePreview(250)
+    requestPreview()
   }
 
   function filterKey(): string {
     return JSON.stringify([filterDef?.kind, filterValues])
   }
 
-  function schedulePreview(delay: number): void {
-    clearTimeout(previewTimer)
-    previewTimer = setTimeout(() => void preview(), delay)
+  /**
+   * Live preview while a knob is dragged: a run starts at once; changes that
+   * come in while it works are folded into one more run with the latest values,
+   * so the picture follows the slider without queueing every step.
+   */
+  function requestPreview(): void {
+    if (previewBusy) previewAgain = true
+    else void preview()
   }
 
   function closeFilter(): void {
-    clearTimeout(previewTimer)
+    previewAgain = false
     if (jobId) void ipc.cancelJob(jobId)
     jobId = null
     previewing = false
@@ -1267,25 +1274,32 @@
     const def = filterDef
     const l = doc?.layer
     if (!def || !l || dialog !== 'filter') return
+    previewBusy = true
     previewing = true
     try {
-      const r = await computeFilter(def, l)
-      if (r && dialog === 'filter' && r.key === filterKey()) {
-        filterPreview = { layer: l, ...r }
-        requestRender()
-      }
+      do {
+        previewAgain = false
+        const r = await computeFilter(def, l)
+        if (r && dialog === 'filter' && filterDef === def && r.key === filterKey()) {
+          filterPreview = { layer: l, ...r }
+          requestRender()
+        }
+      } while (previewAgain && dialog === 'filter' && filterDef === def)
     } catch (e) {
       const err = ipc.asMoryError(e)
       if (err.code !== 'cancelled') toast(errorText(err))
     } finally {
+      previewBusy = false
       previewing = false
+      // Another filter opened (or a knob moved) while this run was being cancelled.
+      if (previewAgain && dialog === 'filter') void preview()
     }
   }
 
   async function runFilter(): Promise<void> {
     const def = filterDef
     const l = paintable()
-    clearTimeout(previewTimer)
+    previewAgain = false
     if (!doc || !l || !def || busy) return closeFilter()
     let result: { canvas: HTMLCanvasElement; x: number; y: number; key: string } | null =
       filterPreview && filterPreview.layer === l && filterPreview.key === filterKey() ? filterPreview : null
