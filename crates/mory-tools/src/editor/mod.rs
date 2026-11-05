@@ -163,4 +163,48 @@ mod tests {
         put_png(&std::fs::read(path).unwrap(), &uploaded).unwrap();
         assert_eq!(load_png(&uploaded).unwrap(), source);
     }
+
+    #[test]
+    fn staged_editor_layers_round_trip_through_project_and_psd() {
+        use project::ProjectManifest;
+
+        let dir = tempfile::tempdir().unwrap();
+        let staged = [dir.path().join("0001-layer.png"), dir.path().join("0002-layer.png")];
+        let bottom = RgbaImage::from_fn(6, 5, |x, y| image::Rgba([(x * 31) as u8, (y * 41) as u8, 70, 255]));
+        let top = RgbaImage::from_pixel(2, 2, image::Rgba([230, 10, 50, 128]));
+        bottom.save(&staged[0]).unwrap();
+        top.save(&staged[1]).unwrap();
+        let json = serde_json::json!({
+            "version": 1, "width": 4, "height": 3,
+            "layers": [
+                { "name": "Background", "visible": true, "opacity": 1.0, "blend": "normal", "x": -1, "y": -1, "locked": false, "file": "" },
+                { "name": "Top", "visible": false, "opacity": 0.5, "blend": "screen", "x": 3, "y": 2, "locked": true, "file": "" }
+            ]
+        });
+        let manifest: ProjectManifest = serde_json::from_value(json).unwrap();
+        let project_path = dir.path().join("editor.mtproj");
+        project::save(&project_path, &manifest, &staged).unwrap();
+        let (opened, paths) = project::open(&project_path, &dir.path().join("project-out")).unwrap();
+        assert_eq!((opened.width, opened.height), (4, 3));
+        assert_eq!((opened.layers[0].x, opened.layers[0].y), (-1, -1));
+        assert_eq!((opened.layers[1].x, opened.layers[1].y), (3, 2));
+        assert_eq!(opened.layers[1].blend, "screen");
+        assert!(opened.layers[1].locked);
+        assert_eq!(load_png(&paths[0]).unwrap(), bottom);
+        assert_eq!(load_png(&paths[1]).unwrap(), top);
+
+        let psd_path = dir.path().join("editor.psd");
+        psd::save_psd(&psd_path, &manifest, &staged, &mory_core::JobContext::detached()).unwrap();
+        let (psd_manifest, psd_paths, notes) =
+            psd::open_psd(&psd_path, &dir.path().join("psd-out"), &mory_core::JobContext::detached())
+                .unwrap();
+        assert_eq!((psd_manifest.width, psd_manifest.height), (4, 3));
+        assert_eq!(psd_manifest.layers.len(), 2);
+        assert_eq!(notes.skipped, 0);
+        assert_eq!((psd_manifest.layers[0].x, psd_manifest.layers[0].y), (-1, -1));
+        assert_eq!((psd_manifest.layers[1].x, psd_manifest.layers[1].y), (3, 2));
+        assert_eq!(psd_manifest.layers[1].blend, "screen");
+        assert_eq!(load_png(&psd_paths[0]).unwrap(), bottom);
+        assert_eq!(load_png(&psd_paths[1]).unwrap(), top);
+    }
 }

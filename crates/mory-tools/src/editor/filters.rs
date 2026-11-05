@@ -498,4 +498,40 @@ mod tests {
             assert_eq!(blur(&src, 4096.0, &JobContext::detached()).unwrap(), src);
         }
     }
+
+    #[test]
+    fn frontend_filter_payloads_deserialize_and_change_pixels() {
+        let payloads = [
+            r#"{"kind":"gaussianBlur","radius":5}"#,
+            r#"{"kind":"motionBlur","angle":0,"distance":20}"#,
+            r#"{"kind":"twirl","angle":120,"radius":0.8}"#,
+            r#"{"kind":"spherize","amount":0.6}"#,
+            r#"{"kind":"pixelate","cell":10}"#,
+            r#"{"kind":"sharpen","amount":1,"radius":1.5}"#,
+            r#"{"kind":"addNoise","amount":0.15,"mono":false,"seed":42}"#,
+            r#"{"kind":"brightnessContrast","brightness":0.2,"contrast":0.1}"#,
+            r#"{"kind":"hueSaturation","hue":0,"saturation":0.3,"lightness":0}"#,
+            r#"{"kind":"posterize","levels":4}"#,
+            r#"{"kind":"threshold","level":128}"#,
+            r#"{"kind":"invert"}"#,
+            r#"{"kind":"desaturate"}"#,
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("layer.png");
+        let output = dir.path().join("filtered.png");
+        let source = RgbaImage::from_fn(24, 20, |x, y| {
+            Rgba([
+                ((x * 71 + y * 13) % 245) as u8,
+                ((x * 17 + y * 49) % 240) as u8,
+                ((x * 37 + y * 19) % 235) as u8,
+                255,
+            ])
+        });
+        source.save(&input).unwrap();
+        for payload in payloads {
+            let filter: Filter = serde_json::from_str(payload).unwrap();
+            apply(&input, None, &output, &filter, &JobContext::detached()).unwrap();
+            assert_ne!(load_png(&output).unwrap(), source, "{payload}");
+        }
+    }
 }
