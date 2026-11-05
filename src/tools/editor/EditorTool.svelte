@@ -2054,6 +2054,13 @@
 
   function onKey(e: KeyboardEvent): void {
     if (!onScreen() || e.defaultPrevented) return
+    // Alt alone is taken: a bare Alt press and release left unhandled puts the
+    // window into Windows menu mode, which swallows the wheel until the mouse
+    // moves or clicks (author, 2026-11-05: Alt+wheel zoom, then the wheel died).
+    if (e.key === 'Alt') {
+      e.preventDefault()
+      return
+    }
     if (isEditable(e.target)) {
       // The font list's search field handles its own keys.
       if ((e.target as Element).closest('.ctx-menu')) return
@@ -2186,6 +2193,7 @@
 
   function onKeyUp(e: KeyboardEvent): void {
     if (e.code === 'Space') space = false
+    if (e.key === 'Alt' && onScreen()) e.preventDefault()
   }
 
   // ---- lifecycle -------------------------------------------------------------------
