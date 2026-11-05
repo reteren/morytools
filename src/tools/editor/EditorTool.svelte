@@ -2892,6 +2892,38 @@
         </div>
       </div>
     {/if}
+    {#if doc}
+      <!-- History: top right of the canvas, folds to a tab at the right edge -->
+    <section class="history-dock" class:folded={!historyOpen} aria-label={t('editor.history.title')}>
+      {#if historyOpen}
+        <div class="history-head plate">
+          <h3 class="stamp">{t('editor.history.title')}</h3>
+          <button class="btn fold-btn" title={t('editor.history.fold')} aria-label={t('editor.history.fold')} aria-expanded="true" onclick={toggleHistory}>
+            <Icon d={FOLD_ICON} size={14} />
+          </button>
+        </div>
+        <ol class="well history-list">
+          <li>
+            <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
+              <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
+            </button>
+          </li>
+          {#each historyRows as row, i (i)}
+            <li>
+              <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
+                <Icon d={row.icon} size={16} /><span>{row.label}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {:else}
+        <button class="btn unfold-btn" title={t('editor.history.title')} aria-label={t('editor.history.title')} aria-expanded="false" onclick={toggleHistory}>
+          <Icon d={UNFOLD_ICON} size={14} />
+          <span class="stamp vertical">{t('editor.history.title')}</span>
+        </button>
+      {/if}
+    </section>
+    {/if}
     {#if busy}
       <div class="busy plate"><SawSpinner />{busy}{#if jobId}<button class="btn ghost" onclick={cancelJob}>{t('action.cancel')}</button>{/if}</div>
     {/if}
@@ -2901,37 +2933,6 @@
       </footer>
     {/if}
   </main>
-
-  <!-- History: its own column, folds to a strip at the right -->
-  <aside class="history-dock plate beam-l" class:folded={!historyOpen} class:none={!doc} aria-label={t('editor.history.title')}>
-    {#if doc && historyOpen}
-      <div class="history-head">
-        <h3 class="stamp">{t('editor.history.title')}</h3>
-        <button class="btn ghost fold-btn" title={t('editor.history.fold')} aria-label={t('editor.history.fold')} aria-expanded="true" onclick={toggleHistory}>
-          <Icon d={FOLD_ICON} size={14} />
-        </button>
-      </div>
-      <ol class="well history-list">
-        <li>
-          <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
-            <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
-          </button>
-        </li>
-        {#each historyRows as row, i (i)}
-          <li>
-            <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
-              <Icon d={row.icon} size={16} /><span>{row.label}</span>
-            </button>
-          </li>
-        {/each}
-      </ol>
-    {:else if doc}
-      <button class="btn ghost unfold-btn" title={t('editor.history.title')} aria-label={t('editor.history.title')} aria-expanded="false" onclick={toggleHistory}>
-        <Icon d={UNFOLD_ICON} size={14} />
-        <span class="stamp vertical">{t('editor.history.title')}</span>
-      </button>
-    {/if}
-  </aside>
 
   <!-- colors and layers -->
   <aside class="side plate rusted beam-l">
@@ -3001,7 +3002,7 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: 48px 1fr auto 280px;
+    grid-template-columns: 48px 1fr 280px;
     grid-template-rows: auto 1fr;
     height: 100%;
     min-height: 0;
@@ -3402,25 +3403,26 @@
     flex: none;
   }
 
-  /* History column between the canvas and the side panel, as in Photoshop. */
+  /* History: top right of the canvas, beside the vertical strip, as in Photoshop. */
   .history-dock {
+    position: absolute;
+    top: 8px;
+    right: 22px;
+    z-index: 7;
     display: flex;
     flex-direction: column;
-    gap: 6px;
     width: 220px;
-    min-height: 0;
-    padding: 8px;
-    overflow: hidden;
+    height: 40%;
+    min-height: 160px;
+    border: 2px solid var(--steel-0);
+    box-shadow: var(--shadow-3);
   }
 
-  /* Folded: a strip at the right; a click anywhere on it opens the column again. */
+  /* Folded: a tab at the right edge with a lit arrow, so it is easy to find. */
   .history-dock.folded {
-    width: 26px;
-    padding: 4px 2px;
-  }
-
-  .history-dock.none {
-    display: none;
+    width: auto;
+    height: auto;
+    min-height: 0;
   }
 
   .history-head {
@@ -3428,6 +3430,8 @@
     flex: none;
     align-items: center;
     justify-content: space-between;
+    padding: 4px 4px 4px 8px;
+    border-bottom: 2px solid var(--steel-0);
   }
 
   .history-head h3 {
@@ -3435,30 +3439,38 @@
   }
 
   .fold-btn {
-    width: 22px;
-    height: 20px;
+    width: 26px;
+    height: 22px;
     padding: 0;
+    color: var(--hazard);
   }
 
   .unfold-btn {
     display: flex;
-    flex: 1;
     flex-direction: column;
     align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    width: 100%;
-    padding: 6px 0;
+    gap: 8px;
+    width: 30px;
+    height: auto;
+    padding: 8px 0;
+    color: var(--ink-plate);
+  }
+
+  .unfold-btn :global(svg) {
+    color: var(--hazard);
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--hazard) 60%, transparent));
   }
 
   .vertical {
     writing-mode: vertical-rl;
+    letter-spacing: 0.12em;
   }
 
   .history-list {
     flex: 1;
     min-height: 0;
     margin: 0;
+    border-radius: 0;
     padding: 2px;
     overflow-y: auto;
     list-style: none;
