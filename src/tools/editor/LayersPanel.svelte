@@ -24,6 +24,8 @@
     onCreateFilter = () => {},
     onCreateFill = () => {},
     onEditLayer = () => {},
+    onCreateGradient = () => {},
+    onMerge = undefined,
   }: {
     doc: EditorDoc
     history: History
@@ -33,6 +35,8 @@
     onCreateFilter?: (kind: 'modifier' | 'effect', def: FilterDef) => void
     onCreateFill?: () => void
     onEditLayer?: (layer: Layer) => void
+    onCreateGradient?: (kind: 'gradient' | 'gradientMap') => void
+    onMerge?: () => void
   } = $props()
 
   const THUMB = 36
@@ -46,6 +50,7 @@
   let menuNode = $state<HTMLDivElement>()
   let preview: { layer: Layer; original: Blend; dirty: boolean } | null = null
   let expanded = $state<Set<number>>(new Set())
+  function gradientThumb(value: unknown): string { return value ? 'linear-gradient(90deg,#111,#eee)' : 'var(--well-0)' }
   let createMenu = $state<'modifier' | 'effect' | null>(null)
 
   const active = $derived(doc.layer)
@@ -359,7 +364,7 @@
         tabindex="0"
         aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
         oncontextmenu={(e) => openMenu(e, index, layer)}
-        ondblclick={() => (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect') && onEditLayer(layer)}
+        ondblclick={() => (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradient' || layer.kind === 'gradientMap') && onEditLayer(layer)}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
           select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)
@@ -394,6 +399,8 @@
           <span class="kind-thumb" aria-hidden="true"><Icon d="M4 12h16M12 4v16M7 7l10 10M17 7L7 17" size={18} /></span>
         {:else if layer.kind === 'effect'}
           <span class="kind-thumb" aria-hidden="true"><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></span>
+        {:else if layer.kind === 'gradient' || layer.kind === 'gradientMap'}
+          <span class="kind-thumb gradient" style:background={gradientThumb(layer.gradientValue)} aria-hidden="true"></span>
         {:else}
           <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
         {/if}
@@ -443,14 +450,14 @@
       {#if createMenu === 'effect'}<div class="kind-menu iron-frame">{#each FILTERS.filter((f) => f.group !== 'adjust') as def}<button class="item" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button>{/each}</div>{/if}
     </div>
     <button class="btn" title={t('editor.newFillTip')} aria-label={t('editor.newFillTip')} onclick={newFill}><Icon d="M4 4h16v16H4z" size={18} /></button>
-    <button class="btn" disabled title={t('editor.gradientTip')} aria-label={t('editor.gradientTip')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
-    <button class="btn" disabled title={t('editor.gradientMapTip')} aria-label={t('editor.gradientMapTip')}><Icon d="M4 5h16v14H4zM5 16l5-5 4 3 5-7" size={18} /></button>
+    <button class="btn" title={t('editor.gradientTip')} aria-label={t('editor.gradientTip')} onclick={() => onCreateGradient('gradient')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
+    <button class="btn" title={t('editor.gradientMapTip')} aria-label={t('editor.gradientMapTip')} onclick={() => onCreateGradient('gradientMap')}><Icon d="M4 5h16v14H4zM5 16l5-5 4 3 5-7" size={18} /></button>
   </div>
 
   {#if menu}
     <div bind:this={menuNode} class="ctx-menu iron-frame" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
       <div class="menu well" role="menu" aria-label={t('editor.layers')}>
-        <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => menuAction(t('editor.context.merge'), () => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
+        <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => onMerge ? (menu = null, onMerge()) : menuAction(t('editor.context.merge'), () => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>

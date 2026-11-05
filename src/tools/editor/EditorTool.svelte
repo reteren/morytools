@@ -27,7 +27,7 @@
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
-  import type { GradientValue } from './core/gradient'
+  import { GRADIENT_PRESETS, renderGradient, type GradientValue } from './core/gradient'
   import { FILTERS, buildFilter, type FilterDef } from './core/filters'
   import {
     combine,
@@ -56,6 +56,7 @@
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
+  import GradientEditor from './GradientEditor.svelte'
 
   type Tool =
     | 'move'
@@ -90,7 +91,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'feather' | 'grow' | 'shrink' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -318,6 +319,10 @@
   let fillColorValue = $state<Rgb>([128, 128, 128])
   let originalFillColor = ''
   let createdFill = false
+  let gradientLayer = $state<Layer | null>(null)
+  let gradientValue = $state<GradientValue | null>(null)
+  let originalGradientValue: GradientValue | null = null
+  let createdGradient = false
   $effect(() => {
     const layer = fillLayer
     if (!layer || dialog !== 'fill') return
@@ -1108,6 +1113,33 @@
     return compositeComplete(doc.layers, doc.width, doc.height, runEffect)
   }
 
+  async function mergePickedExact(): Promise<void> {
+    if (!doc || busy) return
+    const selected = doc.pickedLayers().filter((l) => l.kind !== 'group')
+    if (selected.length < 2) return
+    busy = t('editor.context.merge')
+    try {
+      const canvas = await compositeComplete(selected, doc.width, doc.height, runEffect)
+      const bottom = selected[0]!
+      const merged = new Layer(bottom.name, doc.width, doc.height)
+      merged.ctx.drawImage(canvas, 0, 0)
+      history.label = t('editor.context.merge')
+      ops.docEdit(doc, history, () => {
+        const chosen = new Set(selected.map((l) => l.id))
+        const remove = (nodes: Layer[]): void => { for (const l of [...nodes]) { if (chosen.has(l.id)) nodes.splice(nodes.indexOf(l), 1); else if (l.kind === 'group') remove(l.children) } }
+        const siblings = doc!.siblings(bottom)
+        const at = siblings.indexOf(bottom)
+        remove(doc!.layers)
+        siblings.splice(Math.max(0, at), 0, merged)
+        doc!.activeId = merged.id
+        doc!.picked = [merged.id]
+      })
+      stepDone()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally { busy = null }
+  }
+
   async function save(): Promise<void> {
     if (!doc || busy) return
     busy = t('editor.saving')
@@ -1645,6 +1677,7 @@
 
   function editLayer(layer: Layer): void {
     if (layer.kind === 'fill') return openFill(layer)
+    if ((layer.kind === 'gradient' || layer.kind === 'gradientMap') && layer.gradientValue) return openGradient(layer)
     if ((layer.kind === 'modifier' || layer.kind === 'effect') && layer.filterKind) {
       const def = FILTERS.find((f) => f.kind === layer.filterKind)
       if (def) openLayerFilter(layer, def)
@@ -1687,6 +1720,62 @@
       })
     }
     fillLayer = null
+    dialog = null
+    stepDone()
+  }
+
+  function defaultGradient(): GradientValue {
+    const p = GRADIENT_PRESETS.find((x) => x.id === 'ink') ?? GRADIENT_PRESETS[0]!
+    return { gradient: structuredClone(p.gradient), style: 'linear', params: { angle: 0, scale: 100, reverse: false, center: { x: doc!.width / 2, y: doc!.height / 2 } } }
+  }
+
+  function openGradient(layer?: Layer): void {
+    if (!doc) return
+    gradientLayer = layer ?? null
+    createdGradient = !layer
+    originalGradientValue = layer?.gradientValue ? structuredClone(layer.gradientValue) : null
+    gradientValue = layer?.gradientValue ? structuredClone(layer.gradientValue) : defaultGradient()
+    if (!layer) {
+      const created = gradientValue && Layer.gradient(t('editor.gradientTip'), doc.width, doc.height, gradientValue)
+      if (!created) return
+      created.kind = 'gradient'
+      history.label = t('editor.gradientTip')
+      ops.addLayer(doc, history, created)
+      gradientLayer = created
+      stepDone()
+    }
+    dialog = 'gradient'
+  }
+
+  function createGradient(kind: 'gradient' | 'gradientMap'): void {
+    if (!doc) return
+    const value = defaultGradient()
+    const layer = kind === 'gradientMap' ? Layer.gradientMap(t('editor.gradientMapTip'), doc.width, doc.height, value) : Layer.gradient(t('editor.gradientTip'), doc.width, doc.height, value)
+    gradientLayer = layer
+    gradientValue = value
+    createdGradient = true
+    history.label = t(kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')
+    ops.addLayer(doc, history, layer)
+    stepDone()
+    dialog = 'gradient'
+  }
+
+  function finishGradient(cancel = false): void {
+    const layer = gradientLayer
+    const value = gradientValue
+    if (!layer || !doc || !value) { dialog = null; return }
+    if (cancel) {
+      if (createdGradient) ops.removeLayerById(doc, history, layer.id)
+      else if (originalGradientValue) { layer.gradientValue = structuredClone(originalGradientValue); layer.touch() }
+    } else {
+      const before = originalGradientValue ? structuredClone(originalGradientValue) : null
+      const after = structuredClone(value)
+      const d = doc
+      history.label = t(layer.kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')
+      history.execute({ do: () => { layer.gradientValue = structuredClone(after); layer.touch(); d.changed() }, undo: () => { if (before) layer.gradientValue = structuredClone(before); layer.touch(); d.changed() } })
+    }
+    gradientLayer = null
+    gradientValue = null
     dialog = null
     stepDone()
   }
@@ -3330,7 +3419,7 @@
       {/if}
     </div>
     {#if doc}
-            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onEditLayer={editLayer} />
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} />
     {/if}
   </aside>
 
@@ -3391,6 +3480,10 @@
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
           <div class="actions"><button class="btn" onclick={() => finishFill(true)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => finishFill()}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'gradient' && gradientValue}
+          <h3 class="stamp">{t(gradientLayer?.kind === 'gradientMap' ? 'editor.gradientMapTip' : 'editor.gradientTip')}</h3>
+          <GradientEditor value={gradientValue} onChange={(next) => { gradientValue = next; if (gradientLayer) { gradientLayer.gradientValue = structuredClone(next); gradientLayer.touch(); requestRender() } }} mode={gradientLayer?.kind === 'gradientMap' ? 'map' : 'fill'} />
+          <div class="actions"><button class="btn" onclick={() => finishGradient(true)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => finishGradient()}>{t('editor.apply')}</button></div>
         {/if}
       </div>
     </div>
