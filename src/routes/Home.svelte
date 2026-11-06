@@ -21,6 +21,26 @@
     return true
   }
 
+  // The rack is laid out for the minimum window (RACK_W × RACK_H) and grows
+  // with the window as one piece, keeping its proportions (2.5.5, author).
+  const RACK_W = 1116
+  const RACK_H = 672
+  let yard: HTMLDivElement | undefined = $state()
+  let scale = $state(1)
+
+  $effect(() => {
+    if (!yard) return
+    const el = yard
+    const fit = (): void => {
+      const s = Math.min(el.clientWidth / RACK_W, el.clientHeight / RACK_H)
+      scale = Math.max(1, Math.floor(s * 1000) / 1000)
+    }
+    const ro = new ResizeObserver(fit)
+    ro.observe(el)
+    fit()
+    return () => ro.disconnect()
+  })
+
   function open(id: ToolId): void {
     const files = app.pending.filter((f) => accepts(id, f.kind))
     openTool(id, files)
@@ -46,9 +66,9 @@
 
   <div class="beam-h"></div>
 
-  <div class="yard">
+  <div class="yard" bind:this={yard} style:--rack-scale={scale}>
   <div class="bay" aria-hidden="true"><div class="door"></div></div>
-  <div class="rack">
+  <div class="rack" style:zoom={scale}>
     <div class="grid">
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
@@ -203,7 +223,7 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    background: var(--tx-rack-home) center / 5056px 2742px no-repeat, var(--steel-3);
+    background: var(--tx-rack-home) center / calc(5056px * var(--rack-scale, 1)) calc(2742px * var(--rack-scale, 1)) no-repeat, var(--steel-3);
     /* Darkest where the plate meets the girders, lighter towards the middle. */
     box-shadow:
       inset 0 0 0 1px var(--steel-0),
@@ -212,8 +232,11 @@
       inset 0 0 90px 18px color-mix(in srgb, color-mix(in srgb, var(--rust-0) 45%, var(--steel-1)) 70%, transparent);
   }
 
-  /* The rack keeps the size the cards are laid out for (1116 × 672, the
-     whole field at the minimum window) and stands in the middle. */
+  /* The rack keeps the layout the cards are made for (1116 × 672, the whole
+     field at the minimum window) and stands in the middle. A bigger window
+     zooms it as a whole (script above), so the cards keep their proportions
+     and fill the window the way they fill the minimum one; the rust field
+     is scaled by the same factor and stays under the cards. */
   .rack {
     position: relative;
     flex: none;
