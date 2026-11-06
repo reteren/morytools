@@ -15,6 +15,7 @@
 
 import type { EditorFilter } from '../../../lib/types'
 import type { Blend, Layer } from './doc.svelte'
+import { adjustInto, GPU_KINDS } from './adjust'
 import { gradientLut, renderGradient, type GradientValue } from './gradient'
 
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
@@ -37,7 +38,16 @@ interface EffectEntry {
 /** Least-recently-used store of document-sized canvases, bounded in bytes. */
 class CanvasStore {
   private readonly items = new Map<string, HTMLCanvasElement>()
-  constructor(private readonly budget: number) {}
+  constructor(
+    private readonly budget: number,
+    private readonly onEvict: (key: string, c: HTMLCanvasElement) => void = () => {},
+  ) {}
+
+  /** Whether `c` is kept here (a picture the caller must not release). */
+  holds(c: HTMLCanvasElement): boolean {
+    for (const v of this.items.values()) if (v === c) return true
+    return false
+  }
 
   get(key: string): HTMLCanvasElement | undefined {
     const c = this.items.get(key)
@@ -61,6 +71,7 @@ class CanvasStore {
       if (bytes <= this.budget || this.items.size <= 3) break
       bytes -= v.width * v.height * 4
       this.items.delete(k)
+      this.onEvict(k, v)
     }
   }
 
@@ -70,7 +81,12 @@ class CanvasStore {
 }
 
 export class CompositeCache {
-  readonly store = new CanvasStore(384 * 1024 * 1024)
+  // Checkpoints ('c') and gradient-map results ('m') are only ever read right
+  // away, so an evicted one goes back to the pool at once. Effect results
+  // ('e') may still be an effect's `last` picture and are left to the GC.
+  readonly store = new CanvasStore(384 * 1024 * 1024, (key, c) => {
+    if (key[0] === 'c' || key[0] === 'm') release(c)
+  })
   readonly effects = new Map<number, EffectEntry>()
   readonly gradients = new Map<number, { key: string; canvas: HTMLCanvasElement }>()
   running = 0
@@ -93,11 +109,53 @@ export interface CompositeOptions {
 /** At most this many effects are computed at once; the rest wait for the next frame. */
 const MAX_RUNNING = 2
 
+// Scratch canvases (author, 2026-11-06: heavy smudging under two gradient
+// maps crashed the GPU process and every layer came back empty). A frame
+// used to make several document-sized canvases and leave them to the GC; on
+// 3000x2000 each is ~24 MB of video memory, dozens of times a second.
+// Canvases a frame is done with come back here and are reused; the pool
+// keeps a few and shrinks the rest to nothing, which frees their memory at
+// once instead of whenever the GC runs.
+const pool: HTMLCanvasElement[] = []
+const POOL_MAX = 6
+
 function canvas(width: number, height: number): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(width))
+  const h = Math.max(1, Math.round(height))
+  const i = pool.findIndex((c) => c.width === w && c.height === h)
+  if (i >= 0) {
+    const c = pool.splice(i, 1)[0]!
+    const g = c.getContext('2d')
+    if (g && typeof g.reset === 'function') g.reset()
+    else {
+      c.width = 0
+      c.width = w
+    }
+    return c
+  }
   const c = document.createElement('canvas')
-  c.width = Math.max(1, Math.round(width))
-  c.height = Math.max(1, Math.round(height))
+  c.width = w
+  c.height = h
   return c
+}
+
+/** Forgets the pooled canvases (after the GPU dropped them). */
+export function clearScratch(): void {
+  for (const c of pool.splice(0)) {
+    c.width = 0
+    c.height = 0
+  }
+}
+
+/** Gives back a canvas nothing refers to any more. */
+export function release(c: HTMLCanvasElement | null | undefined): void {
+  if (!c || c.width === 0 || pool.includes(c)) return
+  pool.push(c)
+  while (pool.length > POOL_MAX) {
+    const old = pool.shift()!
+    old.width = 0
+    old.height = 0
+  }
 }
 
 function context(c: HTMLCanvasElement): CanvasRenderingContext2D {
@@ -141,6 +199,7 @@ function drawOnto(acc: HTMLCanvasElement, src: HTMLCanvasElement, x: number, y: 
   target.drawImage(source, sx, sy)
   target.globalAlpha = 1
   target.globalCompositeOperation = 'source-over'
+  if (source !== src) release(source)
 }
 
 function filterFor(layer: Layer): EditorFilter | null {
@@ -182,18 +241,20 @@ function coverage(layer: Layer, width: number, height: number, source: { canvas:
 
 /**
  * The effect's result put over what is below: blended with the layer's blend
- * mode, then mixed in by its coverage. Never returns `acc` or `filtered`
- * themselves, so the caller may keep drawing on the result.
+ * mode, then mixed in by its coverage. Never returns `acc`, nor `filtered`
+ * unless it is `own` (made for this call alone: it may be returned or
+ * released). The caller may keep drawing on the result.
  */
-function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer: Layer, cov: HTMLCanvasElement | null): HTMLCanvasElement {
+function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer: Layer, cov: HTMLCanvasElement | null, own = false): HTMLCanvasElement {
   let blended = filtered
   if (layer.blend !== 'normal') {
     blended = copy(acc)
     const g = context(blended)
     g.globalCompositeOperation = op(layer.blend)
     g.drawImage(filtered, 0, 0)
+    if (own) release(filtered)
   }
-  if (!cov) return blended === filtered ? copy(filtered) : blended
+  if (!cov) return blended !== filtered ? blended : own ? filtered : copy(filtered)
   const t1 = copy(acc)
   const a = context(t1)
   a.globalCompositeOperation = 'destination-out'
@@ -204,6 +265,9 @@ function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer:
   b.drawImage(cov, 0, 0)
   a.globalCompositeOperation = 'lighter'
   a.drawImage(t2, 0, 0)
+  a.globalCompositeOperation = 'source-over'
+  release(t2)
+  if (blended !== filtered || own) release(blended)
   return t1
 }
 
@@ -405,26 +469,45 @@ export function composite(layers: Layer[], width: number, height: number, option
   }
 
   /** Returns the new accumulator and whether it is provisional. */
+  /** `acc` belongs to the walk: once replaced, it goes back to the pool. */
   const applyEffect = (acc: HTMLCanvasElement, layer: Layer, inputSig: string, inputProv: boolean): { acc: HTMLCanvasElement; prov: boolean } => {
-    const cov = coverage(layer, width, height, sources.get(layer) ?? null)
+    const over = (filtered: HTMLCanvasElement, own = false): HTMLCanvasElement => {
+      const cov = coverage(layer, width, height, sources.get(layer) ?? null)
+      const out = blendEffect(acc, filtered, layer, cov, own)
+      release(cov)
+      release(acc)
+      return out
+    }
     if (layer.kind === 'gradientMap') {
       if (!layer.gradientValue) return { acc, prov: inputProv }
       const key = `m${layer.id}:${inputSig}:${JSON.stringify(layer.gradientValue)}`
       let filtered = cache.store.get(key)
+      let own = false
       if (!filtered) {
         filtered = gradientMapped(acc, layer)
+        // Over a picture that changes every frame (a stroke below) nothing is kept.
         if (!inputProv) cache.store.set(key, filtered)
+        else own = true
       }
-      return { acc: blendEffect(acc, filtered, layer, cov), prov: inputProv }
+      return { acc: over(filtered, own), prov: inputProv }
     }
     const filter = filterFor(layer)
     if (!filter) return { acc, prov: inputProv }
     const key = `${inputSig}:${JSON.stringify(filter)}`
     const exact = cache.store.get(`e${layer.id}:${key}`)
-    if (exact) return { acc: blendEffect(acc, exact, layer, cov), prov: inputProv }
+    if (exact) return { acc: over(exact), prov: inputProv }
+    if (GPU_KINDS.has(filter.kind)) {
+      // Colour adjustments run on the GPU right here (core/adjust.ts).
+      const out = canvas(width, height)
+      if (adjustInto(out, acc, filter)) {
+        if (!inputProv) cache.store.set(`e${layer.id}:${key}`, out)
+        return { acc: over(out, inputProv), prov: inputProv }
+      }
+      release(out)
+    }
     if (!inputProv) schedule(layer, key, acc, filter)
     const last = cache.effects.get(layer.id)?.last
-    return { acc: last ? blendEffect(acc, last, layer, cov) : acc, prov: true }
+    return { acc: last ? over(last) : acc, prov: true }
   }
 
   const walk = (nodes: Layer[]): { canvas: HTMLCanvasElement; prov: boolean } => {
@@ -456,6 +539,8 @@ export function composite(layers: Layer[], width: number, height: number, option
       } else if (layer.kind === 'group') {
         const nested = walk(layer.children)
         drawOnto(acc, nested.canvas, 0, 0, layer)
+        // A provisional group picture was made for this frame only.
+        if (nested.prov) release(nested.canvas)
         prov ||= nested.prov
       } else if (layer.kind === 'gradient') {
         const s = sources.get(layer)
@@ -493,7 +578,11 @@ export async function compositeComplete(
         if (layer.gradientValue) acc = blendEffect(acc, gradientMapped(acc, layer), layer, coverage(layer, width, height, null))
       } else if (layer.kind === 'modifier' || layer.kind === 'effect') {
         const filter = filterFor(layer)
-        if (filter) acc = blendEffect(acc, await runner(copy(acc), filter), layer, coverage(layer, width, height, null))
+        if (filter) {
+          let filtered = canvas(width, height)
+          if (!adjustInto(filtered, acc, filter)) filtered = await runner(copy(acc), filter)
+          acc = blendEffect(acc, filtered, layer, coverage(layer, width, height, null))
+        }
       } else if (layer.kind === 'gradient') {
         if (layer.gradientValue) drawOnto(acc, gradientCanvas(layer, width, height, gradients), 0, 0, layer)
       } else {

@@ -123,7 +123,7 @@ SOFTWARE.
 - сложение масок и волшебная палочка из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
 - тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`;
 - магнитное лассо из `crates/algo/src/magnetic.rs` → `src/tools/editor/core/magnetic.ts`;
-- быстрое выделение (модель минимального разреза и её константы) из `crates/algo/src/segment/quick.rs` → `src/tools/editor/core/quickselect.ts`.
+- быстрое выделение (модель минимального разреза) из `crates/algo/src/segment/quick.rs` было в 2.5.3; с 2.5.4 `src/tools/editor/core/quickselect.ts` — своя модель (D-066), кода PhotoCraft в нём нет.
 Остальные фильтры, проект `.mtproj`, кисть, слои и рендер написаны самостоятельно.
 Для этих фрагментов выбран MIT; исходное уведомление сохранено ниже.
 

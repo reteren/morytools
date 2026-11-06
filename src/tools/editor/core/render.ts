@@ -3,7 +3,7 @@
 // never the checkerboard), then the overlays the tools add.
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
-import { composite, CompositeCache, type EffectRunner } from './composite'
+import { composite, CompositeCache, release, type EffectRunner } from './composite'
 
 export interface View {
   zoom: number
@@ -88,6 +88,8 @@ export class Renderer {
     g.imageSmoothingEnabled = view.zoom < 2
     g.imageSmoothingQuality = 'high'
     g.drawImage(comp, x, y, dw, dh)
+    // A provisional picture (a stroke in progress) is made for this frame only.
+    if (!this.cache.store.holds(comp)) release(comp)
   }
 
   /** Pixel grid when zoomed in far enough to place single pixels. */

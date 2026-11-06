@@ -11,6 +11,7 @@
   import { errorText, setSystemLanguages, t } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
   import { actionFor, isEditable } from './lib/keys'
+  import { installRangeWheel } from './lib/rangeWheel'
   import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, screenKey, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
@@ -53,6 +54,7 @@
       if (disposed) cleanup()
       else cleanups.push(cleanup)
     }
+    addCleanup(installRangeWheel())
 
     ;(async () => {
       try {

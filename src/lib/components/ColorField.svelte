@@ -141,6 +141,11 @@
     aria-valuenow={Math.round(h)}
     onpointerdown={(e) => drag(e, (fx) => (h = Math.min(359.9, fx * 360)))}
     onkeydown={onHueKey}
+    onwheel={(e) => {
+      e.preventDefault()
+      h = (h - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? 10 : 1) + 360) % 360
+      commit()
+    }}
   >
     <span class="slider" style:left="{(h / 360) * 100}%"></span>
   </div>

@@ -23,7 +23,7 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
-  import type { FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
+  import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
@@ -48,11 +48,13 @@
   } from './core/mask'
   import * as ops from './core/ops'
   import { MagneticLasso } from './core/magnetic'
-  import { QuickSelect } from './core/quickselect'
+  import { QuickAnalysis, QuickSelect } from './core/quickselect'
+  import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapTargets } from './core/snap'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
   import { isEffectKind, type EffectRunner } from './core/composite'
-  import { compositeComplete } from './core/composite'
+  import { clearScratch, compositeComplete } from './core/composite'
+  import { adjustInto, GPU_KINDS } from './core/adjust'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
@@ -752,6 +754,11 @@
           g.stroke.apply(c, 0, 0, selectionClip())
           return { canvas: s, x: 0, y: 0 }
         }
+        // A retouch stroke changes the layer every frame: shown as a stand-in,
+        // so the compositor keeps the picture below once and stores nothing
+        // above (2026-11-06: a smudge under two gradient maps cached ~5
+        // document-sized canvases a frame and exhausted video memory).
+        if (g?.kind === 'retouch' && g.layer === layer) return { canvas: layer.canvas, x: layer.x, y: layer.y }
         if (filterPreview && filterPreview.layer === layer) return filterPreview
         if (textEdit?.layer === layer) return { canvas: EMPTY, x: 0, y: 0 }
         if (xform?.gradient && xform.layer === layer) return null
@@ -832,6 +839,22 @@
     const sy = (y: number) => view.panY + y * view.zoom
     ctx.save()
     ctx.lineWidth = 1
+    if (snapGuides && (gesture?.kind === 'move' || gesture?.kind === 'xform')) {
+      // Smart-guide lines across the whole view where the drag stuck.
+      ctx.strokeStyle = token('--hazard', '#e8b400')
+      ctx.beginPath()
+      if (snapGuides.x !== null) {
+        const x = Math.round(sx(snapGuides.x)) + 0.5
+        ctx.moveTo(x, 0)
+        ctx.lineTo(x, ctx.canvas.height)
+      }
+      if (snapGuides.y !== null) {
+        const y = Math.round(sy(snapGuides.y)) + 0.5
+        ctx.moveTo(0, y)
+        ctx.lineTo(ctx.canvas.width, y)
+      }
+      ctx.stroke()
+    }
     if (g?.kind === 'rect') {
       const x = Math.min(g.x0, g.x1)
       const y = Math.min(g.y0, g.y1)
@@ -1711,11 +1734,18 @@
     y: number
   }
   let filterInput: FilterInput | null = null
-  /** The filtered layer shown in place of the real one while the dialog is open. */
-  let filterPreview = $state.raw<{ layer: Layer; canvas: HTMLCanvasElement; x: number; y: number; key: string } | null>(null)
+  /**
+   * The filtered layer shown in place of the real one while the dialog is open.
+   * `exact` is false for a quick look made from a smaller copy (see preview()):
+   * OK never applies that one.
+   */
+  let filterPreview = $state.raw<{ layer: Layer; canvas: HTMLCanvasElement; x: number; y: number; key: string; exact: boolean } | null>(null)
   /** A preview run is in flight; `previewAgain` asks for one more with the newest knob values. */
   let previewBusy = false
   let previewAgain = false
+  /** The full-size run that follows a quick look once the knobs rest. */
+  let fullTimer = 0
+  let fullRunning = false
 
   function openFilter(def: FilterDef): void {
     menu = null
@@ -1907,6 +1937,11 @@
 
   function setFilterValue(key: string, v: number | boolean): void {
     filterValues = { ...filterValues, [key]: v }
+    showFilterValues()
+  }
+
+  /** The knob values reach the picture: an adjustment layer at once, a filter through its preview. */
+  function showFilterValues(): void {
     if (editingLayer) { editingLayer.filterParams = { ...filterValues }; editingLayer.touch(); requestRender() }
     requestPreview()
   }
@@ -1935,7 +1970,7 @@
     to.push(filterValues)
     filterValues = values
     filterSettled = values
-    requestPreview()
+    showFilterValues()
   }
 
   function filterKey(): string {
@@ -1948,12 +1983,18 @@
    * so the picture follows the slider without queueing every step.
    */
   function requestPreview(): void {
-    if (previewBusy) previewAgain = true
-    else void preview()
+    window.clearTimeout(fullTimer)
+    if (previewBusy) {
+      previewAgain = true
+      // A full-size run for old values would hold the slider back: drop it.
+      if (fullRunning) cancelJob()
+    } else void preview()
   }
 
   function closeFilter(): void {
     previewAgain = false
+    window.clearTimeout(fullTimer)
+    filterSource = null
     if (jobId) void ipc.cancelJob(jobId)
     jobId = null
     if (editingLayer && doc) {
@@ -1994,9 +2035,8 @@
   }
 
   /** Runs the filter in Rust; null when a newer run replaced this one. */
-  async function computeFilter(def: FilterDef, l: Layer): Promise<{ canvas: HTMLCanvasElement; x: number; y: number; key: string } | null> {
+  async function computeFilter(def: FilterDef, l: Layer, values = filterValues): Promise<{ canvas: HTMLCanvasElement; x: number; y: number; key: string } | null> {
     const key = filterKey()
-    const values = filterValues
     const staged = await stageFilterInput(l)
     if (jobId) void ipc.cancelJob(jobId)
     const id = ipc.newJobId('editor')
@@ -2016,27 +2056,169 @@
     }
   }
 
+  // Live preview, as Photoshop does it (author, 2026-11-06: knobs lagged for
+  // seconds). Colour adjustments run on the GPU (core/adjust.ts) and are
+  // exact at once. Other filters show a quick look first, made in Rust from a
+  // copy of about a megapixel with sizes scaled to match, so the picture
+  // follows the slider; when the knobs rest the full-size result replaces it.
+  // Neither path writes or reads a PNG: pixels go to Rust raw (D-062).
+
+  /** The layer grown to cover the document (so the selection lines up), as the filters see it. */
+  let filterSource: { layer: Layer; version: number; canvas: HTMLCanvasElement; x: number; y: number } | null = null
+
+  function sourceFor(l: Layer): { canvas: HTMLCanvasElement; x: number; y: number } {
+    if (filterSource && filterSource.layer === l && filterSource.version === l.version) return filterSource
+    const d = doc!
+    const x = Math.min(l.x, 0)
+    const y = Math.min(l.y, 0)
+    const c = newCanvas(Math.max(l.x + l.width, d.width) - x, Math.max(l.y + l.height, d.height) - y)
+    ctx2d(c).drawImage(l.canvas, l.x - x, l.y - y)
+    filterSource = { layer: l, version: l.version, canvas: c, x, y }
+    return filterSource
+  }
+
+  /** `filtered` where the selection is, `src` elsewhere (both cover the same area at x, y). */
+  function withinSelection(src: HTMLCanvasElement, filtered: HTMLCanvasElement, x: number, y: number): HTMLCanvasElement {
+    const clip = selectionClip()
+    if (!clip) return filtered
+    const out = newCanvas(src.width, src.height)
+    const g = ctx2d(out)
+    g.drawImage(src, 0, 0)
+    g.globalCompositeOperation = 'destination-out'
+    g.drawImage(clip, -x, -y)
+    const f = ctx2d(filtered)
+    f.globalCompositeOperation = 'destination-in'
+    f.drawImage(clip, -x, -y)
+    f.globalCompositeOperation = 'source-over'
+    g.globalCompositeOperation = 'lighter'
+    g.drawImage(filtered, 0, 0)
+    g.globalCompositeOperation = 'source-over'
+    return out
+  }
+
+  /** A colour adjustment done on the GPU; null for other filters or without WebGL. */
+  function gpuFilter(def: FilterDef, values: Record<string, number | boolean>, l: Layer): { canvas: HTMLCanvasElement; x: number; y: number } | null {
+    if (!GPU_KINDS.has(def.kind)) return null
+    const src = sourceFor(l)
+    const out = newCanvas(src.canvas.width, src.canvas.height)
+    if (!adjustInto(out, src.canvas, buildFilter(def, values))) return null
+    return { canvas: withinSelection(src.canvas, out, src.x, src.y), x: src.x, y: src.y }
+  }
+
+  /** Pixels of the quick look: about this many. */
+  const QUICK_PIXELS = 1_000_000
+
+  /**
+   * The filter for a copy scaled by `k`: sizes in pixels shrink with it.
+   * Null when the filter's look depends on the pixel grid itself (pixelate,
+   * noise): those are cheap and always run full size.
+   */
+  function scaledFilter(f: EditorFilter, k: number): EditorFilter | null {
+    const v = f as unknown as Record<string, number>
+    switch (f.kind) {
+      case 'gaussianBlur': return { ...f, radius: Math.max(0.1, v.radius! * k) } as EditorFilter
+      case 'motionBlur': return { ...f, distance: Math.max(1, v.distance! * k) } as EditorFilter
+      case 'sharpen': return { ...f, radius: Math.max(0.1, v.radius! * k) } as EditorFilter
+      case 'twirl':
+      case 'spherize':
+        return f
+      default:
+        return null
+    }
+  }
+
+  /** Runs a filter in Rust on raw pixels; `quick` uses a smaller copy. Null when a newer run replaced it. */
+  async function rawFilter(def: FilterDef, values: Record<string, number | boolean>, l: Layer, quick: boolean): Promise<{ canvas: HTMLCanvasElement; x: number; y: number; exact: boolean } | null> {
+    const src = sourceFor(l)
+    const full = buildFilter(def, values)
+    const W = src.canvas.width
+    const H = src.canvas.height
+    const k = quick ? Math.min(1, Math.sqrt(QUICK_PIXELS / (W * H))) : 1
+    const scaled = k < 1 ? scaledFilter(full, k) : null
+    const filter = scaled ?? full
+    const kk = scaled ? k : 1
+    const w = Math.max(1, Math.round(W * kk))
+    const h = Math.max(1, Math.round(H * kk))
+    const work = newCanvas(w, h)
+    const g = work.getContext('2d', { willReadFrequently: true })!
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(src.canvas, 0, 0, w, h)
+    const image = g.getImageData(0, 0, w, h)
+    if (jobId) void ipc.cancelJob(jobId)
+    const id = ipc.newJobId('editor')
+    jobId = id
+    try {
+      const px = await ipc.editorFilterRaw(id, image, filter)
+      if (jobId !== id) return null
+      g.putImageData(new ImageData(px, w, h), 0, 0)
+    } finally {
+      if (jobId === id) jobId = null
+    }
+    let out = work
+    if (kk < 1) {
+      out = newCanvas(W, H)
+      const o = ctx2d(out)
+      o.imageSmoothingQuality = 'high'
+      o.drawImage(work, 0, 0, W, H)
+    }
+    return { canvas: withinSelection(src.canvas, out, src.x, src.y), x: src.x, y: src.y, exact: kk === 1 }
+  }
+
   async function preview(): Promise<void> {
     const def = filterDef
     if (editingLayer) return
     const l = doc?.layer
     if (!def || !l || dialog !== 'filter') return
+    const gpu = gpuFilter(def, filterValues, l)
+    if (gpu) {
+      filterPreview = { layer: l, ...gpu, key: filterKey(), exact: true }
+      requestRender()
+      return
+    }
     previewBusy = true
+    let settled = false
     try {
       do {
         previewAgain = false
-        const r = await computeFilter(def, l)
-        if (r && dialog === 'filter' && filterDef === def && r.key === filterKey()) {
-          filterPreview = { layer: l, ...r }
+        const key = filterKey()
+        const r = await rawFilter(def, filterValues, l, true)
+        if (r && dialog === 'filter' && filterDef === def && key === filterKey()) {
+          filterPreview = { layer: l, ...r, key }
           requestRender()
         }
       } while (previewAgain && dialog === 'filter' && filterDef === def)
+      settled = true
     } catch (e) {
       const err = ipc.asMoryError(e)
       if (err.code !== 'cancelled') toast(errorText(err))
     } finally {
       previewBusy = false
       // Another filter opened (or a knob moved) while this run was being cancelled.
+      if (previewAgain && dialog === 'filter') void preview()
+      else if (settled && filterPreview && !filterPreview.exact) fullTimer = window.setTimeout(() => void fullPreview(), 250)
+    }
+  }
+
+  /** The knobs rest: the full-size result replaces the quick look. */
+  async function fullPreview(): Promise<void> {
+    const def = filterDef
+    const l = doc?.layer
+    if (!def || !l || dialog !== 'filter' || previewBusy || editingLayer) return
+    previewBusy = true
+    fullRunning = true
+    try {
+      const key = filterKey()
+      const r = await rawFilter(def, filterValues, l, false)
+      if (r && dialog === 'filter' && filterDef === def && key === filterKey()) {
+        filterPreview = { layer: l, ...r, key }
+        requestRender()
+      }
+    } catch (e) {
+      const err = ipc.asMoryError(e)
+      if (err.code !== 'cancelled') toast(errorText(err))
+    } finally {
+      previewBusy = false
+      fullRunning = false
       if (previewAgain && dialog === 'filter') void preview()
     }
   }
@@ -2071,8 +2253,9 @@
     const l = paintable()
     previewAgain = false
     if (!doc || !l || !def || busy) return closeFilter()
-    let result: { canvas: HTMLCanvasElement; x: number; y: number; key: string } | null =
-      filterPreview && filterPreview.layer === l && filterPreview.key === filterKey() ? filterPreview : null
+    let result: { canvas: HTMLCanvasElement; x: number; y: number; key?: string } | null =
+      filterPreview && filterPreview.exact && filterPreview.layer === l && filterPreview.key === filterKey() ? filterPreview : gpuFilter(def, filterValues, l)
+    const values = filterValues
     dialog = null
     if (!result) {
       busy = t(`editor.filter.${def.kind}`)
@@ -2095,7 +2278,7 @@
       busy = t(`editor.filter.${def.kind}`)
       try {
         for (const o of others) {
-          const r = await computeFilter(def, o)
+          const r = gpuFilter(def, values, o) ?? (await computeFilter(def, o, values))
           if (!r) return
           results.set(o, r)
         }
@@ -2415,7 +2598,7 @@
       }
       case 'quickSelect': {
         if (!quick || quick.result !== doc.selection) {
-          const src = selectionSource()
+          const src = quickSource()
           if (!src) return
           quick = { qs: new QuickSelect(src), base: e.shiftKey || selMode === 'add' ? doc.selection : null, result: null }
         }
@@ -2560,9 +2743,20 @@
       case 'lasso':
         g.points.push(p)
         break
-      case 'move':
-        gesture = { ...g, dx: Math.round(p.x - g.x0), dy: Math.round(p.y - g.y0) }
+      case 'move': {
+        let dx = Math.round(p.x - g.x0)
+        let dy = Math.round(p.y - g.y0)
+        snapGuides = null
+        const s = e.ctrlKey ? null : moveSnapping(g)
+        if (s) {
+          const r = snapMove({ ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy }, s.targets, SNAP_PX / view.zoom)
+          dx += Math.round(r.dx)
+          dy += Math.round(r.dy)
+          if (r.gx !== null || r.gy !== null) snapGuides = { x: r.gx, y: r.gy }
+        }
+        gesture = { ...g, dx, dy }
         break
+      }
       case 'retouch': {
         if (g.released) break
         const step = tool === 'smudge' ? smudgeStep() : Math.max(1, retouch.size * 0.25)
@@ -2590,7 +2784,10 @@
         if (!g.dragged && Math.hypot((p.x - g.from.x) * view.zoom, (p.y - g.from.y) * view.zoom) < 3) break
         g.dragged = true
         if (xform) {
-          const state = dragTransform(g.start, g.handle, g.from, p, { shift: e.shiftKey, alt: e.altKey })
+          const mods = { shift: e.shiftKey, alt: e.altKey }
+          let state = dragTransform(g.start, g.handle, g.from, p, mods)
+          snapGuides = null
+          if (!e.ctrlKey && !xform.gradient) state = snapTransform(g, p, state, mods)
           xform = { ...xform, state }
           if (xform.gradient && xform.gradientBase) {
             const c = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
@@ -2957,6 +3154,105 @@
     ]
   }
 
+  // ---- snapping (core/snap.ts) ------------------------------------------------------
+
+  /** Guide lines (document coordinates) of the snap that caught, while dragging. */
+  let snapGuides = $state.raw<{ x: number | null; y: number | null } | null>(null)
+  const contentCache = new WeakMap<Layer, { version: number; x: number; y: number; rect: Rect | null }>()
+
+  /** Where a layer's visible pixels are, in document coordinates. */
+  function contentRect(l: Layer): Rect | null {
+    if (!doc) return null
+    if (l.kind === 'group') {
+      const rs = l.children.filter((c) => c.visible).map(contentRect).filter((r): r is Rect => !!r)
+      return rs.length ? rs.reduce((a, b) => union(a, b)!) : null
+    }
+    if (l.kind === 'fill' || l.kind === 'gradient') return doc.bounds()
+    if (isEffectKind(l) && !l.baked) return null
+    const known = contentCache.get(l)
+    if (known && known.version === l.version && known.x === l.x && known.y === l.y) return known.rect
+    const b = opaqueBounds(l.canvas)
+    const rect = b ? { x: b.x + l.x, y: b.y + l.y, width: b.width, height: b.height } : null
+    contentCache.set(l, { version: l.version, x: l.x, y: l.y, rect })
+    return rect
+  }
+
+  /** The canvas and every other visible layer, as lines to stick to. */
+  function snapTargets(skip: Set<Layer>): SnapTargets {
+    const rects: Rect[] = doc ? [doc.bounds()] : []
+    const walk = (nodes: Layer[]): void => {
+      for (const l of nodes) {
+        if (!l.visible || skip.has(l)) continue
+        if (l.kind === 'group') walk(l.children)
+        else {
+          const r = contentRect(l)
+          if (r) rects.push(r)
+        }
+      }
+    }
+    if (doc) walk(doc.layers)
+    return targetsFrom(rects)
+  }
+
+  /** What a move gesture drags and what it may stick to; worked out on its first move. */
+  let moveSnap: { gesture: number; rect: Rect; targets: SnapTargets } | null = null
+
+  function moveSnapping(g: Extract<Gesture, { kind: 'move' }>): { rect: Rect; targets: SnapTargets } | null {
+    if (moveSnap?.gesture === g.id) return moveSnap
+    moveSnap = null
+    const moving = g.float ? [g.layer] : g.layers.length ? g.layers : [g.layer]
+    let rect: Rect | null = null
+    if (g.float) rect = doc?.selection ? maskBounds(doc.selection) : null
+    else for (const l of moving) rect = union(rect, contentRect(l))
+    if (!rect) return null
+    moveSnap = { gesture: g.id, rect, targets: snapTargets(new Set(moving)) }
+    return moveSnap
+  }
+
+  let xformSnap: { start: TransformState; targets: SnapTargets } | null = null
+
+  /** Edges of an unturned transform box stick to the canvas and to the other layers. */
+  function snapTransform(g: Extract<Gesture, { kind: 'xform' }>, p: { x: number; y: number }, state: TransformState, mods: { shift: boolean; alt: boolean }): TransformState {
+    const m = state.m
+    if (!xform || Math.abs(m.b) > 1e-9 || Math.abs(m.c) > 1e-9 || g.handle === 'rotate') return state
+    if (xformSnap?.start !== g.start) xformSnap = { start: g.start, targets: snapTargets(new Set([xform.layer])) }
+    const targets = xformSnap.targets
+    const tol = SNAP_PX / view.zoom
+    const box = (st: TransformState): Rect => {
+      const q = corners(st)
+      const x0 = Math.min(...q.map((c) => c.x))
+      const y0 = Math.min(...q.map((c) => c.y))
+      return { x: x0, y: y0, width: Math.max(...q.map((c) => c.x)) - x0, height: Math.max(...q.map((c) => c.y)) - y0 }
+    }
+    const r = box(state)
+    if (g.handle === 'move') {
+      const s = snapMove(r, targets, tol)
+      if (s.gx !== null || s.gy !== null) snapGuides = { x: s.gx, y: s.gy }
+      return { box: state.box, m: { ...m, e: m.e + s.dx, f: m.f + s.dy } }
+    }
+    // A resize handle: only the edges it moves stick. The box follows the
+    // pointer linearly, so one probe step tells how far to shift the pointer.
+    const h = g.handle
+    const edgeX = (b: Rect): number => (h.includes('w') ? b.x : b.x + b.width)
+    const edgeY = (b: Rect): number => (h.includes('n') ? b.y : b.y + b.height)
+    const xs = h.includes('w') || h.includes('e') ? [edgeX(r)] : []
+    const ys = h.includes('n') || h.includes('s') ? [edgeY(r)] : []
+    const s = snapLines(xs, ys, targets, tol)
+    let sx = s.gx !== null
+    let sy = s.gy !== null
+    if (!sx && !sy) return state
+    // A corner keeps the proportions unless Shift is held: one axis decides.
+    if (xs.length && ys.length && !mods.shift && sx && sy) {
+      if (Math.abs(s.dx) <= Math.abs(s.dy)) sy = false
+      else sx = false
+    }
+    const kx = sx ? edgeX(box(dragTransform(g.start, h, g.from, { x: p.x + 1, y: p.y }, mods))) - edgeX(r) : 0
+    const ky = sy ? edgeY(box(dragTransform(g.start, h, g.from, { x: p.x, y: p.y + 1 }, mods))) - edgeY(r) : 0
+    const to = { x: p.x + (sx && Math.abs(kx) > 1e-6 ? s.dx / kx : 0), y: p.y + (sy && Math.abs(ky) > 1e-6 ? s.dy / ky : 0) }
+    snapGuides = { x: sx ? s.gx : null, y: sy ? s.gy : null }
+    return dragTransform(g.start, h, g.from, to, mods)
+  }
+
   function finishMove(g: Extract<Gesture, { kind: 'move' }>): void {
     if (!doc) return
     if (g.dx === 0 && g.dy === 0) return
@@ -3030,6 +3326,37 @@
   function selectionSource(): ImageData | null {
     if (!doc) return null
     return wandAllLayers ? ctx2d(doc.composite()).getImageData(0, 0, doc.width, doc.height) : doc.layer ? layerPixels(doc.layer) : null
+  }
+
+  /** Quick Selection's reading of the pixels (colours, surroundings), kept while they stay the same. */
+  let quickAnalysis: { key: string; analysis: QuickAnalysis } | null = null
+
+  function quickKey(): string {
+    if (!doc) return ''
+    const one = (l: Layer): string =>
+      `${l.id}.${l.version}.${l.visible ? 1 : 0}.${l.opacity}.${l.blend}.${l.x}.${l.y}.${JSON.stringify(l.filterParams)}.${l.gradientValue ? JSON.stringify(l.gradientValue) : ''}` +
+      (l.kind === 'group' ? `[${l.children.map(one).join()}]` : '')
+    const what = wandAllLayers ? `all:${doc.layers.map(one).join()}` : doc.layer ? one(doc.layer) : ''
+    return what && `${doc.width}x${doc.height}:${what}`
+  }
+
+  function quickSource(): QuickAnalysis | null {
+    const key = quickKey()
+    if (!key) return null
+    if (quickAnalysis?.key === key) return quickAnalysis.analysis
+    const src = selectionSource()
+    if (!src) return null
+    quickAnalysis = { key, analysis: new QuickAnalysis(src) }
+    return quickAnalysis.analysis
+  }
+
+  /** Reads the picture while the tool is being picked, so the first stroke starts at once. */
+  function warmQuickSelect(): void {
+    window.setTimeout(() => {
+      if (tool !== 'quickSelect' || gesture) return
+      const a = quickSource()
+      a?.surroundings(Math.max(2, Math.min(24, Math.round(options.size / 4))))
+    }, 50)
   }
 
   function closeMagnetic(): void {
@@ -3167,6 +3494,7 @@
     if (polygon && next !== 'polygon') polygon = null
     if (magnetic && next !== 'magnetic') magnetic = null
     if (next !== 'quickSelect') quick = null
+    else if (tool !== 'quickSelect') warmQuickSelect()
     if (cropRect && next !== 'crop') cropRect = null
     tool = next
     requestRender()
@@ -3377,10 +3705,29 @@
 
   $effect(() => {
     if (!screen) return
-    renderer = new Renderer(screen, runEffect, requestRender)
+    const r = new Renderer(screen, runEffect, requestRender)
+    renderer = r
     const ro = new ResizeObserver(() => requestRender())
     ro.observe(screen)
-    return () => ro.disconnect()
+    // The GPU process restarted (out of video memory or a driver reset): every
+    // accelerated canvas came back empty. Kept pictures are dropped so the
+    // view is rebuilt from the layers instead of showing blanks.
+    const lost = (): void => {
+      r.cache.clear()
+      clearScratch()
+    }
+    const restored = (): void => {
+      lost()
+      toast(t('editor.gpuReset'))
+      requestRender()
+    }
+    screen.addEventListener('contextlost', lost)
+    screen.addEventListener('contextrestored', restored)
+    return () => {
+      ro.disconnect()
+      screen?.removeEventListener('contextlost', lost)
+      screen?.removeEventListener('contextrestored', restored)
+    }
   })
 
   $effect(() => {

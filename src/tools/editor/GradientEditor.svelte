@@ -338,9 +338,8 @@
     </div>
   </div>
   <div class="stop-fields">
-    <label><span class="label">{t('editor.gradient.position')}</span><input class="field" type="number" min="0" max="100" value={Math.round((selectedColor?.position ?? selectedOpacity?.position ?? 0) * 100)} onchange={(e) => changeStop(selected.lane, selected.index, { position: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /></label>
     {#if selectedOpacity}
-      <label><span class="label">{t('editor.gradient.opacity')}</span><input class="field" type="number" min="0" max="100" value={Math.round(selectedOpacity.alpha * 100)} onchange={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /></label>
+      <label class="slider"><span class="label">{t('editor.gradient.opacity')}</span><input type="range" min="0" max="100" step="1" value={Math.round(selectedOpacity.alpha * 100)} oninput={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /><input class="field" type="number" min="0" max="100" value={Math.round(selectedOpacity.alpha * 100)} onchange={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /></label>
     {/if}
     <button class="btn" type="button" disabled={(selected.lane === 'color' ? value.gradient.colorStops : value.gradient.opacityStops).length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
   </div>
@@ -355,8 +354,11 @@
         else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') changeParams({ angle: (value.params.angle + 1) % 360 })
         else return
         e.preventDefault()
+      }} onwheel={(e) => {
+        e.preventDefault()
+        changeParams({ angle: (value.params.angle - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? 10 : 1) + 360) % 360 })
       }}><span class="needle" style:transform="rotate({value.params.angle}deg)"></span></div><input class="field" type="number" min="0" max="359" value={Math.round(value.params.angle)} onchange={(e) => changeParams({ angle: ((Number(e.currentTarget.value) % 360) + 360) % 360 })} /></label>
-      <label><span class="label">{t('editor.gradient.scale')}</span><input class="field" type="number" min="10" max="1000" value={value.params.scale} onchange={(e) => changeParams({ scale: clamp(Number(e.currentTarget.value), 10, 1000) })} /></label>
+      <label class="slider"><span class="label">{t('editor.gradient.scale')}</span><input type="range" min="10" max="1000" step="1" value={value.params.scale} oninput={(e) => changeParams({ scale: clamp(Number(e.currentTarget.value), 10, 1000) })} /><input class="field" type="number" min="10" max="1000" value={value.params.scale} onchange={(e) => changeParams({ scale: clamp(Number(e.currentTarget.value), 10, 1000) })} /></label>
       <label><span class="label">{t('editor.gradient.reverse')}</span><input type="checkbox" checked={value.params.reverse} onchange={(e) => changeParams({ reverse: e.currentTarget.checked })} /></label>
     </div>
   {:else}
@@ -388,6 +390,8 @@
   .stop-fields, .fill-fields { display: flex; flex-wrap: wrap; gap: var(--grid-gap); align-items: center; }
   label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--grid-gap); min-width: 0; }
   .field { width: calc(var(--group-header-h) * 2); }
+  .slider { flex: 1 1 calc(var(--group-header-h) * 8); flex-wrap: nowrap; }
+  .slider input[type='range'] { flex: 1; min-width: calc(var(--group-header-h) * 3); }
   .dial { position: relative; width: calc(var(--group-header-h) * 2); height: calc(var(--group-header-h) * 2); border-radius: var(--r-pill); cursor: crosshair; touch-action: none; }
   .needle { position: absolute; inset: 50% auto auto 50%; width: calc(var(--group-header-h) * 0.8); height: var(--bevel); transform-origin: left center; background: var(--hazard); pointer-events: none; }
   .map-reverse { align-self: flex-start; }
