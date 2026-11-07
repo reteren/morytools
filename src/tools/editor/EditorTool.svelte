@@ -108,8 +108,6 @@
   /** A step not made by a tool (a menu command, a layer change). */
   const HISTORY_STEP_ICON = 'M5 4h10l4 4v12H5zM15 4v4h4M8 12h8M8 16h6'
   /** » folds the History column to the right, « opens it again. */
-  const FOLD_ICON = 'M6 6l6 6-6 6M12 6l6 6-6 6'
-  const UNFOLD_ICON = 'M18 6l-6 6 6 6M12 6l-6 6 6 6'
   /** The same icon as the pointer while picking: white on a dark edge, hot spot at the tip. */
   const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linejoin='round'><path d='${EYEDROPPER}' stroke='#000' stroke-width='3.4'/><path d='${EYEDROPPER}' stroke='#fff' stroke-width='1.6'/></svg>`,
@@ -4204,35 +4202,39 @@
       </div>
     {/if}
     {#if doc}
-      <!-- History: top right of the canvas, folds to a tab at the right edge -->
-    <section class="history-dock" class:folded={!historyOpen} aria-label={t('editor.history.title')}>
-      {#if historyOpen}
-        <div class="history-head plate">
-          <h3 class="stamp">{t('editor.history.title')}</h3>
-          <button class="btn fold-btn" title={t('editor.history.fold')} aria-label={t('editor.history.fold')} aria-expanded="true" onclick={toggleHistory}>
-            <Icon d={FOLD_ICON} size={14} />
-          </button>
-        </div>
-        <ol class="well history-list">
-          <li>
-            <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
-              <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
-            </button>
-          </li>
-          {#each historyRows as row, i (i)}
+      <!-- History: a thin strip at the right edge of the canvas with an arrow
+           in its middle; a click slides the history out of it (2.6.8, author). -->
+    <section class="history-dock" class:open={historyOpen} aria-label={t('editor.history.title')}>
+      <div class="history-slide" inert={!historyOpen}>
+        <div class="history-panel">
+          <div class="history-head plate">
+            <h3 class="stamp">{t('editor.history.title')}</h3>
+          </div>
+          <ol class="well history-list">
             <li>
-              <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
-                <Icon d={row.icon} size={16} /><span>{row.label}</span>
+              <button class="history-row" aria-current={historyAt === 0 ? 'step' : undefined} onclick={() => goToStep(0)}>
+                <Icon d={HISTORY_STEP_ICON} size={16} /><span>{doc.name}</span>
               </button>
             </li>
-          {/each}
-        </ol>
-      {:else}
-        <button class="btn unfold-btn" title={t('editor.history.title')} aria-label={t('editor.history.title')} aria-expanded="false" onclick={toggleHistory}>
-          <Icon d={UNFOLD_ICON} size={14} />
-          <span class="stamp vertical">{t('editor.history.title')}</span>
-        </button>
-      {/if}
+            {#each historyRows as row, i (i)}
+              <li>
+                <button class="history-row" class:undone={i + 1 > historyAt} aria-current={historyAt === i + 1 ? 'step' : undefined} onclick={() => goToStep(i + 1)}>
+                  <Icon d={row.icon} size={16} /><span>{row.label}</span>
+                </button>
+              </li>
+            {/each}
+          </ol>
+        </div>
+      </div>
+      <button
+        class="history-strip"
+        title={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
+        aria-label={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
+        aria-expanded={historyOpen}
+        onclick={toggleHistory}
+      >
+        <span class="strip-arrow" aria-hidden="true"></span>
+      </button>
     </section>
     {/if}
     {#if busy}
@@ -4852,67 +4854,87 @@
     flex: none;
   }
 
-  /* History: top right of the canvas, beside the vertical strip, as in Photoshop. */
+  /* History (2.6.8, author): a thin strip down the right edge of the
+     canvas, an arrow in its middle; the panel slides out of it to the left
+     and back in. */
   .history-dock {
     position: absolute;
-    top: 8px;
-    right: 22px;
+    top: 0;
+    right: 14px;
+    bottom: 0;
     z-index: 7;
+    display: flex;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+
+  .history-slide {
+    width: 0;
+    height: 40%;
+    min-height: 160px;
+    margin-top: 8px;
+    overflow: hidden;
+    pointer-events: auto;
+    transition: width var(--dur-slow) var(--ease-out);
+  }
+
+  .history-dock.open .history-slide {
+    width: 224px;
+  }
+
+  /* Fixed width inside the sliding box, so rows do not rewrap while it moves. */
+  .history-panel {
     display: flex;
     flex-direction: column;
     width: 220px;
-    height: 40%;
-    min-height: 160px;
+    height: 100%;
+    box-sizing: border-box;
     border: 2px solid var(--steel-0);
     box-shadow: var(--shadow-3);
   }
 
-  /* Folded: a tab at the right edge with a lit arrow, so it is easy to find. */
-  .history-dock.folded {
-    width: auto;
-    height: auto;
-    min-height: 0;
+  .history-strip {
+    position: relative;
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    width: 12px;
+    padding: 0;
+    border: 0;
+    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+    box-shadow: var(--raised);
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .history-strip:hover {
+    filter: brightness(1.12);
+  }
+
+  /* A lit triangle: points left to pull the history out, right to put it away. */
+  .strip-arrow {
+    width: 0;
+    height: 0;
+    border-block: 5px solid transparent;
+    border-inline-end: 6px solid var(--hazard);
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--hazard) 70%, transparent));
+    transition: transform var(--dur-slow) var(--ease-out);
+  }
+
+  .history-dock.open .strip-arrow {
+    transform: scaleX(-1);
   }
 
   .history-head {
     display: flex;
     flex: none;
     align-items: center;
-    justify-content: space-between;
-    padding: 4px 4px 4px 8px;
+    padding: 4px 8px;
     border-bottom: 2px solid var(--steel-0);
   }
 
   .history-head h3 {
     margin: 0;
-  }
-
-  .fold-btn {
-    width: 26px;
-    height: 22px;
-    padding: 0;
-    color: var(--hazard);
-  }
-
-  .unfold-btn {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    width: 30px;
-    height: auto;
-    padding: 8px 0;
-    color: var(--ink-plate);
-  }
-
-  .unfold-btn :global(svg) {
-    color: var(--hazard);
-    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--hazard) 60%, transparent));
-  }
-
-  .vertical {
-    writing-mode: vertical-rl;
-    letter-spacing: 0.12em;
   }
 
   .history-list {
