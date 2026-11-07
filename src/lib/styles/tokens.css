@@ -71,6 +71,9 @@
   --tx-thumb-h-r: url('../../assets/foundry/thumb-h-r.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
+  --tx-hazard: url('../../assets/foundry/hazard.png');
+  --tx-grille: url('../../assets/foundry/grille.png');
+  --tx-noise: url('../../assets/foundry/noise.png');
   /* The Editor's keys: square yellow LEDs with a domed face, 2 px per
      texel, seven yellows (2.6.2, tools/gen_textures.py led_key). A square
      one for the tools and a wide one for the layer keys, each lit three

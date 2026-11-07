@@ -237,7 +237,9 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
       for (let x = sx0; x < sx1; x++) {
         const dx = Math.max(r.x0 - x, x - r.x1, 0)
         const dy = Math.max(r.y0 - y, y - r.y1, 0)
-        if (dx === 0 && dy === 0) continue // under the control
+        // Under the control too: a control with see-through parts (a slider
+        // is a thin track in a taller box) must not leave a clean hole in
+        // the rust round it (2.6.4, author).
         const wander = 1 + 0.35 * noise(x, y, 9, 9, seed + 11) + 0.15 * noise(x, y, 3, 3, seed + 12)
         const d = Math.hypot(dx, dy) * wander
         // Soft: whole stretches thinner or thicker, smoothly.
@@ -288,12 +290,18 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
     }
   }
 
-  // Readable text: whatever lies under a label stays light rot at most.
+  // Readable text: whatever lies under a label stays light rot at most,
+  // eased in over a few texels round it; a hard cut drew a pale box round
+  // the label (2.6.4, author: "a semi-transparent square near some items").
+  const feather = 5
   for (const r of layout.clean) {
-    for (let y = Math.max(0, Math.floor(r.y0) - 1); y < Math.min(h, Math.ceil(r.y1) + 1); y++) {
-      for (let x = Math.max(0, Math.floor(r.x0) - 1); x < Math.min(w, Math.ceil(r.x1) + 1); x++) {
+    for (let y = Math.max(0, Math.floor(r.y0) - feather); y < Math.min(h, Math.ceil(r.y1) + feather + 1); y++) {
+      for (let x = Math.max(0, Math.floor(r.x0) - feather); x < Math.min(w, Math.ceil(r.x1) + feather + 1); x++) {
         const i = y * w + x
-        if (c[i]! > 0.3) c[i] = 0.3 + (c[i]! - 0.3) * 0.15
+        if (c[i]! <= 0.3) continue
+        const d = Math.hypot(Math.max(r.x0 - x, x - r.x1, 0), Math.max(r.y0 - y, y - r.y1, 0))
+        const k = smoothstep(1 - d / feather)
+        c[i] = c[i]! * (1 - k) + (0.3 + (c[i]! - 0.3) * 0.15) * k
       }
     }
   }

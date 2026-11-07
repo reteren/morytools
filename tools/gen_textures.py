@@ -1354,13 +1354,14 @@ def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.
     from inside towards the middle, the far slope falling to dark amber. The
     light is snapped to the seven LED_YELLOWS with a little random dither, so
     the steps show as pixel art, 2 px per texel like the rest of the skin.
-    A one-texel near-black socket runs round it. `shift` moves every texel
+    No socket frame round it since 2.6.4. `shift` moves every texel
     up (hover, brighter) or down (the current tool, darker) the ladder."""
     rng = np.random.default_rng(seed)
     ys, xs = np.mgrid[0:height, 0:width].astype(float)
-    inner_w, inner_h = width - 2, height - 2
-    u = (xs - 0.5) / inner_w * 2 - 1
-    v = (ys - 0.5) / inner_h * 2 - 1
+    # The lens runs to the key's edge: no socket frame (2.6.4, author).
+    inner_w, inner_h = width, height
+    u = (xs + 0.5) / inner_w * 2 - 1
+    v = (ys + 0.5) / inner_h * 2 - 1
     r = (np.abs(u) ** 5 + np.abs(v) ** 5) ** 0.2
     # A pillow: curved along both axes, so the light rolls off every side
     # evenly (a squircle cone gave diagonal facets).
@@ -1383,8 +1384,6 @@ def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.
     index = np.round(value * top + rng.uniform(-0.25, 0.25, value.shape)) + shift
     index = np.clip(index, 0, top).astype(int)
     colors = np.array(LED_YELLOWS, dtype=float)[index]
-    socket = (xs == 0) | (ys == 0) | (xs == width - 1) | (ys == height - 1)
-    colors[socket] = np.array(SOOT[0], dtype=float)
     return Image.fromarray(np.round(colors).astype(np.uint8), "RGB")
 
 

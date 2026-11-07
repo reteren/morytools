@@ -3893,7 +3893,8 @@
       clean: '.options .label, .options .hint, .options .muted, .options .check',
       edges: [0.6, 0.85, 1, 0.9],
       edgeReach: 9,
-      reach: 10,
+      reach: 12,
+      soft: 0.7,
       stains: 0.7,
     }}
   >
@@ -4075,7 +4076,7 @@
     {#if !doc}
       <div class="empty">
         <EmptyIntake />
-        <button class="btn" onclick={() => (dialog = 'new')}>{t('editor.menu.new')}</button>
+        <button class="btn primary" onclick={() => (dialog = 'new')}>{t('editor.menu.new')}</button>
       </div>
     {/if}
     <canvas
