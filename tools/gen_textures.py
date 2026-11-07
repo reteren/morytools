@@ -1336,76 +1336,50 @@ def halved(image: Image.Image) -> Image.Image:
 
 
 
-KEY_SIZE = 18  # texels: a 36 px key at 2 px per texel
 
 
-def key_face(seed: int = 6000) -> Image.Image:
-    """The face of a steel key (2.6.0): light brushed steel, L 0.6-0.8 as
-    the light keys of the reference (FOUNDRY-REFERENCE §5), clean in the
-    middle. 64 x 64 texels, tiles both ways, shown at 2 px per texel."""
-    n = 64
-    light = iron_light(n, n, seed, level=0.6, contrast=0.7, sheen_amount=0.12)
-    temp = 0.6 * temperature_map(n, n, seed + 1) - 0.1
-    return to_image(surface(np.zeros((n, n)), light, temp))
+# Seven yellows, dark amber to the hot highlight (2.6.2, author: "6 or 7
+# yellows on a lamp, for a nice transition, in the program's style").
+LED_YELLOWS = [hex_color(h) for h in ("#5a3c06", "#8a5e0b", "#b8850f", "#dca51b", "#f0c02a", "#ffd94e", "#fff3b0")]
 
 
-def key_edge(seed: int, pressed: bool) -> Image.Image:
-    """The rim of a steel key, 18 x 18 texels, nine-sliced at 6 (2.6.0;
-    rustier in 2.6.1, author: "make the keys more rusty").
+def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.Image:
+    """A square yellow LED for the Editor's tool and layer keys (2.6.2).
 
-    Texel 0 is the black outline; texels 1-2 the bevel: lit on the top and
-    left, dark on the bottom and right, swapped when the key is pressed into
-    its socket. Small rust specks sit along the top edge and bloom out of the
-    corners (reference: "small rust spots on top, the middle clean"); the
-    same seed puts them in the same places on the raised and the pressed rim,
-    so a key keeps its rust when it goes down. Transparent inside."""
-    n = KEY_SIZE
+    Square in outline, but its face bulges: a pillow dome,
+    lit from the top left, a tight highlight near that corner, a soft glow
+    from inside towards the middle, the far slope falling to dark amber. The
+    light is snapped to the seven LED_YELLOWS with a little random dither, so
+    the steps show as pixel art, 2 px per texel like the rest of the skin.
+    A one-texel near-black socket runs round it. `shift` moves every texel
+    up (hover, brighter) or down (the current tool, darker) the ladder."""
     rng = np.random.default_rng(seed)
-    ys, xs = np.mgrid[0:n, 0:n].astype(float)
-    d_t, d_l, d_b, d_r = ys, xs, n - 1 - ys, n - 1 - xs
-    depth = np.minimum.reduce([d_t, d_l, d_b, d_r])
-    side = np.argmin(np.stack([d_t, d_l, d_b, d_r]), axis=0)
-    lit = np.isin(side, (0, 1))
-    if pressed:
-        lit = ~lit
-    level = np.where(depth == 1, np.where(lit, 0.95, 0.22), np.where(lit, 0.82, 0.4))
-    level = level + 0.04 * noise(n, n, 4, seed + 1, 1) + rng.uniform(-0.03, 0.03, (n, n))
-    temp = np.clip(0.6 * noise(n, n, 9, seed + 2), -1, 1)
-
-    # Rust: a bloom out of every corner, specks and runs from the top edge,
-    # rot creeping along the bottom; all within 6 texels of the rim, the
-    # middle of the face stays clean for the engraving.
-    c = np.zeros((n, n))
-    wander = 1 + 0.4 * noise(n, n, 3, seed + 4) + 0.2 * noise(n, n, 1.5, seed + 5)
-    for cx, cy in ((0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)):
-        reach = rng.uniform(3.8, 6.8)
-        t = np.clip(1 - np.hypot(xs - cx, ys - cy) * wander / reach, 0, 1)
-        c = np.maximum(c, rng.uniform(0.75, 1.0) * t ** 0.9)
-    specks = (ys <= 5) & (rng.uniform(0, 1, (n, n)) < 0.24 * (1 - ys / 6))
-    c = np.where(specks, np.maximum(c, rng.uniform(0.45, 0.9, (n, n))), c)
-    for _ in range(rng.integers(2, 5)):
-        x = int(rng.integers(3, n - 3))
-        length = int(rng.integers(3, 6))
-        for step in range(length):
-            c[1 + step, x] = max(c[1 + step, x], 0.85 - 0.45 * step / length)
-    bottom = (d_b <= 4) & (d_b >= 1)
-    c = np.where(bottom, np.maximum(c, (0.34 + 0.2 * noise(n, n, 3, seed + 9)) * (1 - d_b / 6)), c)
-    side_rot = ((d_l <= 3) | (d_r <= 3)) & (depth >= 1)
-    c = np.where(side_rot, np.maximum(c, 0.22 + 0.22 * noise(n, n, 2.5, seed + 10)), c)
-    c = np.clip(c + 0.08 * grain((n, n), seed + 7), 0, 1)
-    c[depth > 5] = 0
-
-    rust = c > 0.3
-    ring = (depth >= 1) & (depth <= 2)
-    light = np.where(rust, 0.4 + 0.1 * grain((n, n), seed + 8), level)
-    colors = surface(np.where(rust, c, 0.0), np.clip(light, 0, 1), temp)
-    alpha = np.zeros((n, n))
-    alpha[ring] = 1.0
-    alpha[(depth >= 3) & rust] = 1.0
-    outline = depth == 0
-    colors[outline] = np.array(SOOT[0], dtype=float)
-    alpha[outline] = 1.0
-    return to_image(colors, alpha)
+    ys, xs = np.mgrid[0:height, 0:width].astype(float)
+    inner_w, inner_h = width - 2, height - 2
+    u = (xs - 0.5) / inner_w * 2 - 1
+    v = (ys - 0.5) / inner_h * 2 - 1
+    r = (np.abs(u) ** 5 + np.abs(v) ** 5) ** 0.2
+    # A pillow: curved along both axes, so the light rolls off every side
+    # evenly (a squircle cone gave diagonal facets).
+    dome = np.sqrt(np.clip(1 - u ** 2, 0, 1) * np.clip(1 - v ** 2, 0, 1))
+    dv, du = np.gradient(dome, 2 / inner_h, 2 / inner_w)
+    bulge = 0.6
+    normal = np.stack([-du * bulge, -dv * bulge, np.ones_like(dome)], -1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    light = np.array([-0.5, -0.62, 0.6])
+    light /= np.linalg.norm(light)
+    half = light + np.array([0, 0, 1.0])
+    half /= np.linalg.norm(half)
+    diffuse = np.clip(normal @ light, 0, 1)
+    specular = np.clip(normal @ half, 0, 1) ** 22
+    glow = np.clip(1 - r, 0, 1) ** 1.5
+    value = 0.1 + 0.55 * diffuse + 0.3 * glow + 0.9 * specular
+    index = np.round(value * 6 + rng.uniform(-0.3, 0.3, value.shape)) + shift
+    index = np.clip(index, 0, 6).astype(int)
+    colors = np.array(LED_YELLOWS, dtype=float)[index]
+    socket = (xs == 0) | (ys == 0) | (xs == width - 1) | (ys == height - 1)
+    colors[socket] = np.array(SOOT[0], dtype=float)
+    return Image.fromarray(np.round(colors).astype(np.uint8), "RGB")
 
 
 def scroll_thumb(seed: int = 4950) -> dict[str, Image.Image]:
@@ -1483,11 +1457,10 @@ def main() -> None:
         "frame-top.png": frame_top(),
         # The scrollbar slider, a short round bar (2.2.9).
         **scroll_thumb(),
-        # The Editor's steel keys: a face that tiles and raised / pressed rims
-        # in four rusts (2.6.0).
-        "key-face.png": key_face(),
-        **{f"key-edge-{k}.png": key_edge(6100 + 23 * k, False) for k in range(1, 5)},
-        **{f"key-edge-in-{k}.png": key_edge(6100 + 23 * k, True) for k in range(1, 5)},
+        # The Editor's keys: square yellow LEDs with a domed face (2.6.2);
+        # the tool key, and the wider layer key, each lit three ways.
+        **{f"led{suffix}.png": led_key(18, 18, shift) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
+        **{f"led-wide{suffix}.png": led_key(26, 15, shift, 6401) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).

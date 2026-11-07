@@ -71,18 +71,16 @@
   --tx-thumb-h-r: url('../../assets/foundry/thumb-h-r.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
-  /* The Editor's steel keys (2.6.0, tools/gen_textures.py key_face /
-     key_edge): a light brushed face that tiles, and rims nine-sliced at 6
-     texels, raised and pressed, in four rusts. */
-  --tx-key-face: url('../../assets/foundry/key-face.png');
-  --tx-key-edge-1: url('../../assets/foundry/key-edge-1.png');
-  --tx-key-edge-2: url('../../assets/foundry/key-edge-2.png');
-  --tx-key-edge-3: url('../../assets/foundry/key-edge-3.png');
-  --tx-key-edge-4: url('../../assets/foundry/key-edge-4.png');
-  --tx-key-edge-in-1: url('../../assets/foundry/key-edge-in-1.png');
-  --tx-key-edge-in-2: url('../../assets/foundry/key-edge-in-2.png');
-  --tx-key-edge-in-3: url('../../assets/foundry/key-edge-in-3.png');
-  --tx-key-edge-in-4: url('../../assets/foundry/key-edge-in-4.png');
+  /* The Editor's keys: square yellow LEDs with a domed face, 2 px per
+     texel, seven yellows (2.6.2, tools/gen_textures.py led_key). A square
+     one for the tools and a wide one for the layer keys, each lit three
+     ways: resting, under the pointer, pressed / current. */
+  --tx-led: url('../../assets/foundry/led.png');
+  --tx-led-hover: url('../../assets/foundry/led-hover.png');
+  --tx-led-down: url('../../assets/foundry/led-down.png');
+  --tx-led-wide: url('../../assets/foundry/led-wide.png');
+  --tx-led-wide-hover: url('../../assets/foundry/led-wide-hover.png');
+  --tx-led-wide-down: url('../../assets/foundry/led-wide-down.png');
 
   /* ---- structure ------------------------------------------------------ */
   --beam: 10px; /* girder between zones */

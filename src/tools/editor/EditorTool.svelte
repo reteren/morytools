@@ -4023,12 +4023,12 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
-    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [1, 1, 1, 1], edgeReach: 6, reach: 7, halo: 1, stains: 1.7, drips: 0.16 }}
+    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06 }}
   >
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
       <button
-        class="tool-btn steel-key"
+        class="tool-btn led-key"
         class:grouped={g.items.length > 1}
         aria-pressed={itemActive(it)}
         aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
@@ -4517,8 +4517,8 @@
     overflow-y: auto;
   }
 
-  /* Tool keys are steel keys (2.6.0, `.steel-key` in global.css): the
-     current tool is the one pressed in with its engraving lit. */
+  /* Tool keys are LED keys (2.6.2, `.led-key` in global.css): the current
+     tool is the lamp two yellows down, pressed in. */
   .tool-btn {
     flex: none;
     width: 36px;

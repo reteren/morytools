@@ -469,98 +469,66 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
-/* A steel key (2.6.0): the light keys of the reference (FOUNDRY-REFERENCE
-   §5) drawn at 2 px per texel like the rest of the skin. Light brushed
-   steel, a black outline, a hard bevel, rust specks along its top and in
-   its corners; the icon is engraved: dark, with a lit lower lip.
-
-   It stands out from the dark column only as metal does. The one accent is
-   the switch that is on (aria-pressed): the key is pressed into its socket,
-   its face falls dark and the engraving glows yellow from behind, a
-   backlit switch. Under the pointer the engraving warms a little; held
-   down the key goes into the socket. Neighbours get different rust. */
-.steel-key {
-  --edge: var(--tx-key-edge-1);
-  --edge-in: var(--tx-key-edge-in-1);
+/* An LED key (2.6.2, author: "small square yellow LED lamps, not rounded at
+   the edges but convex, six or seven yellows"): the face is a pixel-art
+   pillow lit from the top left (led.png), the tool's icon sits on it in dark
+   ink with a lit lower lip. Under the pointer the lamp steps one yellow up
+   (led-hover.png); held down, and for the switch that is on (aria-pressed),
+   two steps down (led-down.png) with the icon pressed in a pixel. Add
+   `.wide` for a wide key (the layer keys). */
+.led-key {
+  --led: var(--tx-led);
+  --led-hover: var(--tx-led-hover);
+  --led-down: var(--tx-led-down);
   position: relative;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  background: var(--tx-key-face) var(--face-at, 0 0) / 128px 128px var(--steel-4);
-  color: #1c1a17;
+  background: var(--led) 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  color: #2a1d06;
   font: inherit;
   cursor: default;
 }
 
-.steel-key:nth-of-type(4n + 2) {
-  --edge: var(--tx-key-edge-2);
-  --edge-in: var(--tx-key-edge-in-2);
-  --face-at: -40px -18px;
+.led-key.wide {
+  --led: var(--tx-led-wide);
+  --led-hover: var(--tx-led-wide-hover);
+  --led-down: var(--tx-led-wide-down);
 }
 
-.steel-key:nth-of-type(4n + 3) {
-  --edge: var(--tx-key-edge-3);
-  --edge-in: var(--tx-key-edge-in-3);
-  --face-at: -86px -60px;
-}
-
-.steel-key:nth-of-type(4n + 4) {
-  --edge: var(--tx-key-edge-4);
-  --edge-in: var(--tx-key-edge-in-4);
-  --face-at: -12px -94px;
-}
-
-.steel-key::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 12px solid transparent;
-  border-image: var(--edge) 6 / 12px stretch;
-  image-rendering: pixelated;
-  pointer-events: none;
-}
-
-.steel-key svg {
+.led-key svg {
   position: relative;
-  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.4));
-  transition: color var(--dur-fast) var(--ease-out);
+  filter: drop-shadow(0 1px 0 rgb(255 240 170 / 0.55));
 }
 
-.steel-key:hover:not(:disabled) {
-  color: color-mix(in srgb, var(--hot) 45%, #1c1a17);
+.led-key:hover:not(:disabled) {
+  background-image: var(--led-hover);
 }
 
-.steel-key:active:not(:disabled)::before,
-.steel-key[aria-pressed='true']::before {
-  border-image-source: var(--edge-in);
+.led-key:active:not(:disabled),
+.led-key[aria-pressed='true'] {
+  background-image: var(--led-down);
 }
 
-.steel-key:active:not(:disabled) svg,
-.steel-key[aria-pressed='true'] svg {
+.led-key:active:not(:disabled) svg,
+.led-key[aria-pressed='true'] svg {
   transform: translate(1px, 1px);
+  filter: drop-shadow(0 1px 0 rgb(255 225 120 / 0.35));
 }
 
-.steel-key[aria-pressed='true'] {
-  background: var(--tx-well) var(--face-at, 0 0) / 128px 128px var(--well-0);
-  color: var(--hazard);
+.led-key[aria-pressed='true']:hover {
+  background-image: var(--led);
 }
 
-.steel-key[aria-pressed='true'] svg {
-  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--hazard) 85%, transparent)) drop-shadow(0 0 5px color-mix(in srgb, var(--hot) 45%, transparent));
-}
-
-.steel-key[aria-pressed='true']:hover {
-  color: #ffd84a;
-}
-
-.steel-key:focus-visible {
-  outline: 2px solid var(--hazard);
+.led-key:focus-visible {
+  outline: 2px solid var(--lcd-text);
   outline-offset: 1px;
 }
 
-.steel-key:disabled {
-  color: var(--steel-2);
+.led-key:disabled {
+  filter: saturate(0.3) brightness(0.7);
 }
 
 .plate-item {

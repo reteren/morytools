@@ -37,6 +37,10 @@ export interface RustOptions {
   stains?: number
   /** Runs per texel of rust edge (0 = none). */
   drips?: number
+  /** 0..1: rust that spreads wide and fades smoothly instead of gathering
+   *  in tight blooms; how thick it gets wanders from place to place, and the
+   *  grain is gentler (2.6.2, the Editor's tool column). */
+  soft?: number
   /** Text that must stay readable: rust under it stays light (selector). */
   clean?: string
   /** Containers whose contents are not part of the plate (open menus). */
@@ -171,6 +175,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
   const edges = o.edges ?? [0, 0, 0, 0]
   const reach = o.reach ?? 9
   const haloAmount = o.halo ?? 0.92
+  const soft = o.soft ?? 0
   const edgeReach = o.edgeReach ?? 10
   const stains = o.stains ?? 0.5
   const acc = new Float32Array(w * h)
@@ -235,13 +240,15 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
         if (dx === 0 && dy === 0) continue // under the control
         const wander = 1 + 0.35 * noise(x, y, 9, 9, seed + 11) + 0.15 * noise(x, y, 3, 3, seed + 12)
         const d = Math.hypot(dx, dy) * wander
-        const clump = 0.8 + 0.3 * noise(x, y, 7, 7, seed + 13)
+        // Soft: whole stretches thinner or thicker, smoothly.
+        const vary = 1 - 0.4 * soft * (0.5 + 0.5 * noise(x, y, 22, 26, seed + 40))
+        const clump = (0.8 + 0.3 * noise(x, y, 7, 7, seed + 13) * (1 - 0.6 * soft)) * vary
         // Along a side: a thin seam of rot; out of each corner: a bloom.
-        let part = Math.max(0, 1 - d / reach) ** 1.4 * clump * haloAmount * 1.05
+        let part = Math.max(0, 1 - d / reach) ** (1.4 - 0.5 * soft) * clump * haloAmount * 1.05
         const cx = x < (r.x0 + r.x1) / 2 ? r.x0 : r.x1
         const cy = y < (r.y0 + r.y1) / 2 ? r.y0 : r.y1
         const dc = Math.hypot(x - cx, y - cy) * wander
-        part = Math.max(part, haloAmount * 1.25 * clump * Math.max(0, 1 - dc / (reach * 1.3)) ** 1.1)
+        part = Math.max(part, haloAmount * (1.25 - 0.3 * soft) * clump * Math.max(0, 1 - dc / (reach * 1.3)) ** 1.1)
         add(x, y, part)
       }
     }
@@ -294,14 +301,14 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
 }
 
 /** Paints a field into RGBA texels: rust where corroded, clear elsewhere. */
-export function paint(c: Float32Array, w: number, h: number, seed: number, threshold = 0.24): ImageData {
+export function paint(c: Float32Array, w: number, h: number, seed: number, threshold = 0.24, grainAmount = 1): ImageData {
   const img = new ImageData(w, h)
   const px = img.data
   const color = [0, 0, 0]
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = y * w + x
-      const g = grain(x, y, seed + 5)
+      const g = grain(x, y, seed + 5) * grainAmount
       const c0 = c[i]!
       // As home_field: grain in the corrosion itself, a clumpy mottle where
       // the rust is thicker (2.5.7, author: "4x the shades, as rusty as the
@@ -385,7 +392,7 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
     canvas.style.width = `${w * TEXEL}px`
     canvas.style.height = `${h * TEXEL}px`
     const c = corrosion(layout, options)
-    canvas.getContext('2d')!.putImageData(paint(c, w, h, options.seed), 0, 0)
+    canvas.getContext('2d')!.putImageData(paint(c, w, h, options.seed, 0.24, 1 - 0.55 * (options.soft ?? 0)), 0, 0)
   }
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(draw)
