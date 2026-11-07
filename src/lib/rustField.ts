@@ -1,0 +1,417 @@
+/**
+ * Rust that grows from what is bolted onto a plate (2.5.6, author: "rust is
+ * heavier near the buttons, gathers at their corners and at the corners of
+ * the frame, and spreads thinner over the rest").
+ *
+ * The baked textures (tools/gen_textures.py) cannot know where a tool puts
+ * its buttons, and the Editor's option bar changes with every tool, so this
+ * paints the rust at run time from the real layout, with the same recipe as
+ * `home_field()`: corrosion is a smooth maximum of halos round every control
+ * (heavier at their corners), crust along the plate's edges (heavier in its
+ * corners) and the sheet's own sparse stains; runs drip down from the
+ * thicker rust. Colour comes from the author's runs (`surface()` in
+ * gen_textures.py, ported below), 1 texel = 2 px, grain per texel, and the
+ * border between iron and rust is ragged (random threshold per texel).
+ *
+ * Only rust is drawn: where the corrosion is low the canvas is transparent
+ * and the plate's own steel shows, so the brushed iron stays the baked one.
+ *
+ * Use: `<header class="plate" use:rustField={{ seed, targets: '.btn' }}>`.
+ * The host gets `isolation: isolate`; the canvas sits under its content.
+ */
+
+export interface RustOptions {
+  /** Same seed, same stains: a plate keeps its look between visits. */
+  seed: number
+  /** Controls the rust gathers round (selector, searched inside the host). */
+  targets?: string
+  /** Crust along the host's edges, 0..1: top, right, bottom, left. */
+  edges?: [number, number, number, number]
+  /** How far a control's halo reaches, texels. */
+  reach?: number
+  /** How strong a control's halo is, 0..1. */
+  halo?: number
+  /** How far the edge crust reaches, texels. */
+  edgeReach?: number
+  /** Stains on the open sheet, 0..1. */
+  stains?: number
+  /** Runs per texel of rust edge (0 = none). */
+  drips?: number
+  /** Text that must stay readable: rust under it stays light (selector). */
+  clean?: string
+  /** Containers whose contents are not part of the plate (open menus). */
+  ignore?: string
+}
+
+const TEXEL = 2
+const K = 14 // smooth maximum sharpness, as home_field
+
+// ---- noise ---------------------------------------------------------------
+
+function hash(x: number, y: number, seed: number): number {
+  let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967295
+}
+
+/** Value noise in -1..1 over host texels, cell size cx × cy. */
+function noise(x: number, y: number, cx: number, cy: number, seed: number): number {
+  const sx = x / cx
+  const sy = y / cy
+  const ix = Math.floor(sx)
+  const iy = Math.floor(sy)
+  let fx = sx - ix
+  let fy = sy - iy
+  fx = fx * fx * (3 - 2 * fx)
+  fy = fy * fy * (3 - 2 * fy)
+  const a = hash(ix, iy, seed)
+  const b = hash(ix + 1, iy, seed)
+  const c = hash(ix, iy + 1, seed)
+  const d = hash(ix + 1, iy + 1, seed)
+  return ((a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) * 2 - 1
+}
+
+/** Texel-scale mottle, about -1..1 (gen_textures.py grain()). */
+function grain(x: number, y: number, seed: number): number {
+  return 0.55 * noise(x, y, 3, 3, seed) + 0.25 * noise(x, y, 1.5, 1.5, seed + 1) + 0.9 * (hash(x, y, seed + 2) - 0.5)
+}
+
+function smoothstep(t: number): number {
+  const v = t < 0 ? 0 : t > 1 ? 1 : t
+  return v * v * (3 - 2 * v)
+}
+
+// ---- colour: the author's runs (gen_textures.py, 2026-11-03) -------------
+
+type Run = number[][]
+
+function run(hexes: string[]): Run {
+  const rgb = hexes.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)))
+  const luma = (c: number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!
+  return rgb.sort((a, b) => luma(a) - luma(b))
+}
+
+const IRON_COLD = run(['#5f595d', '#666867', '#6d6f6a', '#86888a', '#989da0', '#a6a6a4', '#bfbdc0', '#c4c4c4', '#d1d0cf'])
+const IRON_WARM = run(['#605d56', '#64615c', '#696562', '#6b6b6a', '#7d7772', '#8f8f8d', '#b7b7b7', '#c7c5c4', '#d1d0cf'])
+const ROT_COLD = run(['#5f4e44', '#716664', '#72655d', '#756b6a', '#897b72', '#92756d', '#95897d'])
+const ROT_WARM = run(['#584c40', '#767062', '#857a68', '#8b7f6f', '#8c8074', '#95897d'])
+const MID_COLD = run(['#563c2f', '#644435', '#795d52', '#7c5f51'])
+const MID_WARM = run(['#503721', '#563927', '#655234', '#71604e', '#785d4c'])
+const DARK = run(['#290200', '#2b0e0a', '#321915', '#34110b', '#461c10', '#4c2111', '#51271b'])
+const ROT_AT = 0.4
+const RUST_AT = 0.72
+const CRUST_SOFTEN = 0.6
+
+function along(colors: Run, t: number, out: number[]): number[] {
+  const v = Math.min(1, Math.max(0, t)) * (colors.length - 1)
+  const i = Math.min(colors.length - 2, Math.floor(v))
+  const f = v - i
+  for (let k = 0; k < 3; k++) out[k] = colors[i]![k]! * (1 - f) + colors[i + 1]![k]! * f
+  return out
+}
+
+const ta = [0, 0, 0]
+const tb = [0, 0, 0]
+
+function warmCold(cold: Run, warm: Run, light: number, temperature: number, out: number[]): number[] {
+  const w = (Math.min(1, Math.max(-1, temperature)) + 1) / 2
+  along(cold, light, ta)
+  along(warm, light, tb)
+  for (let k = 0; k < 3; k++) out[k] = ta[k]! * (1 - w) + tb[k]! * w
+  return out
+}
+
+const iron = [0, 0, 0]
+const rot = [0, 0, 0]
+const mid = [0, 0, 0]
+const dark = [0, 0, 0]
+const soft = [0, 0, 0]
+
+/** Colour of a texel: corrosion c (0 iron .. 1 crust), lightness, temperature. */
+function surface(c: number, light: number, temperature: number, out: number[]): number[] {
+  warmCold(IRON_COLD, IRON_WARM, light, temperature + 0.6 * smoothstep(c / ROT_AT), iron)
+  const rl = 0.5 + (light - 0.5) * 0.65
+  warmCold(ROT_COLD, ROT_WARM, rl, temperature, rot)
+  warmCold(MID_COLD, MID_WARM, rl, temperature, mid)
+  along(DARK, rl, dark)
+  warmCold(MID_COLD, MID_WARM, rl * 0.5, temperature, soft)
+  const a = smoothstep(c / ROT_AT)
+  const b = smoothstep((c - ROT_AT) / (RUST_AT - ROT_AT))
+  const d = smoothstep((c - RUST_AT) / (1 - RUST_AT))
+  for (let k = 0; k < 3; k++) {
+    const crust = dark[k]! * (1 - CRUST_SOFTEN) + soft[k]! * CRUST_SOFTEN
+    let v = iron[k]! * (1 - a) + rot[k]! * a
+    v = v * (1 - b) + mid[k]! * b
+    out[k] = v * (1 - d) + crust * d
+  }
+  return out
+}
+
+// ---- the field -----------------------------------------------------------
+
+export interface Box {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export interface Layout {
+  width: number // texels
+  height: number
+  targets: Box[] // texels, host coordinates
+  clean: Box[]
+}
+
+/** Corrosion 0..1 per texel for one layout. */
+export function corrosion(layout: Layout, o: RustOptions): Float32Array {
+  const { width: w, height: h } = layout
+  const seed = o.seed
+  const edges = o.edges ?? [0, 0, 0, 0]
+  const reach = o.reach ?? 9
+  const haloAmount = o.halo ?? 0.92
+  const edgeReach = o.edgeReach ?? 10
+  const stains = o.stains ?? 0.5
+  const acc = new Float32Array(w * h)
+
+  // The open sheet: sparse stains, a few of them thick (author: "stains and
+  // drips so the iron does not look monotonous").
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Round stains of a few sizes, most of the sheet clean between them.
+      const cover = 0.55 * noise(x, y, 19, 17, seed + 1) + 0.32 * noise(x, y, 9, 8, seed + 2) + 0.18 * noise(x, y, 3.5, 3.5, seed + 3)
+      const zones = noise(x, y, 120, 120, seed + 21)
+      const s = Math.max(0, (cover + 0.15 * zones - 0.44 + 0.2 * stains) / 0.45) * (0.35 + 0.7 * stains)
+      acc[y * w + x] = Math.exp(K * Math.min(1, s))
+    }
+  }
+
+  const add = (x: number, y: number, part: number) => {
+    if (part > 0) acc[y * w + x]! += Math.exp(K * Math.min(1, part)) - 1
+  }
+
+  // The frame: crust along each edge, heavier in the corners.
+  if (edges.some((e) => e > 0)) {
+    const corner = edgeReach * 1.9
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const wander = 1 + 0.45 * noise(x, y, 14, 14, seed + 9) + 0.2 * noise(x, y, 4, 4, seed + 10)
+        const ds = [y, w - 1 - x, h - 1 - y, x]
+        let part = 0
+        for (let i = 0; i < 4; i++) {
+          if (!edges[i]) continue
+          const t = 1 - (ds[i]! * wander) / edgeReach
+          if (t > 0) part = Math.max(part, 0.85 * edges[i]! * t ** 1.8)
+        }
+        // Corners: where two crusts meet, a round bloom twice as deep.
+        for (const [cx, cy, a, b] of [
+          [0, 0, 3, 0],
+          [w - 1, 0, 0, 1],
+          [w - 1, h - 1, 1, 2],
+          [0, h - 1, 2, 3],
+        ] as const) {
+          const e = Math.min(edges[a]!, edges[b]!) || Math.max(edges[a]!, edges[b]!) * 0.5
+          if (!e) continue
+          const t = 1 - (Math.hypot(x - cx, y - cy) * wander) / corner
+          if (t > 0) part = Math.max(part, e * Math.min(1, 1.2 * t ** 1.1))
+        }
+        add(x, y, part)
+      }
+    }
+  }
+
+  // Halos round the controls, a bloom at each of their corners.
+  for (const r of layout.targets) {
+    const pad = Math.ceil(reach * 1.8)
+    const sx0 = Math.max(0, Math.floor(r.x0) - pad)
+    const sy0 = Math.max(0, Math.floor(r.y0) - pad)
+    const sx1 = Math.min(w, Math.ceil(r.x1) + pad)
+    const sy1 = Math.min(h, Math.ceil(r.y1) + pad)
+    for (let y = sy0; y < sy1; y++) {
+      for (let x = sx0; x < sx1; x++) {
+        const dx = Math.max(r.x0 - x, x - r.x1, 0)
+        const dy = Math.max(r.y0 - y, y - r.y1, 0)
+        if (dx === 0 && dy === 0) continue // under the control
+        const wander = 1 + 0.35 * noise(x, y, 9, 9, seed + 11) + 0.15 * noise(x, y, 3, 3, seed + 12)
+        const d = Math.hypot(dx, dy) * wander
+        const clump = 0.8 + 0.3 * noise(x, y, 7, 7, seed + 13)
+        // Along a side: a thin seam of rot; out of each corner: a bloom.
+        let part = Math.max(0, 1 - d / (reach * 0.85)) ** 1.6 * clump * haloAmount * 0.95
+        const cx = x < (r.x0 + r.x1) / 2 ? r.x0 : r.x1
+        const cy = y < (r.y0 + r.y1) / 2 ? r.y0 : r.y1
+        const dc = Math.hypot(x - cx, y - cy) * wander
+        part = Math.max(part, haloAmount * 1.1 * clump * Math.max(0, 1 - dc / reach) ** 1.3)
+        add(x, y, part)
+      }
+    }
+  }
+
+  const c = new Float32Array(w * h)
+  for (let i = 0; i < c.length; i++) c[i] = Math.log(acc[i]!) / K
+
+  // Runs: down from the bottom edge of thick rust (controls, the top crust,
+  // the stains), each its own length, wandering a texel now and then.
+  const density = o.drips ?? 0.09
+  if (density > 0) {
+    for (let x = 0; x < w; x++) {
+      let below = 0
+      for (let y = 1; y < h; y++) {
+        const here = c[y * w + x]!
+        const up = c[(y - 1) * w + x]!
+        // An edge where thick rust ends above thinner iron.
+        if (up > 0.62 && here < up - 0.08 && below <= 0) {
+          const r = hash(x, y, seed + 31)
+          if (r < density) {
+            const length = 4 + Math.floor(hash(x, y, seed + 32) * (hash(x, y, seed + 33) < 0.2 ? 22 : 10))
+            let xx = x
+            for (let s = 0; s < length && y + s < h; s++) {
+              if (hash(xx, y + s, seed + 34) < 0.16) xx = Math.min(w - 1, Math.max(0, xx + (hash(xx, y + s, seed + 35) < 0.5 ? -1 : 1)))
+              const v = 0.36 + (up - 0.36) * (1 - s / length) ** 0.8
+              const i = (y + s) * w + xx
+              if (c[i]! < v) c[i] = v
+              // wide at the source, a texel wide further down
+              if (s < 2 && xx + 1 < w && c[i + 1]! < v - 0.08) c[i + 1] = v - 0.08
+            }
+            below = 3
+          }
+        }
+        below--
+      }
+    }
+  }
+
+  // Readable text: whatever lies under a label stays light rot at most.
+  for (const r of layout.clean) {
+    for (let y = Math.max(0, Math.floor(r.y0) - 1); y < Math.min(h, Math.ceil(r.y1) + 1); y++) {
+      for (let x = Math.max(0, Math.floor(r.x0) - 1); x < Math.min(w, Math.ceil(r.x1) + 1); x++) {
+        const i = y * w + x
+        if (c[i]! > 0.3) c[i] = 0.3 + (c[i]! - 0.3) * 0.15
+      }
+    }
+  }
+  return c
+}
+
+/** Paints a field into RGBA texels: rust where corroded, clear elsewhere. */
+export function paint(c: Float32Array, w: number, h: number, seed: number, threshold = 0.24): ImageData {
+  const img = new ImageData(w, h)
+  const px = img.data
+  const color = [0, 0, 0]
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      const g = grain(x, y, seed + 5)
+      const v = Math.min(1, Math.max(0, c[i]! + 0.07 * g * smoothstep(c[i]! / 0.3)))
+      // The ragged border: every texel has its own threshold, so rust eats
+      // the iron in islands of 1-3 texels before it closes up.
+      if (v < threshold + 0.1 * (hash(x, y, seed + 6) - 0.3) + 0.04 * noise(x, y, 3, 3, seed + 7)) continue
+      const light = 0.42 + 0.14 * noise(x, y, 40, 6, seed + 14) + 0.1 * g * Math.min(1, v * 2)
+      const temp = Math.max(-1, Math.min(1, 0.95 * noise(x, y, 160, 160, seed + 15) + 0.35 * noise(x, y, 40, 40, seed + 16)))
+      surface(v, light, temp, color)
+      px[i * 4] = color[0]!
+      px[i * 4 + 1] = color[1]!
+      px[i * 4 + 2] = color[2]!
+      px[i * 4 + 3] = 255
+    }
+  }
+  return img
+}
+
+// ---- the Svelte action ---------------------------------------------------
+
+function boxOf(el: Element, host: DOMRect): Box | null {
+  const b = el.getBoundingClientRect()
+  if (b.width < 2 || b.height < 2) return null
+  return {
+    x0: (b.left - host.left) / TEXEL,
+    y0: (b.top - host.top) / TEXEL,
+    x1: (b.right - host.left) / TEXEL - 1,
+    y1: (b.bottom - host.top) / TEXEL - 1,
+  }
+}
+
+export function rustField(host: HTMLElement, initial: RustOptions) {
+  let options = initial
+  const box = document.createElement('div')
+  box.className = 'rust-field'
+  box.setAttribute('aria-hidden', 'true')
+  Object.assign(box.style, { position: 'absolute', inset: '0', overflow: 'hidden', zIndex: '-1', pointerEvents: 'none' })
+  const canvas = document.createElement('canvas')
+  Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', imageRendering: 'pixelated' })
+  box.appendChild(canvas)
+  host.prepend(box)
+  if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
+  host.style.isolation = 'isolate'
+
+  let last = ''
+  let frame = 0
+  const draw = () => {
+    frame = 0
+    const hb = host.getBoundingClientRect()
+    if (hb.width < 4 || hb.height < 4) return
+    const w = Math.ceil(hb.width / TEXEL)
+    const h = Math.ceil(hb.height / TEXEL)
+    const ignore = options.ignore ?? '.menu, [role="menu"], [role="listbox"], .rust-field'
+    const inside = (el: Element) => {
+      const skip = el.closest(ignore)
+      return !skip || skip === host || !host.contains(skip)
+    }
+    const list = (sel?: string) =>
+      sel ? [...host.querySelectorAll(sel)].filter(inside).map((el) => boxOf(el, hb)).filter((b): b is Box => !!b) : []
+    const layout: Layout = { width: w, height: h, targets: list(options.targets), clean: list(options.clean) }
+    const key = JSON.stringify([layout, options])
+    if (key === last) return
+    last = key
+    canvas.width = w
+    canvas.height = h
+    canvas.style.width = `${w * TEXEL}px`
+    canvas.style.height = `${h * TEXEL}px`
+    const c = corrosion(layout, options)
+    canvas.getContext('2d')!.putImageData(paint(c, w, h, options.seed), 0, 0)
+  }
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(draw)
+  }
+  const resize = new ResizeObserver(schedule)
+  resize.observe(host)
+  const mutations = new MutationObserver((records) => {
+    if (records.some((r) => !box.contains(r.target))) schedule()
+  })
+  mutations.observe(host, { childList: true, subtree: true })
+  // Fonts settle the width of text buttons after the first frame.
+  void document.fonts?.ready.then(schedule)
+  schedule()
+
+  return {
+    update(next: RustOptions) {
+      options = next
+      schedule()
+    },
+    destroy() {
+      cancelAnimationFrame(frame)
+      resize.disconnect()
+      mutations.disconnect()
+      box.remove()
+    },
+  }
+}
+
+/** A small rust overlay as a data URL (paint chips on a key), cached. */
+const chips = new Map<string, string>()
+export function rustChips(width: number, height: number, seed: number, options: Partial<RustOptions> = {}): string {
+  const key = `${width}x${height}:${seed}:${JSON.stringify(options)}`
+  const hit = chips.get(key)
+  if (hit) return hit
+  const w = Math.ceil(width / TEXEL)
+  const h = Math.ceil(height / TEXEL)
+  const o: RustOptions = { seed, edges: [0.55, 0.5, 0.6, 0.5], edgeReach: 2.2, stains: 0, drips: 0, ...options }
+  const c = corrosion({ width: w, height: h, targets: [], clean: [] }, o)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  canvas.getContext('2d')!.putImageData(paint(c, w, h, seed, 0.3), 0, 0)
+  const url = `url("${canvas.toDataURL()}")`
+  chips.set(key, url)
+  return url
+}

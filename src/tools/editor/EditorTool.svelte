@@ -22,6 +22,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
+  import { rustChips, rustField } from '../../lib/rustField'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
@@ -3884,18 +3885,29 @@
 
 <div class="editor" bind:this={stage}>
   <!-- menus and tool options -->
-  <header class="top plate beam-b">
+  <header
+    class="top plate beam-b"
+    use:rustField={{
+      seed: 5101,
+      targets: '.menubar, .options .btn, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
+      clean: '.options .label, .options .hint, .options .muted, .options .check',
+      edges: [0.5, 0.75, 0.95, 0.8],
+      edgeReach: 7,
+      reach: 8,
+      stains: 0.55,
+    }}
+  >
     <nav class="menubar">
       {#each menus as m (m.id)}
         <div class="menu-root">
-          <button class="btn ghost menu-btn" aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
+          <button class="menu-btn" aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
             {t(`editor.menu.${m.id}`)}
           </button>
           {#if menu === m.id}
-            <div class="menu iron-frame"><ul class="well menu-list">
+            <div class="menu girder-frame"><ul class="plate menu-list" use:rustField={{ seed: seedOf(m.id) + 77, edges: [1, 0.9, 0.95, 0.9], edgeReach: 11, stains: 0.45, clean: '.item > span' }}>
               {#each m.items as item (item.label)}
                 <li class:sep={item.sep}>
-                  <button class="item" disabled={item.disabled} onclick={() => {
+                  <button class="item plate-item" disabled={item.disabled} onclick={() => {
                     menu = null
                     history.label = stepName(item.label)
                     item.run()
@@ -4011,8 +4023,9 @@
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
       <button
-        class="btn tool-btn"
+        class="tool-btn"
         class:grouped={g.items.length > 1}
+        style:--chips={rustChips(36, 30, 6100 + i * 13)}
         aria-pressed={itemActive(it)}
         aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
         title="{t(it.label)} ({g.letter})"
@@ -4039,14 +4052,17 @@
 
   {#if flyout}
     {@const slot = flyout.slot}
-    <div class="tool-fly iron-frame" role="menu" style:left="{flyout.left}px" style:top="{flyout.top}px">
-      {#each PALETTE[slot]!.items as it (it.key)}
-        <button class="fly-item" role="menuitemradio" aria-checked={itemActive(it)} onclick={() => useItem(slot, it)}>
-          <Icon d={it.icon} size={16} />
-          <span class="fly-name">{t(it.label)}</span>
-          <span class="muted">{PALETTE[slot]!.letter}</span>
-        </button>
-      {/each}
+    <div class="tool-fly girder-frame" role="menu" style:left="{flyout.left}px" style:top="{flyout.top}px">
+      <div class="fly-plate plate" use:rustField={{ seed: 5200 + slot * 7, edges: [1, 0.9, 0.95, 0.9], edgeReach: 11, stains: 0.45, clean: '.fly-name, .fly-key' }}>
+        {#each PALETTE[slot]!.items as it (it.key)}
+          <button class="fly-item plate-item" role="menuitemradio" aria-checked={itemActive(it)} onclick={() => useItem(slot, it)}>
+            <span class="led" class:on={itemActive(it)} aria-hidden="true"></span>
+            <Icon d={it.icon} size={16} />
+            <span class="fly-name">{t(it.label)}</span>
+            <span class="fly-key">{PALETTE[slot]!.letter}</span>
+          </button>
+        {/each}
+      </div>
     </div>
   {/if}
 
@@ -4297,7 +4313,11 @@
     min-height: 0;
   }
 
+  /* Above the canvas and the panels: its menus drop over them, and the rust
+     canvas makes the header a stacking context of its own. */
   .top {
+    position: relative;
+    z-index: 5;
     grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
@@ -4305,9 +4325,17 @@
     padding: 4px 8px 6px;
   }
 
+  /* The menus are a bank of steel keys sunk in a groove along the plate
+     (2.5.6, author: "style these buttons better, in the program's style").
+     A key brightens and its lamp glows under the pointer; the open menu's
+     key stays pressed in with its lamp on. */
   .menubar {
     display: flex;
-    gap: 2px;
+    align-self: flex-start;
+    gap: 3px;
+    padding: 3px;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
   }
 
   .menu-root {
@@ -4315,54 +4343,95 @@
   }
 
   .menu-btn {
-    height: 24px;
-    padding: 0 10px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 10px 0 7px;
+    border: 0;
+    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+    box-shadow: var(--raised);
+    color: var(--ink-plate);
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-shadow: var(--stamp-shadow);
+    cursor: default;
+    transition: filter var(--dur-fast) var(--ease-out);
+  }
+
+  /* The key's lamp: a slit, dark until the key is touched. */
+  .menu-btn::before {
+    content: '';
+    width: 3px;
+    height: 10px;
+    flex: none;
+    background: var(--well-0);
+    box-shadow: inset 1px 1px 0 var(--steel-0), 1px 1px 0 var(--steel-4);
+  }
+
+  .menu-btn:hover {
+    filter: brightness(1.07);
+  }
+
+  .menu-btn:hover::before {
+    background: color-mix(in srgb, var(--hazard) 60%, var(--well-0));
+  }
+
+  .menu-btn[aria-expanded='true'],
+  .menu-btn:active {
+    box-shadow: var(--pressed);
+    filter: brightness(0.94);
+    padding-top: 2px;
+  }
+
+  .menu-btn[aria-expanded='true']::before {
+    background: var(--hazard);
+    box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 5px color-mix(in srgb, var(--hazard) 75%, transparent);
+  }
+
+  .menu-btn:focus-visible {
+    outline: 2px solid var(--hazard);
+    outline-offset: 1px;
   }
 
   .menu {
     position: absolute;
     z-index: 30;
     top: 100%;
-    left: 0;
-    min-width: 240px;
-    margin: 2px 0 0;
+    left: -3px;
+    min-width: 260px;
+    margin: 4px 0 0;
   }
 
   .menu-list {
-    padding: 4px;
+    margin: 0;
+    padding: 8px 6px;
     list-style: none;
   }
 
   .item {
-    display: flex;
     justify-content: space-between;
     gap: 16px;
-    width: 100%;
-    padding: 5px 8px;
-    border: 0;
-    background: none;
-    color: var(--text-1);
-    text-align: start;
-    cursor: default;
-  }
-
-  .item:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--text-bright);
   }
 
   .menu .sep {
-    margin-top: 4px;
-    padding-top: 4px;
-    border-top: 1px solid var(--border-1);
-  }
-
-  .item:disabled {
-    opacity: 0.4;
+    margin-top: 5px;
+    padding-top: 5px;
+    /* An engraved groove, as inside every plate. */
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
   }
 
   .key {
     font-size: var(--fs-xs);
+    font-weight: 400;
+    color: var(--steel-1);
+  }
+
+  .item:hover:not(:disabled) .key {
+    color: var(--lcd-dim);
   }
 
   /* One row of a fixed height: switching tools must not shift the canvas. */
@@ -4444,19 +4513,129 @@
     overflow-y: auto;
   }
 
+  /* Tool keys: yellow enamel on steel with a glint (2.5.6, author: "yellow,
+     shining; lit one way under the pointer, another when pressed"). The
+     paint has chipped at the corners, where the rust starts (--chips, from
+     rustChips()). Under the pointer the key lights up from inside and a
+     glint runs across it; held down it goes dark like a lamp switched off;
+     the current tool is pressed in and burns hot orange. */
   .tool-btn {
+    position: relative;
     display: grid;
     place-items: center;
+    flex: none;
     width: 36px;
-    height: 32px;
+    height: 30px;
     padding: 0;
+    border: 0;
+    overflow: hidden;
+    background:
+      var(--chips) 0 0 / 100% 100% no-repeat,
+      var(--tx-noise) 0 0 / 128px 128px,
+      color-mix(in srgb, var(--hazard) 86%, #6d5420);
+    box-shadow:
+      inset 1px 1px 0 #fff0a8,
+      inset -1px -1px 0 #8a6a12,
+      0 0 0 1px var(--steel-0),
+      0 2px 0 rgb(0 0 0 / 0.4);
+    color: var(--hazard-ink);
+    cursor: default;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  /* The glint: a hard diagonal streak of light, parked off the key until
+     the pointer comes. */
+  .tool-btn::before {
+    content: '';
+    position: absolute;
+    inset: -6px auto -6px 0;
+    width: 7px;
+    background: linear-gradient(90deg, transparent 0 2px, rgb(255 250 220 / 0.75) 2px 4px, rgb(255 250 220 / 0.3) 4px 7px);
+    transform: translateX(-14px) skewX(-24deg);
+    pointer-events: none;
+  }
+
+  .tool-btn :global(svg) {
+    position: relative;
+    filter: drop-shadow(0 1px 0 rgb(255 240 170 / 0.55));
+  }
+
+  .tool-btn:hover {
+    background-color: #ffd84a;
+    box-shadow:
+      inset 1px 1px 0 #fffbe0,
+      inset -1px -1px 0 #a8820e,
+      inset 0 0 6px rgb(255 247 200 / 0.75),
+      0 0 0 1px var(--steel-0),
+      0 0 9px 1px color-mix(in srgb, var(--hazard) 55%, transparent);
+  }
+
+  .tool-btn:hover::before {
+    animation: glint 420ms var(--ease-out) forwards;
+  }
+
+  @keyframes glint {
+    to {
+      transform: translateX(46px) skewX(-24deg);
+    }
+  }
+
+  /* The current tool: sunk into the column, burning hot. */
+  .tool-btn[aria-pressed='true'] {
+    background-color: var(--hot);
+    box-shadow:
+      inset 1px 1px 0 #7a3208,
+      inset 2px 2px 0 rgb(0 0 0 / 0.25),
+      inset -1px -1px 0 #ffc07a,
+      inset 0 0 8px rgb(255 220 150 / 0.55),
+      0 0 0 1px var(--steel-0),
+      0 0 10px 1px color-mix(in srgb, var(--hot) 50%, transparent);
+  }
+
+  .tool-btn[aria-pressed='true'] :global(svg) {
+    transform: translate(1px, 1px);
+    filter: drop-shadow(0 1px 0 rgb(255 200 140 / 0.6));
+  }
+
+  /* Held down: the lamp is out. */
+  .tool-btn:active {
+    background-color: #4a3f22;
+    box-shadow:
+      inset 1px 1px 0 var(--steel-0),
+      inset 2px 2px 0 rgb(0 0 0 / 0.4),
+      inset -1px -1px 0 #6d5a2c,
+      0 0 0 1px var(--steel-0);
+    color: color-mix(in srgb, var(--hazard) 55%, var(--well-0));
+  }
+
+  .tool-btn:active::before {
+    animation: none;
+    opacity: 0;
+  }
+
+  .tool-btn:active :global(svg) {
+    transform: translate(1px, 1px);
+    filter: none;
+  }
+
+  .tool-btn:focus-visible {
+    outline: 2px solid var(--lcd-text);
+    outline-offset: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tool-btn:hover::before {
+      animation: none;
+    }
+  }
+
+  :global(.reduced-motion) .tool-btn:hover::before {
+    animation: none;
   }
 
   /* More tools behind this one: a small corner triangle, as in Photoshop. */
-  .tool-btn.grouped {
-    position: relative;
-  }
-
   .tool-btn.grouped::after {
     content: '';
     position: absolute;
@@ -4465,74 +4644,74 @@
     border-style: solid;
     border-width: 0 0 5px 5px;
     border-color: transparent transparent currentColor transparent;
-    opacity: 0.8;
+    opacity: 0.85;
   }
 
   .tool-fly {
     position: fixed;
     z-index: 40;
+    min-width: 210px;
+  }
+
+  .fly-plate {
     display: flex;
     flex-direction: column;
-    min-width: 190px;
-    padding: 4px;
-  }
-
-  .fly-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
-    border: 0;
-    background: none;
-    color: var(--text-1);
-    font: inherit;
-    text-align: start;
-    cursor: default;
-  }
-
-  .fly-item:hover {
-    background: var(--overlay-1);
-  }
-
-  .fly-item[aria-checked='true'] {
-    color: var(--hazard);
+    padding: 8px 6px;
   }
 
   .fly-name {
     flex: 1;
   }
 
+  .fly-key {
+    font-weight: 400;
+    font-size: var(--fs-xs);
+    color: var(--steel-1);
+  }
+
+  .fly-item:hover .fly-key {
+    color: var(--lcd-dim);
+  }
+
+  /* Primary over secondary, as in Photoshop: two colour plates in steel
+     bezels overlapping by half, centred under the tool keys. The one the
+     colour picker edits wears a hazard bezel. */
   .swatches {
     position: relative;
-    width: 38px;
-    height: 38px;
-    margin-top: 8px;
+    width: 36px;
+    height: 36px;
+    margin-top: 10px;
     flex: none;
   }
 
   .swatch {
     position: absolute;
+    box-sizing: border-box;
     width: 24px;
     height: 24px;
     padding: 0;
-    border: 1px solid var(--steel-0);
-    box-shadow: inset 0 0 0 1px var(--overlay-1);
+    border: 3px solid var(--steel-3);
+    background-clip: padding-box;
+    box-shadow:
+      inset 1px 1px 0 var(--steel-0),
+      0 0 0 1px var(--steel-0);
+    cursor: default;
   }
 
   .swatch.primary {
     left: 0;
     top: 0;
+    z-index: 1;
   }
 
   .swatch.secondary {
-    right: 0;
-    bottom: 0;
+    left: 12px;
+    top: 12px;
   }
 
   .swatch[aria-pressed='true'] {
-    outline: 2px solid var(--hazard);
-    outline-offset: 1px;
-    z-index: 1;
+    z-index: 2;
+    border-color: var(--hazard);
   }
 
   .viewport {

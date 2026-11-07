@@ -435,6 +435,68 @@ fieldset.engraved legend {
   margin: 0;
 }
 
+/* A pop-up hung in a frame of girders (2.5.6, author: "an iron frame of
+   beams, and inside it rust spreading from the frame"). Four beams with a
+   rivet in every corner, the horizontal ones lying over the vertical ones;
+   the plate inside carries the rust (use:rustField, src/lib/rustField.ts)
+   and a dark band under the top beam, where it overhangs the plate
+   (FOUNDRY-REFERENCE §4). */
+.girder-frame {
+  padding: var(--beam);
+  background:
+    var(--tx-rivet) left 1px top 1px / var(--rivet) var(--rivet) no-repeat,
+    var(--tx-rivet) right 1px top 1px / var(--rivet) var(--rivet) no-repeat,
+    var(--tx-rivet) left 1px bottom 1px / var(--rivet) var(--rivet) no-repeat,
+    var(--tx-rivet) right 1px bottom 1px / var(--rivet) var(--rivet) no-repeat,
+    var(--tx-beam-h) left top / 384px var(--beam) repeat-x,
+    var(--tx-beam-h) left bottom / 384px var(--beam) repeat-x,
+    var(--tx-beam-v) left top / var(--beam) 384px repeat-y,
+    var(--tx-beam-v) right top / var(--beam) 384px repeat-y,
+    var(--steel-2);
+  box-shadow:
+    0 0 0 1px var(--steel-0),
+    3px 4px 6px rgb(0 0 0 / 0.45);
+}
+
+.girder-frame > .plate {
+  margin: 0;
+  box-shadow:
+    inset 0 2px 0 var(--steel-0),
+    inset 0 3px 0 color-mix(in srgb, var(--steel-0) 55%, transparent),
+    inset 2px 0 0 color-mix(in srgb, var(--steel-0) 70%, transparent),
+    inset -1px -1px 0 var(--steel-4);
+}
+
+/* An entry on such a plate: stamped ink on the iron; under the pointer it
+   sinks into a dark slot and lights up like a display. */
+.plate-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-plate);
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  text-shadow: var(--stamp-shadow);
+  cursor: default;
+}
+
+.plate-item:hover:not(:disabled) {
+  background: var(--well-1);
+  box-shadow: var(--sunken);
+  color: var(--lcd-text);
+  text-shadow: none;
+}
+
+.plate-item:disabled {
+  color: color-mix(in srgb, var(--ink-plate) 55%, var(--steel-3));
+  text-shadow: none;
+}
+
 /* ---- buttons ----------------------------------------------------------- */
 
 .btn {

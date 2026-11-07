@@ -6,6 +6,7 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
+  import { rustField } from '../lib/rustField'
   import { t } from '../lib/i18n/index.svelte'
   import { navigate, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
@@ -31,7 +32,19 @@
 </script>
 
 <div class="page">
-  <header class="plate">
+  <!-- Rust grows from the controls and the corners (2.5.6, src/lib/rustField.ts). -->
+  <header
+    class="plate"
+    use:rustField={{
+      seed: seedOf(`head-${tool}`),
+      targets: '.back, .display, .badge .led, .vent',
+      clean: '.badge .stamp',
+      edges: [0.55, 0.85, 0.9, 0.85],
+      edgeReach: 6,
+      reach: 9,
+      stains: 0.6,
+    }}
+  >
     <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">
       <span class="arrow" aria-hidden="true"></span>{t('nav.home')}
     </button>
