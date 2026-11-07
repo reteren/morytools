@@ -3896,6 +3896,7 @@
       reach: 12,
       soft: 0.7,
       stains: 0.7,
+      blend: true,
     }}
   >
     <nav class="menubar">
@@ -4024,7 +4025,7 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
-    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06 }}
+    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06, blend: true }}
   >
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}

@@ -43,6 +43,8 @@
       edgeReach: 8,
       reach: 10,
       stains: 0.7,
+      // The Editor's header is painted as the plate frames (2.6.6, author).
+      blend: tool === 'editor',
     }}
   >
     <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">

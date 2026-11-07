@@ -41,6 +41,12 @@ export interface RustOptions {
    *  in tight blooms; how thick it gets wanders from place to place, and the
    *  grain is gentler (2.6.2, the Editor's tool column). */
   soft?: number
+  /** Paint as the baked plate frames (`plate_frame()` in gen_textures.py)
+   *  instead of opaque islands: the rust is a see-through stain fading into
+   *  the iron, lit by its own flecks, drawn at 1 px and averaged 2x2, so it
+   *  has many more shades (2.6.6, author: the Editor's header and tool column
+   *  "too strange, few colours; like the panel on the right"). */
+  blend?: boolean
   /** Text that must stay readable: rust under it stays light (selector). */
   clean?: string
   /** Containers whose contents are not part of the plate (open menus). */
@@ -350,6 +356,78 @@ export function paint(c: Float32Array, w: number, h: number, seed: number, thres
   return img
 }
 
+/** Corrosion between texel centres (bilinear), for the 1 px pass. */
+function sample(c: Float32Array, w: number, h: number, x: number, y: number): number {
+  const fx0 = Math.min(w - 1, Math.max(0, x))
+  const fy0 = Math.min(h - 1, Math.max(0, y))
+  const ix = Math.min(w - 2, Math.floor(fx0))
+  const iy = Math.min(h - 2, Math.floor(fy0))
+  if (ix < 0 || iy < 0) return c[Math.round(fy0) * w + Math.round(fx0)]!
+  const fx = fx0 - ix
+  const fy = fy0 - iy
+  const a = c[iy * w + ix]!
+  const b = c[iy * w + ix + 1]!
+  const d = c[(iy + 1) * w + ix]!
+  const e = c[(iy + 1) * w + ix + 1]!
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy
+}
+
+/** The plate frames' recipe (`plate_frame()`): every texel is four 1 px
+ *  samples, each with its own fleck, grain, light and see-through alpha;
+ *  colour and alpha are averaged 2x2 as `halved()` does. Where the rust is
+ *  thin the steel shows through it, so iron, rot, rust and crust blend into
+ *  each other instead of meeting at a ragged cut. */
+export function paintBlended(c: Float32Array, w: number, h: number, seed: number): ImageData {
+  const img = new ImageData(w, h)
+  const px = img.data
+  const color = [0, 0, 0]
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const near = c[y * w + x]!
+      // Skip clean iron fast: nothing within reach of a visible stain.
+      if (near < 0.02 && (x === 0 || c[y * w + x - 1]! < 0.02) && (x === w - 1 || c[y * w + x + 1]! < 0.02)) continue
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      for (let j = 0; j < 2; j++) {
+        for (let i = 0; i < 2; i++) {
+          // 1 px coordinates, as the frames are drawn before halving.
+          const X = x * 2 + i
+          const Y = y * 2 + j
+          const base = sample(c, w, h, x - 0.25 + i * 0.5, y - 0.25 + j * 0.5)
+          const fleck = 0.7 * noise(X, Y, 8, 8, seed + 40) + 0.3 * noise(X, Y, 3, 3, seed + 41)
+          const gr = 0.55 * noise(X, Y, 3, 3, seed + 42) + 0.25 * noise(X, Y, 1.5, 1.5, seed + 43) + 0.9 * (hash(X, Y, seed + 44) - 0.5)
+          // Patches: thick rust breaks into crust here, thins to rot and
+          // bare iron there, so a field of merged halos still shows the
+          // whole ladder (crust, rust, rot, iron) instead of one brown.
+          const patch = 0.6 * noise(X, Y, 34, 30, seed + 53) + 0.4 * noise(X, Y, 13, 13, seed + 54)
+          const body = smoothstep(base / 0.25)
+          const v = Math.min(1, Math.max(0, base ** 1.1 + 0.26 * patch * body + 0.2 * fleck * body + 0.14 * gr * smoothstep(base / 0.15)))
+          // See-through where thin; a touch of per-pixel raggedness at the rim.
+          const alpha = smoothstep((v - 0.05 + 0.06 * (hash(X, Y, seed + 45) - 0.5)) / 0.32)
+          if (alpha <= 0) continue
+          const gl = 0.55 * noise(X, Y, 3, 3, seed + 46) + 0.25 * noise(X, Y, 1.5, 1.5, seed + 47) + 0.9 * (hash(X, Y, seed + 48) - 0.5)
+          const light = Math.min(1, Math.max(0, 0.5 + 0.25 * fleck + 0.14 * gl + 0.08 * noise(X, Y, 140, 18, seed + 49)))
+          const temp = Math.max(-1, Math.min(1, 0.95 * noise(X, Y, 160, 160, seed + 50) + 0.35 * noise(X, Y, 40, 40, seed + 51) + 0.3 * noise(X, Y, 11, 11, seed + 52)))
+          surface(v, light, temp, color)
+          r += color[0]! * alpha
+          g += color[1]! * alpha
+          b += color[2]! * alpha
+          a += alpha
+        }
+      }
+      if (a <= 0) continue
+      const k = y * w + x
+      px[k * 4] = r / a
+      px[k * 4 + 1] = g / a
+      px[k * 4 + 2] = b / a
+      px[k * 4 + 3] = Math.round((a / 4) * 255)
+    }
+  }
+  return img
+}
+
 // ---- the Svelte action ---------------------------------------------------
 
 function boxOf(el: Element, host: DOMRect): Box | null {
@@ -400,7 +478,8 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
     canvas.style.width = `${w * TEXEL}px`
     canvas.style.height = `${h * TEXEL}px`
     const c = corrosion(layout, options)
-    canvas.getContext('2d')!.putImageData(paint(c, w, h, options.seed, 0.24, 1 - 0.55 * (options.soft ?? 0)), 0, 0)
+    const image = options.blend ? paintBlended(c, w, h, options.seed) : paint(c, w, h, options.seed, 0.24, 1 - 0.55 * (options.soft ?? 0))
+    canvas.getContext('2d')!.putImageData(image, 0, 0)
   }
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(draw)
