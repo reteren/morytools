@@ -34,7 +34,7 @@ const LIGHTNESS_TRACK = 'linear-gradient(to right, #000, #808080, #fff)'
 export const FILTERS: FilterDef[] = [
   { kind: 'gaussianBlur', group: 'blur', params: [num('radius', 0.5, 250, 0.5, 5)] },
   { kind: 'motionBlur', group: 'blur', params: [num('angle', -180, 180, 1, 0), num('distance', 1, 500, 1, 20)] },
-  { kind: 'twirl', group: 'distort', params: [num('angle', -9999, 9999, 1, 120), num('radius', 0.05, 3, 0.01, 0.8)] },
+  { kind: 'twirl', group: 'distort', params: [num('angle', -999, 999, 1, 120), num('radius', 0.05, 3, 0.01, 0.8)] },
   { kind: 'spherize', group: 'distort', params: [num('amount', -1, 1, 0.01, 0.6)] },
   { kind: 'pixelate', group: 'pixelate', params: [num('cell', 2, 200, 1, 10)] },
   { kind: 'sharpen', group: 'sharpen', params: [num('amount', 0.1, 10, 0.1, 1), num('radius', 0.5, 50, 0.5, 1.5)] },
