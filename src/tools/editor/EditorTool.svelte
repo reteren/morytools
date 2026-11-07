@@ -4023,7 +4023,7 @@
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
       <button
-        class="tool-btn"
+        class="tool-btn key-frame"
         class:grouped={g.items.length > 1}
         aria-pressed={itemActive(it)}
         aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
@@ -4568,8 +4568,8 @@
   .tool-btn.grouped::after {
     content: '';
     position: absolute;
-    right: 3px;
-    bottom: 3px;
+    right: 5px;
+    bottom: 5px;
     border-style: solid;
     border-width: 0 0 5px 5px;
     border-color: transparent transparent currentColor transparent;

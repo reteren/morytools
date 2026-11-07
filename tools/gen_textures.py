@@ -1335,6 +1335,68 @@ def halved(image: Image.Image) -> Image.Image:
     return to_image(rgb, weight / 4)
 
 
+
+KEY_SIZE = 18  # texels: the 36 px tool key at 2 px per texel
+
+
+def key_frame(seed: int) -> Image.Image:
+    """A thin girder frame round the Editor's lamp keys, drawn inside the key's
+    own square (2.5.9, author: "a small frame of beams, a part of the square,
+    not a bigger button; quite thin; very light rust, in the corners, the key
+    showing through it").
+
+    18 x 18 texels at their final size (2 px each on a 36 px key; layer keys
+    nine-slice it). The frame is 2 texels thick: a lit outer texel and a
+    darker inner one, lit from the top left like every girder, mitred at the
+    corners, with a 1-texel shadow it throws onto the lamp along its top and
+    left. Rust blooms out of the four corners: on the iron it is solid, over
+    the lamp it is a thin translucent film (alpha <= 0.5), so the yellow still
+    reads through. Transparent elsewhere."""
+    n = KEY_SIZE
+    rng = np.random.default_rng(seed)
+    ys, xs = np.mgrid[0:n, 0:n].astype(float)
+    # Distance in from each side; which side a texel belongs to (mitred).
+    d_t, d_l, d_b, d_r = ys, xs, n - 1 - ys, n - 1 - xs
+    depth = np.minimum.reduce([d_t, d_l, d_b, d_r])
+    side = np.argmin(np.stack([d_t, d_l, d_b, d_r]), axis=0)  # 0 t, 1 l, 2 b, 3 r
+    lit = np.isin(side, (0, 1))
+    frame = depth < 2
+    # Lightness across the beam: outer texel catches the light.
+    level = np.where(depth == 0, np.where(lit, 0.86, 0.5), np.where(lit, 0.58, 0.34))
+    level = level + 0.06 * noise(n, n, 5, seed + 1, 1) + rng.uniform(-0.04, 0.04, (n, n))
+    temp = np.clip(0.8 * noise(n, n, 9, seed + 2) + 0.3 * noise(n, n, 3, seed + 3), -1, 1)
+
+    # Rust: a bloom out of every corner, ragged, each corner its own size.
+    c = np.zeros((n, n))
+    wander = 1 + 0.4 * noise(n, n, 3, seed + 4) + 0.2 * noise(n, n, 1.5, seed + 5)
+    for cx, cy in ((0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)):
+        reach = rng.uniform(5.5, 8.5)
+        strength = rng.uniform(0.75, 1.0)
+        t = np.clip(1 - np.hypot(xs - cx, ys - cy) * wander / reach, 0, 1)
+        c = np.maximum(c, strength * t ** 1.1)
+    # A little rot along the iron between the corners.
+    c = np.where(frame, np.maximum(c, 0.2 + 0.12 * noise(n, n, 4, seed + 6)), c)
+    c = np.clip(c + 0.1 * grain((n, n), seed + 7), 0, 1)
+
+    rust_light = 0.42 + 0.1 * noise(n, n, 4, seed + 8) + 0.06 * grain((n, n), seed + 9)
+    mix = smoothstep(c / 0.5)
+    light = np.clip(level * (1 - mix) + rust_light * mix, 0, 1)
+    colors = surface(c, light, temp)
+    alpha = np.zeros((n, n))
+    alpha[frame] = 1.0
+    # The frame's shadow on the lamp, under its top and left beams.
+    shadow = (depth == 2) & lit
+    soot = np.array(SOOT[0], dtype=float)
+    colors[shadow] = soot
+    alpha[shadow] = 0.4
+    # Over the lamp: a thin film where the corner rust is thick enough.
+    inner = ~frame
+    threshold = 0.32 + 0.1 * rng.uniform(-1, 1, (n, n))
+    film = inner & (c > threshold)
+    alpha[film] = np.maximum(alpha[film], 0.22 + 0.33 * smoothstep((c[film] - 0.32) / 0.5))
+    return to_image(colors, alpha)
+
+
 def scroll_thumb(seed: int = 4950) -> dict[str, Image.Image]:
     """The scrollbar's slider as a short round iron bar (2.2.9, author: more
     metallic, a rounded piece with contrasting edges, like a girder, so it no
@@ -1410,6 +1472,8 @@ def main() -> None:
         "frame-top.png": frame_top(),
         # The scrollbar slider, a short round bar (2.2.9).
         **scroll_thumb(),
+        # Thin girder frames round the Editor's lamp keys, four rusts (2.5.9).
+        **{f"key-frame-{k}.png": key_frame(5900 + 17 * k) for k in range(1, 5)},
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).

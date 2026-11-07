@@ -469,6 +469,36 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
+/* The thin girder frame inside a lamp key (Editor tool and layer keys,
+   2.5.9): part of the key's own square, not round it. 18 x 18 texels,
+   nine-sliced at 6 texels so wider keys keep its corners; neighbours get
+   different rust. Put `.key-frame` on the key; it draws in ::before. */
+.key-frame {
+  --key-frame: var(--tx-key-frame-1);
+}
+
+.key-frame:nth-of-type(4n + 2) {
+  --key-frame: var(--tx-key-frame-2);
+}
+
+.key-frame:nth-of-type(4n + 3) {
+  --key-frame: var(--tx-key-frame-3);
+}
+
+.key-frame:nth-of-type(4n + 4) {
+  --key-frame: var(--tx-key-frame-4);
+}
+
+.key-frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 12px solid transparent;
+  border-image: var(--key-frame) 6 fill / 12px stretch;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
 .plate-item {
   display: flex;
   align-items: center;

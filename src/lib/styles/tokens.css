@@ -74,6 +74,12 @@
   /* The lit checkbox lamp, 12 × 12 px as drawn on screen: blown up without
      smoothing it is the face of the Editor's tool and layer keys (2.5.8). */
   --tx-lamp: url('../../assets/foundry/lamp.png');
+  /* A thin girder frame inside a lamp key, rust in its corners; four
+     variants (2.5.9, tools/gen_textures.py key_frame). */
+  --tx-key-frame-1: url('../../assets/foundry/key-frame-1.png');
+  --tx-key-frame-2: url('../../assets/foundry/key-frame-2.png');
+  --tx-key-frame-3: url('../../assets/foundry/key-frame-3.png');
+  --tx-key-frame-4: url('../../assets/foundry/key-frame-4.png');
   --tx-hazard: url('../../assets/foundry/hazard.png');
   --tx-grille: url('../../assets/foundry/grille.png');
   --tx-noise: url('../../assets/foundry/noise.png');
