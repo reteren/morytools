@@ -1338,53 +1338,52 @@ def halved(image: Image.Image) -> Image.Image:
 
 
 
-# Ten yellows of a lit lamp, the lens rim to the glare (2.6.3). An LED
-# glows from inside, so even its rim stays a saturated yellow: the dark
-# ambers of 2.6.2 read as bronze (author).
-LED_YELLOWS = [hex_color(h) for h in (
-    "#c88600", "#dd9c00", "#ecb008", "#f6c214", "#fdd226", "#ffdd44",
-    "#ffe766", "#ffef8e", "#fff6bc", "#fffce8")]
+# One flat yellow for the Editor's keys (2.6.5, author: "monotone #ECBD2A,
+# but slightly convex: the colour changes at the edges"). The face is this
+# colour alone; only a narrow bevel round it is lighter on the lit sides and
+# darker on the far ones, still a yellow, never amber.
+LED_FACE = hex_color("#ecbd2a")
+LED_LIGHT = hex_color("#fff0a8")
+LED_DARK = hex_color("#b88a10")
 
 
 def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.Image:
-    """A square yellow LED for the Editor's tool and layer keys (2.6.2).
+    """A square key for the Editor's tool and layer buttons (2.6.5).
 
-    Square in outline, but its face bulges: a pillow dome,
-    lit from the top left, a tight highlight near that corner, a soft glow
-    from inside towards the middle, the far slope falling to dark amber. The
-    light is snapped to the seven LED_YELLOWS with a little random dither, so
-    the steps show as pixel art, 2 px per texel like the rest of the skin.
-    No socket frame round it since 2.6.4. `shift` moves every texel
-    up (hover, brighter) or down (the current tool, darker) the ladder."""
-    rng = np.random.default_rng(seed)
+    A flat face of LED_FACE with a bevel three texels wide: the rim rolls
+    over like a pillow lit from the top left, so the top and left edges step
+    up towards LED_LIGHT and the bottom and right edges down towards
+    LED_DARK, in a few hard steps (pixel art, 2 px per texel). `shift` > 0 is
+    the hover state (the whole key a little lighter); `shift` < 0 is pressed,
+    and the current tool: a little darker, the bevel turned inside out so the
+    key reads as sunk. `seed` is unused and kept for the call sites."""
+    del seed
     ys, xs = np.mgrid[0:height, 0:width].astype(float)
-    # The lens runs to the key's edge: no socket frame (2.6.4, author).
-    inner_w, inner_h = width, height
-    u = (xs + 0.5) / inner_w * 2 - 1
-    v = (ys + 0.5) / inner_h * 2 - 1
-    r = (np.abs(u) ** 5 + np.abs(v) ** 5) ** 0.2
-    # A pillow: curved along both axes, so the light rolls off every side
-    # evenly (a squircle cone gave diagonal facets).
-    dome = np.sqrt(np.clip(1 - u ** 2, 0, 1) * np.clip(1 - v ** 2, 0, 1))
-    dv, du = np.gradient(dome, 2 / inner_h, 2 / inner_w)
-    bulge = 0.6
-    normal = np.stack([-du * bulge, -dv * bulge, np.ones_like(dome)], -1)
-    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
-    light = np.array([-0.5, -0.62, 0.6])
-    light /= np.linalg.norm(light)
-    half = light + np.array([0, 0, 1.0])
-    half /= np.linalg.norm(half)
-    diffuse = np.clip(normal @ light, 0, 1)
-    specular = np.clip(normal @ half, 0, 1) ** 30
-    glow = np.clip(1 - r, 0, 1)
-    # Light from inside first: brightest in the middle, the lens saturating
-    # towards its rim; the bulge only adds a little shading and the glare.
-    value = 0.12 + 0.5 * glow ** 0.7 + 0.22 * diffuse + 0.75 * specular
-    top = len(LED_YELLOWS) - 1
-    index = np.round(value * top + rng.uniform(-0.25, 0.25, value.shape)) + shift
-    index = np.clip(index, 0, top).astype(int)
-    colors = np.array(LED_YELLOWS, dtype=float)[index]
-    return Image.fromarray(np.round(colors).astype(np.uint8), "RGB")
+    # Distance from each edge in texels; the nearest edge owns the texel,
+    # so the corners split along the diagonal like a bevelled frame.
+    edges = np.stack([xs + 0.5, ys + 0.5, width - xs - 0.5, height - ys - 0.5])
+    nearest = np.argmin(edges, axis=0)
+    d = edges.min(axis=0)
+    band = 3.0
+    # The rim's slope: steepest at the edge, flat on the face.
+    slope = np.cos(np.pi / 2 * np.clip(d / band, 0, 1))
+    # Light from the top left: the left and top slopes face it, the right
+    # and bottom ones turn away.
+    tone = np.where(nearest < 2, slope, -slope)
+    if shift < 0:
+        tone = -tone
+    # A few hard steps, as everywhere in the skin.
+    tone = np.round(tone * 3) / 3
+    face = np.array(LED_FACE, dtype=float)
+    light = np.array(LED_LIGHT, dtype=float)
+    dark = np.array(LED_DARK, dtype=float)
+    if shift > 0:
+        face = face + (light - face) * 0.18
+    elif shift < 0:
+        face = face + (dark - face) * 0.22
+    t = tone[..., None]
+    colors = np.where(t > 0, face + (light - face) * t, face + (dark - face) * -t)
+    return Image.fromarray(np.round(np.clip(colors, 0, 255)).astype(np.uint8), "RGB")
 
 
 def scroll_thumb(seed: int = 4950) -> dict[str, Image.Image]:

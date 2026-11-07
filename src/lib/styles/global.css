@@ -469,13 +469,14 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
-/* An LED key (2.6.2, author: "small square yellow LED lamps, not rounded at
-   the edges but convex, six or seven yellows"): the face is a pixel-art
-   pillow lit from the top left (led.png), the tool's icon sits on it in dark
-   ink with a lit lower lip. Under the pointer the lamp steps one yellow up
-   (led-hover.png); held down, and for the switch that is on (aria-pressed),
-   two steps down (led-down.png) with the icon pressed in a pixel. Add
-   `.wide` for a wide key (the layer keys). */
+/* An LED key (2.6.2; flat since 2.6.5, author: "monotone #ECBD2A, the
+   colour changing at the edges so it looks convex"): one flat yellow face
+   with a pixel-art bevel lit from the top left (led.png), the tool's icon
+   on it in dark ink with a lit lower lip. Under the pointer the key is a
+   little lighter (led-hover.png); held down, and for the switch that is on
+   (aria-pressed), a little darker with the bevel inverted (led-down.png)
+   and the icon pressed in a pixel. Add `.wide` for a wide key (the layer
+   keys). */
 .led-key {
   --led: var(--tx-led);
   --led-hover: var(--tx-led-hover);

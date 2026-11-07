@@ -4519,7 +4519,7 @@
   }
 
   /* Tool keys are LED keys (2.6.2, `.led-key` in global.css): the current
-     tool is the lamp two yellows down, pressed in. */
+     tool is the key a little darker, pressed in. */
   .tool-btn {
     flex: none;
     width: 36px;
