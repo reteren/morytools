@@ -1338,51 +1338,49 @@ def halved(image: Image.Image) -> Image.Image:
 
 
 
-# One flat yellow for the Editor's keys (2.6.5, author: "monotone #ECBD2A,
-# but slightly convex: the colour changes at the edges"). The face is this
-# colour alone; only a narrow bevel round it is lighter on the lit sides and
-# darker on the far ones, still a yellow, never amber.
+# The Editor's keys are lamps set into the iron, like the checkbox lamp
+# (2.6.7, author: "sunk in, not sticking out; a light shadow, no rounded
+# edges; like that indicator"). One flat yellow face (2.6.5: #ECBD2A), the
+# socket drawn as the `--sunken` bevel at texel scale.
 LED_FACE = hex_color("#ecbd2a")
 LED_LIGHT = hex_color("#fff0a8")
 LED_DARK = hex_color("#b88a10")
+SOCKET_RIM = hex_color("#2a2321")  # --steel-0, the hole's shaded edge
+SOCKET_LIP = hex_color("#b7b7b7")  # --steel-4, the hole's lit edge
 
 
 def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.Image:
-    """A square key for the Editor's tool and layer buttons (2.6.5).
+    """A square lamp sunk into the plate, for the Editor's tool and layer
+    keys (2.6.7). As the `--sunken` bevel of a checkbox: the top and left
+    edges of the hole are a dark rim and cast a short shadow onto the lamp
+    (two texels, the nearer one deeper), the bottom and right edges are the
+    lit lip of the iron. Corners stay square: the rims run straight, the dark
+    one wins where they meet. The face is LED_FACE alone.
 
-    A flat face of LED_FACE with a bevel three texels wide: the rim rolls
-    over like a pillow lit from the top left, so the top and left edges step
-    up towards LED_LIGHT and the bottom and right edges down towards
-    LED_DARK, in a few hard steps (pixel art, 2 px per texel). `shift` > 0 is
-    the hover state (the whole key a little lighter); `shift` < 0 is pressed,
-    and the current tool: a little darker, the bevel turned inside out so the
-    key reads as sunk. `seed` is unused and kept for the call sites."""
+    `shift` > 0 is hover (the face a little lighter); `shift` < 0 is pressed
+    and the current tool: the face a little darker and the shadow one texel
+    longer, the lamp pushed deeper in. `seed` is unused, kept for the call
+    sites."""
     del seed
-    ys, xs = np.mgrid[0:height, 0:width].astype(float)
-    # Distance from each edge in texels; the nearest edge owns the texel,
-    # so the corners split along the diagonal like a bevelled frame.
-    edges = np.stack([xs + 0.5, ys + 0.5, width - xs - 0.5, height - ys - 0.5])
-    nearest = np.argmin(edges, axis=0)
-    d = edges.min(axis=0)
-    band = 3.0
-    # The rim's slope: steepest at the edge, flat on the face.
-    slope = np.cos(np.pi / 2 * np.clip(d / band, 0, 1))
-    # Light from the top left: the left and top slopes face it, the right
-    # and bottom ones turn away.
-    tone = np.where(nearest < 2, slope, -slope)
-    if shift < 0:
-        tone = -tone
-    # A few hard steps, as everywhere in the skin.
-    tone = np.round(tone * 3) / 3
     face = np.array(LED_FACE, dtype=float)
-    light = np.array(LED_LIGHT, dtype=float)
-    dark = np.array(LED_DARK, dtype=float)
     if shift > 0:
-        face = face + (light - face) * 0.18
+        face = face + (np.array(LED_LIGHT, dtype=float) - face) * 0.18
     elif shift < 0:
-        face = face + (dark - face) * 0.22
-    t = tone[..., None]
-    colors = np.where(t > 0, face + (light - face) * t, face + (dark - face) * -t)
+        face = face + (np.array(LED_DARK, dtype=float) - face) * 0.25
+    colors = np.tile(face, (height, width, 1))
+    ys, xs = np.mgrid[0:height, 0:width]
+    # Shadow from the top-left rim: how far in from the shaded edges.
+    d = np.minimum(xs, ys)
+    shadow = [0.0, 0.34, 0.16] if shift >= 0 else [0.0, 0.42, 0.26, 0.12]
+    for depth, amount in enumerate(shadow):
+        if depth == 0 or not amount:
+            continue
+        mask = (d == depth) & (xs < width - 1) & (ys < height - 1)
+        colors[mask] *= 1 - amount
+    lip = (xs == width - 1) | (ys == height - 1)
+    colors[lip] = SOCKET_LIP
+    rim = (xs == 0) | (ys == 0)
+    colors[rim] = SOCKET_RIM
     return Image.fromarray(np.round(np.clip(colors, 0, 255)).astype(np.uint8), "RGB")
 
 
