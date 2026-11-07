@@ -13,19 +13,57 @@ use crate::imageio::img_err;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Filter {
-    GaussianBlur { radius: f32 },
-    MotionBlur { angle: f32, distance: f32 },
-    Pixelate { cell: u32 },
-    Twirl { angle: f32, radius: f32 },
-    Spherize { amount: f32 },
-    Sharpen { amount: f32, radius: f32 },
-    AddNoise { amount: f32, mono: bool, seed: u32 },
-    BrightnessContrast { brightness: f32, contrast: f32 },
-    HueSaturation { hue: f32, saturation: f32, lightness: f32 },
+    GaussianBlur {
+        radius: f32,
+    },
+    MotionBlur {
+        angle: f32,
+        distance: f32,
+    },
+    Pixelate {
+        cell: u32,
+    },
+    Twirl {
+        angle: f32,
+        radius: f32,
+    },
+    /// `radius`: the lens size, 1 = the layer's half width/height (2.6.8;
+    /// older effects without it keep that size).
+    Spherize {
+        amount: f32,
+        #[serde(default = "one")]
+        radius: f32,
+    },
+    Sharpen {
+        amount: f32,
+        radius: f32,
+    },
+    AddNoise {
+        amount: f32,
+        mono: bool,
+        seed: u32,
+    },
+    BrightnessContrast {
+        brightness: f32,
+        contrast: f32,
+    },
+    HueSaturation {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
+    },
     Invert,
     Desaturate,
-    Posterize { levels: u8 },
-    Threshold { level: u8 },
+    Posterize {
+        levels: u8,
+    },
+    Threshold {
+        level: u8,
+    },
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 impl Filter {
@@ -36,7 +74,7 @@ impl Filter {
             Self::MotionBlur { angle, distance } => angle.is_finite() && range(distance, 0.0, 4096.0),
             Self::Pixelate { cell } => cell > 0,
             Self::Twirl { angle, radius } => range(angle, -9999.0, 9999.0) && range(radius, 0.0, 3.0),
-            Self::Spherize { amount } => range(amount, -1.0, 1.0),
+            Self::Spherize { amount, radius } => range(amount, -1.0, 1.0) && range(radius, 0.0, 3.0),
             Self::Sharpen { amount, radius } => range(amount, 0.0, 10.0) && range(radius, 0.0, 4096.0),
             Self::AddNoise { amount, .. } => range(amount, 0.0, 1.0),
             Self::BrightnessContrast { brightness, contrast } => {
@@ -326,8 +364,8 @@ fn pixel_band(
                         q = straight(sample(src, cx + dx * c - dy * s, cy + dx * s + dy * c));
                     }
                 }
-                Filter::Spherize { amount } if amount != 0.0 => {
-                    let (hx, hy) = (src.width() as f32 / 2.0, src.height() as f32 / 2.0);
+                Filter::Spherize { amount, radius } if amount != 0.0 && radius > 0.0 => {
+                    let (hx, hy) = (src.width() as f32 / 2.0 * radius, src.height() as f32 / 2.0 * radius);
                     let (u, v) = ((x as f32 - cx) / hx, (y as f32 - cy) / hy);
                     let r = u.hypot(v);
                     if r > 0.0 && r < 1.0 {
@@ -448,7 +486,7 @@ mod tests {
             Filter::MotionBlur { angle: 37.0, distance: 8.0 },
             Filter::Pixelate { cell: 3 },
             Filter::Twirl { angle: 120.0, radius: 0.8 },
-            Filter::Spherize { amount: 0.7 },
+            Filter::Spherize { amount: 0.7, radius: 1.0 },
             Filter::Sharpen { amount: 1.5, radius: 2.0 },
             Filter::AddNoise { amount: 0.2, mono: false, seed: 42 },
             Filter::BrightnessContrast { brightness: 0.2, contrast: -0.2 },

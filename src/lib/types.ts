@@ -802,7 +802,7 @@ export type EditorFilter =
   | { kind: 'motionBlur'; angle: number; distance: number }
   | { kind: 'pixelate'; cell: number }
   | { kind: 'twirl'; angle: number; radius: number }
-  | { kind: 'spherize'; amount: number }
+  | { kind: 'spherize'; amount: number; radius: number }
   | { kind: 'sharpen'; amount: number; radius: number }
   | { kind: 'addNoise'; amount: number; mono: boolean; seed: number }
   | { kind: 'brightnessContrast'; brightness: number; contrast: number }

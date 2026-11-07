@@ -1099,7 +1099,7 @@
   "editor.filter.gaussianBlur": "Gaussian blur",
   "editor.filter.motionBlur": "Motion blur",
   "editor.filter.twirl": "Twirl",
-  "editor.filter.spherize": "Spherize (fisheye)",
+  "editor.filter.spherize": "Fisheye",
   "editor.filter.pixelate": "Pixelate",
   "editor.filter.sharpen": "Sharpen",
   "editor.filter.addNoise": "Add noise",
