@@ -47,7 +47,8 @@
       blend: tool === 'editor',
     }}
   >
-    <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">
+    <!-- In the Editor a yellow lamp like its other keys (2.6.8, author). -->
+    <button class={tool === 'editor' ? 'led-key wide back' : 'btn back'} onclick={() => navigate({ name: 'home' })} title="Esc">
       <span class="arrow" aria-hidden="true"></span>{t('nav.home')}
     </button>
     <span class="display well">
@@ -114,6 +115,25 @@
 
   .back {
     gap: 8px;
+  }
+
+  .back.led-key {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px 0 14px;
+    font-weight: 700;
+    font-size: var(--fs-sm);
+  }
+
+  .back.led-key .arrow {
+    border-inline-end-color: currentColor;
+    filter: drop-shadow(0 1px 0 rgb(255 250 210 / 0.6));
+  }
+
+  /* Held down, the label sinks a pixel with the lamp. */
+  .back.led-key:active {
+    padding: 1px 11px 0 15px;
   }
 
   /* A small pressed triangle instead of a text arrow. */
