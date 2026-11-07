@@ -1338,9 +1338,12 @@ def halved(image: Image.Image) -> Image.Image:
 
 
 
-# Seven yellows, dark amber to the hot highlight (2.6.2, author: "6 or 7
-# yellows on a lamp, for a nice transition, in the program's style").
-LED_YELLOWS = [hex_color(h) for h in ("#5a3c06", "#8a5e0b", "#b8850f", "#dca51b", "#f0c02a", "#ffd94e", "#fff3b0")]
+# Ten yellows of a lit lamp, the lens rim to the glare (2.6.3). An LED
+# glows from inside, so even its rim stays a saturated yellow: the dark
+# ambers of 2.6.2 read as bronze (author).
+LED_YELLOWS = [hex_color(h) for h in (
+    "#c88600", "#dd9c00", "#ecb008", "#f6c214", "#fdd226", "#ffdd44",
+    "#ffe766", "#ffef8e", "#fff6bc", "#fffce8")]
 
 
 def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.Image:
@@ -1371,11 +1374,14 @@ def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.
     half = light + np.array([0, 0, 1.0])
     half /= np.linalg.norm(half)
     diffuse = np.clip(normal @ light, 0, 1)
-    specular = np.clip(normal @ half, 0, 1) ** 22
-    glow = np.clip(1 - r, 0, 1) ** 1.5
-    value = 0.1 + 0.55 * diffuse + 0.3 * glow + 0.9 * specular
-    index = np.round(value * 6 + rng.uniform(-0.3, 0.3, value.shape)) + shift
-    index = np.clip(index, 0, 6).astype(int)
+    specular = np.clip(normal @ half, 0, 1) ** 30
+    glow = np.clip(1 - r, 0, 1)
+    # Light from inside first: brightest in the middle, the lens saturating
+    # towards its rim; the bulge only adds a little shading and the glare.
+    value = 0.12 + 0.5 * glow ** 0.7 + 0.22 * diffuse + 0.75 * specular
+    top = len(LED_YELLOWS) - 1
+    index = np.round(value * top + rng.uniform(-0.25, 0.25, value.shape)) + shift
+    index = np.clip(index, 0, top).astype(int)
     colors = np.array(LED_YELLOWS, dtype=float)[index]
     socket = (xs == 0) | (ys == 0) | (xs == width - 1) | (ys == height - 1)
     colors[socket] = np.array(SOOT[0], dtype=float)
