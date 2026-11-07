@@ -1350,7 +1350,8 @@ def key_face(seed: int = 6000) -> Image.Image:
 
 
 def key_edge(seed: int, pressed: bool) -> Image.Image:
-    """The rim of a steel key, 18 x 18 texels, nine-sliced at 4 (2.6.0).
+    """The rim of a steel key, 18 x 18 texels, nine-sliced at 6 (2.6.0;
+    rustier in 2.6.1, author: "make the keys more rusty").
 
     Texel 0 is the black outline; texels 1-2 the bevel: lit on the top and
     left, dark on the bottom and right, swapped when the key is pressed into
@@ -1371,20 +1372,32 @@ def key_edge(seed: int, pressed: bool) -> Image.Image:
     level = level + 0.04 * noise(n, n, 4, seed + 1, 1) + rng.uniform(-0.03, 0.03, (n, n))
     temp = np.clip(0.6 * noise(n, n, 9, seed + 2), -1, 1)
 
-    # Rust: specks along the top, a small bloom out of each corner.
+    # Rust: a bloom out of every corner, specks and runs from the top edge,
+    # rot creeping along the bottom; all within 6 texels of the rim, the
+    # middle of the face stays clean for the engraving.
     c = np.zeros((n, n))
     wander = 1 + 0.4 * noise(n, n, 3, seed + 4) + 0.2 * noise(n, n, 1.5, seed + 5)
     for cx, cy in ((0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)):
-        reach = rng.uniform(2.0, 4.2)
+        reach = rng.uniform(3.8, 6.8)
         t = np.clip(1 - np.hypot(xs - cx, ys - cy) * wander / reach, 0, 1)
-        c = np.maximum(c, rng.uniform(0.6, 0.95) * t)
-    specks = (ys <= 3) & (rng.uniform(0, 1, (n, n)) < 0.13 * (1 - ys / 4))
-    c = np.where(specks, np.maximum(c, rng.uniform(0.45, 0.85, (n, n))), c)
-    c = np.clip(c + 0.06 * grain((n, n), seed + 7), 0, 1)
+        c = np.maximum(c, rng.uniform(0.75, 1.0) * t ** 0.9)
+    specks = (ys <= 5) & (rng.uniform(0, 1, (n, n)) < 0.24 * (1 - ys / 6))
+    c = np.where(specks, np.maximum(c, rng.uniform(0.45, 0.9, (n, n))), c)
+    for _ in range(rng.integers(2, 5)):
+        x = int(rng.integers(3, n - 3))
+        length = int(rng.integers(3, 6))
+        for step in range(length):
+            c[1 + step, x] = max(c[1 + step, x], 0.85 - 0.45 * step / length)
+    bottom = (d_b <= 4) & (d_b >= 1)
+    c = np.where(bottom, np.maximum(c, (0.34 + 0.2 * noise(n, n, 3, seed + 9)) * (1 - d_b / 6)), c)
+    side_rot = ((d_l <= 3) | (d_r <= 3)) & (depth >= 1)
+    c = np.where(side_rot, np.maximum(c, 0.22 + 0.22 * noise(n, n, 2.5, seed + 10)), c)
+    c = np.clip(c + 0.08 * grain((n, n), seed + 7), 0, 1)
+    c[depth > 5] = 0
 
     rust = c > 0.3
     ring = (depth >= 1) & (depth <= 2)
-    light = np.where(rust, 0.4 + 0.08 * grain((n, n), seed + 8), level)
+    light = np.where(rust, 0.4 + 0.1 * grain((n, n), seed + 8), level)
     colors = surface(np.where(rust, c, 0.0), np.clip(light, 0, 1), temp)
     alpha = np.zeros((n, n))
     alpha[ring] = 1.0

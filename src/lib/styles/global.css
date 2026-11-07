@@ -515,8 +515,8 @@ fieldset.engraved legend {
   content: '';
   position: absolute;
   inset: 0;
-  border: 8px solid transparent;
-  border-image: var(--edge) 4 / 8px stretch;
+  border: 12px solid transparent;
+  border-image: var(--edge) 6 / 12px stretch;
   image-rendering: pixelated;
   pointer-events: none;
 }

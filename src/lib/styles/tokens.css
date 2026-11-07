@@ -72,7 +72,7 @@
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
   /* The Editor's steel keys (2.6.0, tools/gen_textures.py key_face /
-     key_edge): a light brushed face that tiles, and rims nine-sliced at 4
+     key_edge): a light brushed face that tiles, and rims nine-sliced at 6
      texels, raised and pressed, in four rusts. */
   --tx-key-face: url('../../assets/foundry/key-face.png');
   --tx-key-edge-1: url('../../assets/foundry/key-edge-1.png');

@@ -4019,7 +4019,12 @@
   </header>
 
   <!-- tools -->
-  <aside class="tools well beam-r">
+  <!-- The keys stand on badly rusted iron, the rust thickest round each key
+       and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
+  <aside
+    class="tools plate beam-r"
+    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [1, 1, 1, 1], edgeReach: 6, reach: 7, halo: 1, stains: 1.7, drips: 0.16 }}
+  >
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
       <button
@@ -4306,7 +4311,7 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: 48px 1fr 280px;
+    grid-template-columns: 58px 1fr 280px;
     grid-template-rows: auto 1fr;
     height: 100%;
     min-height: 0;
@@ -4507,8 +4512,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
-    padding: 6px 0;
+    gap: 5px;
+    padding: 8px 0;
     overflow-y: auto;
   }
 
