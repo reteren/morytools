@@ -261,7 +261,8 @@
   let bucketContiguous = $state(true)
   let fillOpacity = $state(1)
   let gradientType = $state<'linear' | 'radial'>('linear')
-  let gradientToTransparent = $state(false)
+  // On by default (2.6.8, author).
+  let gradientToTransparent = $state(true)
   let textSize = $state(48)
   let textFont = $state('Segoe UI')
   let textAlign = $state<TextAlign>('left')
