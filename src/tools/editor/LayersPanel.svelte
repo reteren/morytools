@@ -619,7 +619,22 @@
   .layer-actions { position: relative; display: flex; gap: 4px; align-items: center; min-height: 32px; }
   .layer-actions > .btn, .layer-actions > .action-menu { flex: 1; min-width: 0; }
   .layer-actions .action-menu { display: flex; }
-  .layer-actions .btn { display: grid; place-items: center; width: 100%; padding: 0; }
+  /* The checkbox lamp blown up, as the tool keys (2.5.8, EditorTool.svelte). */
+  .layer-actions .btn {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 26px;
+    padding: 0;
+    background: var(--tx-lamp) 0 0 / 100% 100% no-repeat;
+    image-rendering: pixelated;
+    box-shadow: 0 0 0 1px var(--steel-0);
+    color: var(--hazard-ink);
+    text-shadow: none;
+  }
+  .layer-actions .btn:hover { filter: brightness(1.15); box-shadow: 0 0 0 1px var(--steel-0), 0 0 8px color-mix(in srgb, var(--hazard) 55%, transparent); }
+  .layer-actions .btn:active { filter: brightness(0.4); padding-top: 0; }
+  .layer-actions .btn:active :global(svg) { transform: translate(1px, 1px); }
   /* Kind menus open upward over the layer list, right-aligned with the panel, like the Editor's menus. */
   .kind-menu { position: absolute; z-index: 70; right: 0; bottom: calc(100% + 4px); min-width: 210px; }
   .kind-list { display: flex; flex-direction: column; margin: 0; padding: 4px; list-style: none; }

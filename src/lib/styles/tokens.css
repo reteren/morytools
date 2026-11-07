@@ -71,6 +71,9 @@
   --tx-thumb-h-r: url('../../assets/foundry/thumb-h-r.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
+  /* The lit checkbox lamp, 12 × 12 px as drawn on screen: blown up without
+     smoothing it is the face of the Editor's tool and layer keys (2.5.8). */
+  --tx-lamp: url('../../assets/foundry/lamp.png');
   --tx-hazard: url('../../assets/foundry/hazard.png');
   --tx-grille: url('../../assets/foundry/grille.png');
   --tx-noise: url('../../assets/foundry/noise.png');

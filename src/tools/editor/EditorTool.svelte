@@ -4507,149 +4507,61 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 8px 0;
+    gap: 3px;
+    padding: 6px 0;
     overflow-y: auto;
   }
 
-  /* Tool keys are backlit glass indicators (2.5.7, author: "glass-plastic
-     buttons with a glare, like an indicator lamp; the chosen one is the
-     same colour a couple of tones darker, not orange"). A yellow lens lit
-     from behind, brightest low in the middle; a hard-edged reflection over
-     its upper half, as on moulded plastic; a pale rim where the light
-     catches the edge of the lens. The lens colours live in four variables,
-     so every state only changes the light:
-     - under the pointer the lamp behind burns brighter and a glint crosses
-       the lens;
-     - the current tool is the same lamp turned down, sunk into its socket;
-     - held down the lamp is out. */
+  /* Tool keys are the checkbox lamp blown up (2.5.8, author: "take this
+     square, enlarge it to the size of the button without adding quality,
+     and put the tool's icon on it"; the glass of 2.5.7 was too high-res for
+     the skin). lamp.png is the lit checkbox, 12 × 12 px as the app draws it,
+     scaled ×3 with no smoothing. States only change its light:
+     brighter under the pointer, a couple of tones darker and sunk for the
+     current tool, out while held down. */
   .tool-btn {
-    --core: #ffe58a;
-    --mid: #f0c02a;
-    --edge: #a87a0c;
-    --gloss: 0.5;
     position: relative;
     display: grid;
     place-items: center;
     flex: none;
-    width: 32px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: 0;
-    border-radius: 2px;
-    overflow: hidden;
-    background:
-      linear-gradient(180deg, rgb(255 255 245 / calc(var(--gloss) * 1.1)) 0, rgb(255 252 225 / calc(var(--gloss) * 0.45)) 46%, transparent 47%) 2px 1px / calc(100% - 4px) 100% no-repeat,
-      radial-gradient(ellipse 75% 70% at 50% 78%, var(--core) 0, var(--mid) 55%, var(--edge) 100%);
-    box-shadow:
-      inset 0 0 0 1px rgb(255 245 200 / 0.45),
-      inset 0 -3px 3px rgb(90 55 0 / 0.35),
-      0 0 0 1px var(--steel-0),
-      0 0 0 2px var(--steel-2),
-      0 2px 0 1px rgb(0 0 0 / 0.35);
+    background: var(--tx-lamp) 0 0 / 100% 100% no-repeat;
+    image-rendering: pixelated;
+    box-shadow: 0 0 0 1px var(--steel-0);
     color: var(--hazard-ink);
     cursor: default;
-    transition: box-shadow var(--dur-fast) var(--ease-out);
-  }
-
-  /* The glint: a streak of light crossing the glass under the pointer. */
-  .tool-btn::before {
-    content: '';
-    position: absolute;
-    inset: -6px auto -6px 0;
-    width: 8px;
-    background: linear-gradient(90deg, transparent 0 2px, rgb(255 255 240 / 0.8) 2px 4px, rgb(255 255 240 / 0.3) 4px 8px);
-    transform: translateX(-16px) skewX(-24deg);
-    pointer-events: none;
-  }
-
-  .tool-btn :global(svg) {
-    position: relative;
-    filter: drop-shadow(0 1px 0 rgb(255 248 200 / 0.6));
   }
 
   .tool-btn:hover {
-    --core: #fffbe0;
-    --mid: #ffd84a;
-    --edge: #c8920e;
-    --gloss: 0.6;
+    filter: brightness(1.15);
     box-shadow:
-      inset 0 0 0 1px rgb(255 252 225 / 0.7),
-      inset 0 -3px 3px rgb(110 70 0 / 0.25),
       0 0 0 1px var(--steel-0),
-      0 0 0 2px var(--steel-2),
-      0 0 10px 2px color-mix(in srgb, var(--hazard) 50%, transparent);
+      0 0 8px color-mix(in srgb, var(--hazard) 55%, transparent);
   }
 
-  .tool-btn:hover::before {
-    animation: glint 420ms var(--ease-out) forwards;
-  }
-
-  @keyframes glint {
-    to {
-      transform: translateX(48px) skewX(-24deg);
-    }
-  }
-
-  /* The current tool: the same lamp a couple of tones down, sunk in. */
   .tool-btn[aria-pressed='true'] {
-    --core: #e2b83a;
-    --mid: #c0920f;
-    --edge: #75530a;
-    --gloss: 0.32;
-    box-shadow:
-      inset 0 2px 2px rgb(60 35 0 / 0.55),
-      inset 0 0 0 1px rgb(255 230 150 / 0.25),
-      0 0 0 1px var(--steel-0),
-      0 0 0 2px var(--steel-1);
+    filter: brightness(0.74);
   }
 
-  .tool-btn[aria-pressed='true'] :global(svg) {
+  .tool-btn[aria-pressed='true'] :global(svg),
+  .tool-btn:active :global(svg) {
     transform: translate(1px, 1px);
-    filter: drop-shadow(0 1px 0 rgb(255 230 150 / 0.35));
   }
 
   .tool-btn[aria-pressed='true']:hover {
-    --core: #f0cd5a;
-    --mid: #d2a218;
+    filter: brightness(0.86);
   }
 
-  /* Held down: the lamp is out, only the reflection is left on the glass. */
   .tool-btn:active {
-    --core: #6a5a2e;
-    --mid: #4a3f22;
-    --edge: #2a2416;
-    --gloss: 0.18;
-    box-shadow:
-      inset 0 2px 2px rgb(0 0 0 / 0.5),
-      0 0 0 1px var(--steel-0),
-      0 0 0 2px var(--steel-1);
-    color: color-mix(in srgb, var(--hazard) 55%, var(--well-0));
-  }
-
-  .tool-btn:active::before {
-    animation: none;
-    opacity: 0;
-  }
-
-  .tool-btn:active :global(svg) {
-    transform: translate(1px, 1px);
-    filter: none;
+    filter: brightness(0.4);
   }
 
   .tool-btn:focus-visible {
     outline: 2px solid var(--lcd-text);
-    outline-offset: 2px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .tool-btn:hover::before {
-      animation: none;
-    }
-  }
-
-  :global(.reduced-motion) .tool-btn:hover::before {
-    animation: none;
+    outline-offset: 1px;
   }
 
   /* More tools behind this one: a small corner triangle, as in Photoshop. */
