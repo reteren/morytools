@@ -22,7 +22,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
-  import { rustChips, rustField } from '../../lib/rustField'
+  import { rustField } from '../../lib/rustField'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
@@ -3891,10 +3891,10 @@
       seed: 5101,
       targets: '.menubar, .options .btn, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
       clean: '.options .label, .options .hint, .options .muted, .options .check',
-      edges: [0.5, 0.75, 0.95, 0.8],
-      edgeReach: 7,
-      reach: 8,
-      stains: 0.55,
+      edges: [0.6, 0.85, 1, 0.9],
+      edgeReach: 9,
+      reach: 10,
+      stains: 0.7,
     }}
   >
     <nav class="menubar">
@@ -4025,7 +4025,6 @@
       <button
         class="tool-btn"
         class:grouped={g.items.length > 1}
-        style:--chips={rustChips(36, 30, 6100 + i * 13)}
         aria-pressed={itemActive(it)}
         aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
         title="{t(it.label)} ({g.letter})"
@@ -4508,68 +4507,78 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
-    padding: 6px 0;
+    gap: 6px;
+    padding: 8px 0;
     overflow-y: auto;
   }
 
-  /* Tool keys: yellow enamel on steel with a glint (2.5.6, author: "yellow,
-     shining; lit one way under the pointer, another when pressed"). The
-     paint has chipped at the corners, where the rust starts (--chips, from
-     rustChips()). Under the pointer the key lights up from inside and a
-     glint runs across it; held down it goes dark like a lamp switched off;
-     the current tool is pressed in and burns hot orange. */
+  /* Tool keys are backlit glass indicators (2.5.7, author: "glass-plastic
+     buttons with a glare, like an indicator lamp; the chosen one is the
+     same colour a couple of tones darker, not orange"). A yellow lens lit
+     from behind, brightest low in the middle; a hard-edged reflection over
+     its upper half, as on moulded plastic; a pale rim where the light
+     catches the edge of the lens. The lens colours live in four variables,
+     so every state only changes the light:
+     - under the pointer the lamp behind burns brighter and a glint crosses
+       the lens;
+     - the current tool is the same lamp turned down, sunk into its socket;
+     - held down the lamp is out. */
   .tool-btn {
+    --core: #ffe58a;
+    --mid: #f0c02a;
+    --edge: #a87a0c;
+    --gloss: 0.5;
     position: relative;
     display: grid;
     place-items: center;
     flex: none;
-    width: 36px;
-    height: 30px;
+    width: 32px;
+    height: 28px;
     padding: 0;
     border: 0;
+    border-radius: 2px;
     overflow: hidden;
     background:
-      var(--chips) 0 0 / 100% 100% no-repeat,
-      var(--tx-noise) 0 0 / 128px 128px,
-      color-mix(in srgb, var(--hazard) 86%, #6d5420);
+      linear-gradient(180deg, rgb(255 255 245 / calc(var(--gloss) * 1.1)) 0, rgb(255 252 225 / calc(var(--gloss) * 0.45)) 46%, transparent 47%) 2px 1px / calc(100% - 4px) 100% no-repeat,
+      radial-gradient(ellipse 75% 70% at 50% 78%, var(--core) 0, var(--mid) 55%, var(--edge) 100%);
     box-shadow:
-      inset 1px 1px 0 #fff0a8,
-      inset -1px -1px 0 #8a6a12,
+      inset 0 0 0 1px rgb(255 245 200 / 0.45),
+      inset 0 -3px 3px rgb(90 55 0 / 0.35),
       0 0 0 1px var(--steel-0),
-      0 2px 0 rgb(0 0 0 / 0.4);
+      0 0 0 2px var(--steel-2),
+      0 2px 0 1px rgb(0 0 0 / 0.35);
     color: var(--hazard-ink);
     cursor: default;
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+    transition: box-shadow var(--dur-fast) var(--ease-out);
   }
 
-  /* The glint: a hard diagonal streak of light, parked off the key until
-     the pointer comes. */
+  /* The glint: a streak of light crossing the glass under the pointer. */
   .tool-btn::before {
     content: '';
     position: absolute;
     inset: -6px auto -6px 0;
-    width: 7px;
-    background: linear-gradient(90deg, transparent 0 2px, rgb(255 250 220 / 0.75) 2px 4px, rgb(255 250 220 / 0.3) 4px 7px);
-    transform: translateX(-14px) skewX(-24deg);
+    width: 8px;
+    background: linear-gradient(90deg, transparent 0 2px, rgb(255 255 240 / 0.8) 2px 4px, rgb(255 255 240 / 0.3) 4px 8px);
+    transform: translateX(-16px) skewX(-24deg);
     pointer-events: none;
   }
 
   .tool-btn :global(svg) {
     position: relative;
-    filter: drop-shadow(0 1px 0 rgb(255 240 170 / 0.55));
+    filter: drop-shadow(0 1px 0 rgb(255 248 200 / 0.6));
   }
 
   .tool-btn:hover {
-    background-color: #ffd84a;
+    --core: #fffbe0;
+    --mid: #ffd84a;
+    --edge: #c8920e;
+    --gloss: 0.6;
     box-shadow:
-      inset 1px 1px 0 #fffbe0,
-      inset -1px -1px 0 #a8820e,
-      inset 0 0 6px rgb(255 247 200 / 0.75),
+      inset 0 0 0 1px rgb(255 252 225 / 0.7),
+      inset 0 -3px 3px rgb(110 70 0 / 0.25),
       0 0 0 1px var(--steel-0),
-      0 0 9px 1px color-mix(in srgb, var(--hazard) 55%, transparent);
+      0 0 0 2px var(--steel-2),
+      0 0 10px 2px color-mix(in srgb, var(--hazard) 50%, transparent);
   }
 
   .tool-btn:hover::before {
@@ -4578,35 +4587,43 @@
 
   @keyframes glint {
     to {
-      transform: translateX(46px) skewX(-24deg);
+      transform: translateX(48px) skewX(-24deg);
     }
   }
 
-  /* The current tool: sunk into the column, burning hot. */
+  /* The current tool: the same lamp a couple of tones down, sunk in. */
   .tool-btn[aria-pressed='true'] {
-    background-color: var(--hot);
+    --core: #e2b83a;
+    --mid: #c0920f;
+    --edge: #75530a;
+    --gloss: 0.32;
     box-shadow:
-      inset 1px 1px 0 #7a3208,
-      inset 2px 2px 0 rgb(0 0 0 / 0.25),
-      inset -1px -1px 0 #ffc07a,
-      inset 0 0 8px rgb(255 220 150 / 0.55),
+      inset 0 2px 2px rgb(60 35 0 / 0.55),
+      inset 0 0 0 1px rgb(255 230 150 / 0.25),
       0 0 0 1px var(--steel-0),
-      0 0 10px 1px color-mix(in srgb, var(--hot) 50%, transparent);
+      0 0 0 2px var(--steel-1);
   }
 
   .tool-btn[aria-pressed='true'] :global(svg) {
     transform: translate(1px, 1px);
-    filter: drop-shadow(0 1px 0 rgb(255 200 140 / 0.6));
+    filter: drop-shadow(0 1px 0 rgb(255 230 150 / 0.35));
   }
 
-  /* Held down: the lamp is out. */
+  .tool-btn[aria-pressed='true']:hover {
+    --core: #f0cd5a;
+    --mid: #d2a218;
+  }
+
+  /* Held down: the lamp is out, only the reflection is left on the glass. */
   .tool-btn:active {
-    background-color: #4a3f22;
+    --core: #6a5a2e;
+    --mid: #4a3f22;
+    --edge: #2a2416;
+    --gloss: 0.18;
     box-shadow:
-      inset 1px 1px 0 var(--steel-0),
-      inset 2px 2px 0 rgb(0 0 0 / 0.4),
-      inset -1px -1px 0 #6d5a2c,
-      0 0 0 1px var(--steel-0);
+      inset 0 2px 2px rgb(0 0 0 / 0.5),
+      0 0 0 1px var(--steel-0),
+      0 0 0 2px var(--steel-1);
     color: color-mix(in srgb, var(--hazard) 55%, var(--well-0));
   }
 
@@ -4622,7 +4639,7 @@
 
   .tool-btn:focus-visible {
     outline: 2px solid var(--lcd-text);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 
   @media (prefers-reduced-motion: reduce) {

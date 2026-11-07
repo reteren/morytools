@@ -202,7 +202,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
         for (let i = 0; i < 4; i++) {
           if (!edges[i]) continue
           const t = 1 - (ds[i]! * wander) / edgeReach
-          if (t > 0) part = Math.max(part, 0.85 * edges[i]! * t ** 1.8)
+          if (t > 0) part = Math.max(part, edges[i]! * t ** 1.5)
         }
         // Corners: where two crusts meet, a round bloom twice as deep.
         for (const [cx, cy, a, b] of [
@@ -214,7 +214,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
           const e = Math.min(edges[a]!, edges[b]!) || Math.max(edges[a]!, edges[b]!) * 0.5
           if (!e) continue
           const t = 1 - (Math.hypot(x - cx, y - cy) * wander) / corner
-          if (t > 0) part = Math.max(part, e * Math.min(1, 1.2 * t ** 1.1))
+          if (t > 0) part = Math.max(part, e * Math.min(1, 1.3 * t ** 0.9))
         }
         add(x, y, part)
       }
@@ -237,11 +237,11 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
         const d = Math.hypot(dx, dy) * wander
         const clump = 0.8 + 0.3 * noise(x, y, 7, 7, seed + 13)
         // Along a side: a thin seam of rot; out of each corner: a bloom.
-        let part = Math.max(0, 1 - d / (reach * 0.85)) ** 1.6 * clump * haloAmount * 0.95
+        let part = Math.max(0, 1 - d / reach) ** 1.4 * clump * haloAmount * 1.05
         const cx = x < (r.x0 + r.x1) / 2 ? r.x0 : r.x1
         const cy = y < (r.y0 + r.y1) / 2 ? r.y0 : r.y1
         const dc = Math.hypot(x - cx, y - cy) * wander
-        part = Math.max(part, haloAmount * 1.1 * clump * Math.max(0, 1 - dc / reach) ** 1.3)
+        part = Math.max(part, haloAmount * 1.25 * clump * Math.max(0, 1 - dc / (reach * 1.3)) ** 1.1)
         add(x, y, part)
       }
     }
@@ -302,12 +302,29 @@ export function paint(c: Float32Array, w: number, h: number, seed: number, thres
     for (let x = 0; x < w; x++) {
       const i = y * w + x
       const g = grain(x, y, seed + 5)
-      const v = Math.min(1, Math.max(0, c[i]! + 0.07 * g * smoothstep(c[i]! / 0.3)))
+      const c0 = c[i]!
+      // As home_field: grain in the corrosion itself, a clumpy mottle where
+      // the rust is thicker (2.5.7, author: "4x the shades, as rusty as the
+      // home screen").
+      const v = Math.min(1, Math.max(0, c0 + 0.1 * noise(x, y, 6, 6, seed + 12) * smoothstep(c0 / 0.3) + 0.12 * g))
       // The ragged border: every texel has its own threshold, so rust eats
       // the iron in islands of 1-3 texels before it closes up.
       if (v < threshold + 0.1 * (hash(x, y, seed + 6) - 0.3) + 0.04 * noise(x, y, 3, 3, seed + 7)) continue
-      const light = 0.42 + 0.14 * noise(x, y, 40, 6, seed + 14) + 0.1 * g * Math.min(1, v * 2)
-      const temp = Math.max(-1, Math.min(1, 0.95 * noise(x, y, 160, 160, seed + 15) + 0.35 * noise(x, y, 40, 40, seed + 16)))
+      // The iron's own light under the rust (iron_light()): long sheen bands,
+      // brush streaks along the rows, texel noise; the rust keeps it, so its
+      // browns run from near-black crust to pale greying rot.
+      const iron =
+        0.46 +
+        0.17 * noise(x, y, 70, 9, seed + 14) +
+        0.08 * noise(x, y, 70, 2.5, seed + 17) +
+        0.05 * noise(x, y, 16, 16, seed + 18) +
+        0.05 * noise(x, y, 24, 1, seed + 19) +
+        0.1 * (hash(x, y, seed + 20) - 0.5)
+      const mottle = 0.12 * g * Math.min(1, v * 2)
+      const light = Math.min(1, Math.max(0, 0.2 + 0.7 * iron + mottle))
+      // Cold and warm stretches at the scale of a panel, not of a window:
+      // a header is only a few dozen texels tall.
+      const temp = Math.max(-1, Math.min(1, 0.8 * noise(x, y, 48, 30, seed + 15) + 0.45 * noise(x, y, 14, 12, seed + 16) + 0.2 * noise(x, y, 5, 5, seed + 21)))
       surface(v, light, temp, color)
       px[i * 4] = color[0]!
       px[i * 4 + 1] = color[1]!
@@ -395,23 +412,4 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
       box.remove()
     },
   }
-}
-
-/** A small rust overlay as a data URL (paint chips on a key), cached. */
-const chips = new Map<string, string>()
-export function rustChips(width: number, height: number, seed: number, options: Partial<RustOptions> = {}): string {
-  const key = `${width}x${height}:${seed}:${JSON.stringify(options)}`
-  const hit = chips.get(key)
-  if (hit) return hit
-  const w = Math.ceil(width / TEXEL)
-  const h = Math.ceil(height / TEXEL)
-  const o: RustOptions = { seed, edges: [0.55, 0.5, 0.6, 0.5], edgeReach: 2.2, stains: 0, drips: 0, ...options }
-  const c = corrosion({ width: w, height: h, targets: [], clean: [] }, o)
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  canvas.getContext('2d')!.putImageData(paint(c, w, h, seed, 0.3), 0, 0)
-  const url = `url("${canvas.toDataURL()}")`
-  chips.set(key, url)
-  return url
 }

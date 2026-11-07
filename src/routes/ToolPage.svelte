@@ -39,10 +39,10 @@
       seed: seedOf(`head-${tool}`),
       targets: '.back, .display, .badge .led, .vent',
       clean: '.badge .stamp',
-      edges: [0.55, 0.85, 0.9, 0.85],
-      edgeReach: 6,
-      reach: 9,
-      stains: 0.6,
+      edges: [0.65, 0.95, 1, 0.95],
+      edgeReach: 8,
+      reach: 10,
+      stains: 0.7,
     }}
   >
     <button class="btn back" onclick={() => navigate({ name: 'home' })} title="Esc">
