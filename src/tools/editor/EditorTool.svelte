@@ -56,6 +56,7 @@
   import { isEffectKind, type EffectRunner } from './core/composite'
   import { clearScratch, compositeComplete } from './core/composite'
   import { adjustInto, GPU_KINDS } from './core/adjust'
+  import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
@@ -80,6 +81,8 @@
     | 'smudge'
     | 'blurBrush'
     | 'sharpen'
+    | 'twirl'
+    | 'bloat'
     | 'clone'
     | 'dodge'
     | 'bucket'
@@ -129,6 +132,8 @@
     smudge: 'M9 21c-2 0-3-1-3-3v-6a2 2 0 0 1 4 0V4a2 2 0 0 1 4 0v8l3-2a2 2 0 0 1 2 3l-4 6c-1 2-3 3-6 3z',
     blurBrush: 'M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z',
     sharpen: 'M12 3l6 13a6 6 0 0 1-12 0z',
+    twirl: 'M12 12a1.5 1.5 0 1 1 1.5-1.5M13.5 10.5a3.5 3.5 0 1 1-4.5-3.3M9 7.2a6 6 0 1 1-5 6.3M4 13.5a8.5 8.5 0 0 0 16.5 1',
+    bloat: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 9v6M9 12h6M6.5 8.5l2 2M17.5 8.5l-2 2M6.5 15.5l2-2M17.5 15.5l-2-2',
     clone: 'M9 14h6l1 3H8zM10 14V9a2 2 0 1 1 4 0v5M5 21h14M7 17h10v4H7z',
     dodge: 'M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 15v6M9 21h6',
     bucket: 'M5 11l7-7 8 8-7 7zM5 11h15M20 16c0 2 1 3 1 4a1 1 0 0 1-2 0c0-1 1-2 1-4z',
@@ -162,6 +167,8 @@
     { id: 'blurBrush', key: 'R', icon: ICON.blurBrush },
     { id: 'smudge', key: 'R', icon: ICON.smudge },
     { id: 'sharpen', key: 'R', icon: ICON.sharpen },
+    { id: 'twirl', key: 'J', icon: ICON.twirl },
+    { id: 'bloat', key: 'J', icon: ICON.bloat },
     { id: 'text', key: 'T', icon: ICON.text },
     { id: 'shape', key: 'U', icon: ICON.rect },
     { id: 'zoom', key: 'Z', icon: ICON.zoom },
@@ -198,6 +205,8 @@
     { letter: 'G', items: [item('bucket')] },
     { letter: 'Shift+G', items: [item('gradient')] },
     { letter: 'R', items: [item('blurBrush'), item('smudge'), item('sharpen')], start: 1 },
+    // Liquify, between the finger and Text (2.6.8, author).
+    { letter: 'J', items: [item('twirl'), item('bloat')] },
     { letter: 'T', items: [item('text')] },
     { letter: 'U', items: [shapeItem('rect', ICON.rect), shapeItem('triangle', ICON.triangle), shapeItem('ellipse', ICON.circle), shapeItem('line', ICON.line), shapeItem('hexagon', ICON.hexagon)] },
     { letter: 'Z', items: [item('zoom')] },
@@ -228,6 +237,8 @@
   let pencil = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 1, hardness: 1 })
   let eraser = $state<BrushOptions>({ ...DEFAULT_BRUSH, size: 40, hardness: 0.6 })
   let retouch = $state({ size: 60, hardness: 0.5, strength: 0.5, frequency: 1 })
+  /** Liquify (Twirl, Fisheye): only a size and a strength, Inverse per tool (2.6.8, author). */
+  let liquify = $state({ size: 150, strength: 0.5, twirlInverse: false, bloatInverse: false })
   let toneMode = $state<'dodge' | 'burn' | 'sponge'>('dodge')
   let toneRange = $state<ToneRange>('midtones')
   let spongeMode = $state<SpongeMode>('desaturate')
@@ -485,6 +496,8 @@
         pendingIndex: number
         frame: number
         released: boolean
+        /** Liquify: the timer that keeps warping while the brush is held still. */
+        hold?: number
       }
     | {
         kind: 'xform'
@@ -510,8 +523,9 @@
 
   const options = $derived(tool === 'pencil' ? pencil : tool === 'eraser' ? eraser : brush)
   const isRetouch = $derived(tool === 'smudge' || tool === 'blurBrush' || tool === 'sharpen' || tool === 'clone' || tool === 'dodge')
+  const isLiquify = $derived(tool === 'twirl' || tool === 'bloat')
   /** Diameter of the circle drawn under the pointer. */
-  const cursorSize = $derived(isRetouch ? retouch.size : options.size)
+  const cursorSize = $derived(isLiquify ? liquify.size : isRetouch ? retouch.size : options.size)
   /**
    * The pointer in screen pixels over the canvas. The brush outline is an
    * element placed from it straight away, not drawn with the next frame: on a
@@ -522,7 +536,7 @@
   let pointerAt = $state<{ left: number; top: number } | null>(null)
   const ring = $derived.by(() => {
     if (!pointerAt || !doc || space || xform || picking) return null
-    if (!(tool === 'brush' || tool === 'pencil' || tool === 'eraser' || tool === 'quickSelect' || isRetouch)) return null
+    if (!(tool === 'brush' || tool === 'pencil' || tool === 'eraser' || tool === 'quickSelect' || isRetouch || isLiquify)) return null
     const d = cursorSize * view.zoom
     return d >= 6 ? { ...pointerAt, d } : null
   })
@@ -2572,6 +2586,25 @@
         if (tool !== 'smudge') flushDab(g, retouchDab(g, p.x, p.y))
         return
       }
+      case 'twirl':
+      case 'bloat': {
+        const l = paintable()
+        if (!l) return
+        const before = ops.startPixelEdit(l)
+        const img = layerPixels(l)
+        const g: Extract<Gesture, { kind: 'retouch' }> = { kind: 'retouch', id, layer: l, img, source: null, before, label: history.label, last: p, carry: 0, smudge: null, pending: [], pendingIndex: 0, frame: 0, released: false }
+        gesture = g
+        flushDab(g, retouchDab(g, p.x, p.y))
+        // Held still, the brush keeps twisting or swelling, as in Photoshop.
+        g.hold = window.setInterval(() => {
+          if (gesture !== g || g.released) {
+            clearInterval(g.hold)
+            return
+          }
+          flushDab(g, retouchDab(g, g.last.x, g.last.y))
+        }, 40)
+        return
+      }
       case 'marquee':
       case 'ellipse':
       case 'shape':
@@ -2776,7 +2809,7 @@
       }
       case 'retouch': {
         if (g.released) break
-        const step = tool === 'smudge' ? smudgeStep() : Math.max(1, retouch.size * 0.25)
+        const step = tool === 'smudge' ? smudgeStep() : isLiquify ? Math.max(1, liquify.size * 0.1) : Math.max(1, retouch.size * 0.25)
         const dx = p.x - g.last.x
         const dy = p.y - g.last.y
         const dist = Math.hypot(dx, dy)
@@ -2847,6 +2880,10 @@
         const k = Math.pow(strength, smudgeStep() / Math.max(1, retouch.frequency))
         return g.smudge ? smudgeDab(g.smudge, g.img, x, y, size, hardness, k, sel) : null
       }
+      case 'twirl':
+        return liquifyDab(g.img, x, y, liquify.size, liquify.strength, 'twirl', liquify.twirlInverse, sel)
+      case 'bloat':
+        return liquifyDab(g.img, x, y, liquify.size, liquify.strength, 'bloat', liquify.bloatInverse, sel)
       case 'blurBrush':
         return blurDab(g.img, x, y, size, hardness, strength, sel)
       case 'sharpen':
@@ -2892,6 +2929,7 @@
   }
 
   function finishRetouch(g: Extract<Gesture, { kind: 'retouch' }>): void {
+    if (g.hold) clearInterval(g.hold)
     gesture = null
     if (!doc) return
     history.label = g.label
@@ -3671,7 +3709,7 @@
       ops.moveLayersBy(doc, history, layers, dx, dy, `nudge:${layers.map((l) => l.id).join(',')}`)
       stepDone()
     } else if (k === '[' || k === ']') {
-      const o = isRetouch ? retouch : options
+      const o = isLiquify ? liquify : isRetouch ? retouch : options
       const f = k === ']' ? 1.15 : 1 / 1.15
       o.size = Math.max(1, Math.min(2000, Math.round(o.size * f) || 1))
       requestRender()
@@ -3951,6 +3989,14 @@
         <span class="muted hint">{t('editor.transformHint')}</span>
         <button class="btn" onclick={cancelTransform}>{t('action.cancel')}</button>
         <button class="btn primary" onclick={commitTransform}>{t('editor.apply')}</button>
+      {:else if isLiquify}
+        {@render range(t('editor.opt.size'), liquify.size, 1, 1000, 1, (v) => (liquify.size = v), 'px')}
+        {@render range(t('editor.opt.strength'), Math.round(liquify.strength * 100), 1, 100, 1, (v) => (liquify.strength = v / 100), '%')}
+        {#if tool === 'twirl'}
+          {@render check(t('editor.opt.inverse'), liquify.twirlInverse, (v) => (liquify.twirlInverse = v))}
+        {:else}
+          {@render check(t('editor.opt.inverse'), liquify.bloatInverse, (v) => (liquify.bloatInverse = v))}
+        {/if}
       {:else if isRetouch}
         {#if tool === 'dodge'}
           <div class="segments" role="group" aria-label={t('editor.opt.mode')}>
