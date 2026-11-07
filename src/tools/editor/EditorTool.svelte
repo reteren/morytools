@@ -4023,7 +4023,7 @@
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
       <button
-        class="tool-btn key-frame"
+        class="tool-btn steel-key"
         class:grouped={g.items.length > 1}
         aria-pressed={itemActive(it)}
         aria-haspopup={g.items.length > 1 ? 'menu' : undefined}
@@ -4512,56 +4512,12 @@
     overflow-y: auto;
   }
 
-  /* Tool keys are the checkbox lamp blown up (2.5.8, author: "take this
-     square, enlarge it to the size of the button without adding quality,
-     and put the tool's icon on it"; the glass of 2.5.7 was too high-res for
-     the skin). lamp.png is the lit checkbox, 12 × 12 px as the app draws it,
-     scaled ×3 with no smoothing. States only change its light:
-     brighter under the pointer, a couple of tones darker and sunk for the
-     current tool, out while held down. */
+  /* Tool keys are steel keys (2.6.0, `.steel-key` in global.css): the
+     current tool is the one pressed in with its engraving lit. */
   .tool-btn {
-    position: relative;
-    display: grid;
-    place-items: center;
     flex: none;
     width: 36px;
     height: 36px;
-    padding: 0;
-    border: 0;
-    background: var(--tx-lamp) 0 0 / 100% 100% no-repeat;
-    image-rendering: pixelated;
-    box-shadow: 0 0 0 1px var(--steel-0);
-    color: var(--hazard-ink);
-    cursor: default;
-  }
-
-  .tool-btn:hover {
-    filter: brightness(1.15);
-    box-shadow:
-      0 0 0 1px var(--steel-0),
-      0 0 8px color-mix(in srgb, var(--hazard) 55%, transparent);
-  }
-
-  .tool-btn[aria-pressed='true'] {
-    filter: brightness(0.74);
-  }
-
-  .tool-btn[aria-pressed='true'] :global(svg),
-  .tool-btn:active :global(svg) {
-    transform: translate(1px, 1px);
-  }
-
-  .tool-btn[aria-pressed='true']:hover {
-    filter: brightness(0.86);
-  }
-
-  .tool-btn:active {
-    filter: brightness(0.4);
-  }
-
-  .tool-btn:focus-visible {
-    outline: 2px solid var(--lcd-text);
-    outline-offset: 1px;
   }
 
   /* More tools behind this one: a small corner triangle, as in Photoshop. */

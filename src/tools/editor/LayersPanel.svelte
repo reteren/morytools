@@ -458,15 +458,15 @@
   </ul>
 
   <div class="layer-actions" role="toolbar" aria-label={t('editor.layers')}>
-    <button class="btn key-frame" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}><Icon d="M12 5v14M5 12h14" size={18} /></button>
-    <button class="btn key-frame" title={t('editor.newGroup')} aria-label={t('editor.newGroup')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
-    <div class="action-menu"><button class="btn key-frame" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h4M12 11h6M12 15h5" size={18} /></button>
+    <button class="steel-key" title={t('editor.menu.newLayer')} aria-label={t('editor.menu.newLayer')} onclick={() => act(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}><Icon d="M12 5v14M5 12h14" size={18} /></button>
+    <button class="steel-key" title={t('editor.newGroup')} aria-label={t('editor.newGroup')} onclick={newGroup}><Icon d="M3 6h7l2 2h9v11H3z" size={18} /></button>
+    <div class="action-menu"><button class="steel-key" title={t('editor.newModifierTip')} aria-label={t('editor.newModifierTip')} onclick={() => (createMenu = createMenu === 'modifier' ? null : 'modifier')}><Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h4M12 11h6M12 15h5" size={18} /></button>
       {#if createMenu === 'modifier'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
-    <div class="action-menu"><button class="btn key-frame" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
+    <div class="action-menu"><button class="steel-key" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
       {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each EFFECT_LAYER_FILTERS as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
-    <div class="action-menu"><button class="btn key-frame" title={t('editor.newContentTip')} aria-label={t('editor.newContentTip')} onclick={() => (createMenu = createMenu === 'content' ? null : 'content')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
+    <div class="action-menu"><button class="steel-key" title={t('editor.newContentTip')} aria-label={t('editor.newContentTip')} onclick={() => (createMenu = createMenu === 'content' ? null : 'content')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
       {#if createMenu === 'content'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">
         <li><button class="item" role="menuitem" onclick={() => createContent('fill')}>{t('editor.newColor')}</button></li>
         <li><button class="item" role="menuitem" onclick={() => createContent('gradient')}>{t('editor.gradientTip')}</button></li>
@@ -617,29 +617,14 @@
 
   .ctx-menu { position: fixed; z-index: 60; }
   .layer-actions { position: relative; display: flex; gap: 4px; align-items: center; min-height: 32px; }
-  .layer-actions > .btn, .layer-actions > .action-menu { flex: 1; min-width: 0; }
+  .layer-actions > .steel-key, .layer-actions > .action-menu { flex: 1; min-width: 0; }
   .layer-actions .action-menu { display: flex; }
-  /* The checkbox lamp blown up, as the tool keys (2.5.8, EditorTool.svelte). */
-  .layer-actions .btn {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 100%;
-    height: 26px;
-    padding: 0;
-    background: var(--tx-lamp) 0 0 / 100% 100% no-repeat;
-    image-rendering: pixelated;
-    box-shadow: 0 0 0 1px var(--steel-0);
-    color: var(--hazard-ink);
-    text-shadow: none;
-  }
+  /* Steel keys, as the tool keys (2.6.0, `.steel-key` in global.css). */
+  .layer-actions .steel-key { width: 100%; height: 30px; }
   /* Three of the keys sit in their own menu wrappers: deal their rust here. */
-  .layer-actions > :nth-child(3) .btn { --key-frame: var(--tx-key-frame-3); }
-  .layer-actions > :nth-child(4) .btn { --key-frame: var(--tx-key-frame-4); }
-  .layer-actions > :nth-child(5) .btn { --key-frame: var(--tx-key-frame-2); }
-  .layer-actions .btn:hover { filter: brightness(1.15); box-shadow: 0 0 0 1px var(--steel-0), 0 0 8px color-mix(in srgb, var(--hazard) 55%, transparent); }
-  .layer-actions .btn:active { filter: brightness(0.4); padding-top: 0; }
-  .layer-actions .btn:active :global(svg) { transform: translate(1px, 1px); }
+  .layer-actions > :nth-child(3) .steel-key { --edge: var(--tx-key-edge-3); --edge-in: var(--tx-key-edge-in-3); --face-at: -86px -60px; }
+  .layer-actions > :nth-child(4) .steel-key { --edge: var(--tx-key-edge-4); --edge-in: var(--tx-key-edge-in-4); --face-at: -12px -94px; }
+  .layer-actions > :nth-child(5) .steel-key { --edge: var(--tx-key-edge-2); --edge-in: var(--tx-key-edge-in-2); --face-at: -40px -18px; }
   /* Kind menus open upward over the layer list, right-aligned with the panel, like the Editor's menus. */
   .kind-menu { position: absolute; z-index: 70; right: 0; bottom: calc(100% + 4px); min-width: 210px; }
   .kind-list { display: flex; flex-direction: column; margin: 0; padding: 4px; list-style: none; }

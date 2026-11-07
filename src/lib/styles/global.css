@@ -469,34 +469,98 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
-/* The thin girder frame inside a lamp key (Editor tool and layer keys,
-   2.5.9): part of the key's own square, not round it. 18 x 18 texels,
-   nine-sliced at 6 texels so wider keys keep its corners; neighbours get
-   different rust. Put `.key-frame` on the key; it draws in ::before. */
-.key-frame {
-  --key-frame: var(--tx-key-frame-1);
+/* A steel key (2.6.0): the light keys of the reference (FOUNDRY-REFERENCE
+   §5) drawn at 2 px per texel like the rest of the skin. Light brushed
+   steel, a black outline, a hard bevel, rust specks along its top and in
+   its corners; the icon is engraved: dark, with a lit lower lip.
+
+   It stands out from the dark column only as metal does. The one accent is
+   the switch that is on (aria-pressed): the key is pressed into its socket,
+   its face falls dark and the engraving glows yellow from behind, a
+   backlit switch. Under the pointer the engraving warms a little; held
+   down the key goes into the socket. Neighbours get different rust. */
+.steel-key {
+  --edge: var(--tx-key-edge-1);
+  --edge-in: var(--tx-key-edge-in-1);
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: var(--tx-key-face) var(--face-at, 0 0) / 128px 128px var(--steel-4);
+  color: #1c1a17;
+  font: inherit;
+  cursor: default;
 }
 
-.key-frame:nth-of-type(4n + 2) {
-  --key-frame: var(--tx-key-frame-2);
+.steel-key:nth-of-type(4n + 2) {
+  --edge: var(--tx-key-edge-2);
+  --edge-in: var(--tx-key-edge-in-2);
+  --face-at: -40px -18px;
 }
 
-.key-frame:nth-of-type(4n + 3) {
-  --key-frame: var(--tx-key-frame-3);
+.steel-key:nth-of-type(4n + 3) {
+  --edge: var(--tx-key-edge-3);
+  --edge-in: var(--tx-key-edge-in-3);
+  --face-at: -86px -60px;
 }
 
-.key-frame:nth-of-type(4n + 4) {
-  --key-frame: var(--tx-key-frame-4);
+.steel-key:nth-of-type(4n + 4) {
+  --edge: var(--tx-key-edge-4);
+  --edge-in: var(--tx-key-edge-in-4);
+  --face-at: -12px -94px;
 }
 
-.key-frame::before {
+.steel-key::before {
   content: '';
   position: absolute;
   inset: 0;
-  border: 12px solid transparent;
-  border-image: var(--key-frame) 6 fill / 12px stretch;
+  border: 8px solid transparent;
+  border-image: var(--edge) 4 / 8px stretch;
   image-rendering: pixelated;
   pointer-events: none;
+}
+
+.steel-key svg {
+  position: relative;
+  filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.4));
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.steel-key:hover:not(:disabled) {
+  color: color-mix(in srgb, var(--hot) 45%, #1c1a17);
+}
+
+.steel-key:active:not(:disabled)::before,
+.steel-key[aria-pressed='true']::before {
+  border-image-source: var(--edge-in);
+}
+
+.steel-key:active:not(:disabled) svg,
+.steel-key[aria-pressed='true'] svg {
+  transform: translate(1px, 1px);
+}
+
+.steel-key[aria-pressed='true'] {
+  background: var(--tx-well) var(--face-at, 0 0) / 128px 128px var(--well-0);
+  color: var(--hazard);
+}
+
+.steel-key[aria-pressed='true'] svg {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--hazard) 85%, transparent)) drop-shadow(0 0 5px color-mix(in srgb, var(--hot) 45%, transparent));
+}
+
+.steel-key[aria-pressed='true']:hover {
+  color: #ffd84a;
+}
+
+.steel-key:focus-visible {
+  outline: 2px solid var(--hazard);
+  outline-offset: 1px;
+}
+
+.steel-key:disabled {
+  color: var(--steel-2);
 }
 
 .plate-item {

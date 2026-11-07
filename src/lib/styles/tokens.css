@@ -71,18 +71,18 @@
   --tx-thumb-h-r: url('../../assets/foundry/thumb-h-r.png');
   --tx-beam-v: url('../../assets/foundry/beam-v.png');
   --tx-rivet: url('../../assets/foundry/rivet.png');
-  /* The lit checkbox lamp, 12 × 12 px as drawn on screen: blown up without
-     smoothing it is the face of the Editor's tool and layer keys (2.5.8). */
-  --tx-lamp: url('../../assets/foundry/lamp.png');
-  /* A thin girder frame inside a lamp key, rust in its corners; four
-     variants (2.5.9, tools/gen_textures.py key_frame). */
-  --tx-key-frame-1: url('../../assets/foundry/key-frame-1.png');
-  --tx-key-frame-2: url('../../assets/foundry/key-frame-2.png');
-  --tx-key-frame-3: url('../../assets/foundry/key-frame-3.png');
-  --tx-key-frame-4: url('../../assets/foundry/key-frame-4.png');
-  --tx-hazard: url('../../assets/foundry/hazard.png');
-  --tx-grille: url('../../assets/foundry/grille.png');
-  --tx-noise: url('../../assets/foundry/noise.png');
+  /* The Editor's steel keys (2.6.0, tools/gen_textures.py key_face /
+     key_edge): a light brushed face that tiles, and rims nine-sliced at 4
+     texels, raised and pressed, in four rusts. */
+  --tx-key-face: url('../../assets/foundry/key-face.png');
+  --tx-key-edge-1: url('../../assets/foundry/key-edge-1.png');
+  --tx-key-edge-2: url('../../assets/foundry/key-edge-2.png');
+  --tx-key-edge-3: url('../../assets/foundry/key-edge-3.png');
+  --tx-key-edge-4: url('../../assets/foundry/key-edge-4.png');
+  --tx-key-edge-in-1: url('../../assets/foundry/key-edge-in-1.png');
+  --tx-key-edge-in-2: url('../../assets/foundry/key-edge-in-2.png');
+  --tx-key-edge-in-3: url('../../assets/foundry/key-edge-in-3.png');
+  --tx-key-edge-in-4: url('../../assets/foundry/key-edge-in-4.png');
 
   /* ---- structure ------------------------------------------------------ */
   --beam: 10px; /* girder between zones */
