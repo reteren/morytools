@@ -35,6 +35,9 @@ export interface RustOptions {
   edgeReach?: number
   /** Stains on the open sheet, 0..1. */
   stains?: number
+  /** Corrosion everywhere, 0..1: no clean steel left on the sheet, the
+   *  stains and halos only thicken it (2.6.8, the gradient window). */
+  floor?: number
   /** Runs per texel of rust edge (0 = none). */
   drips?: number
   /** 0..1: rust that spreads wide and fades smoothly instead of gathering
@@ -184,6 +187,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
   const soft = o.soft ?? 0
   const edgeReach = o.edgeReach ?? 10
   const stains = o.stains ?? 0.5
+  const floor = o.floor ?? 0
   const acc = new Float32Array(w * h)
 
   // The open sheet: sparse stains, a few of them thick (author: "stains and
@@ -194,7 +198,9 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
       const cover = 0.55 * noise(x, y, 19, 17, seed + 1) + 0.32 * noise(x, y, 9, 8, seed + 2) + 0.18 * noise(x, y, 3.5, 3.5, seed + 3)
       const zones = noise(x, y, 120, 120, seed + 21)
       const s = Math.max(0, (cover + 0.15 * zones - 0.44 + 0.2 * stains) / 0.45) * (0.35 + 0.7 * stains)
-      acc[y * w + x] = Math.exp(K * Math.min(1, s))
+      // The floor wanders a little, rot thinner and thicker by turns.
+      const base = floor > 0 ? floor * (0.85 + 0.3 * noise(x, y, 40, 34, seed + 22)) : 0
+      acc[y * w + x] = Math.exp(K * Math.min(1, Math.max(s, base)))
     }
   }
 
@@ -504,6 +510,25 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
       resize.disconnect()
       mutations.disconnect()
       box.remove()
+    },
+  }
+}
+
+/** `rustField` that can be switched off: null paints nothing (one dialog
+ *  element shows several dialogs, and only some of them rust over). */
+export function rustFieldIf(host: HTMLElement, initial: RustOptions | null) {
+  let inner: ReturnType<typeof rustField> | null = initial ? rustField(host, initial) : null
+  return {
+    update(next: RustOptions | null) {
+      if (next && inner) inner.update(next)
+      else if (next) inner = rustField(host, next)
+      else if (inner) {
+        inner.destroy()
+        inner = null
+      }
+    },
+    destroy() {
+      inner?.destroy()
     },
   }
 }

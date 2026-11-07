@@ -296,7 +296,7 @@
 </script>
 
 <svelte:window onkeydowncapture={keydown} />
-<section class="gradient-editor plate" bind:this={root} aria-label={t('editor.gradient.title')}>
+<section class="gradient-editor" bind:this={root} aria-label={t('editor.gradient.title')}>
   <div class="library-slot">
     <div class="library well" role="listbox" aria-label={t('editor.gradient.presets')}>
       {#each GRADIENT_PRESETS as preset (preset.id)}
@@ -367,7 +367,8 @@
 </section>
 
 <style>
-  .gradient-editor { display: flex; flex-direction: column; gap: var(--grid-gap); padding: var(--grid-pad); min-width: 0; }
+  /* No plate of its own: it sits straight on the dialog's rusted sheet (2.6.8, author). */
+  .gradient-editor { display: flex; flex-direction: column; gap: var(--grid-gap); min-width: 0; }
   /* Swatches like Photoshop's preset grid: the ramp itself, name on hover. */
   .library-slot { position: relative; height: calc(var(--group-header-h) * 0.9 + 8px); }
   .library { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; height: calc(var(--group-header-h) * 0.9 + 8px); padding: 4px; box-sizing: border-box; overflow: hidden; }

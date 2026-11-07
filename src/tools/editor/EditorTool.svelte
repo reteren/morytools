@@ -22,7 +22,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
-  import { rustField } from '../../lib/rustField'
+  import { rustField, rustFieldIf } from '../../lib/rustField'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
@@ -263,6 +263,23 @@
   let gradientType = $state<'linear' | 'radial'>('linear')
   // On by default (2.6.8, author).
   let gradientToTransparent = $state(true)
+  /** The gradient window is one rusted sheet, rust thickest round every
+   *  control as round Cancel / Apply, no clean steel and no plate inside
+   *  the plate (2.6.8, author). */
+  const GRADIENT_RUST = {
+    seed: 5401,
+    targets: '.btn, .field, .well, .bar, .swatch, .dial, .trigger, input[type=range], input[type=checkbox], .marker',
+    clean: '.label, .stamp',
+    edges: [1, 1, 1, 1] as [number, number, number, number],
+    edgeReach: 18,
+    reach: 22,
+    halo: 1.3,
+    soft: 0.8,
+    stains: 1.7,
+    floor: 0.42,
+    drips: 0.07,
+    blend: true,
+  }
   let textSize = $state(48)
   let textFont = $state('Segoe UI')
   let textAlign = $state<TextAlign>('left')
@@ -4250,6 +4267,7 @@
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
+        use:rustFieldIf={dialog === 'gradient' ? GRADIENT_RUST : null}
         style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
         style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : '50%'}
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
@@ -4968,6 +4986,13 @@
   /* 340 px looked squeezed; the author asked for 60% more (2026-11-05). */
   .gradient-dialog {
     width: min(544px, calc(100% - 2 * var(--beam)));
+  }
+
+  /* Its rust is painted over the whole sheet (GRADIENT_RUST): the baked
+     frame strips and the soft patches would double it. */
+  .gradient-dialog.foundry-dialog::before,
+  .gradient-dialog .actions::before {
+    content: none;
   }
 
   .foundry-dialog::before {
