@@ -101,7 +101,8 @@ export interface FilterColors {
 export function buildFilter(def: FilterDef, values: Record<string, number | boolean>, colors?: FilterColors): EditorFilter {
   const out: Record<string, unknown> = { kind: def.kind }
   for (const p of def.params) out[p.key] = values[p.key] ?? p.value
-  if (def.kind === 'addNoise') out.seed = Math.floor(Math.random() * 0xffffffff)
+  // Noise keeps one seed for a dialog or layer (else every slider step reshuffles it).
+  if (def.kind === 'addNoise') out.seed = typeof values.seed === 'number' ? values.seed : Math.floor(Math.random() * 0xffffffff)
   if (def.kind === 'tiles' && colors) {
     out.foreground = [...colors.primary]
     out.background = [...colors.secondary]

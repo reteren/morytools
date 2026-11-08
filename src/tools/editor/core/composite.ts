@@ -15,7 +15,7 @@
 
 import type { EditorFilter } from '../../../lib/types'
 import type { Blend, Layer } from './doc.svelte'
-import { adjustInto, GPU_KINDS } from './adjust'
+import { filterInto, gpuKind } from './gpufilters'
 import { gradientLut, renderGradient, type GradientValue } from './gradient'
 
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
@@ -500,10 +500,11 @@ export function composite(layers: Layer[], width: number, height: number, option
     const key = `${inputSig}:${JSON.stringify(filter)}`
     const exact = cache.store.get(`e${layer.id}:${key}`)
     if (exact) return { acc: over(exact), prov: inputProv }
-    if (GPU_KINDS.has(filter.kind)) {
-      // Colour adjustments run on the GPU right here (core/adjust.ts).
+    if (gpuKind(filter.kind)) {
+      // Filters run on the GPU right here, synchronously (core/gpufilters.ts):
+      // no stale result is ever shown in place of the current one.
       const out = canvas(width, height)
-      if (adjustInto(out, acc, filter)) {
+      if (filterInto(out, acc, filter)) {
         if (!inputProv) cache.store.set(`e${layer.id}:${key}`, out)
         return { acc: over(out, inputProv), prov: inputProv }
       }
@@ -586,7 +587,7 @@ export async function compositeComplete(
         const filter = filterFor(layer)
         if (filter) {
           let filtered = canvas(width, height)
-          if (!adjustInto(filtered, acc, filter)) filtered = await runner(copy(acc), filter)
+          if (!filterInto(filtered, acc, filter)) filtered = await runner(copy(acc), filter)
           acc = blendEffect(acc, filtered, layer, coverage(layer, width, height, null))
         }
       } else if (layer.kind === 'gradient') {

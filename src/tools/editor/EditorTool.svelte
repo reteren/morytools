@@ -56,7 +56,7 @@
   import { Renderer, type View } from './core/render'
   import { isEffectKind, type EffectRunner } from './core/composite'
   import { clearScratch, compositeComplete } from './core/composite'
-  import { adjustInto, GPU_KINDS } from './core/adjust'
+  import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
@@ -1575,13 +1575,27 @@
       const l = delLayer
       const src = delSource
       if (!doc || !l || !src || !delColor || dialog !== 'deleteColor') return
-      const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
-      deleteColor(img, l.x, l.y, delColor, delTolerance, doc.selection)
-      const c = newCanvas(src.width, src.height)
-      ctx2d(c).putImageData(img, 0, 0)
+      let c = delOut && delOut.width === src.width && delOut.height === src.height ? delOut : (delOut = newCanvas(src.width, src.height))
+      if (!deleteColorInto(c, l.canvas, delColor, delTolerance, delSelection(l))) {
+        const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
+        deleteColor(img, l.x, l.y, delColor, delTolerance, doc.selection)
+        c = newCanvas(src.width, src.height)
+        ctx2d(c).putImageData(img, 0, 0)
+      }
       filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'deleteColor', exact: true }
       requestRender()
     })
+  }
+
+  let delOut: HTMLCanvasElement | null = null
+
+  /** The selection over the layer's own pixels (its alpha), or null. */
+  function delSelection(l: Layer): HTMLCanvasElement | null {
+    const clip = selectionClip()
+    if (!clip) return null
+    const c = newCanvas(l.width, l.height)
+    ctx2d(c).drawImage(clip, -l.x, -l.y)
+    return c
   }
 
   function closeDeleteColor(): void {
@@ -1598,12 +1612,28 @@
     const l = delLayer
     const src = delSource
     const color = delColor
-    closeDeleteColor()
-    if (!doc || !l || !src || !color) return
-    const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
-    if (deleteColor(img, l.x, l.y, color, delTolerance, doc.selection) === 0) return
+    cancelAnimationFrame(delFrame)
+    if (!doc || !l || !src || !color) return closeDeleteColor()
+    // The preview is the result: the same pixels go into the layer.
+    let shown: HTMLCanvasElement | null = filterPreview?.layer === l ? filterPreview.canvas : null
+    if (!shown) {
+      shown = newCanvas(src.width, src.height)
+      if (!deleteColorInto(shown, l.canvas, color, delTolerance, delSelection(l))) {
+        const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
+        deleteColor(img, l.x, l.y, color, delTolerance, doc.selection)
+        ctx2d(shown).putImageData(img, 0, 0)
+      }
+    }
+    const result = shown
     history.label = t('editor.deleteColor.step')
-    ops.pixelEdit(doc, history, l, () => l.ctx.putImageData(img, 0, 0))
+    ops.pixelEdit(doc, history, l, () => {
+      l.ctx.save()
+      l.ctx.globalCompositeOperation = 'copy'
+      l.ctx.drawImage(result, 0, 0)
+      l.ctx.restore()
+    })
+    delOut = null
+    closeDeleteColor()
     stepDone()
   }
 
@@ -1863,6 +1893,7 @@
     if (!doc?.layer || busy) return
     filterDef = def
     filterValues = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    if (def.kind === 'addNoise') filterValues.seed = Math.floor(Math.random() * 0xffffffff)
     filterSettled = filterValues
     filterUndo = []
     filterRedo = []
@@ -1882,6 +1913,7 @@
     filterDef = def
     originalLayerParams = { ...layer.filterParams }
     filterValues = Object.fromEntries(def.params.map((p) => [p.key, layer.filterParams[p.key] ?? p.value]))
+    if (def.kind === 'addNoise') filterValues.seed = typeof layer.filterParams.seed === 'number' ? layer.filterParams.seed : Math.floor(Math.random() * 0xffffffff)
     filterSettled = { ...filterValues }
     filterUndo = []
     filterRedo = []
@@ -2093,8 +2125,14 @@
    * come in while it works are folded into one more run with the latest values,
    * so the picture follows the slider without queueing every step.
    */
+  let previewFrame = 0
   function requestPreview(): void {
     window.clearTimeout(fullTimer)
+    if (filterDef && gpuKind(filterDef.kind) && !editingLayer) {
+      // On the GPU a preview takes a few milliseconds: one per frame, however fast the slider moves.
+      if (!previewFrame) previewFrame = requestAnimationFrame(() => ((previewFrame = 0), void preview()))
+      return
+    }
     if (previewBusy) {
       previewAgain = true
       // A full-size run for old values would hold the slider back: drop it.
@@ -2207,13 +2245,20 @@
     return out
   }
 
-  /** A colour adjustment done on the GPU; null for other filters or without WebGL. */
+  /**
+   * The filter done on the GPU (core/gpufilters.ts): exact, full size and
+   * synchronous, nothing read back or sent to Rust. Null without WebGL2.
+   * The output canvas is reused from one slider step to the next, so a drag
+   * does not make a document-sized canvas per frame.
+   */
+  let gpuOut: HTMLCanvasElement | null = null
   function gpuFilter(def: FilterDef, values: Record<string, number | boolean>, l: Layer): { canvas: HTMLCanvasElement; x: number; y: number } | null {
-    if (!GPU_KINDS.has(def.kind)) return null
+    if (!gpuKind(def.kind)) return null
     const src = sourceFor(l)
-    const out = newCanvas(src.canvas.width, src.canvas.height)
-    if (!adjustInto(out, src.canvas, buildFilter(def, values, { primary, secondary }))) return null
-    return { canvas: withinSelection(src.canvas, out, src.x, src.y), x: src.x, y: src.y }
+    if (!gpuOut || gpuOut.width !== src.canvas.width || gpuOut.height !== src.canvas.height) gpuOut = newCanvas(src.canvas.width, src.canvas.height)
+    if (!filterInto(gpuOut, src.canvas, buildFilter(def, values, { primary, secondary }))) return null
+    const out = selectionClip() ? withinSelection(src.canvas, gpuOut, src.x, src.y) : gpuOut
+    return { canvas: out, x: src.x, y: src.y }
   }
 
   /** Pixels of the quick look: about this many. */
