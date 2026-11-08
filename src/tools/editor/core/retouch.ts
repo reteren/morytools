@@ -269,19 +269,49 @@ export function createSmudge(img: Pixels, x: number, y: number, size: number): S
 }
 
 function pickup(state: SmudgeState, img: Pixels, x: number, y: number, size: number): void {
-  const color = new Float64Array(4)
-  for (let yy = 0; yy < state.height; yy++) {
-    for (let xx = 0; xx < state.width; xx++) {
-      sample(
-        img.data,
-        img.width,
-        img.height,
-        x + ((xx + 0.5) / state.width - 0.5) * size - 0.5,
-        y + ((yy + 0.5) / state.height - 0.5) * size - 0.5,
-        false,
-        color,
-      )
-      state.data.set(color, (yy * state.width + xx) * 4)
+  // The hottest loop of the smudge brush: bilinear sampling inlined, with no
+  // calls or temporary arrays per pixel (author, mory3: the finger lagged).
+  const W = img.width,
+    H = img.height,
+    src = img.data,
+    out = state.data,
+    sw = state.width,
+    sh = state.height
+  for (let yy = 0, o = 0; yy < sh; yy++) {
+    const sy = y + ((yy + 0.5) / sh - 0.5) * size - 0.5
+    const iy = Math.floor(sy),
+      fy = sy - iy
+    for (let xx = 0; xx < sw; xx++, o += 4) {
+      const sx = x + ((xx + 0.5) / sw - 0.5) * size - 0.5
+      const ix = Math.floor(sx),
+        fx = sx - ix
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0
+      for (let dy = 0; dy < 2; dy++) {
+        const yy2 = iy + dy
+        if (yy2 < 0 || yy2 >= H) continue
+        const wy = dy === 0 ? 1 - fy : fy
+        if (wy === 0) continue
+        for (let dx = 0; dx < 2; dx++) {
+          const xx2 = ix + dx
+          if (xx2 < 0 || xx2 >= W) continue
+          const w = (dx === 0 ? 1 - fx : fx) * wy
+          if (w === 0) continue
+          const p = (yy2 * W + xx2) * 4,
+            al = src[p + 3]!
+          const k = (w * al) / 255
+          r += src[p]! * k
+          g += src[p + 1]! * k
+          b += src[p + 2]! * k
+          a += al * w
+        }
+      }
+      out[o] = r
+      out[o + 1] = g
+      out[o + 2] = b
+      out[o + 3] = a
     }
   }
   state.x = x
@@ -303,12 +333,38 @@ export function smudgeDab(
   validate(img, selection)
   const rect = dabRect(img, x, y, size)
   if (rect.width === 0 || rect.height === 0 || unit(strength) === 0) return empty()
-  const color = new Float64Array(4)
+  const sw = state.width,
+    sh = state.height,
+    carried = state.data
   const dirty = paint(img, rect, x, y, size, hardness, strength, selection, (p, xx, yy, weight) => {
-    const u = ((xx + 0.5 - x) / size + 0.5) * state.width - 0.5
-    const v = ((yy + 0.5 - y) / size + 0.5) * state.height - 0.5
-    sample(state.data, state.width, state.height, u, v, true, color)
-    mixPremult(img.data, p, color[0]!, color[1]!, color[2]!, color[3]!, weight)
+    // Bilinear read of the carried (premultiplied) stamp, inlined.
+    const u = ((xx + 0.5 - x) / size + 0.5) * sw - 0.5
+    const v = ((yy + 0.5 - y) / size + 0.5) * sh - 0.5
+    const iu = Math.floor(u),
+      iv = Math.floor(v),
+      fu = u - iu,
+      fv = v - iv
+    let r = 0,
+      g = 0,
+      b = 0,
+      a = 0
+    for (let dy = 0; dy < 2; dy++) {
+      const yy2 = iv + dy
+      if (yy2 < 0 || yy2 >= sh) continue
+      const wy = dy === 0 ? 1 - fv : fv
+      for (let dx = 0; dx < 2; dx++) {
+        const xx2 = iu + dx
+        if (xx2 < 0 || xx2 >= sw) continue
+        const w = (dx === 0 ? 1 - fu : fu) * wy
+        if (w === 0) continue
+        const q = (yy2 * sw + xx2) * 4
+        r += carried[q]! * w
+        g += carried[q + 1]! * w
+        b += carried[q + 2]! * w
+        a += carried[q + 3]! * w
+      }
+    }
+    mixPremult(img.data, p, r, g, b, a, weight)
   })
   pickup(state, img, x, y, size)
   return dirty
