@@ -48,6 +48,7 @@
     type Rect,
   } from './core/mask'
   import * as ops from './core/ops'
+  import { deleteColor } from './core/deletecolor'
   import { MagneticLasso } from './core/magnetic'
   import { QuickAnalysis, QuickSelect } from './core/quickselect'
   import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapTargets } from './core/snap'
@@ -103,7 +104,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -313,6 +314,8 @@
   let jobId = $state<string | null>(null)
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
+  /** Image > Delete color waits for a click on the picture. */
+  let deletePicking = $state(false)
   type DialogKind = NonNullable<Dialog>
   type DialogPosition = { kind: DialogKind; x: number; y: number }
   let dialogPosition = $state<DialogPosition | null>(null)
@@ -542,7 +545,7 @@
   })
   /** The pointer is a color picker: the tool itself, or Alt with a painting tool. */
   const picking = $derived(
-    !!doc && !space && !xform && !textEdit && (tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
+    !!doc && !space && !xform && !textEdit && (deletePicking || tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
   )
   /** The swatch beside the picker: the color under the pointer and where to draw it. */
   const pickAt = $derived.by(() => {
@@ -1526,6 +1529,83 @@
   }
 
   // ---- edits ---------------------------------------------------------------------
+
+  // Image > Delete color (author, mory3): pick a colour on the picture, then a
+  // tolerance decides how many of its shades leave the active layer. The
+  // result is shown live in place of the layer until Apply.
+  let delColor = $state<Rgb | null>(null)
+  let delTolerance = $state(32)
+  let delLayer: Layer | null = null
+  let delSource: ImageData | null = null
+  let delFrame = 0
+
+  function startDeleteColor(): void {
+    menu = null
+    if (!doc || !paintable()) return
+    deletePicking = true
+    toast(t('editor.deleteColor.pick'))
+  }
+
+  /** The colour under `p` on the active layer (the picture's where the layer is empty). */
+  function pickDeleteColor(p: { x: number; y: number }): void {
+    const l = doc?.layer
+    if (!doc || !l) return
+    const lx = Math.floor(p.x - l.x)
+    const ly = Math.floor(p.y - l.y)
+    let c: Rgb | null = null
+    if (lx >= 0 && ly >= 0 && lx < l.width && ly < l.height) {
+      const d = l.ctx.getImageData(lx, ly, 1, 1).data
+      if (d[3]! > 0) c = [d[0]!, d[1]!, d[2]!]
+    }
+    c ??= sample(p)
+    if (!c) return
+    if (delLayer !== l || !delSource) {
+      delLayer = l
+      delSource = l.ctx.getImageData(0, 0, l.width, l.height)
+    }
+    delColor = c
+    deletePicking = false
+    dialog = 'deleteColor'
+    previewDeleteColor()
+  }
+
+  function previewDeleteColor(): void {
+    cancelAnimationFrame(delFrame)
+    delFrame = requestAnimationFrame(() => {
+      const l = delLayer
+      const src = delSource
+      if (!doc || !l || !src || !delColor || dialog !== 'deleteColor') return
+      const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
+      deleteColor(img, l.x, l.y, delColor, delTolerance, doc.selection)
+      const c = newCanvas(src.width, src.height)
+      ctx2d(c).putImageData(img, 0, 0)
+      filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'deleteColor', exact: true }
+      requestRender()
+    })
+  }
+
+  function closeDeleteColor(): void {
+    cancelAnimationFrame(delFrame)
+    delLayer = null
+    delSource = null
+    deletePicking = false
+    filterPreview = null
+    if (dialog === 'deleteColor') dialog = null
+    requestRender()
+  }
+
+  function applyDeleteColor(): void {
+    const l = delLayer
+    const src = delSource
+    const color = delColor
+    closeDeleteColor()
+    if (!doc || !l || !src || !color) return
+    const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
+    if (deleteColor(img, l.x, l.y, color, delTolerance, doc.selection) === 0) return
+    history.label = t('editor.deleteColor.step')
+    ops.pixelEdit(doc, history, l, () => l.ctx.putImageData(img, 0, 0))
+    stepDone()
+  }
 
   function clearPixels(): void {
     const l = paintable()
@@ -2519,6 +2599,10 @@
       return
     }
     if (e.button !== 0) return
+    if (deletePicking) {
+      pickDeleteColor(p)
+      return
+    }
     // A click on the empty area round the picture drops the selection. Tools that
     // drag a frame may start there; a plain click with them deselects anyway.
     const framing = ['marquee', 'ellipse', 'lasso', 'polygon', 'magnetic', 'quickSelect', 'crop', 'gradient', 'shape', 'zoom'].includes(tool)
@@ -3633,6 +3717,7 @@
       e.stopPropagation()
       if (busy && jobId) cancelJob()
       else if (dialog === 'filter') closeFilter()
+      else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
@@ -3841,6 +3926,7 @@
         { label: t('editor.menu.rotate180'), run: () => layerEdit((l) => rotateLayer(l, 2)), disabled: !doc },
         { sep: true, label: t('editor.menu.flipH'), run: () => layerEdit((l) => flipLayer(l, true)), disabled: !doc },
         { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
+        { sep: true, label: t('editor.menu.deleteColor'), run: startDeleteColor, disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
@@ -4315,7 +4401,13 @@
   </aside>
 
   {#if dialog}
-    <div class="scrim" class:clear={dialog === 'filter'} role="presentation" onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : (dialog = null))}>
+    <div
+      class="scrim"
+      class:clear={dialog === 'filter' || dialog === 'deleteColor'}
+      class:picker={dialog === 'deleteColor'}
+      role="presentation"
+      onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : dialog === 'deleteColor' ? pickDeleteColor(toDoc(e)) : (dialog = null))}
+    >
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
@@ -4374,6 +4466,17 @@
             {/each}
           </div>
           <div class="actions"><button class="btn" onclick={closeFilter}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void runFilter()}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'deleteColor'}
+          <h3 class="stamp">{t('editor.menu.deleteColor')}</h3>
+          <div class="opt">
+            <span class="label">{t('editor.deleteColor.color')}</span>
+            <span class="del-swatch" style:background={delColor ? hex(delColor) : null}></span>
+          </div>
+          <p class="muted small">{t('editor.deleteColor.hint')}</p>
+          <div class="knobs">
+            {@render range(t('editor.opt.tolerance'), delTolerance, 0, 255, 1, (v) => ((delTolerance = v), previewDeleteColor()))}
+          </div>
+          <div class="actions"><button class="btn" onclick={closeDeleteColor}>{t('action.cancel')}</button><button class="btn primary" onclick={applyDeleteColor}>{t('editor.apply')}</button></div>
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
@@ -5047,6 +5150,18 @@
 
   .scrim.clear {
     background: none;
+  }
+
+  /* Delete color: a click on the picture round the dialog picks another colour. */
+  .scrim.picker {
+    cursor: crosshair;
+  }
+
+  .del-swatch {
+    width: 40px;
+    height: 20px;
+    border: 1px solid var(--steel-0);
+    box-shadow: var(--sunken);
   }
 
   .dialog {
