@@ -4397,7 +4397,7 @@
         title={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
         aria-label={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
         aria-expanded={historyOpen}
-        use:rustField={{ seed: 5402, edges: [1, 1, 1, 1], edgeReach: 4, stains: 1, floor: 0.6, drips: 0.3, blend: true }}
+        use:rustField={{ seed: 5402, edges: [1, 0.2, 0.35, 0.2], edgeReach: 5, stains: 0.8, drips: 2.5, dripLength: 4, blend: true }}
         onclick={toggleHistory}
       >
         <span class="strip-arrow" aria-hidden="true"></span>
@@ -5113,11 +5113,20 @@
     display: grid;
     place-items: center;
     align-self: stretch;
-    width: 14px;
+    /* A girder, not a plain plate (2.7.3, author): the vertical beam texture
+       at 3 px a texel, a rivet at each end. */
+    width: 15px;
     padding: 0;
     border: 0;
-    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
-    box-shadow: var(--raised);
+    background:
+      var(--tx-rivet) center top 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) center bottom 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-beam-v) left top / 15px 576px repeat-y,
+      var(--steel-2);
+    image-rendering: pixelated;
+    box-shadow:
+      0 0 0 1px var(--steel-0),
+      3px 4px 6px rgb(0 0 0 / 0.45);
     overflow: hidden;
     cursor: pointer;
     pointer-events: auto;

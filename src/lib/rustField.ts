@@ -40,6 +40,9 @@ export interface RustOptions {
   floor?: number
   /** Runs per texel of rust edge (0 = none). */
   drips?: number
+  /** Scales how far the runs reach (1 = as the plates; a tall narrow girder
+   *  wants longer ones, 2.7.3). */
+  dripLength?: number
   /** 0..1: rust that spreads wide and fades smoothly instead of gathering
    *  in tight blooms; how thick it gets wanders from place to place, and the
    *  grain is gentler (2.6.2, the Editor's tool column). */
@@ -284,7 +287,9 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
         if (up > 0.62 && here < up - 0.08 && below <= 0) {
           const r = hash(x, y, seed + 31)
           if (r < density) {
-            const length = 4 + Math.floor(hash(x, y, seed + 32) * (hash(x, y, seed + 33) < 0.2 ? 22 : 10))
+            const length = Math.round(
+              (4 + Math.floor(hash(x, y, seed + 32) * (hash(x, y, seed + 33) < 0.2 ? 22 : 10))) * (o.dripLength ?? 1),
+            )
             let xx = x
             for (let s = 0; s < length && y + s < h; s++) {
               if (hash(xx, y + s, seed + 34) < 0.16) xx = Math.min(w - 1, Math.max(0, xx + (hash(xx, y + s, seed + 35) < 0.5 ? -1 : 1)))
