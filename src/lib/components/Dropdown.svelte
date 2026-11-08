@@ -34,6 +34,14 @@
 
   const current = $derived(options.find((o) => o.value === value))
 
+  // The open list lives on <body> (author, mory3: inside a dialog it was cut
+  // off by the frame, drawn under it and could not be clicked): no dialog's
+  // overflow, transform or stacking order can reach it there.
+  function portal(node: HTMLElement): { destroy: () => void } {
+    document.body.appendChild(node)
+    return { destroy: () => node.remove() }
+  }
+
   async function show(): Promise<void> {
     if (disabled || open) return
     const rect = button.getBoundingClientRect()
@@ -116,6 +124,7 @@
 {#if open}
   <ul
     bind:this={list}
+    use:portal
     class="menu"
     class:up={place.bottom !== null}
     role="listbox"
@@ -207,7 +216,7 @@
 
   .menu {
     position: fixed;
-    z-index: 50;
+    z-index: 1000;
     margin: 0;
     padding: 3px;
     list-style: none;
