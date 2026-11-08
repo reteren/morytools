@@ -14,6 +14,7 @@
 
   import ColorField from '../../lib/components/ColorField.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
+  import AngleDial from '../../lib/components/AngleDial.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import Icon from '../../lib/components/Icon.svelte'
   import SawSpinner from '../../lib/components/SawSpinner.svelte'
@@ -4498,7 +4499,12 @@
           <h3 class="stamp">{t(`editor.filter.${filterDef.kind}`)}</h3>
           <div class="knobs">
             {#each filterDef.params as p (p.key)}
-              {#if p.type === 'number'}
+              {#if p.type === 'number' && p.dial}
+                <div class="dial-row">
+                  {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v), '', settleFilter, p.track)}
+                  <AngleDial value={Number(filterValues[p.key] ?? p.value)} label={t(`editor.param.${p.key}`)} onChange={(v) => setFilterValue(p.key, v)} onSettle={settleFilter} />
+                </div>
+              {:else if p.type === 'number'}
                 {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v), '', settleFilter, p.track)}
               {:else if p.type === 'choice'}
                 <div class="opt">
@@ -5200,6 +5206,19 @@
   /* Delete color: a click on the picture round the dialog picks another colour. */
   .scrim.picker {
     cursor: crosshair;
+  }
+
+  /* A slider with a round angle dial after its number (Wind): a fourth column. */
+  .knobs:has(.dial-row) {
+    grid-template-columns: auto 1fr auto auto;
+  }
+
+  .dial-row {
+    display: contents;
+  }
+
+  .knobs .opt > .label {
+    grid-column: 1;
   }
 
   .del-swatch {

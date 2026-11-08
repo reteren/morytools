@@ -7,7 +7,7 @@ import type { EditorFilter } from '../../../lib/types'
 export type FilterKind = EditorFilter['kind']
 
 export type FilterParam =
-  | { key: string; type: 'number'; min: number; max: number; step: number; value: number; track?: string }
+  | { key: string; type: 'number'; min: number; max: number; step: number; value: number; track?: string; dial?: boolean }
   | { key: string; type: 'bool'; value: boolean }
   /** One of `options` (labels `editor.param.<key>.<option>`), sent as its index. */
   | { key: string; type: 'choice'; options: string[]; value: number }
@@ -51,7 +51,12 @@ export const FILTERS: FilterDef[] = [
     group: 'noise',
     params: [num('amount', 0.01, 1, 0.01, 0.15), { key: 'mono', type: 'bool', value: false }],
   },
-  { kind: 'wind', group: 'stylize', params: [num('strength', 1, 300, 1, 30)] },
+  {
+    kind: 'wind',
+    group: 'stylize',
+    // The angle has a round dial beside its slider (author, 2026-11-08).
+    params: [num('strength', 1, 300, 1, 30), { ...num('angle', 0, 359, 1, 0), dial: true } as FilterParam],
+  },
   { kind: 'findEdges', group: 'stylize', params: [] },
   {
     kind: 'diffuse',

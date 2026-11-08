@@ -815,7 +815,8 @@ export type EditorFilter =
   | { kind: 'mezzotint'; amount: number }
   | { kind: 'pointillize'; cell: number }
   | { kind: 'fragment'; distance: number }
-  | { kind: 'wind'; strength: number }
+  /** angle: degrees the wind blows towards, 0 = right, 90 = down. */
+  | { kind: 'wind'; strength: number; angle?: number }
   | { kind: 'findEdges' }
   /** 0 normal, 1 darken only, 2 lighten only. */
   | { kind: 'diffuse'; mode: number }

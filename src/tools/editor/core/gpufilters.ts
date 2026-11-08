@@ -266,34 +266,35 @@ const SHADERS: Record<string, string> = {
     color = 0.25 * (px(o + ivec2(-d, 0)) + px(o + ivec2(d, 0)) + px(o + ivec2(0, -d)) + px(o + ivec2(0, d)));
   }`,
 
-  // Wind, pass 1: where the brightness steps along a row.
-  windEdge: `void main() {
-    ivec2 o = ivec2(pix());
-    float l0 = luma(s255(px(o - ivec2(1, 0))).rgb) / 255.0;
-    float l1 = luma(s255(px(o)).rgb) / 255.0;
-    color = vec4(min(1.0, abs(l1 - l0) * 4.0), 0.0, 0.0, 1.0);
-  }`,
-  // Pass 2 (aux: the edges): streaks of random length blown rightwards. k.x: reach.
+  // Wind (Rust: wind_pixel): looking upwind, the nearest streak that reaches
+  // the pixel wins; streaks are one pixel thick, solid, fading over their
+  // last third. k: reach, strength, angle (radians).
   wind: `void main() {
-    ivec2 o = ivec2(pix());
+    vec2 f = pix() + 0.5;
     int reach = int(k.x);
-    float best = 0.0;
-    int bs = o.x;
-    int n = min(reach, o.x);
-    for (int i = 1; i <= n; i++) {
-      int s = o.x - i;
-      float h = noise(0x77696e64u, uint(s), uint(o.y), 0u);
-      float len = max(1.0, h * h * float(reach));
+    float density = 0.15 + 0.55 * min(1.0, k.y / 120.0);
+    vec2 d = vec2(cos(k.z), sin(k.z));
+    int t = int(floor(f.x * d.x + f.y * d.y));
+    int row = int(floor(f.y * d.x - f.x * d.y));
+    vec4 p = px(ivec2(f));
+    color = p;
+    for (int i = 1; i <= reach; i++) {
+      vec2 q = f - d * float(i);
+      ivec2 qi = ivec2(floor(q));
+      if (q.x < 0.0 || q.y < 0.0 || qi.x >= int(size.x) || qi.y >= int(size.y)) break;
+      vec4 c = s255(px(qi));
+      if (luma(c.rgb) - luma(s255(px(ivec2(floor(q + d)))).rgb) <= 10.0) continue;
+      uint start = wrap(t - i);
+      uint r = wrap(row);
+      if (noise(0x77696e64u, start, r, 0u) >= density) continue;
+      float h = noise(0x77696e64u, start, r, 1u);
+      float len = max(2.0, float(reach) * (0.1 + 0.9 * h * h));
       if (float(i) > len) continue;
-      float w = auxPx(ivec2(s, o.y)).r * (1.0 - float(i) / (len + 1.0));
-      if (w > best) { best = w; bs = s; }
+      float w = clamp((len - float(i)) / (0.35 * len), 0.0, 1.0);
+      vec4 a = s255(p);
+      color = out255(vec4(byte(a.r + (c.r - a.r) * w), byte(a.g + (c.g - a.g) * w), byte(a.b + (c.b - a.b) * w), byte(a.a + (c.a - a.a) * w)));
+      break;
     }
-    vec4 a = s255(px(o));
-    if (best > 0.0) {
-      vec4 b = s255(px(ivec2(bs, o.y)));
-      a = vec4(byte(a.r + (b.r - a.r) * best), byte(a.g + (b.g - a.g) * best), byte(a.b + (b.b - a.b) * best), byte(a.a + (b.a - a.a) * best));
-    }
-    color = out255(a);
   }`,
 
   findEdges: `void main() {
@@ -638,12 +639,9 @@ function render(e: Engine, f: EditorFilter, src: Input): void {
         return pass(e, d > 0 ? 'fragment' : 'copy', src, null, W, H, { k: [d] })
       }
       case 'wind': {
-        const reach = Math.round(num(f, 'strength'))
-        if (reach < 1) return pass(e, 'copy', src, null, W, H)
-        const edges = target(e, W, H)
-        used.push(edges)
-        pass(e, 'windEdge', src, edges, W, H)
-        return pass(e, 'wind', src, null, W, H, { k: [reach] }, edges)
+        const strength = num(f, 'strength')
+        if (Math.round(strength) < 1) return pass(e, 'copy', src, null, W, H)
+        return pass(e, 'wind', src, null, W, H, { k: [Math.round(strength), strength, (num(f, 'angle') * Math.PI) / 180] })
       }
       case 'findEdges':
       case 'solarize':

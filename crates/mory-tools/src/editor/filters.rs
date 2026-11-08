@@ -77,9 +77,12 @@ pub enum Filter {
     Fragment {
         distance: f32,
     },
-    /// Streaks blown rightwards from edges, up to `strength` px long.
+    /// Thin streaks blown from edges, up to `strength` px long, towards `angle`
+    /// (degrees, 0 = rightwards, 90 = down; older effects without it blow right).
     Wind {
         strength: f32,
+        #[serde(default)]
+        angle: f32,
     },
     /// Sobel edges per channel, dark lines on white.
     FindEdges,
@@ -143,7 +146,7 @@ impl Filter {
             Self::Crystallize { cell } | Self::Pointillize { cell } => (1..=1000).contains(&cell),
             Self::Mezzotint { amount } => range(amount, 0.0, 1.0),
             Self::Fragment { distance } => range(distance, 0.0, 1000.0),
-            Self::Wind { strength } => range(strength, 0.0, 1000.0),
+            Self::Wind { strength, angle } => range(strength, 0.0, 1000.0) && angle.is_finite(),
             Self::Diffuse { mode } => mode <= 2,
             Self::Tiles { count, offset, fill, .. } => {
                 (1..=99).contains(&count) && range(offset, 0.0, 100.0) && fill <= 3
@@ -400,14 +403,9 @@ fn pixel_band(
     cy: f32,
 ) -> MoryResult<()> {
     let rows = chunk.len() as u32 / (width * 4);
-    let mut row_luma = Vec::new();
     for row in 0..rows {
         let y = y0 + row;
         ctx.check()?;
-        if let Filter::Wind { .. } = filter {
-            row_luma.clear();
-            row_luma.extend((0..width).map(|x| f32::from(luma(*src.get_pixel(x, y))) / 255.0));
-        }
         for x in 0..width {
             let p = src.get_pixel(x, y);
             let mut q = *p;
@@ -518,30 +516,8 @@ fn pixel_band(
                     }
                     q = straight(sum);
                 }
-                Filter::Wind { strength } if strength >= 1.0 => {
-                    let reach = strength.round() as u32;
-                    let mut best = (0.0f32, x);
-                    for k in 1..=reach.min(x) {
-                        let s = x - k;
-                        // Each pixel starts a streak of random length; only edges show.
-                        let len = (noise(WIND_SEED, s, y, 0).powi(2) * reach as f32).max(1.0);
-                        if k as f32 > len {
-                            continue;
-                        }
-                        let before = row_luma[s.saturating_sub(1) as usize];
-                        let edge = ((row_luma[s as usize] - before).abs() * 4.0).min(1.0);
-                        let weight = edge * (1.0 - k as f32 / (len + 1.0));
-                        if weight > best.0 {
-                            best = (weight, s);
-                        }
-                    }
-                    if best.0 > 0.0 {
-                        let s = src.get_pixel(best.1, y);
-                        for c in 0..4 {
-                            let v = f32::from(p[c]);
-                            q[c] = byte(v + (f32::from(s[c]) - v) * best.0);
-                        }
-                    }
+                Filter::Wind { strength, angle } if strength >= 1.0 => {
+                    q = wind_pixel(src, p, x, y, strength, angle);
                 }
                 Filter::FindEdges => {
                     let (x, y) = (i64::from(x), i64::from(y));
@@ -636,6 +612,52 @@ fn nearest_point(x: u32, y: u32, cell: f32) -> (i32, i32) {
         }
     }
     (best.0, best.1)
+}
+
+/// Wind (2.7.1, author: "ours smears, Photoshop draws thin lines"): looking
+/// upwind from the pixel, the nearest streak that reaches it wins. A streak
+/// starts at a pixel brighter than the next one downwind by more than 10, on
+/// a random share of such edges (more with more strength);
+/// it is one pixel thick, carries that pixel's colour solid and fades only
+/// over its last third, so it reads as a crisp line, not a blur.
+fn wind_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, strength: f32, angle: f32) -> Rgba<u8> {
+    let reach = strength.round().max(1.0) as i32;
+    let density = 0.15 + 0.55 * (strength / 120.0).min(1.0);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let t = (fx * cos + fy * sin).floor() as i32;
+    let row = (fy * cos - fx * sin).floor() as i32;
+    let (w, h) = (src.width() as i64, src.height() as i64);
+    let light = |px: i64, py: i64| f32::from(luma(*at(src, px, py)));
+    for k in 1..=reach {
+        let (qx, qy) = (fx - cos * k as f32, fy - sin * k as f32);
+        let (ix, iy) = (qx.floor() as i64, qy.floor() as i64);
+        if ix < 0 || iy < 0 || ix >= w || iy >= h {
+            break;
+        }
+        let ahead = ((qx + cos).floor() as i64, (qy + sin).floor() as i64);
+        // Light bleeds into dark, as in Photoshop: only a brighter pixel starts a streak.
+        if light(ix, iy) - light(ahead.0, ahead.1) <= 10.0 {
+            continue;
+        }
+        let start = (t - k) as u32;
+        if noise(WIND_SEED, start, row as u32, 0) >= density {
+            continue;
+        }
+        let len = (reach as f32 * (0.1 + 0.9 * noise(WIND_SEED, start, row as u32, 1).powi(2))).max(2.0);
+        if k as f32 > len {
+            continue;
+        }
+        let weight = ((len - k as f32) / (0.35 * len)).clamp(0.0, 1.0);
+        let c = at(src, ix, iy);
+        let mut q = *p;
+        for ch in 0..4 {
+            let v = f32::from(p[ch]);
+            q[ch] = byte(v + (f32::from(c[ch]) - v) * weight);
+        }
+        return q;
+    }
+    *p
 }
 
 /// Pointillize: dots of random size coloured from the image at their centre,
@@ -786,7 +808,8 @@ mod tests {
             Filter::Mezzotint { amount: 1.0 },
             Filter::Pointillize { cell: 3 },
             Filter::Fragment { distance: 2.0 },
-            Filter::Wind { strength: 5.0 },
+            Filter::Wind { strength: 5.0, angle: 0.0 },
+            Filter::Wind { strength: 5.0, angle: 135.0 },
             Filter::FindEdges,
             Filter::Diffuse { mode: 0 },
             Filter::Diffuse { mode: 1 },
