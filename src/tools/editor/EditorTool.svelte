@@ -4388,9 +4388,20 @@
       </div>
     {/if}
     {#if doc}
-      <!-- History: a thin strip at the right edge of the canvas with an arrow
-           in its middle; a click slides the history out of it (2.6.8, author). -->
+      <!-- History: a rusty tab as tall as the history at the right edge of the
+           canvas; a click slides the history out and the tab rides along on
+           its left edge (2.6.8, 2.7.3, author). -->
     <section class="history-dock" class:open={historyOpen} aria-label={t('editor.history.title')}>
+      <button
+        class="history-strip"
+        title={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
+        aria-label={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
+        aria-expanded={historyOpen}
+        use:rustField={{ seed: 5402, edges: [1, 1, 1, 1], edgeReach: 4, stains: 1, floor: 0.6, drips: 0.3, blend: true }}
+        onclick={toggleHistory}
+      >
+        <span class="strip-arrow" aria-hidden="true"></span>
+      </button>
       <div class="history-slide" inert={!historyOpen}>
         <div class="history-panel">
           <div class="history-head plate">
@@ -4412,15 +4423,6 @@
           </ol>
         </div>
       </div>
-      <button
-        class="history-strip"
-        title={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
-        aria-label={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
-        aria-expanded={historyOpen}
-        onclick={toggleHistory}
-      >
-        <span class="strip-arrow" aria-hidden="true"></span>
-      </button>
     </section>
     {/if}
     {#if busy}
@@ -5067,25 +5069,25 @@
     flex: none;
   }
 
-  /* History (2.6.8, author): a thin strip down the right edge of the
-     canvas, an arrow in its middle; the panel slides out of it to the left
-     and back in. */
+  /* History (2.6.8, 2.7.3, author): a rusty tab as tall as the panel at the
+     right edge of the canvas, an arrow in its middle; the panel slides out to
+     the left with the tab on its edge, and back in. */
   .history-dock {
     position: absolute;
-    top: 0;
+    top: 8px;
     right: 14px;
-    bottom: 0;
     z-index: 7;
     display: flex;
-    align-items: flex-start;
+    height: 40%;
+    min-height: 160px;
     pointer-events: none;
   }
 
+  /* Grows to the left of the tab; the dock is pinned on the right, so the tab
+     travels out with the panel (2.7.3, author). */
   .history-slide {
     width: 0;
-    height: 40%;
-    min-height: 160px;
-    margin-top: 8px;
+    height: 100%;
     overflow: hidden;
     pointer-events: auto;
     transition: width var(--dur-slow) var(--ease-out);
@@ -5111,11 +5113,12 @@
     display: grid;
     place-items: center;
     align-self: stretch;
-    width: 12px;
+    width: 14px;
     padding: 0;
     border: 0;
     background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
     box-shadow: var(--raised);
+    overflow: hidden;
     cursor: pointer;
     pointer-events: auto;
   }
