@@ -30,7 +30,7 @@
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
   import { GRADIENT_PRESETS, renderGradient, type GradientValue } from './core/gradient'
-  import { FILTERS, buildFilter, type FilterDef } from './core/filters'
+  import { FILTERS, buildFilter, rememberValues, startValues, type FilterDef } from './core/filters'
   import {
     combine,
     ellipseMask,
@@ -1893,7 +1893,7 @@
     menu = null
     if (!doc?.layer || busy) return
     filterDef = def
-    filterValues = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    filterValues = startValues(def)
     if (def.kind === 'addNoise') filterValues.seed = Math.floor(Math.random() * 0xffffffff)
     filterSettled = filterValues
     filterUndo = []
@@ -1967,7 +1967,7 @@
     const layer = new Layer(t(`editor.filter.${def.kind}`), doc.width, doc.height)
     layer.kind = kind
     layer.filterKind = def.kind
-    layer.filterParams = Object.fromEntries(def.params.map((p) => [p.key, p.value]))
+    layer.filterParams = startValues(def)
     placeDraft(layer)
     openLayerFilter(layer, def, true)
   }
@@ -2389,6 +2389,7 @@
 
   async function runFilter(): Promise<void> {
     const def = filterDef
+    if (def) rememberValues(def, filterValues)
     if (editingLayer && doc && createdLayer) {
       editingLayer.filterParams = { ...filterValues }
       commitDraft(editingLayer, t(`editor.filter.${def?.kind ?? 'brightnessContrast'}`))

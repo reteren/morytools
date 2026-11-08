@@ -101,6 +101,22 @@ export const FILTERS: FilterDef[] = [
   { kind: 'desaturate', group: 'adjust', params: [] },
 ]
 
+// The knob values last applied per filter (author, 2.7.2: "I set pixelate
+// to 50 and applied it; on the next picture Pixelate should open at 50").
+// Kept until the program closes; a newer Apply replaces them.
+const remembered = new Map<string, Record<string, number | boolean>>()
+
+/** The values a filter opens with: the last applied ones, else the defaults. */
+export function startValues(def: FilterDef): Record<string, number | boolean> {
+  const last = remembered.get(def.kind)
+  return Object.fromEntries(def.params.map((p) => [p.key, last?.[p.key] ?? p.value]))
+}
+
+/** Remembers the values of an applied filter (not the noise seed). */
+export function rememberValues(def: FilterDef, values: Record<string, number | boolean>): void {
+  remembered.set(def.kind, Object.fromEntries(def.params.map((p) => [p.key, values[p.key] ?? p.value])))
+}
+
 /** Main and second colour, for filters that paint with them (Tiles). */
 export interface FilterColors {
   primary: [number, number, number]
