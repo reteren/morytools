@@ -29,8 +29,12 @@ export function isEffectKind(layer: Layer): boolean {
 }
 
 interface EffectEntry {
-  /** The last finished result, shown while a newer one is computed. */
-  last: HTMLCanvasElement | null
+  /**
+   * The last finished result and the input it was made from. Shown again only
+   * for that same input (author, mory3: a re-enabled effect flashed the
+   * picture from the last time it was on).
+   */
+  last: { key: string; canvas: HTMLCanvasElement } | null
   inflight: { key: string; abort: AbortController } | null
   failed: string | null
 }
@@ -456,7 +460,7 @@ export function composite(layers: Layer[], width: number, height: number, option
       .then((out) => {
         if (abort.signal.aborted) return
         cache.store.set(`e${layer.id}:${key}`, out)
-        e.last = out
+        e.last = { key, canvas: out }
       })
       .catch(() => {
         if (!abort.signal.aborted) e.failed = key
@@ -506,8 +510,10 @@ export function composite(layers: Layer[], width: number, height: number, option
       release(out)
     }
     if (!inputProv) schedule(layer, key, acc, filter)
+    // Until the result for this input is ready, the picture shows the input
+    // itself, never a result made from an older one.
     const last = cache.effects.get(layer.id)?.last
-    return { acc: last ? over(last) : acc, prov: true }
+    return { acc: last && last.key === key ? over(last.canvas) : acc, prov: true }
   }
 
   const walk = (nodes: Layer[]): { canvas: HTMLCanvasElement; prov: boolean } => {
