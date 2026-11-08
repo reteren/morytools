@@ -1138,6 +1138,7 @@
   "editor.param.levels": "Levels",
   "editor.param.level": "Level",
   "editor.param.strength": "Strength",
+  "editor.param.frequency": "Frequency %",
   "editor.param.height": "Height",
   "editor.param.count": "Number of tiles",
   "editor.param.offset": "Maximum offset %",

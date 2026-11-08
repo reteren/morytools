@@ -55,7 +55,12 @@ export const FILTERS: FilterDef[] = [
     kind: 'wind',
     group: 'stylize',
     // The angle has a round dial beside its slider (author, 2026-11-08).
-    params: [num('strength', 1, 300, 1, 30), { ...num('angle', 0, 359, 1, 0), dial: true } as FilterParam],
+    params: [
+      num('strength', 1, 300, 1, 30),
+      // How many edges the wind catches (author, 2.7.2: Photoshop's is denser).
+      num('frequency', 1, 100, 1, 80),
+      { ...num('angle', 0, 359, 1, 0), dial: true } as FilterParam,
+    ],
   },
   { kind: 'findEdges', group: 'stylize', params: [] },
   {

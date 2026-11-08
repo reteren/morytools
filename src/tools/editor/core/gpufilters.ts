@@ -268,11 +268,12 @@ const SHADERS: Record<string, string> = {
 
   // Wind (Rust: wind_pixel): looking upwind, the nearest streak that reaches
   // the pixel wins; streaks are one pixel thick, solid, fading over their
-  // last third. k: reach, strength, angle (radians).
+  // last 60%, coloured by three pixels at the start. k: reach, frequency
+  // (0..1), angle (radians).
   wind: `void main() {
     vec2 f = pix() + 0.5;
     int reach = int(k.x);
-    float density = 0.15 + 0.55 * min(1.0, k.y / 120.0);
+    float density = k.y;
     vec2 d = vec2(cos(k.z), sin(k.z));
     int t = int(floor(f.x * d.x + f.y * d.y));
     int row = int(floor(f.y * d.x - f.x * d.y));
@@ -283,14 +284,16 @@ const SHADERS: Record<string, string> = {
       ivec2 qi = ivec2(floor(q));
       if (q.x < 0.0 || q.y < 0.0 || qi.x >= int(size.x) || qi.y >= int(size.y)) break;
       vec4 c = s255(px(qi));
-      if (luma(c.rgb) - luma(s255(px(ivec2(floor(q + d)))).rgb) <= 10.0) continue;
+      if (luma(c.rgb) - luma(s255(px(ivec2(floor(q + d)))).rgb) <= 16.0) continue;
       uint start = wrap(t - i);
       uint r = wrap(row);
       if (noise(0x77696e64u, start, r, 0u) >= density) continue;
       float h = noise(0x77696e64u, start, r, 1u);
       float len = max(2.0, float(reach) * (0.1 + 0.9 * h * h));
       if (float(i) > len) continue;
-      float w = clamp((len - float(i)) / (0.35 * len), 0.0, 1.0);
+      float fe = clamp((len - float(i)) / (0.6 * len), 0.0, 1.0);
+      float w = fe * fe * (3.0 - 2.0 * fe);
+      c = (c + s255(px(ivec2(floor(q - d)))) + s255(px(ivec2(floor(q - 2.0 * d))))) / 3.0;
       vec4 a = s255(p);
       color = out255(vec4(byte(a.r + (c.r - a.r) * w), byte(a.g + (c.g - a.g) * w), byte(a.b + (c.b - a.b) * w), byte(a.a + (c.a - a.a) * w)));
       break;
@@ -641,7 +644,7 @@ function render(e: Engine, f: EditorFilter, src: Input): void {
       case 'wind': {
         const strength = num(f, 'strength')
         if (Math.round(strength) < 1) return pass(e, 'copy', src, null, W, H)
-        return pass(e, 'wind', src, null, W, H, { k: [Math.round(strength), strength, (num(f, 'angle') * Math.PI) / 180] })
+        return pass(e, 'wind', src, null, W, H, { k: [Math.round(strength), num(f, 'frequency', 50) / 100, (num(f, 'angle') * Math.PI) / 180] })
       }
       case 'findEdges':
       case 'solarize':

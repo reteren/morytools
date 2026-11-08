@@ -79,10 +79,13 @@ pub enum Filter {
     },
     /// Thin streaks blown from edges, up to `strength` px long, towards `angle`
     /// (degrees, 0 = rightwards, 90 = down; older effects without it blow right).
+    /// `frequency`: the share of edges that start a streak, 0..100 (2.7.2).
     Wind {
         strength: f32,
         #[serde(default)]
         angle: f32,
+        #[serde(default = "fifty")]
+        frequency: f32,
     },
     /// Sobel edges per channel, dark lines on white.
     FindEdges,
@@ -125,6 +128,10 @@ fn one() -> f32 {
     1.0
 }
 
+fn fifty() -> f32 {
+    50.0
+}
+
 impl Filter {
     fn validate(&self) -> MoryResult<()> {
         let range = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
@@ -146,7 +153,9 @@ impl Filter {
             Self::Crystallize { cell } | Self::Pointillize { cell } => (1..=1000).contains(&cell),
             Self::Mezzotint { amount } => range(amount, 0.0, 1.0),
             Self::Fragment { distance } => range(distance, 0.0, 1000.0),
-            Self::Wind { strength, angle } => range(strength, 0.0, 1000.0) && angle.is_finite(),
+            Self::Wind { strength, angle, frequency } => {
+                range(strength, 0.0, 1000.0) && angle.is_finite() && range(frequency, 0.0, 100.0)
+            }
             Self::Diffuse { mode } => mode <= 2,
             Self::Tiles { count, offset, fill, .. } => {
                 (1..=99).contains(&count) && range(offset, 0.0, 100.0) && fill <= 3
@@ -516,8 +525,8 @@ fn pixel_band(
                     }
                     q = straight(sum);
                 }
-                Filter::Wind { strength, angle } if strength >= 1.0 => {
-                    q = wind_pixel(src, p, x, y, strength, angle);
+                Filter::Wind { strength, angle, frequency } if strength >= 1.0 => {
+                    q = wind_pixel(src, p, x, y, (strength, angle, frequency));
                 }
                 Filter::FindEdges => {
                     let (x, y) = (i64::from(x), i64::from(y));
@@ -616,13 +625,15 @@ fn nearest_point(x: u32, y: u32, cell: f32) -> (i32, i32) {
 
 /// Wind (2.7.1, author: "ours smears, Photoshop draws thin lines"): looking
 /// upwind from the pixel, the nearest streak that reaches it wins. A streak
-/// starts at a pixel brighter than the next one downwind by more than 10, on
-/// a random share of such edges (more with more strength);
+/// starts at a pixel brighter than the next one downwind by more than 16, on
+/// a random share (`frequency`) of such edges;
 /// it is one pixel thick, carries that pixel's colour solid and fades only
 /// over its last third, so it reads as a crisp line, not a blur.
-fn wind_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, strength: f32, angle: f32) -> Rgba<u8> {
+/// `spec`: strength (px), angle (degrees), frequency (% of edges).
+fn wind_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, spec: (f32, f32, f32)) -> Rgba<u8> {
+    let (strength, angle, frequency) = spec;
     let reach = strength.round().max(1.0) as i32;
-    let density = 0.15 + 0.55 * (strength / 120.0).min(1.0);
+    let density = frequency / 100.0;
     let (sin, cos) = angle.to_radians().sin_cos();
     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
     let t = (fx * cos + fy * sin).floor() as i32;
@@ -637,7 +648,7 @@ fn wind_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, strength: f32, angl
         }
         let ahead = ((qx + cos).floor() as i64, (qy + sin).floor() as i64);
         // Light bleeds into dark, as in Photoshop: only a brighter pixel starts a streak.
-        if light(ix, iy) - light(ahead.0, ahead.1) <= 10.0 {
+        if light(ix, iy) - light(ahead.0, ahead.1) <= 16.0 {
             continue;
         }
         let start = (t - k) as u32;
@@ -648,12 +659,23 @@ fn wind_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, strength: f32, angl
         if k as f32 > len {
             continue;
         }
-        let weight = ((len - k as f32) / (0.35 * len)).clamp(0.0, 1.0);
-        let c = at(src, ix, iy);
+        // A soft end over the last 60% (smoothstep), and the colour of three
+        // pixels at the start (it and two upwind) rather than one, so a streak
+        // does not carry a single dark outline or freckle pixel (author, 2.7.2:
+        // "too much dirt").
+        let f = ((len - k as f32) / (0.6 * len)).clamp(0.0, 1.0);
+        let weight = f * f * (3.0 - 2.0 * f);
+        let mut colour = [0.0f32; 4];
+        for j in 0..3 {
+            let c = at(src, (qx - cos * j as f32).floor() as i64, (qy - sin * j as f32).floor() as i64);
+            for ch in 0..4 {
+                colour[ch] += f32::from(c[ch]) / 3.0;
+            }
+        }
         let mut q = *p;
         for ch in 0..4 {
             let v = f32::from(p[ch]);
-            q[ch] = byte(v + (f32::from(c[ch]) - v) * weight);
+            q[ch] = byte(v + (colour[ch] - v) * weight);
         }
         return q;
     }
@@ -808,8 +830,8 @@ mod tests {
             Filter::Mezzotint { amount: 1.0 },
             Filter::Pointillize { cell: 3 },
             Filter::Fragment { distance: 2.0 },
-            Filter::Wind { strength: 5.0, angle: 0.0 },
-            Filter::Wind { strength: 5.0, angle: 135.0 },
+            Filter::Wind { strength: 5.0, angle: 0.0, frequency: 50.0 },
+            Filter::Wind { strength: 5.0, angle: 135.0, frequency: 90.0 },
             Filter::FindEdges,
             Filter::Diffuse { mode: 0 },
             Filter::Diffuse { mode: 1 },
