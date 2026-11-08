@@ -119,6 +119,9 @@ SOFTWARE.
 **PhotoCraft** — https://github.com/storytold/photocraft, **MIT OR Apache-2.0**.
 С разрешения автора (D-057) адаптированы:
 - обратные преобразования Twirl и Spherize из `crates/algo/src/distort.rs` → `crates/mory-tools/src/editor/filters.rs`;
+- с 2.6.9 там же: Crystallize, Pointillize, Mezzotint, Fragment из `crates/algo/src/pixelate.rs`, Find Edges, Emboss,
+  Solarize из `stylize.rs`, Diffuse, Tiles, Wind из `stylize2.rs` (переписаны под `RgbaImage` и полосы потоков;
+  у Fragment настраивается сдвиг, у Wind — длина, у Mezzotint — сила смешивания);
 - чтение и запись слоёв PSD, PackBits, перевод Lab из `crates/psd/src/{layer,compression,pixels,builder,tagged}.rs` и `crates/codecs/src/lab.rs` → `crates/mory-tools/src/editor/psd.rs`;
 - сложение масок и волшебная палочка из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
 - тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`;

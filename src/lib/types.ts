@@ -811,6 +811,18 @@ export type EditorFilter =
   | { kind: 'desaturate' }
   | { kind: 'posterize'; levels: number }
   | { kind: 'threshold'; level: number }
+  | { kind: 'crystallize'; cell: number }
+  | { kind: 'mezzotint'; amount: number }
+  | { kind: 'pointillize'; cell: number }
+  | { kind: 'fragment'; distance: number }
+  | { kind: 'wind'; strength: number }
+  | { kind: 'findEdges' }
+  /** 0 normal, 1 darken only, 2 lighten only. */
+  | { kind: 'diffuse'; mode: number }
+  /** fill: 0 background, 1 foreground, 2 inverse, 3 original; colours from the swatches. */
+  | { kind: 'tiles'; count: number; offset: number; fill: number; foreground?: number[]; background?: number[] }
+  | { kind: 'solarize' }
+  | { kind: 'emboss'; angle: number; height: number; amount: number }
 
 export interface ProjectLayer {
   name: string

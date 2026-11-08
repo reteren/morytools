@@ -2073,7 +2073,7 @@
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const out = await ipc.editorFilter(id, staged.input, staged.selection, buildFilter(def, values))
+      const out = await ipc.editorFilter(id, staged.input, staged.selection, buildFilter(def, values, { primary, secondary }))
       if (jobId !== id) return null
       const img = new Image()
       img.crossOrigin = 'anonymous'
@@ -2132,7 +2132,7 @@
     if (!GPU_KINDS.has(def.kind)) return null
     const src = sourceFor(l)
     const out = newCanvas(src.canvas.width, src.canvas.height)
-    if (!adjustInto(out, src.canvas, buildFilter(def, values))) return null
+    if (!adjustInto(out, src.canvas, buildFilter(def, values, { primary, secondary }))) return null
     return { canvas: withinSelection(src.canvas, out, src.x, src.y), x: src.x, y: src.y }
   }
 
@@ -2150,6 +2150,13 @@
       case 'gaussianBlur': return { ...f, radius: Math.max(0.1, v.radius! * k) } as EditorFilter
       case 'motionBlur': return { ...f, distance: Math.max(1, v.distance! * k) } as EditorFilter
       case 'sharpen': return { ...f, radius: Math.max(0.1, v.radius! * k) } as EditorFilter
+      case 'crystallize':
+      case 'pointillize':
+        return { ...f, cell: Math.max(2, Math.round(v.cell! * k)) } as EditorFilter
+      case 'fragment': return { ...f, distance: Math.max(1, v.distance! * k) } as EditorFilter
+      case 'wind': return { ...f, strength: Math.max(1, v.strength! * k) } as EditorFilter
+      case 'emboss': return { ...f, height: Math.max(1, v.height! * k) } as EditorFilter
+      case 'tiles':
       case 'twirl':
       case 'spherize':
         return f
@@ -2161,7 +2168,7 @@
   /** Runs a filter in Rust on raw pixels; `quick` uses a smaller copy. Null when a newer run replaced it. */
   async function rawFilter(def: FilterDef, values: Record<string, number | boolean>, l: Layer, quick: boolean): Promise<{ canvas: HTMLCanvasElement; x: number; y: number; exact: boolean } | null> {
     const src = sourceFor(l)
-    const full = buildFilter(def, values)
+    const full = buildFilter(def, values, { primary, secondary })
     const W = src.canvas.width
     const H = src.canvas.height
     const k = quick ? Math.min(1, Math.sqrt(QUICK_PIXELS / (W * H))) : 1
@@ -4356,6 +4363,11 @@
             {#each filterDef.params as p (p.key)}
               {#if p.type === 'number'}
                 {@render range(t(`editor.param.${p.key}`), Number(filterValues[p.key] ?? p.value), p.min, p.max, p.step, (v) => setFilterValue(p.key, v), '', settleFilter, p.track)}
+              {:else if p.type === 'choice'}
+                <div class="opt">
+                  <span class="label">{t(`editor.param.${p.key}`)}</span>
+                  <Dropdown value={String(filterValues[p.key] ?? p.value)} label={t(`editor.param.${p.key}`)} options={p.options.map((o, i) => ({ value: String(i), label: t(`editor.param.${p.key}.${o}`) }))} onChange={(v) => (setFilterValue(p.key, Number(v)), settleFilter())} />
+                </div>
               {:else}
                 {@render check(t(`editor.param.${p.key}`), Boolean(filterValues[p.key] ?? p.value), (v) => setFilterValue(p.key, v), settleFilter)}
               {/if}

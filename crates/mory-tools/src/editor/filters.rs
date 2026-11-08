@@ -1,4 +1,5 @@
-// Adapted from PhotoCraft (MIT OR Apache-2.0), crates/algo/src/distort.rs
+// Adapted from PhotoCraft (MIT OR Apache-2.0), crates/algo/src/distort.rs,
+// pixelate.rs, stylize.rs and stylize2.rs
 //! Cancellable layer filters. Spatial sampling and blurring use premultiplied alpha.
 
 use std::path::Path;
@@ -60,6 +61,61 @@ pub enum Filter {
     Threshold {
         level: u8,
     },
+    /// Voronoi cells around jittered points, each the colour at its point (2.6.9).
+    Crystallize {
+        cell: u32,
+    },
+    /// Every channel thresholded against random dots, mixed back by `amount`.
+    Mezzotint {
+        amount: f32,
+    },
+    /// Dots of the image's colours on a white canvas, `cell` px apart.
+    Pointillize {
+        cell: u32,
+    },
+    /// Four copies offset by `distance` px, averaged.
+    Fragment {
+        distance: f32,
+    },
+    /// Streaks blown rightwards from edges, up to `strength` px long.
+    Wind {
+        strength: f32,
+    },
+    /// Sobel edges per channel, dark lines on white.
+    FindEdges,
+    /// Pixels swapped with a random neighbour. `mode`: 0 normal, 1 darken only, 2 lighten only.
+    Diffuse {
+        mode: u8,
+    },
+    /// The image cut into `count` tiles along its short side, each shifted up to
+    /// `offset` % of a tile. `fill` (0 background, 1 foreground, 2 inverse,
+    /// 3 original) shows in the gaps; the colours come from the colour swatches.
+    Tiles {
+        count: u32,
+        offset: f32,
+        fill: u8,
+        #[serde(default = "black")]
+        foreground: [u8; 3],
+        #[serde(default = "white")]
+        background: [u8; 3],
+    },
+    /// Highlights inverted: channels above the middle turn back down.
+    Solarize,
+    /// Relief from the difference along the light `angle`, `height` px apart,
+    /// `amount` % strong, on middle grey.
+    Emboss {
+        angle: f32,
+        height: f32,
+        amount: f32,
+    },
+}
+
+fn black() -> [u8; 3] {
+    [0, 0, 0]
+}
+
+fn white() -> [u8; 3] {
+    [255, 255, 255]
 }
 
 fn one() -> f32 {
@@ -84,6 +140,17 @@ impl Filter {
                 hue.is_finite() && range(saturation, -1.0, 1.0) && range(lightness, -1.0, 1.0)
             }
             Self::Posterize { levels } => levels >= 2,
+            Self::Crystallize { cell } | Self::Pointillize { cell } => (1..=1000).contains(&cell),
+            Self::Mezzotint { amount } => range(amount, 0.0, 1.0),
+            Self::Fragment { distance } => range(distance, 0.0, 1000.0),
+            Self::Wind { strength } => range(strength, 0.0, 1000.0),
+            Self::Diffuse { mode } => mode <= 2,
+            Self::Tiles { count, offset, fill, .. } => {
+                (1..=99).contains(&count) && range(offset, 0.0, 100.0) && fill <= 3
+            }
+            Self::Emboss { angle, height, amount } => {
+                angle.is_finite() && range(height, 0.0, 1000.0) && range(amount, 0.0, 1000.0)
+            }
             _ => true,
         };
         if valid {
@@ -333,9 +400,14 @@ fn pixel_band(
     cy: f32,
 ) -> MoryResult<()> {
     let rows = chunk.len() as u32 / (width * 4);
+    let mut row_luma = Vec::new();
     for row in 0..rows {
         let y = y0 + row;
         ctx.check()?;
+        if let Filter::Wind { .. } = filter {
+            row_luma.clear();
+            row_luma.extend((0..width).map(|x| f32::from(luma(*src.get_pixel(x, y))) / 255.0));
+        }
         for x in 0..width {
             let p = src.get_pixel(x, y);
             let mut q = *p;
@@ -419,6 +491,105 @@ fn pixel_band(
                 Filter::Threshold { level } => {
                     q.0[..3].fill(if luma(*p) >= level { 255 } else { 0 });
                 }
+                Filter::Crystallize { cell } if cell > 1 => {
+                    let (gx, gy) = nearest_point(x, y, cell as f32);
+                    let (px, py) = cell_point(gx, gy, cell as f32);
+                    q = *at(src, px.floor() as i64, py.floor() as i64);
+                }
+                Filter::Mezzotint { amount } => {
+                    for c in 0..3 {
+                        let v = f32::from(p[c]);
+                        let dot = if v / 255.0 > noise(MEZZO_SEED, x, y, c as u32) { 255.0 } else { 0.0 };
+                        q[c] = byte(v + (dot - v) * amount);
+                    }
+                }
+                Filter::Pointillize { cell } if cell > 1 => {
+                    q = pointillize_pixel(src, p, x, y, cell as f32);
+                }
+                Filter::Fragment { distance } if distance > 0.0 => {
+                    let d = distance.round() as i64;
+                    let (x, y) = (i64::from(x), i64::from(y));
+                    let mut sum = [0.0; 4];
+                    for (dx, dy) in [(-d, 0), (d, 0), (0, -d), (0, d)] {
+                        let s = premul(at(src, x + dx, y + dy));
+                        for c in 0..4 {
+                            sum[c] += s[c] * 0.25;
+                        }
+                    }
+                    q = straight(sum);
+                }
+                Filter::Wind { strength } if strength >= 1.0 => {
+                    let reach = strength.round() as u32;
+                    let mut best = (0.0f32, x);
+                    for k in 1..=reach.min(x) {
+                        let s = x - k;
+                        // Each pixel starts a streak of random length; only edges show.
+                        let len = (noise(WIND_SEED, s, y, 0).powi(2) * reach as f32).max(1.0);
+                        if k as f32 > len {
+                            continue;
+                        }
+                        let before = row_luma[s.saturating_sub(1) as usize];
+                        let edge = ((row_luma[s as usize] - before).abs() * 4.0).min(1.0);
+                        let weight = edge * (1.0 - k as f32 / (len + 1.0));
+                        if weight > best.0 {
+                            best = (weight, s);
+                        }
+                    }
+                    if best.0 > 0.0 {
+                        let s = src.get_pixel(best.1, y);
+                        for c in 0..4 {
+                            let v = f32::from(p[c]);
+                            q[c] = byte(v + (f32::from(s[c]) - v) * best.0);
+                        }
+                    }
+                }
+                Filter::FindEdges => {
+                    let (x, y) = (i64::from(x), i64::from(y));
+                    for c in 0..3 {
+                        let g = |dx: i64, dy: i64| f32::from(at(src, x + dx, y + dy)[c]);
+                        let gx =
+                            (g(1, -1) + 2.0 * g(1, 0) + g(1, 1)) - (g(-1, -1) + 2.0 * g(-1, 0) + g(-1, 1));
+                        let gy =
+                            (g(-1, 1) + 2.0 * g(0, 1) + g(1, 1)) - (g(-1, -1) + 2.0 * g(0, -1) + g(1, -1));
+                        q[c] = byte(255.0 - gx.hypot(gy));
+                    }
+                }
+                Filter::Diffuse { mode } => {
+                    let dx = (noise(DIFFUSE_SEED, x, y, 1) * 3.0) as i64 - 1;
+                    let dy = (noise(DIFFUSE_SEED, x, y, 2) * 3.0) as i64 - 1;
+                    let n = *at(src, i64::from(x) + dx, i64::from(y) + dy);
+                    // Darken / lighten only never pull a hole into an opaque pixel.
+                    let solid = n[3] > 0 || p[3] == 0;
+                    let take = match mode {
+                        1 => solid && luma(n) < luma(*p),
+                        2 => solid && luma(n) > luma(*p),
+                        _ => true,
+                    };
+                    if take {
+                        q = n;
+                    }
+                }
+                Filter::Tiles { count, offset, fill, foreground, background } => {
+                    q = tile_pixel(src, p, x, y, (count, offset, fill), foreground, background);
+                }
+                Filter::Solarize => {
+                    for c in 0..3 {
+                        if p[c] > 127 {
+                            q[c] = 255 - p[c];
+                        }
+                    }
+                }
+                Filter::Emboss { angle, height, amount } => {
+                    let (sin, cos) = angle.to_radians().sin_cos();
+                    let h = height.max(1.0);
+                    let (dx, dy) = ((cos * h).round() as i64, (-sin * h).round() as i64);
+                    let (x, y) = (i64::from(x), i64::from(y));
+                    let (a, b) = (at(src, x + dx, y + dy), at(src, x - dx, y - dy));
+                    let k = amount / 100.0;
+                    for c in 0..3 {
+                        q[c] = byte(128.0 + k * (f32::from(a[c]) - f32::from(b[c])));
+                    }
+                }
                 _ => {}
             }
             let i = ((row * width + x) * 4) as usize;
@@ -426,6 +597,122 @@ fn pixel_band(
         }
     }
     Ok(())
+}
+
+const MEZZO_SEED: u32 = 0x6d65_7a7a;
+const WIND_SEED: u32 = 0x7769_6e64;
+const DIFFUSE_SEED: u32 = 0x6469_6666;
+const CELL_SEED: u32 = 0x6365_6c6c;
+
+/// The source pixel at (x, y); outside the layer, the nearest edge pixel.
+fn at(src: &RgbaImage, x: i64, y: i64) -> &Rgba<u8> {
+    let x = x.clamp(0, i64::from(src.width()) - 1) as u32;
+    let y = y.clamp(0, i64::from(src.height()) - 1) as u32;
+    src.get_pixel(x, y)
+}
+
+/// 0..1, fixed per grid cell (cells may lie left of or above the layer).
+fn hash(gx: i32, gy: i32, c: u32) -> f32 {
+    noise(CELL_SEED, gx as u32, gy as u32, c)
+}
+
+/// The jittered point of grid cell (gx, gy), cells `cell` px wide.
+fn cell_point(gx: i32, gy: i32, cell: f32) -> (f32, f32) {
+    ((gx as f32 + 0.1 + 0.8 * hash(gx, gy, 1)) * cell, (gy as f32 + 0.1 + 0.8 * hash(gx, gy, 2)) * cell)
+}
+
+/// The cell whose point lies nearest the pixel centre.
+fn nearest_point(x: u32, y: u32, cell: f32) -> (i32, i32) {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (cx, cy) = ((fx / cell).floor() as i32, (fy / cell).floor() as i32);
+    let mut best = (cx, cy, f32::MAX);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (px, py) = cell_point(cx + dx, cy + dy, cell);
+            let d = (px - fx).powi(2) + (py - fy).powi(2);
+            if d < best.2 {
+                best = (cx + dx, cy + dy, d);
+            }
+        }
+    }
+    (best.0, best.1)
+}
+
+/// Pointillize: dots of random size coloured from the image at their centre,
+/// on white; the dot the pixel lies deepest inside wins.
+fn pointillize_pixel(src: &RgbaImage, p: &Rgba<u8>, x: u32, y: u32, cell: f32) -> Rgba<u8> {
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (cx, cy) = ((fx / cell).floor() as i32, (fy / cell).floor() as i32);
+    let mut best: Option<(f32, i32, i32)> = None;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (gx, gy) = (cx + dx, cy + dy);
+            let (px, py) = cell_point(gx, gy, cell);
+            let radius = cell * (0.45 + 0.35 * hash(gx, gy, 13));
+            let depth = radius - (px - fx).hypot(py - fy);
+            if depth > -0.5 && best.is_none_or(|b| depth > b.0) {
+                best = Some((depth, gx, gy));
+            }
+        }
+    }
+    let mut q = Rgba([255, 255, 255, p[3]]);
+    if let Some((depth, gx, gy)) = best {
+        let (px, py) = cell_point(gx, gy, cell);
+        let dot = at(src, px.floor() as i64, py.floor() as i64);
+        // A little brightness jitter per dot, as in painted points.
+        let jitter = (hash(gx, gy, 17) - 0.5) * 20.0;
+        let k = (depth + 0.5).clamp(0.0, 1.0);
+        for c in 0..4 {
+            let d = f32::from(dot[c]) + if c < 3 { jitter } else { 0.0 };
+            q[c] = byte(f32::from(q[c]) + (d - f32::from(q[c])) * k);
+        }
+    }
+    q
+}
+
+/// Tiles: the topmost shifted tile over the pixel, or the gap fill.
+/// `spec`: tile count along the short side, the shift in % of a tile, the fill.
+fn tile_pixel(
+    src: &RgbaImage,
+    p: &Rgba<u8>,
+    x: u32,
+    y: u32,
+    spec: (u32, f32, u8),
+    foreground: [u8; 3],
+    background: [u8; 3],
+) -> Rgba<u8> {
+    let (count, offset, fill) = spec;
+    let (w, h) = (src.width() as f32, src.height() as f32);
+    let size = (w.min(h) / count.clamp(1, 99) as f32).max(1.0);
+    let reach = offset.clamp(0.0, 100.0) / 100.0 * size;
+    let shift =
+        |gx: i32, gy: i32| ((hash(gx, gy, 31) * 2.0 - 1.0) * reach, (hash(gx, gy, 32) * 2.0 - 1.0) * reach);
+    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (gx, gy) = ((fx / size).floor() as i32, (fy / size).floor() as i32);
+    // Tiles are laid row by row, so the one later in that order lies on top.
+    let mut hit: Option<((i32, i32), f32, f32)> = None;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let (cx, cy) = (gx + dx, gy + dy);
+            if cx < 0 || cy < 0 || cx as f32 * size >= w || cy as f32 * size >= h {
+                continue;
+            }
+            let (ox, oy) = shift(cx, cy);
+            let (u, v) = (fx - ox - cx as f32 * size, fy - oy - cy as f32 * size);
+            if u >= 0.0 && v >= 0.0 && u < size && v < size && hit.is_none_or(|(o, ..)| (cy, cx) > o) {
+                hit = Some(((cy, cx), ox, oy));
+            }
+        }
+    }
+    match hit {
+        Some((_, ox, oy)) => *at(src, (fx - ox).floor() as i64, (fy - oy).floor() as i64),
+        None => match fill {
+            0 => Rgba([background[0], background[1], background[2], 255]),
+            1 => Rgba([foreground[0], foreground[1], foreground[2], 255]),
+            2 => Rgba([255 - p[0], 255 - p[1], 255 - p[2], p[3]]),
+            _ => *p,
+        },
+    }
 }
 
 fn noise(seed: u32, x: u32, y: u32, c: u32) -> f32 {
@@ -495,6 +782,17 @@ mod tests {
             Filter::Desaturate,
             Filter::Posterize { levels: 5 },
             Filter::Threshold { level: 120 },
+            Filter::Crystallize { cell: 3 },
+            Filter::Mezzotint { amount: 1.0 },
+            Filter::Pointillize { cell: 3 },
+            Filter::Fragment { distance: 2.0 },
+            Filter::Wind { strength: 5.0 },
+            Filter::FindEdges,
+            Filter::Diffuse { mode: 0 },
+            Filter::Diffuse { mode: 1 },
+            Filter::Tiles { count: 2, offset: 30.0, fill: 0, foreground: [0; 3], background: [255; 3] },
+            Filter::Solarize,
+            Filter::Emboss { angle: 135.0, height: 2.0, amount: 150.0 },
         ]
     }
 
@@ -608,6 +906,16 @@ mod tests {
             r#"{"kind":"threshold","level":128}"#,
             r#"{"kind":"invert"}"#,
             r#"{"kind":"desaturate"}"#,
+            r#"{"kind":"crystallize","cell":6}"#,
+            r#"{"kind":"mezzotint","amount":1}"#,
+            r#"{"kind":"pointillize","cell":6}"#,
+            r#"{"kind":"fragment","distance":4}"#,
+            r#"{"kind":"wind","strength":20}"#,
+            r#"{"kind":"findEdges"}"#,
+            r#"{"kind":"diffuse","mode":0}"#,
+            r#"{"kind":"tiles","count":3,"offset":20,"fill":1,"foreground":[10,20,30],"background":[250,250,250]}"#,
+            r#"{"kind":"solarize"}"#,
+            r#"{"kind":"emboss","angle":135,"height":3,"amount":100}"#,
         ];
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("layer.png");

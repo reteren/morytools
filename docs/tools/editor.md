@@ -166,3 +166,15 @@ Ctrl+T (Edit › Free transform) на Gradient показывает рамку �
   вместо раздувания). Кисть работает и пока её держат на месте. Код — `core/liquify.ts` (в webview,
   как остальные живые кисти).
 - Фильтр Twirl: угол до ±999. Фильтр Fisheye (бывший «Spherize (fisheye)») получил ползунок Radius.
+
+## Правки 2.6.9 (дебаг-список mory3)
+
+- Новые фильтры (Rust, `editor/filters.rs`; ориентир — PhotoCraft, см. THIRD-PARTY):
+  - Pixelate: Crystallize (размер ячейки), Mezzotint (сила), Pointillize (размер ячейки, точки на белом),
+    Fragment (сдвиг копий);
+  - Stylize: Wind (сила = длина полос), Find edges, Diffuse (Normal / Darken only / Lighten only), Tiles
+    (число плиток, сдвиг %, чем заполнить щели: второй цвет, главный, инверсия, оригинал), Solarize,
+    Emboss (угол, высота, сила %).
+  - Как слой эффекта (кнопка справа внизу) доступны все, кроме Fragment, Tiles и Emboss (по списку автора):
+    у `FilterDef` для них `layer: false`.
+  - Новый тип ручки фильтра `choice` — выпадающий список, в Rust уходит номер варианта.

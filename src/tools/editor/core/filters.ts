@@ -9,11 +9,15 @@ export type FilterKind = EditorFilter['kind']
 export type FilterParam =
   | { key: string; type: 'number'; min: number; max: number; step: number; value: number; track?: string }
   | { key: string; type: 'bool'; value: boolean }
+  /** One of `options` (labels `editor.param.<key>.<option>`), sent as its index. */
+  | { key: string; type: 'choice'; options: string[]; value: number }
 
 export interface FilterDef {
   kind: FilterKind
-  group: 'blur' | 'distort' | 'pixelate' | 'sharpen' | 'noise' | 'adjust'
+  group: 'blur' | 'distort' | 'pixelate' | 'sharpen' | 'noise' | 'stylize' | 'adjust'
   params: FilterParam[]
+  /** False: not offered as an effect layer (author, mory3: Fragment, Tiles, Emboss). */
+  layer?: false
 }
 
 const num = (key: string, min: number, max: number, step: number, value: number, track?: string): FilterParam => ({
@@ -37,11 +41,39 @@ export const FILTERS: FilterDef[] = [
   { kind: 'twirl', group: 'distort', params: [num('angle', -999, 999, 1, 120), num('radius', 0.05, 3, 0.01, 0.8)] },
   { kind: 'spherize', group: 'distort', params: [num('amount', -1, 1, 0.01, 0.6), num('radius', 0.05, 3, 0.01, 1)] },
   { kind: 'pixelate', group: 'pixelate', params: [num('cell', 2, 200, 1, 10)] },
+  { kind: 'crystallize', group: 'pixelate', params: [num('cell', 3, 300, 1, 10)] },
+  { kind: 'mezzotint', group: 'pixelate', params: [num('amount', 0.01, 1, 0.01, 1)] },
+  { kind: 'pointillize', group: 'pixelate', params: [num('cell', 3, 300, 1, 6)] },
+  { kind: 'fragment', group: 'pixelate', params: [num('distance', 1, 200, 1, 4)], layer: false },
   { kind: 'sharpen', group: 'sharpen', params: [num('amount', 0.1, 10, 0.1, 1), num('radius', 0.5, 50, 0.5, 1.5)] },
   {
     kind: 'addNoise',
     group: 'noise',
     params: [num('amount', 0.01, 1, 0.01, 0.15), { key: 'mono', type: 'bool', value: false }],
+  },
+  { kind: 'wind', group: 'stylize', params: [num('strength', 1, 300, 1, 30)] },
+  { kind: 'findEdges', group: 'stylize', params: [] },
+  {
+    kind: 'diffuse',
+    group: 'stylize',
+    params: [{ key: 'mode', type: 'choice', options: ['normal', 'darkenOnly', 'lightenOnly'], value: 0 }],
+  },
+  {
+    kind: 'tiles',
+    group: 'stylize',
+    params: [
+      num('count', 1, 99, 1, 10),
+      num('offset', 1, 99, 1, 10),
+      { key: 'fill', type: 'choice', options: ['background', 'foreground', 'inverse', 'original'], value: 0 },
+    ],
+    layer: false,
+  },
+  { kind: 'solarize', group: 'stylize', params: [] },
+  {
+    kind: 'emboss',
+    group: 'stylize',
+    params: [num('angle', -180, 180, 1, 135), num('height', 1, 100, 1, 3), num('amount', 1, 500, 1, 100)],
+    layer: false,
   },
   { kind: 'brightnessContrast', group: 'adjust', params: [num('brightness', -1, 1, 0.01, 0), num('contrast', -1, 1, 0.01, 0)] },
   {
@@ -59,10 +91,20 @@ export const FILTERS: FilterDef[] = [
   { kind: 'desaturate', group: 'adjust', params: [] },
 ]
 
+/** Main and second colour, for filters that paint with them (Tiles). */
+export interface FilterColors {
+  primary: [number, number, number]
+  secondary: [number, number, number]
+}
+
 /** The serde value for Rust from a definition and the knob values. */
-export function buildFilter(def: FilterDef, values: Record<string, number | boolean>): EditorFilter {
-  const out: Record<string, number | boolean | string> = { kind: def.kind }
+export function buildFilter(def: FilterDef, values: Record<string, number | boolean>, colors?: FilterColors): EditorFilter {
+  const out: Record<string, unknown> = { kind: def.kind }
   for (const p of def.params) out[p.key] = values[p.key] ?? p.value
   if (def.kind === 'addNoise') out.seed = Math.floor(Math.random() * 0xffffffff)
+  if (def.kind === 'tiles' && colors) {
+    out.foreground = [...colors.primary]
+    out.background = [...colors.secondary]
+  }
   return out as unknown as EditorFilter
 }

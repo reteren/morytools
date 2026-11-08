@@ -55,7 +55,7 @@
   /** Live filters have no place or opacity of their own until baked (author, 2026-11-05). */
   const live = (layer: Layer | undefined) => !!layer && (layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradientMap') && !layer.baked
   /** Motion blur is a one-off from the Filter menu only (author, 2026-11-05). */
-  const EFFECT_LAYER_FILTERS = FILTERS.filter((f) => f.group !== 'adjust' && f.kind !== 'motionBlur')
+  const EFFECT_LAYER_FILTERS = FILTERS.filter((f) => f.group !== 'adjust' && f.kind !== 'motionBlur' && f.layer !== false)
 
   const active = $derived(doc.layer)
   /** Top first. */
