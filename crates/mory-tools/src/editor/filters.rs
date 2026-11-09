@@ -264,11 +264,16 @@ fn blur(src: &RgbaImage, sigma: f32, ctx: &JobContext) -> MoryResult<RgbaImage> 
         return Ok(src.clone());
     }
     let (w, h) = (src.width() as usize, src.height() as usize);
-    let mut a = Vec::with_capacity(w * h);
-    for row in src.rows() {
+    let raw = src.as_raw();
+    let mut a = vec![[0.0; 4]; w * h];
+    par_lines(&mut a, w, |first, chunk| {
         ctx.check()?;
-        a.extend(row.map(premul));
-    }
+        for (i, p) in chunk.iter_mut().enumerate() {
+            let o = (first * w + i) * 4;
+            *p = premul(&Rgba([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]));
+        }
+        Ok(())
+    })?;
     let mut b = vec![[0.0; 4]; a.len()];
     // Three boxes match the Gaussian variance, with work independent of radius.
     let ideal = (4.0 * sigma * sigma + 1.0).sqrt();
@@ -278,60 +283,123 @@ fn blur(src: &RgbaImage, sigma: f32, ctx: &JobContext) -> MoryResult<RgbaImage> 
         / (-4.0 * lower as f32 - 4.0))
         .round()
         .clamp(0.0, 3.0) as usize;
+    // Every line of a pass is independent, so lines run on all cores. Columns
+    // are made rows by a transpose first: same arithmetic, contiguous memory.
     for pass in 0..3 {
         let radius = if pass < n_lower { lower / 2 } else { upper / 2 };
-        for vertical in [false, true] {
-            let (lines, len, stride) = if vertical { (w, h, w) } else { (h, w, 1) };
-            for line in 0..lines {
-                ctx.check()?;
-                let base = if vertical { line } else { line * w };
-                if sigma < 1.0 {
-                    // Each of six passes contributes sigma²/3 along its axis.
-                    let weight = sigma * sigma / 6.0;
-                    for i in 0..len {
-                        for c in 0..4 {
-                            b[base + i * stride][c] = a[base + i * stride][c] * (1.0 - 2.0 * weight)
-                                + (a[base + i.saturating_sub(1) * stride][c]
-                                    + a[base + (i + 1).min(len - 1) * stride][c])
-                                    * weight;
-                        }
-                    }
-                    continue;
-                }
-                let mut sum = [0.0f64; 4];
-                for c in 0..4 {
-                    sum[c] = f64::from(a[base][c]) * (radius + 1) as f64
-                        + f64::from(a[base + (len - 1) * stride][c]) * radius.saturating_sub(len - 1) as f64;
-                }
-                for offset in 1..=radius.min(len - 1) {
-                    for c in 0..4 {
-                        sum[c] += f64::from(a[base + offset * stride][c]);
-                    }
-                }
-                for i in 0..len {
-                    for c in 0..4 {
-                        b[base + i * stride][c] = (sum[c] / (radius * 2 + 1) as f64) as f32;
-                    }
-                    let left = i.saturating_sub(radius);
-                    let right = (i + radius + 1).min(len - 1);
-                    for c in 0..4 {
-                        sum[c] +=
-                            f64::from(a[base + right * stride][c]) - f64::from(a[base + left * stride][c]);
-                    }
-                }
-            }
-            std::mem::swap(&mut a, &mut b);
-        }
+        box_lines(&a, &mut b, w, radius, sigma, ctx)?;
+        transpose(&b, &mut a, w, h);
+        box_lines(&a, &mut b, h, radius, sigma, ctx)?;
+        transpose(&b, &mut a, h, w);
         ctx.progress(0.15 + pass as f32 * 0.2);
     }
-    let mut out = src.clone();
-    for (y, row) in out.rows_mut().enumerate() {
-        ctx.check()?;
-        for (x, p) in row.enumerate() {
-            *p = straight(a[y * w + x]);
+    let mut out = vec![0u8; w * h * 4];
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let band = h.div_ceil(threads).max(1) * w * 4;
+    let a = &a;
+    std::thread::scope(|scope| {
+        for (i, chunk) in out.chunks_mut(band).enumerate() {
+            scope.spawn(move || {
+                for (j, px) in chunk.chunks_exact_mut(4).enumerate() {
+                    px.copy_from_slice(&straight(a[i * band / 4 + j]).0);
+                }
+            });
         }
-    }
-    Ok(out)
+    });
+    ctx.check()?;
+    Ok(RgbaImage::from_raw(src.width(), src.height(), out).expect("same size"))
+}
+
+/// Runs `f(first_line, lines)` over `dst` cut into bands of whole lines, one
+/// band per core.
+fn par_lines<F>(dst: &mut [Pixel], len: usize, f: F) -> MoryResult<()>
+where
+    F: Fn(usize, &mut [Pixel]) -> MoryResult<()> + Sync,
+{
+    let lines = dst.len() / len.max(1);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let band = lines.div_ceil(threads).max(1);
+    let f = &f;
+    std::thread::scope(|scope| -> MoryResult<()> {
+        let jobs: Vec<_> = dst
+            .chunks_mut(band * len)
+            .enumerate()
+            .map(|(i, chunk)| scope.spawn(move || f(i * band, chunk)))
+            .collect();
+        for job in jobs {
+            job.join().map_err(|_| invalid("filter thread panicked"))??;
+        }
+        Ok(())
+    })
+}
+
+/// One box (or, below sigma 1, one small three-tap) pass along lines of
+/// `len` pixels: `src` and `dst` hold the same lines back to back.
+#[allow(clippy::needless_range_loop)] // neighbours by index: i - radius, i + radius
+fn box_lines(
+    src: &[Pixel],
+    dst: &mut [Pixel],
+    len: usize,
+    radius: usize,
+    sigma: f32,
+    ctx: &JobContext,
+) -> MoryResult<()> {
+    par_lines(dst, len, |first, chunk| {
+        for (n, out) in chunk.chunks_mut(len).enumerate() {
+            ctx.check()?;
+            let a = &src[(first + n) * len..(first + n + 1) * len];
+            if sigma < 1.0 {
+                // Each of six passes contributes sigma²/3 along its axis.
+                let weight = sigma * sigma / 6.0;
+                for i in 0..len {
+                    for c in 0..4 {
+                        out[i][c] = a[i][c] * (1.0 - 2.0 * weight)
+                            + (a[i.saturating_sub(1)][c] + a[(i + 1).min(len - 1)][c]) * weight;
+                    }
+                }
+                continue;
+            }
+            let mut sum = [0.0f64; 4];
+            for c in 0..4 {
+                sum[c] = f64::from(a[0][c]) * (radius + 1) as f64
+                    + f64::from(a[len - 1][c]) * radius.saturating_sub(len - 1) as f64;
+            }
+            for offset in 1..=radius.min(len - 1) {
+                for c in 0..4 {
+                    sum[c] += f64::from(a[offset][c]);
+                }
+            }
+            for i in 0..len {
+                for c in 0..4 {
+                    out[i][c] = (sum[c] / (radius * 2 + 1) as f64) as f32;
+                }
+                let left = i.saturating_sub(radius);
+                let right = (i + radius + 1).min(len - 1);
+                for c in 0..4 {
+                    sum[c] += f64::from(a[right][c]) - f64::from(a[left][c]);
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// `src` is `h` lines of `w` pixels; `dst` becomes `w` lines of `h`.
+fn transpose(src: &[Pixel], dst: &mut [Pixel], w: usize, h: usize) {
+    const TILE: usize = 32;
+    // Cannot fail: the closure never returns an error.
+    let _ = par_lines(dst, h, |first, chunk| {
+        let lines = chunk.len() / h;
+        for y0 in (0..h).step_by(TILE) {
+            for x in 0..lines {
+                let col = first + x;
+                for y in y0..(y0 + TILE).min(h) {
+                    chunk[x * h + y] = src[y * w + col];
+                }
+            }
+        }
+        Ok(())
+    });
 }
 
 fn render(src: &RgbaImage, filter: &Filter, ctx: &JobContext) -> MoryResult<RgbaImage> {
