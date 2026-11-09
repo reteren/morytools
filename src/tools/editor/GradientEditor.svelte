@@ -357,7 +357,7 @@
       }} onwheel={(e) => {
         e.preventDefault()
         changeParams({ angle: (value.params.angle - Math.sign(e.deltaY || e.deltaX) * (e.shiftKey ? 10 : 1) + 360) % 360 })
-      }}><span class="needle" style:transform="rotate({value.params.angle}deg)"></span></div><input class="field" type="number" min="0" max="359" value={Math.round(value.params.angle)} onchange={(e) => changeParams({ angle: ((Number(e.currentTarget.value) % 360) + 360) % 360 })} /></label>
+      }}><span class="dial-arrow" style:--angle="{value.params.angle}deg"><span></span></span><span class="dial-hub"></span></div><input class="field" type="number" min="0" max="359" value={Math.round(value.params.angle)} onchange={(e) => changeParams({ angle: ((Number(e.currentTarget.value) % 360) + 360) % 360 })} /></label>
       <label class="slider"><span class="label">{t('editor.gradient.scale')}</span><input type="range" min="10" max="1000" step="1" value={value.params.scale} oninput={(e) => changeParams({ scale: clamp(Number(e.currentTarget.value), 10, 1000) })} /><input class="field" type="number" min="10" max="1000" value={value.params.scale} onchange={(e) => changeParams({ scale: clamp(Number(e.currentTarget.value), 10, 1000) })} /></label>
       <label><span class="label">{t('editor.gradient.reverse')}</span><input type="checkbox" checked={value.params.reverse} onchange={(e) => changeParams({ reverse: e.currentTarget.checked })} /></label>
     </div>
@@ -396,7 +396,6 @@
   .field { width: calc(var(--group-header-h) * 2); }
   .slider { flex: 1 1 calc(var(--group-header-h) * 8); flex-wrap: nowrap; }
   .slider input[type='range'] { flex: 1; min-width: calc(var(--group-header-h) * 3); }
-  .dial { position: relative; width: calc(var(--group-header-h) * 2); height: calc(var(--group-header-h) * 2); border-radius: var(--r-pill); cursor: crosshair; touch-action: none; }
-  .needle { position: absolute; inset: 50% auto auto 50%; width: calc(var(--group-header-h) * 0.8); height: var(--bevel); transform-origin: left center; background: var(--hazard); pointer-events: none; }
+  .dial { position: relative; width: calc(var(--group-header-h) * 2); height: calc(var(--group-header-h) * 2); border-radius: var(--r-pill); cursor: crosshair; touch-action: none; --arrow-len: calc(var(--group-header-h) * 0.8); }
   .map-reverse { align-self: flex-start; }
 </style>

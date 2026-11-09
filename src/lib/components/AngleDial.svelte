@@ -1,6 +1,6 @@
 <script lang="ts">
   // A round dial for an angle (the Wind filter, author 2026-11-08), drawn
-  // like the gradient window's: the needle points where the angle goes,
+  // like the gradient window's: the arrow (.dial-arrow, global.css) points where the angle goes,
   // 0° right, 90° down. Drag on it, roll the wheel (Shift: 10°) or use arrows.
   let {
     value,
@@ -65,7 +65,8 @@
     onSettle?.()
   }}
 >
-  <span class="needle" style:transform="rotate({value}deg)"></span>
+  <span class="dial-arrow" style:--angle="{value}deg"><span></span></span>
+  <span class="dial-hub"></span>
 </div>
 
 <style>
@@ -77,14 +78,6 @@
     border-radius: var(--r-pill);
     cursor: crosshair;
     touch-action: none;
-  }
-  .needle {
-    position: absolute;
-    inset: 50% auto auto 50%;
-    width: calc(var(--group-header-h) * 0.65);
-    height: var(--bevel);
-    transform-origin: left center;
-    background: var(--hazard);
-    pointer-events: none;
+    --arrow-len: calc(var(--group-header-h) * 0.65);
   }
 </style>

@@ -785,19 +785,6 @@ input[type='range'] {
   cursor: pointer;
 }
 
-/* Every slider stands on a light raised plate (2.7.5, author): the ground
-   shows through it with half its rust (the plate takes half the colour out
-   of whatever is under it and adds a little steel), a lit top-left edge and a
-   dark bottom-right one. The compare split and the timeline volume flyout
-   are not on the metal, so they stay bare. */
-input[type='range']:not(.range, .flyout input) {
-  height: 22px;
-  padding: 3px 7px;
-  background: color-mix(in srgb, var(--steel-3) 30%, transparent);
-  backdrop-filter: saturate(0.5) brightness(1.06);
-  box-shadow: var(--raised), 2px 2px 3px rgb(0 0 0 / 0.3);
-}
-
 input[type='range']::-webkit-slider-runnable-track {
   height: 6px;
   background: var(--well-0);
@@ -949,4 +936,42 @@ details[open] > summary::before {
 .reduced-motion *::after {
   transition-duration: 0ms !important;
   animation-duration: 0ms !important;
+}
+
+/* The pointer of a round angle dial (2.7.6, author: "a styled arrow, not a
+   line"): a lit hazard arrow with a tapered shaft and a barbed head, glowing a
+   little, turning round a steel rivet in the middle. Markup inside the dial:
+   <span class="dial-arrow" style:--angle="{deg}deg"><span></span></span>
+   <span class="dial-hub"></span>; the dial sets --arrow-len. */
+.dial-arrow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--arrow-len, 18px);
+  height: 10px;
+  margin-top: -5px;
+  transform: rotate(var(--angle, 0deg));
+  transform-origin: left center;
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--hazard) 70%, transparent)) drop-shadow(1px 1px 0 var(--steel-0));
+  pointer-events: none;
+}
+
+.dial-arrow > span {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, var(--spark-core) 0 30%, var(--hazard) 45% 60%, #b88a12 100%);
+  clip-path: polygon(0 38%, 66% 44%, 60% 0, 100% 50%, 60% 100%, 66% 56%, 0 62%);
+}
+
+.dial-hub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, var(--steel-5), var(--steel-3) 55%, var(--steel-1));
+  box-shadow: 0 0 0 1px var(--steel-0);
+  pointer-events: none;
 }
