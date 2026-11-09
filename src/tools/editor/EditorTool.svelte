@@ -52,6 +52,7 @@
   import { deleteColor } from './core/deletecolor'
   import { MagneticLasso } from './core/magnetic'
   import { QuickAnalysis, QuickSelect } from './core/quickselect'
+  import { AUTO_ENHANCE, refineMask, SOFT_EDGE } from './core/refine'
   import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapTargets } from './core/snap'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
@@ -268,6 +269,9 @@
   let wandTolerance = $state(32)
   let wandContiguous = $state(true)
   let wandAllLayers = $state(false)
+  let magicEraserOpacity = $state(100)
+  /** Quick Selection's Auto-Enhance (core/refine.ts): the edge flows onto the picture's edges. */
+  let quickEnhance = $state(true)
   let bucketTolerance = $state(32)
   let bucketContiguous = $state(true)
   let fillOpacity = $state(1)
@@ -2804,7 +2808,10 @@
         const x = Math.floor(p.x)
         const y = Math.floor(p.y)
         if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return
-        applySelectionShape(magicWand(src, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias }), modeFrom(e))
+        // Subtract and Intersect grow only through what is selected (PhotoCraft, measured on Photoshop).
+        const mode = modeFrom(e)
+        const within = mode === 'subtract' || mode === 'intersect' ? doc.selection : null
+        applySelectionShape(magicWand(src, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias, within }), mode)
         return
       }
       case 'magicEraser': {
@@ -2814,17 +2821,24 @@
         const x = Math.floor(p.x)
         const y = Math.floor(p.y)
         if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return
+        // Sample All Layers finds the area on the picture; Opacity erases part way (as Photoshop).
+        const sample = wandAllLayers ? ctx2d(doc.composite()).getImageData(0, 0, doc.width, doc.height) : null
         ops.pixelEdit(doc, history, l, () => {
           const img = layerPixels(l)
-          const m = magicWand(img, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias })
+          const m = magicWand(sample ?? img, x, y, { tolerance: wandTolerance, contiguous: wandContiguous, antialias: selAntialias })
           const b = maskBounds(m)
           if (!b) return
           const sel = doc!.selection?.data
+          const amount = magicEraserOpacity / 100
           for (let yy = b.y; yy < b.y + b.height; yy++) {
             for (let xx = b.x; xx < b.x + b.width; xx++) {
               const i = yy * m.width + xx
-              const k = (m.data[i]! / 255) * (sel ? sel[i]! / 255 : 1)
-              if (k > 0) img.data[i * 4 + 3] = img.data[i * 4 + 3]! * (1 - k)
+              const k = (m.data[i]! / 255) * (sel ? sel[i]! / 255 : 1) * amount
+              if (k <= 0) continue
+              const a = img.data[i * 4 + 3]! * (1 - k)
+              // Fully erased pixels keep no hidden colour.
+              if (a < 0.5) img.data.fill(0, i * 4, i * 4 + 4)
+              else img.data[i * 4 + 3] = a
             }
           }
           l.ctx.putImageData(img, -l.x, -l.y, b.x, b.y, b.width, b.height)
@@ -3222,7 +3236,7 @@
     gesture = null
     if (g.kind === 'quick') {
       cancelAnimationFrame(g.frame)
-      quickStep(g)
+      quickStep(g, true)
       // One undo step per stroke, from the selection before it.
       const result = doc.selection
       doc.selection = g.before
@@ -3565,12 +3579,16 @@
   }
 
   /** Feeds the stroke's new points to Quick Selection and shows the result (no undo step yet). */
-  function quickStep(g: Extract<Gesture, { kind: 'quick' }>): void {
+  function quickStep(g: Extract<Gesture, { kind: 'quick' }>, final = false): void {
     g.frame = 0
-    if (!doc || !quick || g.done >= g.points.length) return
+    if (!doc || !quick || (g.done >= g.points.length && !final)) return
     const from = Math.max(0, g.done - 1)
-    const m = quick.qs.stroke(g.points.slice(from), { size: options.size }, g.add)
+    let m = g.done < g.points.length ? quick.qs.stroke(g.points.slice(from), { size: options.size }, g.add) : quick.qs.mask()
     g.done = g.points.length
+    // When the stroke ends its edge is refined once: Auto-Enhance flows it onto
+    // the picture's edges, anti-aliasing alone softens the pixel steps.
+    const refine = final ? (quickEnhance ? AUTO_ENHANCE : selAntialias ? SOFT_EDGE : null) : null
+    if (refine) m = refineMask(quick.qs.image, m, refine)
     const out = quick.base ? combine(quick.base, m, 'add') : m
     doc.selection = isEmpty(out) ? null : out
     doc.rev++
@@ -4189,14 +4207,17 @@
         {#if tool === 'quickSelect'}
           {@render range(t('editor.opt.size'), options.size, 1, 1000, 1, (v) => (options.size = v), 'px')}
           {@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}
+          {@render check(t('editor.opt.autoEnhance'), quickEnhance, (v) => (quickEnhance = v))}
         {/if}
         {#if tool === 'magnetic'}{@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}{/if}
         {#if tool === 'polygon'}<span class="muted hint">{t('editor.polygonHint')}</span>{/if}
         {#if tool === 'magnetic'}<span class="muted hint">{t('editor.magneticHint')}</span>{/if}
       {:else if tool === 'magicEraser'}
         {@render range(t('editor.opt.tolerance'), wandTolerance, 0, 255, 1, (v) => (wandTolerance = v))}
+        {@render range(t('editor.opt.opacity'), magicEraserOpacity, 1, 100, 1, (v) => (magicEraserOpacity = v), '%')}
         {@render check(t('editor.opt.contiguous'), wandContiguous, (v) => (wandContiguous = v))}
         {@render check(t('editor.opt.antialias'), selAntialias, (v) => (selAntialias = v))}
+        {@render check(t('editor.opt.allLayers'), wandAllLayers, (v) => (wandAllLayers = v))}
       {:else if tool === 'bucket'}
         {@render range(t('editor.opt.tolerance'), bucketTolerance, 0, 255, 1, (v) => (bucketTolerance = v))}
         {@render range(t('editor.opt.opacity'), Math.round(fillOpacity * 100), 1, 100, 1, (v) => (fillOpacity = v / 100), '%')}

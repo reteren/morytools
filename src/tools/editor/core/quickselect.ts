@@ -193,7 +193,7 @@ export class QuickAnalysis {
 }
 
 export class QuickSelect {
-  private readonly image: Pixels
+  readonly image: Pixels
   private readonly current: Mask
   private readonly analysis: QuickAnalysis
 

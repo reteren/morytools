@@ -1079,6 +1079,7 @@
   "editor.opt.tolerance": "Tolerance",
   "editor.opt.contiguous": "Contiguous",
   "editor.opt.allLayers": "All layers",
+  "editor.opt.autoEnhance": "Auto-Enhance",
   "editor.opt.gradientType": "Gradient type",
   "editor.opt.linear": "Linear",
   "editor.opt.radial": "Radial",
