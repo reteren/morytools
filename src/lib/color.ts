@@ -190,3 +190,73 @@ export function parseColor(text: string, hint: ColorFormat = 'hex'): Rgb | null 
       return null
   }
 }
+
+// ---- channels: the numbers each format is made of (2.7.8) -------------------
+
+export interface Channel {
+  /** Short name on the slider: R, G, B, H, S… */
+  key: string
+  min: number
+  max: number
+  step: number
+}
+
+const pct = (key: string): Channel => ({ key, min: 0, max: 100, step: 1 })
+const hue: Channel = { key: 'H', min: 0, max: 360, step: 1 }
+const byte = (key: string): Channel => ({ key, min: 0, max: 255, step: 1 })
+
+/** The sliders under a colour field for each format. HEX is shown as H, S, B. */
+export const CHANNELS: Record<ColorFormat, Channel[]> = {
+  hex: [hue, pct('S'), pct('B')],
+  rgb: [byte('R'), byte('G'), byte('B')],
+  hsl: [hue, pct('S'), pct('L')],
+  hsv: [hue, pct('S'), pct('V')],
+  oklch: [pct('L'), { key: 'C', min: 0, max: 0.37, step: 0.001 }, hue],
+  cmyk: [pct('C'), pct('M'), pct('Y'), pct('K')],
+}
+
+/** A colour as its format's channel values (unrounded). */
+export function channelsOf(color: Rgb, f: ColorFormat): number[] {
+  const { r, g, b } = color
+  switch (f) {
+    case 'rgb':
+      return [r, g, b]
+    case 'hsl': {
+      const { h, max, min, d } = hueOf(color)
+      const l = (max + min) / 2
+      return [h, (d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))) * 100, l * 100]
+    }
+    case 'hex':
+    case 'hsv': {
+      const { h, max, d } = hueOf(color)
+      return [h, (max === 0 ? 0 : d / max) * 100, max * 100]
+    }
+    case 'oklch': {
+      const o = oklch(color)
+      return [o.l * 100, o.c, o.c < 0.0005 ? 0 : o.h]
+    }
+    case 'cmyk': {
+      const k = 1 - Math.max(r, g, b) / 255
+      const part = (v: number) => (k >= 1 ? 0 : ((1 - v / 255 - k) / (1 - k)) * 100)
+      return [part(r), part(g), part(b), k * 100]
+    }
+  }
+}
+
+/** The colour a format's channel values make. */
+export function fromChannels(f: ColorFormat, v: number[]): Rgb {
+  const [a = 0, b = 0, c = 0, d = 0] = v
+  switch (f) {
+    case 'rgb':
+      return { r: clamp255(a), g: clamp255(b), b: clamp255(c) }
+    case 'hsl':
+      return fromHsl(a % 360, b / 100, c / 100)
+    case 'hex':
+    case 'hsv':
+      return fromHsv(a % 360, b / 100, c / 100)
+    case 'oklch':
+      return fromOklch(a / 100, b, c)
+    case 'cmyk':
+      return { r: clamp255(255 * (1 - a / 100) * (1 - d / 100)), g: clamp255(255 * (1 - b / 100) * (1 - d / 100)), b: clamp255(255 * (1 - c / 100) * (1 - d / 100)) }
+  }
+}

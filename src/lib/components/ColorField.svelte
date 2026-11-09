@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { t } from '../i18n/index.svelte'
-  import { format, FORMATS, parseColor } from '../color'
+  import { channelsOf, CHANNELS, format, FORMATS, fromChannels, hex, parseColor } from '../color'
   import { colorFormat, setColorFormat } from '../stores/colorFormat.svelte'
   import Dropdown from './Dropdown.svelte'
 
@@ -74,6 +74,62 @@
     v = nv
     own = null
   })
+
+  // Channel sliders under the field (2.7.8, author): the numbers the chosen
+  // format is made of. HEX and HSV drive the square's own h / s / v, so the
+  // hue survives grey; the others keep the values being dragged, so a channel
+  // that a colour cannot show (the hue of a grey in HSL) is not lost mid-drag.
+  const hsvLike = $derived(colorFormat.value === 'hex' || colorFormat.value === 'hsv')
+  const channels = $derived(CHANNELS[colorFormat.value])
+  let held = $state<number[]>([])
+  let heldFor: Rgb | null = null
+  let heldFormat = ''
+
+  $effect(() => {
+    const c = color
+    const f = colorFormat.value
+    if (f === 'hex' || f === 'hsv') return
+    if (heldFor && heldFormat === f && heldFor[0] === c[0] && heldFor[1] === c[1] && heldFor[2] === c[2]) return
+    held = channelsOf({ r: c[0], g: c[1], b: c[2] }, f)
+    heldFor = null
+  })
+
+  const values = $derived(hsvLike ? [h, s * 100, v * 100] : held)
+
+  function setChannel(i: number, x: number): void {
+    if (!Number.isFinite(x)) return
+    const ch = channels[i]!
+    x = Math.max(ch.min, Math.min(ch.max, x))
+    if (hsvLike) {
+      if (i === 0) h = Math.min(359.9, x)
+      else if (i === 1) s = x / 100
+      else v = x / 100
+      commit()
+      return
+    }
+    const next = [...held]
+    next[i] = x
+    held = next
+    const c = fromChannels(colorFormat.value, next)
+    const rgb: Rgb = [c.r, c.g, c.b]
+    heldFor = rgb
+    heldFormat = colorFormat.value
+    color = rgb
+  }
+
+  /** The colour along one channel, the others held: the slider's track. */
+  function track(i: number): string {
+    const ch = channels[i]!
+    const f = hsvLike ? 'hsv' : colorFormat.value
+    const stops = Array.from({ length: 13 }, (_, k) => {
+      const vals = [...values]
+      vals[i] = ch.min + ((ch.max - ch.min) * k) / 12
+      return hex(fromChannels(f, vals))
+    })
+    return `linear-gradient(to right, ${stops.join(', ')})`
+  }
+
+  const shown = (x: number | undefined, step: number) => (x === undefined ? '' : step < 1 ? x.toFixed(3) : String(Math.round(x)))
 
   function commit(): void {
     const c = hsvToRgb(h, s, v)
@@ -185,6 +241,36 @@
       }}
     />
   </label>
+  <div class="channels">
+    {#each channels as ch, i (colorFormat.value + ch.key + i)}
+      <label class="channel">
+        <span class="key">{ch.key}</span>
+        <input
+          type="range"
+          min={ch.min}
+          max={ch.max}
+          step={ch.step}
+          value={values[i] ?? 0}
+          style:--track={track(i)}
+          aria-label={`${t(`color.format.${colorFormat.value}`)} ${ch.key}`}
+          oninput={(e) => setChannel(i, Number(e.currentTarget.value))}
+        />
+        <input
+          class="field num"
+          type="number"
+          min={ch.min}
+          max={ch.max}
+          step={ch.step}
+          value={shown(values[i], ch.step)}
+          aria-label={`${t(`color.format.${colorFormat.value}`)} ${ch.key}`}
+          onchange={(e) => setChannel(i, Number(e.currentTarget.value))}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+          }}
+        />
+      </label>
+    {/each}
+  </div>
 </div>
 
 <style>
@@ -271,5 +357,46 @@
 
   .format {
     display: contents;
+  }
+
+  .channels {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .channel {
+    display: grid !important;
+    grid-template-columns: 14px minmax(0, 1fr) 58px;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .key {
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .channel input[type='range'] {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* The track shows the colour the channel runs through. */
+  .channel input[type='range']::-webkit-slider-runnable-track {
+    height: 8px;
+    background: var(--track);
+    box-shadow: var(--sunken);
+  }
+
+  .channel input[type='range']::-webkit-slider-thumb {
+    margin-top: -4px;
+  }
+
+  .num {
+    width: 100%;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
   }
 </style>
