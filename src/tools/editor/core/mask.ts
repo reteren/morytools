@@ -1,6 +1,5 @@
 // Adapted from PhotoCraft (MIT OR Apache-2.0), crates/algo/src/selection.rs
-// Combination, scanline wand and wand edge coverage follow the reference.
-// Unlike PhotoCraft, wand matching always compares all four channels, including hidden RGB.
+// Combination, scanline wand, its colour distance and edge coverage follow the reference.
 export interface Mask {
   width: number
   height: number
@@ -200,10 +199,37 @@ export function polygonMask(w: number, h: number, points: { x: number; y: number
   return out
 }
 
-export function magicWand(img: Pixels, x: number, y: number, options: WandOptions): Mask {
+/**
+ * How far a colour is from the clicked one, as Photoshop measures it for 8-bit
+ * RGB (PhotoCraft's `ColorDistance::Spread`, measured on Photoshop): the spread
+ * of {0, dR, dG, dB}, so a change in the same direction on every channel counts
+ * once and opposite changes add up. Partly transparent pixels were not
+ * measured and use the largest channel difference.
+ */
+function wandDistance(d: Uint8ClampedArray, p: number, r: number, g: number, b: number, a: number): number {
+  const dr = d[p]! - r,
+    dg = d[p + 1]! - g,
+    db = d[p + 2]! - b
+  if (a === 255 && d[p + 3] === 255) return Math.max(0, dr, dg, db) - Math.min(0, dr, dg, db)
+  return Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db))
+}
+
+/** Levels past the tolerance over which the anti-aliased fringe fades (measured on Photoshop). */
+const FRINGE_LEVELS = 216
+
+/**
+ * Magic wand, as PhotoCraft measured Photoshop's:
+ * - colour distance by {@link wandDistance}, alpha within the tolerance too;
+ *   fully transparent pixels match a transparent seed whatever RGB they hide
+ *   (a copied selection leaves colour under zero alpha);
+ * - anti-aliasing keeps the region fully selected and softens only the pixels
+ *   just outside it, by how far past the tolerance their colour is;
+ * - with `within` (Subtract / Intersect) a contiguous fill passes only through
+ *   pixels at least half selected there, and a seed outside it finds nothing.
+ */
+export function magicWand(img: Pixels, x: number, y: number, options: WandOptions & { within?: Mask | null }): Mask {
   const { width: w, height: h, data: pixels } = img,
-    out = createMask(w, h),
-    marks = out.data
+    out = createMask(w, h)
   if (pixels.length !== w * h * 4) throw new RangeError('Invalid pixel buffer')
   x = Math.floor(x)
   y = Math.floor(y)
@@ -213,18 +239,32 @@ export function magicWand(img: Pixels, x: number, y: number, options: WandOption
     g = pixels[seed + 1]!,
     b = pixels[seed + 2]!,
     a = pixels[seed + 3]!
-  const tolerance = Number.isFinite(options.tolerance) ? Math.max(0, Math.min(255, options.tolerance)) : 0
+  const tol = Math.floor((Number.isFinite(options.tolerance) ? Math.max(0, Math.min(255, options.tolerance)) : 0) + 1e-3)
+  const within = options.contiguous && options.within && options.within.data.length === w * h ? options.within.data : null
+  const inside = (i: number): boolean => !within || within[i]! >= 128
+  if (!inside(y * w + x)) return out
   const matches = (i: number): boolean => {
     const p = i * 4
-    return (
-      Math.abs(pixels[p]! - r) <= tolerance &&
-      Math.abs(pixels[p + 1]! - g) <= tolerance &&
-      Math.abs(pixels[p + 2]! - b) <= tolerance &&
-      Math.abs(pixels[p + 3]! - a) <= tolerance
-    )
+    const pa = pixels[p + 3]!
+    if (a === 0 && pa === 0) return true
+    return Math.abs(pa - a) <= tol && wandDistance(pixels, p, r, g, b, a) <= tol
   }
+  const marks = new Uint8Array(w * h)
+  let bx0 = w,
+    by0 = h,
+    bx1 = -1,
+    by1 = -1
   if (!options.contiguous) {
-    for (let i = 0; i < marks.length; i++) if (matches(i)) marks[i] = 255
+    for (let yy = 0, i = 0; yy < h; yy++) {
+      for (let xx = 0; xx < w; xx++, i++) {
+        if (!matches(i)) continue
+        marks[i] = 1
+        if (xx < bx0) bx0 = xx
+        if (xx > bx1) bx1 = xx
+        if (yy < by0) by0 = yy
+        by1 = yy
+      }
+    }
   } else {
     let stack = new Uint32Array(Math.min(marks.length, 4096)),
       size = 0
@@ -236,6 +276,7 @@ export function magicWand(img: Pixels, x: number, y: number, options: WandOption
       }
       stack[size++] = i
     }
+    const ok = (i: number): boolean => marks[i] === 0 && inside(i) && matches(i)
     push(y * w + x)
     while (size > 0) {
       const seedIndex = stack[--size]!
@@ -243,44 +284,59 @@ export function magicWand(img: Pixels, x: number, y: number, options: WandOption
       const row = Math.floor(seedIndex / w) * w
       let left = seedIndex,
         right = seedIndex
-      while (left > row && marks[left - 1] === 0 && matches(left - 1)) left--
-      while (right + 1 < row + w && marks[right + 1] === 0 && matches(right + 1)) right++
-      marks.fill(255, left, right + 1)
+      while (left > row && ok(left - 1)) left--
+      while (right + 1 < row + w && ok(right + 1)) right++
+      marks.fill(1, left, right + 1)
+      const yy = row / w
+      if (left - row < bx0) bx0 = left - row
+      if (right - row > bx1) bx1 = right - row
+      if (yy < by0) by0 = yy
+      if (yy > by1) by1 = yy
       for (let direction = -1; direction <= 1; direction += 2) {
         const offset = direction * w
         if (left + offset < 0 || right + offset >= marks.length) continue
         let inRun = false
         for (let i = left + offset; i <= right + offset; i++) {
-          const match = marks[i] === 0 && matches(i)
+          const match = ok(i)
           if (match && !inRun) push(i)
           inRun = match
         }
       }
     }
   }
-  if (options.antialias) softenBorder(out)
-  return out
-}
-
-function softenBorder(m: Mask): void {
-  const { width: w, height: h, data } = m,
-    source = data.slice()
-  for (let y = 0, i = 0; y < h; y++) {
-    for (let x = 0; x < w; x++, i++) {
-      const v = source[i]!
-      let sum = 0
-      for (let dy = -1; dy <= 1; dy++) {
-        const yy = y + dy
-        if (yy < 0 || yy >= h) {
-          sum += 3 * v
-          continue
+  if (bx1 < 0) return out
+  const data = out.data
+  for (let i = 0; i < marks.length; i++) if (marks[i]) data[i] = 255
+  if (options.antialias) {
+    // One pixel of fringe round the region, inside its box.
+    const x0 = Math.max(0, bx0 - 1),
+      x1 = Math.min(w - 1, bx1 + 1),
+      y0 = Math.max(0, by0 - 1),
+      y1 = Math.min(h - 1, by1 + 1)
+    for (let yy = y0; yy <= y1; yy++) {
+      for (let xx = x0; xx <= x1; xx++) {
+        const i = yy * w + xx
+        if (marks[i]) continue
+        let touches = false
+        for (let dy = -1; dy <= 1 && !touches; dy++) {
+          const ny = yy + dy
+          if (ny < 0 || ny >= h) continue
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = xx + dx
+            if (nx >= 0 && nx < w && marks[ny * w + nx]) {
+              touches = true
+              break
+            }
+          }
         }
-        const p = yy * w + x
-        sum += (x > 0 ? source[p - 1]! : v) + source[p]! + (x + 1 < w ? source[p + 1]! : v)
+        if (!touches) continue
+        const p = i * 4
+        const over = Math.max(0, wandDistance(pixels, p, r, g, b, a) - tol)
+        data[i] = Math.round(Math.max(0, 1 - over / FRINGE_LEVELS) * Math.min(pixels[p + 3]!, a))
       }
-      data[i] = v * 0.5 + sum / 18
     }
   }
+  return out
 }
 
 /** Three separable box passes approximate a Gaussian with sigma = radius, zero outside canvas. */
