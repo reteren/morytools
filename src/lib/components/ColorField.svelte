@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { t } from '../i18n/index.svelte'
-  import { channelsOf, CHANNELS, format, FORMATS, fromChannels, hex, parseColor } from '../color'
+  import { channelsOf, CHANNELS, format, FORMATS, fromChannels, hex, parseColor, type ColorFormat } from '../color'
   import { colorFormat, setColorFormat } from '../stores/colorFormat.svelte'
   import Dropdown from './Dropdown.svelte'
 
@@ -117,12 +117,32 @@
     color = rgb
   }
 
+  /** The other channels as a track draws them: a dark or grey colour must
+   *  not paint every track black (2.7.9, author: "why are the sliders
+   *  black?"). Hue runs a full rainbow, saturation and chroma at full light,
+   *  C/M/Y without black ink; the lightness tracks keep the real colour. */
+  function trackBase(f: ColorFormat, i: number): number[] {
+    const v = [...values]
+    if (f === 'hsv') {
+      if (i === 0) return [v[0]!, 100, 100]
+      if (i === 1) v[2] = 100
+    } else if (f === 'hsl') {
+      if (i === 0) return [v[0]!, 100, 50]
+      if (i === 1) v[2] = 50
+    } else if (f === 'oklch') {
+      if (i === 2) return [70, 0.15, v[2]!]
+      if (i === 1) v[0] = 70
+    } else if (f === 'cmyk' && i < 3) v[3] = 0
+    return v
+  }
+
   /** The colour along one channel, the others held: the slider's track. */
   function track(i: number): string {
     const ch = channels[i]!
     const f = hsvLike ? 'hsv' : colorFormat.value
+    const base = trackBase(f, i)
     const stops = Array.from({ length: 13 }, (_, k) => {
-      const vals = [...values]
+      const vals = [...base]
       vals[i] = ch.min + ((ch.max - ch.min) * k) / 12
       return hex(fromChannels(f, vals))
     })
