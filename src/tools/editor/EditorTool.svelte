@@ -4094,12 +4094,14 @@
       soft: 0.7,
       stains: 0.7,
       blend: true,
+      // Rust fades into the iron, no hard rim (2.7.6, author).
+      smooth: 3,
     }}
   >
     <nav class="menubar">
       {#each menus as m (m.id)}
         <div class="menu-root">
-          <button class="menu-btn" aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
+          <button class="led-key wide menu-btn" aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
             {t(`editor.menu.${m.id}`)}
           </button>
           {#if menu === m.id}
@@ -4587,59 +4589,27 @@
     position: relative;
   }
 
+  /* Yellow lamp keys like the rest of the Editor (2.7.6, author); the lamp
+     itself comes from .led-key in global.css. */
   .menu-btn {
-    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     height: 22px;
-    padding: 0 10px 0 7px;
-    border: 0;
-    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
-    box-shadow: var(--raised);
-    color: var(--ink-plate);
-    font: inherit;
+    padding: 0 10px 0 11px;
     font-size: var(--fs-sm);
     font-weight: 700;
     letter-spacing: 0.04em;
-    text-shadow: var(--stamp-shadow);
-    cursor: default;
-    transition: filter var(--dur-fast) var(--ease-out);
   }
 
-  /* The key's lamp: a slit, dark until the key is touched. */
-  .menu-btn::before {
-    content: '';
-    width: 3px;
-    height: 10px;
-    flex: none;
-    background: var(--well-0);
-    box-shadow: inset 1px 1px 0 var(--steel-0), 1px 1px 0 var(--steel-4);
-  }
-
-  .menu-btn:hover {
-    filter: brightness(1.07);
-  }
-
-  .menu-btn:hover::before {
-    background: color-mix(in srgb, var(--hazard) 60%, var(--well-0));
+  /* Open menu: the key stays pressed in. */
+  .menu-btn[aria-expanded='true'] {
+    border-image-source: var(--led-down);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--hazard) 35%, transparent);
   }
 
   .menu-btn[aria-expanded='true'],
   .menu-btn:active {
-    box-shadow: var(--pressed);
-    filter: brightness(0.94);
-    padding-top: 2px;
-  }
-
-  .menu-btn[aria-expanded='true']::before {
-    background: var(--hazard);
-    box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 5px color-mix(in srgb, var(--hazard) 75%, transparent);
-  }
-
-  .menu-btn:focus-visible {
-    outline: 2px solid var(--hazard);
-    outline-offset: 1px;
+    padding: 1px 9px 0 12px;
   }
 
   .menu {
