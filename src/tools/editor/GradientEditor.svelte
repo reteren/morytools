@@ -312,18 +312,18 @@
     {#if naming !== null}
       <!-- svelte-ignore a11y_autofocus -->
       <input class="field name" aria-label={t('editor.gradient.presetName')} placeholder={t('editor.gradient.newName')} bind:value={naming} autofocus onkeydown={(e) => { if (e.key === 'Enter') void savePreset(); else if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); naming = null } }} />
-      <button class="btn" type="button" onclick={() => void savePreset()}>{t('editor.gradient.save')}</button>
-      <button class="btn" type="button" onclick={() => (naming = null)}>{t('editor.gradient.cancel')}</button>
+      <button class="btn primary" type="button" onclick={() => void savePreset()}>{t('editor.gradient.save')}</button>
+      <button class="btn primary" type="button" onclick={() => (naming = null)}>{t('editor.gradient.cancel')}</button>
     {:else}
-      <button class="btn" type="button" title={t('editor.gradient.saveAsTip')} onclick={() => (naming = pickedPreset?.name ?? '')}>{t('editor.gradient.saveAs')}</button>
-      <button class="btn" type="button" title={t('editor.gradient.importTip')} onclick={() => void importFiles()}>{t('editor.gradient.import')}</button>
-      <button class="btn" type="button" title={t('editor.gradient.changeFolderTip')} onclick={() => void chooseFolder()}>{t('editor.gradient.changeFolder')}</button>
+      <button class="btn primary" type="button" title={t('editor.gradient.saveAsTip')} onclick={() => (naming = pickedPreset?.name ?? '')}>{t('editor.gradient.saveAs')}</button>
+      <button class="btn primary" type="button" title={t('editor.gradient.importTip')} onclick={() => void importFiles()}>{t('editor.gradient.import')}</button>
+      <button class="btn primary" type="button" title={t('editor.gradient.changeFolderTip')} onclick={() => void chooseFolder()}>{t('editor.gradient.changeFolder')}</button>
     {/if}
   </div>
   <div class="stop-ramp" bind:this={ramp}>
     <div class="opacity-lane" role="presentation" onpointerdown={(e) => addStop('opacity', e)}>
       {#each value.gradient.opacityStops as stop, i (i)}
-        <button class="marker opacity" class:selected={selected.lane === 'opacity' && selected.index === i} type="button" style:left="{stop.position * 100}%" style:--stop-gray={opacityGray(stop.alpha)} style:--stop-outline={stop.alpha >= 0.5 ? 'var(--text-bright)' : 'var(--steel-0)'} aria-label={t('editor.gradient.opacityStop', { n: i + 1 })} onpointerdown={(e) => dragStop(e, 'opacity', i)}></button>
+        <button class="marker opacity" class:selected={selected.lane === 'opacity' && selected.index === i} type="button" style:left="{stop.position * 100}%" style:--stop-gray={opacityGray(stop.alpha)} aria-label={t('editor.gradient.opacityStop', { n: i + 1 })} onpointerdown={(e) => dragStop(e, 'opacity', i)}></button>
       {/each}
     </div>
     <div class="bar" style:--gradient="linear-gradient(to right, {preview})" aria-label={t('editor.gradient.bar')}>
@@ -341,7 +341,7 @@
     {#if selectedOpacity}
       <label class="slider"><span class="label">{t('editor.gradient.opacity')}</span><input type="range" min="0" max="100" step="1" value={Math.round(selectedOpacity.alpha * 100)} oninput={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /><input class="field" type="number" min="0" max="100" value={Math.round(selectedOpacity.alpha * 100)} onchange={(e) => changeStop('opacity', selected.index, { alpha: clamp(Number(e.currentTarget.value) / 100, 0, 1) })} /></label>
     {/if}
-    <button class="btn" type="button" disabled={(selected.lane === 'color' ? value.gradient.colorStops : value.gradient.opacityStops).length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
+    <button class="btn primary" type="button" disabled={(selected.lane === 'color' ? value.gradient.colorStops : value.gradient.opacityStops).length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
   </div>
   {#if selectedColor}
     <ColorField bind:color={colorBinding, changeColor} />
@@ -382,11 +382,14 @@
   .stop-ramp { position: relative; margin-inline: var(--beam); }
   .opacity-lane, .color-lane { position: relative; height: var(--group-header-h); cursor: crosshair; }
   .bar { position: relative; height: var(--group-header-h); background: var(--gradient), repeating-conic-gradient(var(--steel-4) 0 25%, var(--steel-2) 0 50%) 0 0 / var(--beam) var(--beam); box-shadow: var(--sunken); }
-  .marker { position: absolute; z-index: 1; width: var(--beam); height: calc(var(--beam) * 1.5); padding: 0; border: 0; background: var(--tx-plate) center / 256px 256px var(--steel-3); box-shadow: var(--raised); transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
-  .marker.selected { outline: var(--bevel) solid var(--hazard); outline-offset: var(--bevel); }
-  .marker.opacity { bottom: 0; background: var(--stop-outline); clip-path: polygon(0 0, 100% 0, 50% 100%); }
-  .marker.opacity::before { content: ''; position: absolute; inset: 1px; background: var(--stop-gray); clip-path: polygon(0 0, 100% 0, 50% 100%); }
-  .marker.color { top: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); background: var(--stop-color); }
+  /* Stops (2.7.5, author): small polished iron tags, no rust, lit along a
+     sheen; a round window in the middle shows the stop: its colour, or the
+     opacity as grey (black = opaque). The tag points at the bar. */
+  .marker { --stop: var(--stop-color, var(--stop-gray)); --ring: var(--steel-0); position: absolute; z-index: 1; width: 14px; height: 20px; padding: 0; border: 0; background: var(--steel-0); transform: translateX(-50%); cursor: ew-resize; touch-action: none; }
+  .marker::after { content: ''; position: absolute; inset: 1px; clip-path: inherit; background: radial-gradient(circle at 50% var(--eye), var(--stop) 0 3px, var(--ring) 3.5px 4.5px, rgb(255 255 255 / 0.55) 5px, transparent 5.5px), linear-gradient(160deg, rgb(255 255 255 / 0.65) 0 12%, transparent 30%), linear-gradient(to right, var(--steel-2) 0, var(--steel-5) 30%, var(--steel-4) 45%, var(--steel-3) 70%, var(--steel-1) 100%); }
+  .marker.selected { --ring: var(--hazard); }
+  .marker.opacity { --eye: 6px; bottom: 0; clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%); }
+  .marker.color { --eye: calc(100% - 6px); top: 0; clip-path: polygon(50% 0, 100% 38%, 100% 100%, 0 100%, 0 38%); }
   .midpoint { position: absolute; top: 50%; width: var(--beam); height: var(--beam); padding: 0; border: var(--bevel) solid var(--steel-0); background: var(--steel-5); transform: translate(-50%, -50%) rotate(45deg); cursor: ew-resize; touch-action: none; }
   .stop-fields, .fill-fields { display: flex; flex-wrap: wrap; gap: var(--grid-gap); align-items: center; }
   label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--grid-gap); min-width: 0; }
