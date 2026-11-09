@@ -40,6 +40,11 @@ export interface RustOptions {
   floor?: number
   /** Runs per texel of rust edge (0 = none). */
   drips?: number
+  /** Texels over which rust fades into the iron: the field is blurred by
+   *  this much before the runs are drawn, so stains and halos melt into the
+   *  steel instead of ending at an edge (0 = as before; 2.7.5, the gradient
+   *  window). */
+  smooth?: number
   /** Scales how far the runs reach (1 = as the plates; a tall narrow girder
    *  wants longer ones, 2.7.3). */
   dripLength?: number
@@ -180,6 +185,25 @@ export interface Layout {
   clean: Box[]
 }
 
+/** Three box passes each way (about a Gaussian), edges clamped, in place. */
+function blurField(c: Float32Array, w: number, h: number, r: number): void {
+  if (r < 1) return
+  const tmp = new Float32Array(Math.max(w, h))
+  const run = (len: number, at: (i: number) => number) => {
+    for (let pass = 0; pass < 3; pass++) {
+      let sum = 0
+      for (let i = -r; i <= r; i++) sum += c[at(Math.min(len - 1, Math.max(0, i)))]!
+      for (let i = 0; i < len; i++) {
+        tmp[i] = sum / (2 * r + 1)
+        sum += c[at(Math.min(len - 1, i + r + 1))]! - c[at(Math.max(0, i - r))]!
+      }
+      for (let i = 0; i < len; i++) c[at(i)] = tmp[i]!
+    }
+  }
+  for (let y = 0; y < h; y++) run(w, (i) => y * w + i)
+  for (let x = 0; x < w; x++) run(h, (i) => i * w + x)
+}
+
 /** Corrosion 0..1 per texel for one layout. */
 export function corrosion(layout: Layout, o: RustOptions): Float32Array {
   const { width: w, height: h } = layout
@@ -273,6 +297,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
 
   const c = new Float32Array(w * h)
   for (let i = 0; i < c.length; i++) c[i] = Math.log(acc[i]!) / K
+  if (o.smooth && o.smooth > 0) blurField(c, w, h, Math.round(o.smooth))
 
   // Runs: down from the bottom edge of thick rust (controls, the top crust,
   // the stains), each its own length, wandering a texel now and then.

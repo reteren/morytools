@@ -290,6 +290,9 @@
     floor: 0.42,
     drips: 0.07,
     blend: true,
+    // Rust melts into the iron over a few texels instead of ending at an
+    // edge (2.7.5, author: "it goes into the iron too sharply").
+    smooth: 3,
   }
   let textSize = $state(48)
   let textFont = $state('Segoe UI')
