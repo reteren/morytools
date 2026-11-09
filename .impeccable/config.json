@@ -35,6 +35,15 @@
         ],
         "createdAt": "2026-11-02T17:27:55.541Z",
         "reason": "agent triage: L246 is the .arrow CSS triangle of the Back button (border-block transparent + border-inline-end), not a side-tab accent on a card"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/routes/ToolPage.svelte"
+        ],
+        "createdAt": "2026-11-09T21:54:16.049Z",
+        "reason": "agent: L113 is the Back button's CSS triangle (border-block transparent + border-inline-end), not a card accent border"
       }
     ]
   }
