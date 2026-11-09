@@ -2709,15 +2709,9 @@
     const x = Math.floor(p.x)
     const y = Math.floor(p.y)
     if (x < 0 || y < 0 || x >= doc.width || y >= doc.height) return null
-    const c = newCanvas(1, 1)
-    const g = ctx2d(c)
-    for (const l of doc.layers) {
-      if (!l.visible) continue
-      g.globalAlpha = l.opacity
-      g.globalCompositeOperation = l.blend === 'normal' ? 'source-over' : l.blend
-      g.drawImage(l.canvas, l.x - x, l.y - y)
-    }
-    const d = g.getImageData(0, 0, 1, 1).data
+    // The picture as shown, with effect and adjustment layers applied; the
+    // full composite only when the shown one is not at hand.
+    const d = renderer?.pixel(doc, x, y) ?? ctx2d(doc.composite()).getImageData(x, y, 1, 1).data
     if (d[3] === 0) return null
     return [d[0]!, d[1]!, d[2]!]
   }

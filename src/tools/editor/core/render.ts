@@ -22,6 +22,9 @@ export class Renderer {
   /** Pictures, effect results and gradients kept between frames (core/composite.ts). */
   readonly cache = new CompositeCache()
 
+  /** The document as last shown (effects, adjustments and blending applied), while it stays cached. */
+  private shown: HTMLCanvasElement | null = null
+
   constructor(
     private readonly screen: HTMLCanvasElement,
     private readonly effectRunner?: EffectRunner,
@@ -89,7 +92,22 @@ export class Renderer {
     g.imageSmoothingQuality = 'high'
     g.drawImage(comp, x, y, dw, dh)
     // A provisional picture (a stroke in progress) is made for this frame only.
-    if (!this.cache.store.holds(comp)) release(comp)
+    if (this.cache.store.holds(comp)) this.shown = comp
+    else {
+      this.shown = null
+      release(comp)
+    }
+  }
+
+  /**
+   * The colour of document pixel (x, y) as it is shown: what the eyedropper
+   * reads, so effect and adjustment layers count (author, 2.7.11). Null when
+   * the last picture is gone (then the caller composites itself).
+   */
+  pixel(doc: EditorDoc, x: number, y: number): Uint8ClampedArray | null {
+    const c = this.shown
+    if (!c || c.width !== doc.width || c.height !== doc.height || !this.cache.store.holds(c)) return null
+    return ctx2d(c).getImageData(x, y, 1, 1).data
   }
 
   /** Pixel grid when zoomed in far enough to place single pixels. */
