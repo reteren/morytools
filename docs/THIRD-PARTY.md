@@ -123,7 +123,8 @@ SOFTWARE.
   Solarize из `stylize.rs`, Diffuse, Tiles, Wind из `stylize2.rs` (переписаны под `RgbaImage` и полосы потоков;
   у Fragment настраивается сдвиг, у Wind — длина, у Mezzotint — сила смешивания);
 - чтение и запись слоёв PSD, PackBits, перевод Lab из `crates/psd/src/{layer,compression,pixels,builder,tagged}.rs` и `crates/codecs/src/lab.rs` → `crates/mory-tools/src/editor/psd.rs`;
-- сложение масок и волшебная палочка из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
+- сложение масок и волшебная палочка (с 2.7.10 — и расстояние цвета `ColorDistance::Spread`, кромка сглаживания, рост внутри выделения) из `crates/algo/src/selection.rs` → `src/tools/editor/core/mask.ts`;
+- уточнение края для Auto-Enhance быстрого выделения (guided filter, smart radius, Smooth, Contrast) из `crates/algo/src/matting.rs` → `src/tools/editor/core/refine.ts`;
 - тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`;
 - магнитное лассо из `crates/algo/src/magnetic.rs` → `src/tools/editor/core/magnetic.ts`;
 - быстрое выделение (модель минимального разреза) из `crates/algo/src/segment/quick.rs` было в 2.5.3; с 2.5.4 `src/tools/editor/core/quickselect.ts` — своя модель (D-066), кода PhotoCraft в нём нет.
