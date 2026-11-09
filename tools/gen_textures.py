@@ -1350,36 +1350,32 @@ SOCKET_LIP = hex_color("#b7b7b7")  # --steel-4, the hole's lit edge
 
 
 def led_key(width: int, height: int, shift: int = 0, seed: int = 6400) -> Image.Image:
-    """A square lamp sunk into the plate, for the Editor's tool and layer
-    keys (2.6.7). As the `--sunken` bevel of a checkbox: the top and left
-    edges of the hole are a dark rim and cast a short shadow onto the lamp
-    (two texels, the nearer one deeper), the bottom and right edges are the
-    lit lip of the iron. Corners stay square: the rims run straight, the dark
-    one wins where they meet. The face is LED_FACE alone.
+    """A flat yellow key, very slightly raised (2.7.6, author: "a little convex,
+    only one pixel on the edges contrasting, no more"). Unlike the other
+    textures this one is drawn at 1 px a texel, so the bevel is a single
+    screen pixel: a dark outline two pixels wide all round (one 2 px texel, as
+    before, so the key stays separated from the rust), then one lighter pixel
+    along the top and left of the face and one darker pixel along its bottom
+    and right. The face is LED_FACE alone; CSS slices 3 px off each side.
 
     `shift` > 0 is hover (the face a little lighter); `shift` < 0 is pressed
-    and the current tool: the face a little darker and the shadow one texel
-    longer, the lamp pushed deeper in. `seed` is unused, kept for the call
-    sites."""
+    and the current tool: the face a little darker and the bevel turned over,
+    the key pushed in. `seed` is unused, kept for the call sites."""
     del seed
     face = np.array(LED_FACE, dtype=float)
     if shift > 0:
         face = face + (np.array(LED_LIGHT, dtype=float) - face) * 0.18
     elif shift < 0:
         face = face + (np.array(LED_DARK, dtype=float) - face) * 0.25
+    lit = face + (np.array(LED_LIGHT, dtype=float) - face) * 0.55
+    shade = face + (np.array(LED_DARK, dtype=float) - face) * 0.6
+    if shift < 0:
+        lit, shade = shade, lit
     colors = np.tile(face, (height, width, 1))
     ys, xs = np.mgrid[0:height, 0:width]
-    # Shadow from the top-left rim: how far in from the shaded edges.
-    d = np.minimum(xs, ys)
-    shadow = [0.0, 0.34, 0.16] if shift >= 0 else [0.0, 0.42, 0.26, 0.12]
-    for depth, amount in enumerate(shadow):
-        if depth == 0 or not amount:
-            continue
-        mask = (d == depth) & (xs < width - 1) & (ys < height - 1)
-        colors[mask] *= 1 - amount
-    lip = (xs == width - 1) | (ys == height - 1)
-    colors[lip] = SOCKET_LIP
-    rim = (xs == 0) | (ys == 0)
+    colors[(xs == width - 3) | (ys == height - 3)] = shade
+    colors[((xs == 2) | (ys == 2)) & (xs < width - 3) & (ys < height - 3)] = lit
+    rim = (xs < 2) | (ys < 2) | (xs >= width - 2) | (ys >= height - 2)
     colors[rim] = SOCKET_RIM
     return Image.fromarray(np.round(np.clip(colors, 0, 255)).astype(np.uint8), "RGB")
 
@@ -1459,10 +1455,11 @@ def main() -> None:
         "frame-top.png": frame_top(),
         # The scrollbar slider, a short round bar (2.2.9).
         **scroll_thumb(),
-        # The Editor's keys: square yellow LEDs with a domed face (2.6.2);
-        # the tool key, and the wider layer key, each lit three ways.
-        **{f"led{suffix}.png": led_key(18, 18, shift) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
-        **{f"led-wide{suffix}.png": led_key(26, 15, shift, 6401) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
+        # The Editor's keys: flat yellow lamps raised by one pixel (2.7.6);
+        # the tool key, and the wider layer key, each lit three ways. Drawn at
+        # 1 px a texel (see led_key).
+        **{f"led{suffix}.png": led_key(12, 12, shift) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
+        **{f"led-wide{suffix}.png": led_key(16, 12, shift, 6401) for suffix, shift in (("", 0), ("-hover", 1), ("-down", -2))},
     }
     # Drawn at 1 px and averaged 2x2 (2.1.4); the round frame bar is drawn at
     # its final texels instead (see round_bar).

@@ -469,15 +469,14 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
-/* An LED key (2.6.2; a flat #ECBD2A lamp since 2.6.5; sunk into the iron
-   since 2.6.7, author: "sunk in, not sticking out, a light shadow, no
-   rounded edges, like the checkbox lamp"): a square lamp in a socket, the
-   socket's dark rim on the top and left casting a short shadow onto the
-   lamp, its lit lip on the bottom and right (led.png). Drawn as a nine-slice
-   so the rims stay whole pixels at any key size: 4 texels top/left (rim and
-   shadow), 1 bottom/right (lip), 2 px a texel. Under the pointer the lamp is
-   a little lighter (led-hover.png); held down, and for the switch that is on
-   (aria-pressed), a little darker with a longer shadow (led-down.png) and
+/* An LED key (2.6.2; a flat #ECBD2A lamp since 2.6.5; very slightly raised
+   since 2.7.6, author: "a little convex, one pixel on the edges, no more"):
+   a dark outline round a flat face whose top and left edge is one pixel
+   lighter and bottom and right edge one pixel darker (led.png, drawn at 1 px
+   a texel). A nine-slice keeps the edges whole pixels at any key size: 3 px
+   off each side. Under the pointer the lamp is a little lighter
+   (led-hover.png); held down, and for the switch that is on (aria-pressed),
+   a little darker with the edge turned over, pushed in (led-down.png), and
    the icon pressed in a pixel. Add `.wide` for a wide key (the layer keys). */
 .led-key {
   --led: var(--tx-led);
@@ -489,7 +488,7 @@ fieldset.engraved legend {
   padding: 0;
   border: 0;
   background: none;
-  border-image: var(--led) 4 1 1 4 fill / 8px 2px 2px 8px / 0 stretch;
+  border-image: var(--led) 3 fill / 3px / 0 stretch;
   image-rendering: pixelated;
   /* A lit lamp spills a little light round its socket. */
   box-shadow: 0 0 6px 1px color-mix(in srgb, var(--hazard) 45%, transparent);
