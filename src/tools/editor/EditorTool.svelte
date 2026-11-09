@@ -50,6 +50,7 @@
   } from './core/mask'
   import * as ops from './core/ops'
   import { deleteColor } from './core/deletecolor'
+  import { ColorReplacer } from './core/replacecolor'
   import { MagneticLasso } from './core/magnetic'
   import { QuickAnalysis, QuickSelect } from './core/quickselect'
   import { AUTO_ENHANCE, refineMask, SOFT_EDGE } from './core/refine'
@@ -106,7 +107,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -324,6 +325,7 @@
   let dialog = $state<Dialog>(null)
   /** Image > Delete color waits for a click on the picture. */
   let deletePicking = $state(false)
+  let replacePicking = $state(false)
   type DialogKind = NonNullable<Dialog>
   type DialogPosition = { kind: DialogKind; x: number; y: number }
   let dialogPosition = $state<DialogPosition | null>(null)
@@ -553,7 +555,7 @@
   })
   /** The pointer is a color picker: the tool itself, or Alt with a painting tool. */
   const picking = $derived(
-    !!doc && !space && !xform && !textEdit && (deletePicking || tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
+    !!doc && !space && !xform && !textEdit && (deletePicking || replacePicking || tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
   )
   /** The swatch beside the picker: the color under the pointer and where to draw it. */
   const pickAt = $derived.by(() => {
@@ -1645,6 +1647,96 @@
     stepDone()
   }
 
+  // Image > Replace color (author, 2.7.9): picked like Delete color, its shades
+  // within the tolerance become shades of another colour (core/replacecolor.ts).
+  let repFrom = $state<Rgb | null>(null)
+  let repTo = $state<Rgb>([0, 0, 0])
+  let repTolerance = $state(32)
+  let repShades = $state(100)
+  let repLayer: Layer | null = null
+  let replacer: ColorReplacer | null = null
+  let repFrame = 0
+
+  function startReplaceColor(): void {
+    menu = null
+    if (!doc || !paintable()) return
+    repTo = [...primary]
+    replacePicking = true
+    toast(t('editor.replaceColor.pick'))
+  }
+
+  function pickReplaceColor(p: { x: number; y: number }): void {
+    const l = doc?.layer
+    if (!doc || !l) return
+    const lx = Math.floor(p.x - l.x)
+    const ly = Math.floor(p.y - l.y)
+    let c: Rgb | null = null
+    if (lx >= 0 && ly >= 0 && lx < l.width && ly < l.height) {
+      const d = l.ctx.getImageData(lx, ly, 1, 1).data
+      if (d[3]! > 0) c = [d[0]!, d[1]!, d[2]!]
+    }
+    c ??= sample(p)
+    if (!c) return
+    if (repLayer !== l || !replacer) {
+      repLayer = l
+      replacer = new ColorReplacer(l.ctx.getImageData(0, 0, l.width, l.height), l.x, l.y)
+    }
+    repFrom = c
+    replacePicking = false
+    dialog = 'replaceColor'
+  }
+
+  /** The layer with the colour replaced, as the dialog stands. */
+  function replacedCanvas(): HTMLCanvasElement | null {
+    const l = repLayer
+    if (!doc || !l || !replacer || !repFrom) return null
+    const { image } = replacer.render({ from: repFrom, to: repTo, tolerance: repTolerance, shades: repShades / 100, selection: doc.selection })
+    const c = newCanvas(image.width, image.height)
+    ctx2d(c).putImageData(image, 0, 0)
+    return c
+  }
+
+  // Live: every change of the colours or sliders redraws the layer in place.
+  $effect(() => {
+    if (dialog !== 'replaceColor') return
+    void [repFrom, repTo[0], repTo[1], repTo[2], repTolerance, repShades]
+    cancelAnimationFrame(repFrame)
+    repFrame = requestAnimationFrame(() => {
+      const l = repLayer
+      const c = dialog === 'replaceColor' ? replacedCanvas() : null
+      if (!l || !c) return
+      filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'replaceColor', exact: true }
+      requestRender()
+    })
+  })
+
+  function closeReplaceColor(): void {
+    cancelAnimationFrame(repFrame)
+    repLayer = null
+    replacer = null
+    replacePicking = false
+    filterPreview = null
+    if (dialog === 'replaceColor') dialog = null
+    requestRender()
+  }
+
+  function applyReplaceColor(): void {
+    const l = repLayer
+    cancelAnimationFrame(repFrame)
+    if (!doc || !l) return closeReplaceColor()
+    const result = filterPreview?.layer === l && filterPreview.key === 'replaceColor' ? filterPreview.canvas : replacedCanvas()
+    if (!result) return closeReplaceColor()
+    history.label = t('editor.replaceColor.step')
+    ops.pixelEdit(doc, history, l, () => {
+      l.ctx.save()
+      l.ctx.globalCompositeOperation = 'copy'
+      l.ctx.drawImage(result, 0, 0)
+      l.ctx.restore()
+    })
+    closeReplaceColor()
+    stepDone()
+  }
+
   function clearPixels(): void {
     const l = paintable()
     if (!doc || !l) return
@@ -2655,6 +2747,10 @@
     if (e.button !== 0) return
     if (deletePicking) {
       pickDeleteColor(p)
+      return
+    }
+    if (replacePicking) {
+      pickReplaceColor(p)
       return
     }
     // A click on the empty area round the picture drops the selection. Tools that
@@ -3786,6 +3882,7 @@
       if (busy && jobId) cancelJob()
       else if (dialog === 'filter') closeFilter()
       else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
+      else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
@@ -3995,6 +4092,7 @@
         { sep: true, label: t('editor.menu.flipH'), run: () => layerEdit((l) => flipLayer(l, true)), disabled: !doc },
         { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
         { sep: true, label: t('editor.menu.deleteColor'), run: startDeleteColor, disabled: !doc },
+        { label: t('editor.menu.replaceColor'), run: startReplaceColor, disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
@@ -4478,10 +4576,12 @@
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor'}
-      class:picker={dialog === 'deleteColor'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor'}
+      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor'}
       role="presentation"
-      onpointerdown={(e) => e.target === e.currentTarget && (dialog === 'filter' ? closeFilter() : dialog === 'deleteColor' ? pickDeleteColor(toDoc(e)) : (dialog = null))}
+      onpointerdown={(e) =>
+        e.target === e.currentTarget &&
+        (dialog === 'filter' ? closeFilter() : dialog === 'deleteColor' ? pickDeleteColor(toDoc(e)) : dialog === 'replaceColor' ? pickReplaceColor(toDoc(e)) : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
@@ -4557,6 +4657,21 @@
             {@render range(t('editor.opt.tolerance'), delTolerance, 0, 255, 1, (v) => ((delTolerance = v), previewDeleteColor()))}
           </div>
           <div class="actions"><button class="btn" onclick={closeDeleteColor}>{t('action.cancel')}</button><button class="btn primary" onclick={applyDeleteColor}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'replaceColor'}
+          <h3 class="stamp">{t('editor.menu.replaceColor')}</h3>
+          <div class="opt">
+            <span class="label">{t('editor.replaceColor.from')}</span>
+            <span class="del-swatch" style:background={repFrom ? hex(repFrom) : null}></span>
+            <span class="label">{t('editor.replaceColor.to')}</span>
+            <span class="del-swatch" style:background={hex(repTo)}></span>
+          </div>
+          <p class="muted small">{t('editor.replaceColor.hint')}</p>
+          <div class="knobs">
+            {@render range(t('editor.opt.tolerance'), repTolerance, 0, 255, 1, (v) => (repTolerance = v))}
+            {@render range(t('editor.replaceColor.shades'), repShades, 0, 100, 1, (v) => (repShades = v), '%')}
+          </div>
+          <ColorField bind:color={repTo} />
+          <div class="actions"><button class="btn" onclick={closeReplaceColor}>{t('action.cancel')}</button><button class="btn primary" onclick={applyReplaceColor}>{t('editor.apply')}</button></div>
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
