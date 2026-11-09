@@ -12,6 +12,7 @@
   import * as ipc from './lib/ipc'
   import { actionFor, isEditable } from './lib/keys'
   import { installRangeWheel } from './lib/rangeWheel'
+  import { preloadTools } from './lib/tools/loaders'
   import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, screenKey, toast } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
@@ -48,6 +49,7 @@
   })
 
   onMount(() => {
+    preloadTools()
     const cleanups: Array<() => void> = []
     let disposed = false
     const addCleanup = (cleanup: () => void) => {

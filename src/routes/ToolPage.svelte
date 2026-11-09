@@ -1,7 +1,7 @@
 <!--
   Frame around every tool: title bar with Back and the tool body. A tool that
   is not built yet shows its roadmap phase. To add a tool UI: create
-  src/tools/<id>/<Name>Tool.svelte and add a branch below.
+  src/tools/<id>/<Name>Tool.svelte and add it to src/lib/tools/loaders.ts.
 -->
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte'
@@ -11,24 +11,13 @@
   import { navigate, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
-  import ColorPickerTool from '../tools/color-picker/ColorPickerTool.svelte'
-  import CompressTool from '../tools/compress/CompressTool.svelte'
-  import ConverterTool from '../tools/converter/ConverterTool.svelte'
-  import CropStretchTool from '../tools/crop-stretch/CropStretchTool.svelte'
-  import EditorTool from '../tools/editor/EditorTool.svelte'
-  import IcoGeneratorTool from '../tools/ico-generator/IcoGeneratorTool.svelte'
-  import MetadataTool from '../tools/metadata/MetadataTool.svelte'
-  import PdfEditorTool from '../tools/pdf-editor/PdfEditorTool.svelte'
-  import RemoveBackgroundTool from '../tools/remove-background/RemoveBackgroundTool.svelte'
-  import RepixTool from '../tools/repix/RepixTool.svelte'
-  import SpriteSheetTool from '../tools/sprite-sheet/SpriteSheetTool.svelte'
-  import TextStylerTool from '../tools/text-styler/TextStylerTool.svelte'
-  import TextureRipperTool from '../tools/texture-ripper/TextureRipperTool.svelte'
-  import UpscaleTool from '../tools/upscale/UpscaleTool.svelte'
+  import { toolComponent } from '../lib/tools/loaders'
   import Planned from './Planned.svelte'
 
   let { tool }: { tool: ToolId } = $props()
   const status = $derived(toolInfo(tool)?.status ?? 'planned')
+  // Loaded on first open (or already by the idle preload): src/lib/tools/loaders.ts.
+  const ui = $derived(toolComponent(tool))
 </script>
 
 <div class="page">
@@ -63,34 +52,10 @@
   <div class="beam-h"></div>
 
   <div class="body" style={rustStyle(seedOf(tool), 2)}>
-    {#if tool === 'crop-stretch'}
-      <CropStretchTool />
-    {:else if tool === 'compress'}
-      <CompressTool />
-    {:else if tool === 'texture-ripper'}
-      <TextureRipperTool />
-    {:else if tool === 'upscale'}
-      <UpscaleTool />
-    {:else if tool === 'remove-background'}
-      <RemoveBackgroundTool />
-    {:else if tool === 'repix'}
-      <RepixTool />
-    {:else if tool === 'ico-generator'}
-      <IcoGeneratorTool />
-    {:else if tool === 'metadata'}
-      <MetadataTool />
-    {:else if tool === 'color-picker'}
-      <ColorPickerTool />
-    {:else if tool === 'sprite-sheet'}
-      <SpriteSheetTool />
-    {:else if tool === 'converter'}
-      <ConverterTool />
-    {:else if tool === 'text-styler'}
-      <TextStylerTool />
-    {:else if tool === 'pdf-editor'}
-      <PdfEditorTool />
-    {:else if tool === 'editor'}
-      <EditorTool />
+    {#if ui}
+      {#await ui then Tool}
+        <Tool />
+      {/await}
     {:else}
       <Planned {tool} />
     {/if}
