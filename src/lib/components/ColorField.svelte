@@ -1,14 +1,29 @@
 <!--
   An always-open color picker in the Foundry style: a saturation/brightness
-  square and a hue strip sunk into wells, and a HEX field. Works in HSV inside
-  so the hue does not jump when the color goes grey; `color` is plain RGB.
+  square and a hue strip sunk into wells, and a colour code field. The key in
+  front of the field picks the format (HEX, RGB, HSL, HSV, OKLCH, CMYK; one
+  choice for the whole app, 2.7.5); the field takes a colour typed or pasted
+  in any of them. Works in HSV inside so the hue does not jump when the color
+  goes grey; `color` is plain RGB.
 -->
 <script lang="ts">
   import { t } from '../i18n/index.svelte'
+  import { format, FORMATS, parseColor } from '../color'
+  import { colorFormat, setColorFormat } from '../stores/colorFormat.svelte'
+  import Dropdown from './Dropdown.svelte'
 
   type Rgb = [number, number, number]
 
-  let { color = $bindable() }: { color: Rgb } = $props()
+  let {
+    color = $bindable(),
+    squareHeight = 132,
+  }: {
+    color: Rgb
+    /** Height of the saturation/brightness square, px. */
+    squareHeight?: number
+  } = $props()
+
+  const formatOptions = FORMATS.map((f) => ({ value: f, label: t(`color.format.${f}`) }))
 
   let h = $state(0)
   let s = $state(0)
@@ -17,8 +32,9 @@
   /** The RGB this component last produced, to tell outside changes apart. */
   let own: Rgb | null = null
 
-  function toHex([r, g, b]: Rgb): string {
-    return '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('').toUpperCase()
+  function toText([r, g, b]: Rgb): string {
+    const text = format({ r, g, b }, colorFormat.value)
+    return colorFormat.value === 'hex' ? text.toUpperCase() : text
   }
 
   function hsvToRgb(hh: number, ss: number, vv: number): Rgb {
@@ -44,9 +60,13 @@
 
   // A color set from outside (a swatch, the eyedropper) moves the handles;
   // grey keeps the hue the user had.
+  // The code follows the colour and the chosen format.
+  $effect(() => {
+    hexText = toText(color)
+  })
+
   $effect(() => {
     const c = color
-    hexText = toHex(c)
     if (own && own[0] === c[0] && own[1] === c[1] && own[2] === c[2]) return
     const [nh, ns, nv] = rgbToHsv(c)
     if (ns > 0 && nv > 0) h = nh
@@ -106,21 +126,21 @@
   }
 
   function onHex(): void {
-    const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(hexText.trim())
-    if (!m) {
-      hexText = toHex(color)
+    const c = parseColor(hexText, colorFormat.value)
+    if (!c) {
+      hexText = toText(color)
       return
     }
-    let hex = m[1]!
-    if (hex.length === 3) hex = [...hex].map((c) => c + c).join('')
-    const n = parseInt(hex, 16)
-    color = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+    color = [c.r, c.g, c.b]
+    // The same colour typed another way: show it back in this field's format.
+    hexText = toText(color)
   }
 </script>
 
 <div class="color-field">
   <div
     class="square well"
+    style:height="{squareHeight}px"
     role="slider"
     tabindex="0"
     aria-label={t('color.square')}
@@ -150,11 +170,14 @@
     <span class="slider" style:left="{(h / 360) * 100}%"></span>
   </div>
   <label class="hex">
-    <span class="label">{t('color.hex')}</span>
+    <span class="format" title={t('color.formatTip')}>
+      <Dropdown value={colorFormat.value} options={formatOptions} label={t('color.formatTip')} onChange={setColorFormat} />
+    </span>
     <input
       class="field"
+      class:upper={colorFormat.value === 'hex'}
       spellcheck="false"
-      maxlength="7"
+      aria-label={t('color.formatTip')}
       bind:value={hexText}
       onchange={onHex}
       onkeydown={(e) => {
@@ -188,7 +211,6 @@
 
   /* The well's bevel frames the gradient; the gradient sits 2 px in. */
   .square {
-    height: 132px;
     background:
       linear-gradient(to top, #000, transparent) content-box,
       linear-gradient(to right, #fff, var(--hue)) content-box,
@@ -241,6 +263,13 @@
     flex: 1;
     min-width: 0;
     font-family: var(--font-mono, monospace);
+  }
+
+  .hex .field.upper {
     text-transform: uppercase;
+  }
+
+  .format {
+    display: contents;
   }
 </style>

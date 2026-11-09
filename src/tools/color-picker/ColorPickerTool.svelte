@@ -23,7 +23,7 @@
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
   import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { FileInfo, PaletteColor, SimilarColors } from '../../lib/types'
-  import { contrast, format, FORMATS, hex, oklch, parseHex, sortHue, type Rgb } from './color'
+  import { contrast, format, FORMATS, hex, oklch, parseHex, sortHue, type Rgb } from '../../lib/color'
 
   interface Item {
     info: FileInfo
@@ -481,7 +481,7 @@
         <div class="values">
           {#each FORMATS as f (f)}
             <button class="value" title={t('color.copyTip')} onclick={() => copyText(format(color!, f))}>
-              <span class="fmt">{f.toUpperCase()}</span>
+              <span class="fmt">{t(`color.format.${f}`)}</span>
               <span class="mono">{format(color, f)}</span>
             </button>
           {/each}

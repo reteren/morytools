@@ -107,3 +107,86 @@ export function sortHue(c: Rgb): number {
   const o = oklch(c)
   return o.c < 0.02 ? 1000 + o.l : o.h
 }
+
+// ---- reading a colour back from text (2.7.5) --------------------------------
+
+const clamp255 = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
+
+function fromHsv(h: number, s: number, v: number): Rgb {
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6
+    return clamp255((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255)
+  }
+  return { r: f(5), g: f(3), b: f(1) }
+}
+
+function fromHsl(h: number, s: number, l: number): Rgb {
+  const a = s * Math.min(l, 1 - l)
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12
+    return clamp255((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255)
+  }
+  return { r: f(0), g: f(8), b: f(4) }
+}
+
+function fromLinear(v: number): number {
+  const c = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.max(0, v) ** (1 / 2.4) - 0.055
+  return clamp255(c * 255)
+}
+
+function fromOklch(L: number, C: number, H: number): Rgb {
+  const A = C * Math.cos((H * Math.PI) / 180)
+  const B = C * Math.sin((H * Math.PI) / 180)
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+  return {
+    r: fromLinear(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    g: fromLinear(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    b: fromLinear(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  }
+}
+
+/**
+ * A colour typed or pasted in any of the formats `format()` writes, with or
+ * without its name: `#f80`, `ff8800`, `rgb(255, 136, 0)`, `hsl(32 100% 50%)`,
+ * `cmyk(0%, 47%, 100%, 0%)`… Bare numbers are read in `hint`'s format.
+ */
+export function parseColor(text: string, hint: ColorFormat = 'hex'): Rgb | null {
+  const s = text.trim().toLowerCase()
+  const short = /^#?([0-9a-f]{3})$/.exec(s)
+  if (short) return parseHex([...short[1]!].map((c) => c + c).join(''))
+  if (/^#[0-9a-f]{6}$/.test(s) || (hint === 'hex' && /^[0-9a-f]{6}$/.test(s))) return parseHex(s)
+  const named = /^(rgb|hsl|hsv|hsb|oklch|cmyk)a?\s*\((.*)\)$/.exec(s)
+  const kind = named ? (named[1] === 'hsb' ? 'hsv' : (named[1] as ColorFormat)) : hint
+  const body = named ? named[2]! : s
+  const nums = [...body.matchAll(/-?\d*\.?\d+(%?)/g)].map((m) => ({ v: parseFloat(m[0]), pct: m[1] === '%' }))
+  if (nums.some((n) => Number.isNaN(n.v))) return null
+  const unit = (n: { v: number; pct: boolean } | undefined, max: number) => (n ? (n.pct ? n.v / 100 : n.v / max) : NaN)
+  const ok = (c: Rgb) => ([c.r, c.g, c.b].every(Number.isFinite) ? c : null)
+  switch (kind) {
+    case 'rgb':
+      if (nums.length < 3) return null
+      return ok({ r: clamp255(unit(nums[0], 255) * 255), g: clamp255(unit(nums[1], 255) * 255), b: clamp255(unit(nums[2], 255) * 255) })
+    case 'hsl':
+    case 'hsv': {
+      if (nums.length < 3) return null
+      const h = (((nums[0]!.v % 360) + 360) % 360)
+      const a = Math.max(0, Math.min(1, unit(nums[1], 100)))
+      const b = Math.max(0, Math.min(1, unit(nums[2], 100)))
+      return ok(kind === 'hsl' ? fromHsl(h, a, b) : fromHsv(h, a, b))
+    }
+    case 'cmyk': {
+      if (nums.length < 4) return null
+      const [c, m, y, k] = nums.slice(0, 4).map((n) => Math.max(0, Math.min(1, unit(n, 100)))) as [number, number, number, number]
+      return { r: clamp255(255 * (1 - c) * (1 - k)), g: clamp255(255 * (1 - m) * (1 - k)), b: clamp255(255 * (1 - y) * (1 - k)) }
+    }
+    case 'oklch': {
+      if (nums.length < 3) return null
+      const L = nums[0]!.pct || nums[0]!.v > 1 ? nums[0]!.v / 100 : nums[0]!.v
+      return ok(fromOklch(L, nums[1]!.v, nums[2]!.v))
+    }
+    default:
+      return null
+  }
+}
