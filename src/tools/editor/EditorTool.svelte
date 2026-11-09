@@ -4444,9 +4444,9 @@
   <aside class="side plate rusted beam-l">
     <div class="color">
       {#if editing === 'primary'}
-        <ColorField bind:color={primary} squareHeight={224} />
+        <ColorField bind:color={primary} squareHeight={300} />
       {:else}
-        <ColorField bind:color={secondary} squareHeight={224} />
+        <ColorField bind:color={secondary} squareHeight={300} />
       {/if}
     </div>
     {#if doc}
