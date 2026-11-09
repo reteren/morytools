@@ -785,6 +785,19 @@ input[type='range'] {
   cursor: pointer;
 }
 
+/* Every slider stands on a light raised plate (2.7.5, author): the ground
+   shows through it with half its rust (the plate takes half the colour out
+   of whatever is under it and adds a little steel), a lit top-left edge and a
+   dark bottom-right one. The compare split and the timeline volume flyout
+   are not on the metal, so they stay bare. */
+input[type='range']:not(.range, .flyout input) {
+  height: 22px;
+  padding: 3px 7px;
+  background: color-mix(in srgb, var(--steel-3) 30%, transparent);
+  backdrop-filter: saturate(0.5) brightness(1.06);
+  box-shadow: var(--raised), 2px 2px 3px rgb(0 0 0 / 0.3);
+}
+
 input[type='range']::-webkit-slider-runnable-track {
   height: 6px;
   background: var(--well-0);
