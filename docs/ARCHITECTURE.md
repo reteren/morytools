@@ -62,7 +62,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 2. `crates/mory-tools/src/lib.rs`: `pub mod <tool>;` и статус `Preview` в `registry()`.
 3. `src-tauri/src/commands.rs`: команда через `run_job(...)`, регистрация в `lib.rs` (`generate_handler!`).
 4. `src/lib/ipc.ts` + `src/lib/types.ts`: обёртка и типы (имена совпадают с Rust).
-5. `src/tools/<tool>/<Name>Tool.svelte` + ветка в `src/routes/ToolPage.svelte`.
+5. `src/tools/<tool>/<Name>Tool.svelte` + строка в `src/lib/tools/loaders.ts` (тул грузится отдельным чанком, D-068).
 6. Тексты в `src/lib/i18n/locales/en.json`.
 7. Если нужен в ПКМ — подпункты в `crates/mory-shell/src/lib.rs` (`build_menu`) + тест.
 8. Галочки в `ROADMAP.md`.
