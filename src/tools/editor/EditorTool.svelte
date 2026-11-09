@@ -4586,14 +4586,15 @@
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
+        class:replace-dialog={dialog === 'replaceColor'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
         use:rustFieldIf={dialog === 'gradient' ? GRADIENT_RUST : null}
         style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
-        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : '50%'}
+        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' ? 'calc(100% - var(--beam))' : '50%'}
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
-        style:transform={dialogPosition?.kind === dialog ? 'none' : 'translate(-50%, -50%)'}
+        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
@@ -4668,9 +4669,9 @@
           <p class="muted small">{t('editor.replaceColor.hint')}</p>
           <div class="knobs">
             {@render range(t('editor.opt.tolerance'), repTolerance, 0, 255, 1, (v) => (repTolerance = v))}
-            {@render range(t('editor.replaceColor.shades'), repShades, 0, 100, 1, (v) => (repShades = v), '%')}
+            {@render range(t('editor.replaceColor.shades'), repShades, 0, 100, 1, (v) => (repShades = v))}
           </div>
-          <ColorField bind:color={repTo} />
+          <ColorField bind:color={repTo} squareHeight={110} />
           <div class="actions"><button class="btn" onclick={closeReplaceColor}>{t('action.cancel')}</button><button class="btn primary" onclick={applyReplaceColor}>{t('editor.apply')}</button></div>
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
@@ -5362,6 +5363,12 @@
     overflow: auto;
     padding: 16px;
     box-shadow: var(--shadow-3);
+  }
+
+  /* Replace color: at the right edge (see its default position), so the
+     picture it changes stays in view. */
+  .replace-dialog {
+    width: min(440px, calc(100% - 2 * var(--beam)));
   }
 
   /* 340 px looked squeezed; the author asked for 60% more (2026-11-05). */
