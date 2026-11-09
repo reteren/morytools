@@ -34,6 +34,10 @@
       stains: 0.7,
       // The Editor's header is painted as the plate frames (2.6.6, author).
       blend: tool === 'editor',
+      // ...and its rust fades into the iron round the vent, no hard rim
+      // (2.7.9, author: "near the holes the rust breaks off too sharply").
+      soft: tool === 'editor' ? 0.7 : 0,
+      smooth: tool === 'editor' ? 4 : 0,
     }}
   >
     <!-- In the Editor a yellow lamp like its other keys (2.6.8, author). -->
