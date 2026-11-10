@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import ToolCard from '../lib/components/ToolCard.svelte'
+  import ToolTabs from '../lib/components/ToolTabs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
   import { t } from '../lib/i18n/index.svelte'
   import { app, onFiles, openTool, toolInfo } from '../lib/stores/app.svelte'
@@ -52,16 +53,15 @@
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
     </div>
-    <div class="display well">
-      {#if app.pending.length > 0}
+    <!-- The open tools' tabs in place of the old marquee (D-070, author). -->
+    <div class="bay-tabs"><ToolTabs big /></div>
+    {#if app.pending.length > 0}
+      <div class="display well">
         <span class="led on" aria-hidden="true"></span>
         <span class="line">{t('home.pending', { count: app.pending.length })}</span>
         <button class="btn" onclick={() => (app.pending = [])}>{t('home.pendingClear')}</button>
-      {:else}
-        <span class="led" aria-hidden="true"></span>
-        <span class="line marquee"><span>{t('app.tagline')} &nbsp;·&nbsp; {t('home.dropHint')}</span></span>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </header>
 
   <div class="beam-h"></div>
@@ -114,9 +114,15 @@
     line-height: 1;
   }
 
-  .display {
+  .bay-tabs {
+    display: flex;
     flex: 1;
     min-width: 0;
+    min-height: 40px;
+  }
+
+  .display {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -131,19 +137,6 @@
     letter-spacing: 0.04em;
     white-space: nowrap;
     overflow: hidden;
-  }
-
-  /* The scrolling title of a 2000s player display. */
-  .marquee span {
-    display: inline-block;
-    padding-left: 100%;
-    animation: marquee 22s linear infinite;
-  }
-
-  @keyframes marquee {
-    to {
-      transform: translateX(-100%);
-    }
   }
 
   /* The cabinet the modules are bolted onto: steel eaten by rust over most of

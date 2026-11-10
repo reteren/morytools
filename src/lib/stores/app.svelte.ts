@@ -29,6 +29,12 @@ export const app = $state({
    * forgets them.
    */
   openTools: [] as ToolId[],
+  /**
+   * The same tools in the order their tabs show (D-070): opening order until
+   * a tab is dragged. Kept apart from `openTools`, so reordering tabs never
+   * moves a mounted tool in the DOM.
+   */
+  tabOrder: [] as ToolId[],
 })
 
 /** Which screen a route shows: "home", "settings" or "tool:<id>". */
@@ -37,7 +43,10 @@ export function screenKey(route: Route = app.route): string {
 }
 
 export function navigate(route: Route): void {
-  if (route.name === 'tool' && !app.openTools.includes(route.tool)) app.openTools.push(route.tool)
+  if (route.name === 'tool' && !app.openTools.includes(route.tool)) {
+    app.openTools.push(route.tool)
+    app.tabOrder.push(route.tool)
+  }
   app.route = route
 }
 
@@ -60,6 +69,14 @@ export function onCloseTool(guard: CloseGuard): () => void {
   }
 }
 
+/** Drag a tab to another place in the strip (D-070). */
+export function moveTab(tool: ToolId, to: number): void {
+  const from = app.tabOrder.indexOf(tool)
+  if (from < 0 || from === to) return
+  app.tabOrder.splice(from, 1)
+  app.tabOrder.splice(to, 0, tool)
+}
+
 /** Closes a tool's tab. The tab on screen hands over to its right neighbour, then the left one, then Home. */
 export async function closeTool(tool: ToolId): Promise<void> {
   const key = screenKey({ name: 'tool', tool })
@@ -71,19 +88,20 @@ export async function closeTool(tool: ToolId): Promise<void> {
     if (screenKey() !== key) navigate({ name: 'tool', tool })
     if (!(await guard())) return
   }
-  const i = app.openTools.indexOf(tool)
+  const i = app.tabOrder.indexOf(tool)
   if (i < 0) return
   if (screenKey(was) !== key) app.route = was
   else if (screenKey() === key) {
-    const next = app.openTools[i + 1] ?? app.openTools[i - 1]
+    const next = app.tabOrder[i + 1] ?? app.tabOrder[i - 1]
     app.route = next ? { name: 'tool', tool: next } : { name: 'home' }
   }
-  app.openTools.splice(i, 1)
+  app.tabOrder.splice(i, 1)
+  app.openTools.splice(app.openTools.indexOf(tool), 1)
 }
 
 /** Ctrl+Tab / Ctrl+Shift+Tab: the next or previous open tool, round the end. From Home or Settings, the first or last one. */
 export function cycleTool(step: 1 | -1): void {
-  const list = app.openTools
+  const list = app.tabOrder
   if (list.length === 0) return
   const at = app.route.name === 'tool' ? list.indexOf(app.route.tool) : -1
   const i = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length

@@ -1,6 +1,5 @@
 {
   "app.name": "morytools",
-  "app.tagline": "Local image and media tools. Nothing leaves your computer",
   "nav.home": "All tools",
   "nav.settings": "Settings",
   "nav.back": "Back",
@@ -10,7 +9,6 @@
   "window.maximize": "Maximize",
   "window.restore": "Restore",
   "window.close": "Close",
-  "home.dropHint": "Drop files anywhere, paste with Ctrl+V or right-click files in Explorer",
   "home.pending": "{count} file(s) ready. Pick a tool",
   "home.pendingClear": "Clear",
   "badge.planned": "Phase {phase}",

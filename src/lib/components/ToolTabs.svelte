@@ -4,25 +4,28 @@
   to switch, × or a middle click to close (the tool is unmounted and forgets
   its work; the Editor asks first when its picture is not saved).
   Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / PageUp switch, Ctrl+W closes
-  (App.svelte). Tabs keep the order they were opened in, so a tab never jumps
-  when another one is picked.
+  (App.svelte). Tabs keep their order when another one is picked; dragging a
+  tab moves it (app.tabOrder). The same strip stands on the home screen in
+  place of the old marquee (`big`, no lit tab).
 -->
 <script lang="ts">
+  import { tick } from 'svelte'
+  import { flip } from 'svelte/animate'
   import Icon from './Icon.svelte'
   import { t } from '../i18n/index.svelte'
-  import { app, closeTool, navigate } from '../stores/app.svelte'
+  import { app, closeTool, moveTab, navigate } from '../stores/app.svelte'
   import { TOOL_META } from '../tools/registry'
   import type { ToolId } from '../types'
 
-  /** The tool whose header this strip is in: its tab is the lit one. */
-  let { current }: { current: ToolId } = $props()
+  /** `current`: the tool whose header this strip is in, its tab is the lit one. `big`: the home screen's larger tabs. */
+  let { current, big = false }: { current?: ToolId; big?: boolean } = $props()
 
   let strip: HTMLDivElement | undefined = $state()
 
   // The lit tab is always in view, also after Ctrl+Tab past the edge.
   $effect(() => {
-    void app.openTools.length
-    if (app.route.name !== 'tool' || app.route.tool !== current) return
+    void app.tabOrder.length
+    if (!current || app.route.name !== 'tool' || app.route.tool !== current) return
     const tab = strip?.querySelector<HTMLElement>('.tab.on')
     if (!strip || !tab) return
     // By hand: scrollIntoView would also scroll the header and the page round it.
@@ -50,7 +53,7 @@
   })
 
   $effect(() => {
-    void app.openTools.length
+    void app.tabOrder.length
     edges()
   })
 
@@ -59,6 +62,69 @@
     if (!strip || strip.scrollWidth <= strip.clientWidth) return
     strip.scrollLeft += e.deltaY || e.deltaX
     e.preventDefault()
+  }
+
+  // ---- dragging a tab to another place ----------------------------------------
+  // Window listeners, not pointer capture: the keyed list moves the dragged
+  // node in the DOM as it passes its neighbours, which would drop a capture.
+
+  type Drag = { id: ToolId; el: HTMLElement; startX: number; grab: number; moved: boolean }
+  let drag: Drag | null = null
+  let dragId: ToolId | null = $state(null)
+  let dragX = $state(0)
+  /** A drag ends with a click on the tab under it; that click must not switch tabs. */
+  let swallowClick = false
+
+  function down(e: PointerEvent, id: ToolId): void {
+    if (e.button !== 0 || (e.target as Element).closest('.close')) return
+    const el = e.currentTarget as HTMLElement
+    drag = { id, el, startX: e.clientX, grab: e.clientX - el.getBoundingClientRect().left, moved: false }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+  }
+
+  async function move(e: PointerEvent): Promise<void> {
+    const d = drag
+    if (!d || !strip) return
+    if (!d.moved) {
+      if (Math.abs(e.clientX - d.startX) < 5) return
+      d.moved = true
+      dragId = d.id
+    }
+    const box = strip.getBoundingClientRect()
+    // Where the tab's left edge should be, kept inside the strip.
+    const want = Math.max(box.left, Math.min(e.clientX - d.grab, box.right - d.el.offsetWidth))
+    const centre = want + d.el.offsetWidth / 2
+    let to = 0
+    for (const other of strip.querySelectorAll<HTMLElement>('.tab')) {
+      if (other === d.el) continue
+      const r = other.getBoundingClientRect()
+      if (r.left + r.width / 2 < centre) to++
+    }
+    moveTab(d.id, to)
+    await tick()
+    if (drag !== d) return
+    // Its slot now, without the shift it is drawn with.
+    dragX = want - (d.el.getBoundingClientRect().left - dragX)
+  }
+
+  function up(): void {
+    if (drag?.moved) swallowClick = true
+    drag = null
+    dragId = null
+    dragX = 0
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', up)
+    setTimeout(() => (swallowClick = false))
+  }
+
+  $effect(() => up)
+
+  function pick(id: ToolId): void {
+    if (swallowClick) return
+    if (id !== current) navigate({ name: 'tool', tool: id })
   }
 
   function auxClick(e: MouseEvent, id: ToolId): void {
@@ -70,6 +136,8 @@
 
 <div
   class="tabs"
+  class:big
+  class:dragging={dragId !== null}
   class:more-left={moreLeft}
   class:more-right={moreRight}
   bind:this={strip}
@@ -78,17 +146,26 @@
   onwheel={wheel}
   onscroll={edges}
 >
-  {#each app.openTools as id (id)}
-    <div class="tab well" class:on={id === current} role="presentation" onauxclick={(e) => auxClick(e, id)}>
+  {#each app.tabOrder as id (id)}
+    <div
+      class="tab well"
+      class:on={id === current}
+      class:lifted={id === dragId}
+      style:transform={id === dragId ? `translateX(${dragX}px)` : null}
+      role="presentation"
+      animate:flip={{ duration: id === dragId ? 0 : 120 }}
+      onpointerdown={(e) => down(e, id)}
+      onauxclick={(e) => auxClick(e, id)}
+    >
       <button
         class="pick"
         role="tab"
         aria-selected={id === current}
         tabindex={id === current ? 0 : -1}
         onmousedown={(e) => e.button === 1 && e.preventDefault()}
-        onclick={() => id !== current && navigate({ name: 'tool', tool: id })}
+        onclick={() => pick(id)}
       >
-        <span class="glyph"><Icon d={TOOL_META[id].icon} size={14} /></span>
+        <span class="glyph"><Icon d={TOOL_META[id].icon} size={big ? 16 : 14} /></span>
         <span class="name">{t(`tool.${id}.name`)}</span>
       </button>
       <button class="close" aria-label={t('tabs.close')} title={t('tabs.close')} onclick={() => void closeTool(id)}>
@@ -111,6 +188,10 @@
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+  }
+
+  .tabs.dragging {
+    user-select: none;
   }
 
   /* Tabs that do not fit fade out at the edge they are hidden behind. */
@@ -139,6 +220,25 @@
     max-width: 200px;
     height: 24px;
     color: var(--lcd-faint);
+  }
+
+  /* The tab in hand floats over its neighbours. */
+  .tab.lifted {
+    position: relative;
+    z-index: 1;
+    color: var(--lcd-text);
+    box-shadow: var(--sunken), 0 0 0 1px var(--hazard);
+  }
+
+  .big .tab {
+    height: 34px;
+    max-width: 230px;
+  }
+
+  .big .pick {
+    gap: 8px;
+    padding: 0 6px 0 10px;
+    font-size: var(--fs-sm);
   }
 
   .pick {
