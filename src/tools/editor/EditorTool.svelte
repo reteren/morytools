@@ -108,7 +108,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'semiAlpha' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -270,6 +270,8 @@
   let cropStretch = $state(false)
   /** Resize cursor over a frame edge or corner. */
   let cropCursor = $state<string | null>(null)
+  /** Where Enter in the Crop tool goes back to. */
+  let toolBeforeCrop: Tool = 'move'
   type CropEdges = { l: boolean; r: boolean; t: boolean; b: boolean }
   let selMode = $state<CombineMode>('replace')
   let selAntialias = $state(true)
@@ -1915,17 +1917,15 @@
     const r = cropRect
     const stretch = cropStretch
     cropStretch = false
-    if (!doc || !r) return
-    if (stretch ? r.width === doc.width && r.height === doc.height : isWhole(r)) {
-      cropRect = wholeRect()
-      requestRender()
-      return
-    }
     cropRect = null
-    if (stretch) ops.resizeImage(doc, history, r.width, r.height, true)
-    else ops.resizeCanvas(doc, history, r.width, r.height, -r.x, -r.y)
-    stepDone()
-    fit()
+    if (doc && r && !(stretch ? r.width === doc.width && r.height === doc.height : isWhole(r))) {
+      if (stretch) ops.resizeImage(doc, history, r.width, r.height, true)
+      else ops.resizeCanvas(doc, history, r.width, r.height, -r.x, -r.y)
+      stepDone()
+      fit()
+    }
+    // Applied, the Crop tool is done: back to the tool used before it (author, 2.7.14).
+    setTool(toolBeforeCrop)
   }
 
   function resetCrop(): void {
@@ -1934,35 +1934,94 @@
     requestRender()
   }
 
-  // Image > Remove semi-transparent pixels (author, 2.7.13): every pixel that
-  // is neither empty nor solid goes, inside the selection if there is one.
-  function removeSemiTransparent(): void {
+  // Image > Semi-transparent pixels (author, 2.7.13-2.7.14): every pixel that
+  // is neither empty nor solid is emptied or filled in, by the Fill slider:
+  // 0 % empties them all, 100 % makes them all solid, 50 % leaves them; in
+  // between the curve alpha^g keeps their order (g = ((1 - fill) / fill)^2).
+  // Inside the selection if there is one.
+  let semiFill = $state(0)
+  let semiLayer: Layer | null = null
+  let semiSrc: ImageData | null = null
+  let semiFrame = 0
+
+  function startSemiTransparent(): void {
+    menu = null
     const l = paintable()
     if (!doc || !l) return
+    semiLayer = l
+    semiSrc = l.ctx.getImageData(0, 0, l.width, l.height)
+    dialog = 'semiAlpha'
+  }
+
+  function semiCanvas(): HTMLCanvasElement | null {
+    const l = semiLayer
+    const src = semiSrc
+    if (!doc || !l || !src) return null
     const sel = doc.selection
-    ops.pixelEdit(doc, history, l, () => {
-      const img = l.ctx.getImageData(0, 0, l.width, l.height)
-      const d = img.data
-      let changed = false
-      for (let y = 0, p = 0; y < l.height; y++) {
-        const dy = y + l.y
-        for (let x = 0; x < l.width; x++, p += 4) {
-          const a = d[p + 3]!
-          if (a === 0 || a === 255) continue
-          let k = 1
-          if (sel) {
-            const dx = x + l.x
-            k = dx < 0 || dy < 0 || dx >= sel.width || dy >= sel.height ? 0 : sel.data[dy * sel.width + dx]! / 255
-            if (k <= 0) continue
-          }
-          const na = Math.round(a * (1 - k))
-          if (na === 0) d[p] = d[p + 1] = d[p + 2] = 0
-          d[p + 3] = na
-          changed = true
+    const f = semiFill / 100
+    const lut = new Uint8ClampedArray(256)
+    const g = f <= 0 ? Infinity : f >= 1 ? 0 : ((1 - f) / f) ** 2
+    for (let a = 1; a < 255; a++) lut[a] = g === Infinity ? 0 : g === 0 ? 255 : Math.round(255 * (a / 255) ** g)
+    const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
+    const d = img.data
+    for (let y = 0, p = 0; y < src.height; y++) {
+      const dy = y + l.y
+      for (let x = 0; x < src.width; x++, p += 4) {
+        const a = d[p + 3]!
+        if (a === 0 || a === 255) continue
+        let k = 1
+        if (sel) {
+          const dx = x + l.x
+          k = dx < 0 || dy < 0 || dx >= sel.width || dy >= sel.height ? 0 : sel.data[dy * sel.width + dx]! / 255
+          if (k <= 0) continue
         }
+        const na = Math.round(a + (lut[a]! - a) * k)
+        if (na === 0) d[p] = d[p + 1] = d[p + 2] = 0
+        d[p + 3] = na
       }
-      if (changed) l.ctx.putImageData(img, 0, 0)
+    }
+    const c = newCanvas(img.width, img.height)
+    ctx2d(c).putImageData(img, 0, 0)
+    return c
+  }
+
+  // Live: the layer shows the result while the slider moves.
+  $effect(() => {
+    if (dialog !== 'semiAlpha') return
+    void semiFill
+    cancelAnimationFrame(semiFrame)
+    semiFrame = requestAnimationFrame(() => {
+      const l = semiLayer
+      const c = dialog === 'semiAlpha' ? semiCanvas() : null
+      if (!l || !c) return
+      filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'semiAlpha', exact: true }
+      requestRender()
     })
+  })
+
+  function closeSemiTransparent(): void {
+    cancelAnimationFrame(semiFrame)
+    semiLayer = null
+    semiSrc = null
+    filterPreview = null
+    if (dialog === 'semiAlpha') dialog = null
+    requestRender()
+  }
+
+  function applySemiTransparent(): void {
+    const l = semiLayer
+    cancelAnimationFrame(semiFrame)
+    if (!doc || !l) return closeSemiTransparent()
+    const result = filterPreview?.layer === l && filterPreview.key === 'semiAlpha' ? filterPreview.canvas : semiCanvas()
+    if (!result) return closeSemiTransparent()
+    history.label = t('editor.menu.removeSemiTransparent')
+    ops.pixelEdit(doc, history, l, () => {
+      l.ctx.save()
+      l.ctx.globalCompositeOperation = 'copy'
+      l.ctx.drawImage(result, 0, 0)
+      l.ctx.restore()
+    })
+    closeSemiTransparent()
     stepDone()
   }
 
@@ -4036,6 +4095,7 @@
     else if (tool !== 'quickSelect') warmQuickSelect()
     if (cropRect && next !== 'crop') cropRect = null
     cropCursor = null
+    if (next === 'crop' && tool !== 'crop') toolBeforeCrop = tool
     tool = next
     requestRender()
   }
@@ -4115,6 +4175,7 @@
       else if (dialog === 'filter') closeFilter()
       else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
       else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
+      else if (dialog === 'semiAlpha') closeSemiTransparent()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
@@ -4325,7 +4386,7 @@
         { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
         { sep: true, label: t('editor.menu.deleteColor'), run: startDeleteColor, disabled: !doc },
         { label: t('editor.menu.replaceColor'), run: startReplaceColor, disabled: !doc },
-        { label: t('editor.menu.removeSemiTransparent'), run: removeSemiTransparent, disabled: !doc },
+        { label: t('editor.menu.removeSemiTransparent') + '…', run: startSemiTransparent, disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
@@ -4813,12 +4874,20 @@
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'grow' || dialog === 'shrink'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
       class:picker={dialog === 'deleteColor' || dialog === 'replaceColor'}
       role="presentation"
       onpointerdown={(e) =>
         e.target === e.currentTarget &&
-        (dialog === 'filter' ? closeFilter() : dialog === 'deleteColor' ? pickDeleteColor(toDoc(e)) : dialog === 'replaceColor' ? pickReplaceColor(toDoc(e)) : (dialog = null))}
+        (dialog === 'filter'
+          ? closeFilter()
+          : dialog === 'deleteColor'
+            ? pickDeleteColor(toDoc(e))
+            : dialog === 'replaceColor'
+              ? pickReplaceColor(toDoc(e))
+              : dialog === 'semiAlpha'
+                ? closeSemiTransparent()
+                : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
@@ -4857,6 +4926,12 @@
             <p class="muted small">{t('editor.canvasSizeHint')}</p>
           {/if}
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={dialog === 'imageSize' ? imageSize : canvasSize}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'semiAlpha'}
+          <h3 class="stamp">{t('editor.menu.removeSemiTransparent')}</h3>
+          <div class="knobs">
+            {@render range(t('editor.semiFill'), semiFill, 0, 100, 1, (v) => (semiFill = v))}
+          </div>
+          <div class="actions"><button class="btn" onclick={closeSemiTransparent}>{t('action.cancel')}</button><button class="btn primary" onclick={applySemiTransparent}>{t('editor.apply')}</button></div>
         {:else if dialog === 'grow' || dialog === 'shrink'}
           {@const kind = dialog}
           <h3 class="stamp">{t(`editor.menu.${kind}`)}</h3>
