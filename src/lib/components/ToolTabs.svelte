@@ -6,7 +6,7 @@
   Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / PageUp switch, Ctrl+W closes
   (App.svelte). The tool on screen has no tab here: its name is on the
   display. Tabs keep their order; dragging a tab moves it (app.tabOrder).
-  The same strip stands on the home screen in place of the old marquee (`big`).
+  The same strip stands on the home screen, in the tab bay (Home.svelte).
 -->
 <script lang="ts">
   import { tick } from 'svelte'
@@ -17,8 +17,8 @@
   import { TOOL_META } from '../tools/registry'
   import type { ToolId } from '../types'
 
-  /** `current`: the tool whose header this strip is in, left out of the strip. `big`: the home screen's larger tabs. */
-  let { current, big = false }: { current?: ToolId; big?: boolean } = $props()
+  /** The tool whose header this strip is in, left out of the strip. */
+  let { current }: { current?: ToolId } = $props()
 
   let strip: HTMLDivElement | undefined = $state()
 
@@ -128,7 +128,6 @@
 
 <div
   class="tabs"
-  class:big
   class:dragging={dragId !== null}
   class:more-left={moreLeft}
   class:more-right={moreRight}
@@ -156,7 +155,7 @@
         onmousedown={(e) => e.button === 1 && e.preventDefault()}
         onclick={() => pick(id)}
       >
-        <span class="glyph"><Icon d={TOOL_META[id].icon} size={big ? 16 : 14} /></span>
+        <span class="glyph"><Icon d={TOOL_META[id].icon} size={14} /></span>
         <span class="name">{t(`tool.${id}.name`)}</span>
       </button>
       <button class="close" aria-label={t('tabs.close')} title={t('tabs.close')} onclick={() => void closeTool(id)}>
@@ -219,17 +218,6 @@
     z-index: 1;
     color: var(--lcd-text);
     box-shadow: var(--sunken), 0 0 0 1px var(--hazard);
-  }
-
-  .big .tab {
-    height: 34px;
-    max-width: 230px;
-  }
-
-  .big .pick {
-    gap: 8px;
-    padding: 0 6px 0 10px;
-    font-size: var(--fs-sm);
   }
 
   .pick {

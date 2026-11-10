@@ -53,8 +53,16 @@
     <div class="brand">
       <h1 class="stamp">{t('app.name')}</h1>
     </div>
-    <!-- The open tools' tabs in place of the old marquee (D-070, author). -->
-    <div class="bay-tabs"><ToolTabs big /></div>
+    <!-- The open tools' tabs in place of the old marquee (D-070, author), in a
+         bolted bay in the middle of the header (2.8.8, author: "a frame, so
+         they do not just lie on the metal"). -->
+    <div class="tab-bay">
+      <span class="rivet tl" aria-hidden="true"></span>
+      <span class="rivet tr" aria-hidden="true"></span>
+      <span class="rivet bl" aria-hidden="true"></span>
+      <span class="rivet br" aria-hidden="true"></span>
+      <div class="channel tread"><ToolTabs /></div>
+    </div>
     {#if app.pending.length > 0}
       <div class="display well">
         <span class="led on" aria-hidden="true"></span>
@@ -92,9 +100,12 @@
     height: 100%;
   }
 
+  /* Brand | tab bay | waiting files: the bay stands in the middle of the
+     header, the side columns share what is left. */
   header {
-    display: flex;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 860px) 1fr;
+    align-items: center;
     gap: 16px;
     padding: 14px 18px;
     box-shadow: none;
@@ -114,15 +125,81 @@
     line-height: 1;
   }
 
-  .bay-tabs {
+  .brand {
+    justify-self: start;
+  }
+
+  /* A frame bolted round a recess: the same raised two-pixel bevel as the
+     tool cards, a rivet in each corner, and inside it a channel of dark
+     checker plate (.tread) the tabs stand in. */
+  .tab-bay {
+    position: relative;
+    display: flex;
+    height: 46px;
+    padding: 6px 18px;
+    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+    box-shadow:
+      inset 2px 2px 0 var(--steel-5),
+      inset 3px 3px 0 var(--steel-4),
+      inset -2px -2px 0 var(--steel-1),
+      inset -3px -3px 0 var(--steel-2),
+      0 0 0 1px var(--steel-0),
+      2px 3px 0 color-mix(in srgb, var(--steel-0) 55%, transparent);
+  }
+
+  .rivet {
+    position: absolute;
+    width: var(--rivet);
+    height: var(--rivet);
+    background: var(--tx-rivet) 0 0 / 100% 100%;
+  }
+
+  .tl {
+    top: 4px;
+    left: 5px;
+  }
+
+  .tr {
+    top: 4px;
+    right: 5px;
+  }
+
+  .bl {
+    bottom: 4px;
+    left: 5px;
+  }
+
+  .br {
+    bottom: 4px;
+    right: 5px;
+  }
+
+  /* The recess: cut into the frame, its upper and left walls in shadow, a
+     lit lip along the bottom. */
+  .channel {
     display: flex;
     flex: 1;
     min-width: 0;
-    min-height: 40px;
+    padding: 0 6px;
+    box-shadow:
+      inset 0 0 0 1px var(--steel-0),
+      inset 2px 3px 0 rgb(0 0 0 / 0.45),
+      inset 0 6px 8px rgb(0 0 0 / 0.3),
+      0 1px 0 var(--steel-4);
+  }
+
+  /* A few tabs stand in the middle of the channel; auto margins, not
+     justify-content, so a full channel still scrolls from its first tab. */
+  .channel :global(.tab:first-child) {
+    margin-inline-start: auto;
+  }
+
+  .channel :global(.tab:last-child) {
+    margin-inline-end: auto;
   }
 
   .display {
-    flex: none;
+    justify-self: end;
     display: flex;
     align-items: center;
     gap: 10px;
