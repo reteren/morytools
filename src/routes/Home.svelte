@@ -8,10 +8,18 @@
   import ToolCard from '../lib/components/ToolCard.svelte'
   import ToolTabs from '../lib/components/ToolTabs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
+  import { rustField, type RustOptions } from '../lib/rustField'
   import { t } from '../lib/i18n/index.svelte'
   import { app, onFiles, openTool, toolInfo } from '../lib/stores/app.svelte'
   import { TOOL_ORDER, accepts } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
+
+  // The tab bay (2.8.9, author): a light, sparse rust on the frame, one
+  // pattern; inside, a thick, sharp, darker rust that creeps in from the
+  // channel's walls and corners and thins out towards the middle, as round
+  // the cards on the rack.
+  const BAY_RUST: RustOptions = { seed: 8101, edges: [0.6, 0.55, 0.65, 0.55], edgeReach: 4, stains: 0.5, blend: true }
+  const CHANNEL_RUST: RustOptions = { seed: 8102, edges: [0.55, 1, 0.6, 1], edgeReach: 4, cornerReach: 46, stains: 0.6, drips: 0.015 }
 
   onMount(() => onFiles((files) => (app.pending = [...app.pending, ...files])))
 
@@ -56,12 +64,12 @@
     <!-- The open tools' tabs in place of the old marquee (D-070, author), in a
          bolted bay in the middle of the header (2.8.8, author: "a frame, so
          they do not just lie on the metal"). -->
-    <div class="tab-bay">
+    <div class="tab-bay" use:rustField={BAY_RUST}>
       <span class="rivet tl" aria-hidden="true"></span>
       <span class="rivet tr" aria-hidden="true"></span>
       <span class="rivet bl" aria-hidden="true"></span>
       <span class="rivet br" aria-hidden="true"></span>
-      <div class="channel tread"><ToolTabs /></div>
+      <div class="channel" use:rustField={CHANNEL_RUST}><ToolTabs /></div>
     </div>
     {#if app.pending.length > 0}
       <div class="display well">
@@ -130,8 +138,8 @@
   }
 
   /* A frame bolted round a recess: the same raised two-pixel bevel as the
-     tool cards, a rivet in each corner, and inside it a channel of dark
-     checker plate (.tread) the tabs stand in. */
+     tool cards, a rivet in each corner, and inside it a channel of plain
+     iron the tabs stand in, from the left (2.8.9, author). */
   .tab-bay {
     position: relative;
     display: flex;
@@ -174,28 +182,41 @@
     right: 5px;
   }
 
-  /* The recess: cut into the frame, its upper and left walls in shadow, a
-     lit lip along the bottom. */
+  /* The recess: iron a shade darker than the frame, sunk into it. Its
+     walls' shadow is an overlay, so the rust (painted over the background)
+     stays in the shade too. */
   .channel {
+    position: relative;
     display: flex;
     flex: 1;
     min-width: 0;
     padding: 0 6px;
+    background:
+      linear-gradient(rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.16)),
+      var(--tx-plate) 0 0 / 256px 256px var(--steel-2);
+    box-shadow: 0 1px 0 var(--steel-4);
+  }
+
+  .channel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
     box-shadow:
       inset 0 0 0 1px var(--steel-0),
       inset 2px 3px 0 rgb(0 0 0 / 0.45),
-      inset 0 6px 8px rgb(0 0 0 / 0.3),
-      0 1px 0 var(--steel-4);
+      inset 0 6px 8px rgb(0 0 0 / 0.3);
+    pointer-events: none;
   }
 
-  /* A few tabs stand in the middle of the channel; auto margins, not
-     justify-content, so a full channel still scrolls from its first tab. */
-  .channel :global(.tab:first-child) {
-    margin-inline-start: auto;
+  /* The channel's rust is darker than the frame's. */
+  .channel :global(.rust-field) {
+    filter: brightness(0.8);
   }
 
-  .channel :global(.tab:last-child) {
-    margin-inline-end: auto;
+  .channel :global(.tabs) {
+    position: relative;
+    z-index: 1;
   }
 
   .display {

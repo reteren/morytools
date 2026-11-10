@@ -33,6 +33,10 @@ export interface RustOptions {
   halo?: number
   /** How far the edge crust reaches, texels. */
   edgeReach?: number
+  /** How far the corner blooms reach, texels (default 1.9 × edgeReach): a
+   *  long low recess wants thin crust along its walls and rust that creeps
+   *  far in from its corners (2.8.9, the home tab bay). */
+  cornerReach?: number
   /** Stains on the open sheet, 0..1. */
   stains?: number
   /** Corrosion everywhere, 0..1: no clean steel left on the sheet, the
@@ -237,7 +241,7 @@ export function corrosion(layout: Layout, o: RustOptions): Float32Array {
 
   // The frame: crust along each edge, heavier in the corners.
   if (edges.some((e) => e > 0)) {
-    const corner = edgeReach * 1.9
+    const corner = o.cornerReach ?? edgeReach * 1.9
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const wander = 1 + 0.45 * noise(x, y, 14, 14, seed + 9) + 0.2 * noise(x, y, 4, 4, seed + 10)
