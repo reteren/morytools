@@ -41,6 +41,55 @@ export function navigate(route: Route): void {
   app.route = route
 }
 
+// ---- tabs (D-070) -----------------------------------------------------------------
+//
+// Every open tool is a tab in the tool header. Closing a tab unmounts the tool,
+// which forgets its files, results and undo; a tool with work that is not
+// saved anywhere registers a guard that asks first.
+
+type CloseGuard = () => Promise<boolean>
+const closeGuards: { screen: string; guard: CloseGuard }[] = []
+
+/** For a tool's code, called while it is created: asked before its tab closes; false keeps it open. */
+export function onCloseTool(guard: CloseGuard): () => void {
+  const entry = { screen: screenKey(), guard }
+  closeGuards.push(entry)
+  return () => {
+    const i = closeGuards.indexOf(entry)
+    if (i >= 0) closeGuards.splice(i, 1)
+  }
+}
+
+/** Closes a tool's tab. The tab on screen hands over to its right neighbour, then the left one, then Home. */
+export async function closeTool(tool: ToolId): Promise<void> {
+  const key = screenKey({ name: 'tool', tool })
+  const guard = closeGuards.find((g) => g.screen === key)?.guard
+  // Closing a tab in the background leaves you where you were.
+  const was = app.route
+  if (guard) {
+    // A question is about what is on that tab, so it is shown first.
+    if (screenKey() !== key) navigate({ name: 'tool', tool })
+    if (!(await guard())) return
+  }
+  const i = app.openTools.indexOf(tool)
+  if (i < 0) return
+  if (screenKey(was) !== key) app.route = was
+  else if (screenKey() === key) {
+    const next = app.openTools[i + 1] ?? app.openTools[i - 1]
+    app.route = next ? { name: 'tool', tool: next } : { name: 'home' }
+  }
+  app.openTools.splice(i, 1)
+}
+
+/** Ctrl+Tab / Ctrl+Shift+Tab: the next or previous open tool, round the end. From Home or Settings, the first or last one. */
+export function cycleTool(step: 1 | -1): void {
+  const list = app.openTools
+  if (list.length === 0) return
+  const at = app.route.name === 'tool' ? list.indexOf(app.route.tool) : -1
+  const i = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length
+  navigate({ name: 'tool', tool: list[i]! })
+}
+
 /**
  * For a screen's code, called while it is created (it is on screen then):
  * a check that it still is. Tools stay mounted when hidden (D-053), so their

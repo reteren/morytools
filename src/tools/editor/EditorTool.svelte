@@ -24,7 +24,7 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { rustField, rustFieldIf } from '../../lib/rustField'
-  import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { onCloseTool, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
@@ -4294,6 +4294,8 @@
       })
       .catch(() => {})
     const off = onFiles((files) => void add(files))
+    // Closing the tab drops the picture (D-070): ask, as File › New does.
+    const offClose = onCloseTool(confirmDiscard)
     const ants = setInterval(() => {
       if (doc?.selection && onScreen()) {
         antsPhase = (antsPhase + 1) % 8
@@ -4302,6 +4304,7 @@
     }, 140)
     return () => {
       off()
+      offClose()
       clearInterval(ants)
       if (raf) cancelAnimationFrame(raf)
       if (gesture?.kind === 'retouch' && gesture.frame) cancelAnimationFrame(gesture.frame)

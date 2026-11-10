@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte'
+  import ToolTabs from '../lib/components/ToolTabs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
   import { rustField } from '../lib/rustField'
   import { t } from '../lib/i18n/index.svelte'
@@ -26,7 +27,7 @@
     class="plate"
     use:rustField={{
       seed: seedOf(`head-${tool}`),
-      targets: '.back, .display, .badge .led, .vent',
+      targets: '.back, .display, .badge .led, .tab, .vent',
       clean: '.badge .stamp',
       edges: [0.65, 0.95, 1, 0.95],
       edgeReach: 8,
@@ -51,6 +52,8 @@
     {#if status === 'preview'}
       <span class="badge"><span class="led on" aria-hidden="true"></span><span class="stamp">{t('badge.preview')}</span></span>
     {/if}
+    <!-- Every open tool is a tab (D-070). -->
+    <ToolTabs current={tool} />
     <span class="vent" aria-hidden="true"></span>
   </header>
   <div class="beam-h"></div>
@@ -70,6 +73,8 @@
   .page {
     display: grid;
     grid-template-rows: auto auto 1fr;
+    /* The window's width, not the tabs' (D-070): a long tab strip scrolls inside the header. */
+    grid-template-columns: minmax(0, 1fr);
     height: 100%;
   }
 

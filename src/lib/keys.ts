@@ -25,6 +25,9 @@ export type Action =
   | 'redo'
   | 'settings'
   | 'back'
+  | 'nextTab'
+  | 'prevTab'
+  | 'closeTab'
 
 /**
  * The key as printed on a US keyboard, lowercased. Letter shortcuts go by the
@@ -50,6 +53,10 @@ export function actionFor(e: KeyboardEvent): Action | null {
   if (ctrl && k === 'z') return 'undo'
   if (ctrl && k === 'y') return 'redo'
   if (ctrl && k === ',') return 'settings'
+  if (ctrl && e.key === 'Tab') return e.shiftKey ? 'prevTab' : 'nextTab'
+  if (ctrl && e.key === 'PageDown') return 'nextTab'
+  if (ctrl && e.key === 'PageUp') return 'prevTab'
+  if (ctrl && !e.shiftKey && !e.altKey && k === 'w') return 'closeTab'
   if (e.key === 'Escape') return 'back'
   return null
 }

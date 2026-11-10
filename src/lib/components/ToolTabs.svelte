@@ -1,0 +1,220 @@
+<!--
+  Tabs of the open tools (D-070), in the tool header between the title display
+  and the vent. Every tool opened since start is a small readout here: click
+  to switch, × or a middle click to close (the tool is unmounted and forgets
+  its work; the Editor asks first when its picture is not saved).
+  Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / PageUp switch, Ctrl+W closes
+  (App.svelte). Tabs keep the order they were opened in, so a tab never jumps
+  when another one is picked.
+-->
+<script lang="ts">
+  import Icon from './Icon.svelte'
+  import { t } from '../i18n/index.svelte'
+  import { app, closeTool, navigate } from '../stores/app.svelte'
+  import { TOOL_META } from '../tools/registry'
+  import type { ToolId } from '../types'
+
+  /** The tool whose header this strip is in: its tab is the lit one. */
+  let { current }: { current: ToolId } = $props()
+
+  let strip: HTMLDivElement | undefined = $state()
+
+  // The lit tab is always in view, also after Ctrl+Tab past the edge.
+  $effect(() => {
+    void app.openTools.length
+    if (app.route.name !== 'tool' || app.route.tool !== current) return
+    const tab = strip?.querySelector<HTMLElement>('.tab.on')
+    if (!strip || !tab) return
+    // By hand: scrollIntoView would also scroll the header and the page round it.
+    const left = tab.offsetLeft - strip.offsetLeft
+    const right = left + tab.offsetWidth
+    // 32 px: past the faded edge.
+    if (left - 32 < strip.scrollLeft) strip.scrollLeft = left - 32
+    else if (right + 32 > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right + 32 - strip.clientWidth
+  })
+
+  let moreLeft = $state(false)
+  let moreRight = $state(false)
+
+  function edges(): void {
+    if (!strip) return
+    moreLeft = strip.scrollLeft > 1
+    moreRight = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1
+  }
+
+  $effect(() => {
+    if (!strip) return
+    const ro = new ResizeObserver(edges)
+    ro.observe(strip)
+    return () => ro.disconnect()
+  })
+
+  $effect(() => {
+    void app.openTools.length
+    edges()
+  })
+
+  /** A mouse wheel scrolls a strip that does not fit sideways. */
+  function wheel(e: WheelEvent): void {
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return
+    strip.scrollLeft += e.deltaY || e.deltaX
+    e.preventDefault()
+  }
+
+  function auxClick(e: MouseEvent, id: ToolId): void {
+    if (e.button !== 1) return
+    e.preventDefault()
+    void closeTool(id)
+  }
+</script>
+
+<div
+  class="tabs"
+  class:more-left={moreLeft}
+  class:more-right={moreRight}
+  bind:this={strip}
+  role="tablist"
+  aria-label={t('tabs.label')}
+  onwheel={wheel}
+  onscroll={edges}
+>
+  {#each app.openTools as id (id)}
+    <div class="tab well" class:on={id === current} role="presentation" onauxclick={(e) => auxClick(e, id)}>
+      <button
+        class="pick"
+        role="tab"
+        aria-selected={id === current}
+        tabindex={id === current ? 0 : -1}
+        onmousedown={(e) => e.button === 1 && e.preventDefault()}
+        onclick={() => id !== current && navigate({ name: 'tool', tool: id })}
+      >
+        <span class="glyph"><Icon d={TOOL_META[id].icon} size={14} /></span>
+        <span class="name">{t(`tool.${id}.name`)}</span>
+      </button>
+      <button class="close" aria-label={t('tabs.close')} title={t('tabs.close')} onclick={() => void closeTool(id)}>
+        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+          <path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.5" />
+        </svg>
+      </button>
+    </div>
+  {/each}
+</div>
+
+<style>
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  /* Tabs that do not fit fade out at the edge they are hidden behind. */
+  .tabs.more-left {
+    mask-image: linear-gradient(to right, transparent, #000 32px);
+  }
+
+  .tabs.more-right {
+    mask-image: linear-gradient(to left, transparent, #000 32px);
+  }
+
+  .tabs.more-left.more-right {
+    mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* A small readout per tool, a sibling of the title display: dark while
+     the tool waits, lit like the display for the tool on screen. */
+  .tab {
+    display: flex;
+    align-items: center;
+    flex: none;
+    max-width: 200px;
+    height: 24px;
+    color: var(--lcd-faint);
+  }
+
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0 4px 0 7px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: default;
+  }
+
+  .glyph {
+    display: inline-grid;
+    flex: none;
+    opacity: 0.7;
+  }
+
+  .name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .tab:hover {
+    color: var(--lcd-dim);
+  }
+
+  .tab.on {
+    color: var(--lcd-text);
+  }
+
+  .tab.on .glyph {
+    color: var(--hazard);
+    opacity: 1;
+  }
+
+  .pick:focus-visible,
+  .close:focus-visible {
+    outline: 1px solid var(--lcd-text);
+    outline-offset: -2px;
+  }
+
+  .close {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-inline-end: 3px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    opacity: 0;
+    cursor: default;
+  }
+
+  /* The × shows on the lit tab and on the one under the pointer. */
+  .tab.on .close,
+  .tab:hover .close,
+  .close:focus-visible {
+    opacity: 0.75;
+  }
+
+  .close:hover {
+    color: var(--hazard);
+    opacity: 1;
+  }
+</style>

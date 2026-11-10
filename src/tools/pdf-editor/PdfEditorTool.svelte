@@ -1000,7 +1000,8 @@
       e.preventDefault()
       return
     }
-    if (pageMode && (e.key === 'PageDown' || e.key === 'PageUp')) {
+    // Ctrl+PageDown / PageUp switch tabs (D-070).
+    if (pageMode && !e.ctrlKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
       goPage(pageIndex + (e.key === 'PageDown' ? 1 : -1))
       e.preventDefault()
       return

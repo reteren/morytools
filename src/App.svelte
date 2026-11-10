@@ -13,7 +13,18 @@
   import { actionFor, isEditable } from './lib/keys'
   import { installRangeWheel } from './lib/rangeWheel'
   import { preloadTools } from './lib/tools/loaders'
-  import { app, applyAppearance, deliverPaths, navigate, openFilesDialog, openTool, screenKey, toast } from './lib/stores/app.svelte'
+  import {
+    app,
+    applyAppearance,
+    closeTool,
+    cycleTool,
+    deliverPaths,
+    navigate,
+    openFilesDialog,
+    openTool,
+    screenKey,
+    toast,
+  } from './lib/stores/app.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
   import ScrollSparks from './lib/components/ScrollSparks.svelte'
@@ -136,8 +147,18 @@
       void win.isFullscreen().then((on) => win.setFullscreen(!on))
       return
     }
+    // Tabs (D-070): from any screen and field, as in a browser.
+    const action = actionFor(e)
+    if (action === 'nextTab' || action === 'prevTab' || action === 'closeTab') {
+      e.preventDefault()
+      keyNav = true
+      if (action === 'closeTab') {
+        if (app.route.name === 'tool') void closeTool(app.route.tool)
+      } else cycleTool(action === 'nextTab' ? 1 : -1)
+      return
+    }
     if (isEditable(e.target)) return
-    switch (actionFor(e)) {
+    switch (action) {
       case 'open':
         void openFilesDialog()
         break

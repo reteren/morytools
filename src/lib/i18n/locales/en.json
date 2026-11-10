@@ -4,6 +4,8 @@
   "nav.home": "All tools",
   "nav.settings": "Settings",
   "nav.back": "Back",
+  "tabs.label": "Open tools",
+  "tabs.close": "Close tab (Ctrl+W, middle click)",
   "window.minimize": "Minimize",
   "window.maximize": "Maximize",
   "window.restore": "Restore",

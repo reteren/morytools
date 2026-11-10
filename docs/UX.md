@@ -76,6 +76,8 @@
 | Ctrl+S / Ctrl+Shift+S / Ctrl+Alt+S | save / save as / save all |
 | Ctrl+Z / Ctrl+Y | undo / redo |
 | Ctrl+, | настройки |
+| Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PageDown / PageUp | следующая / предыдущая вкладка тула (D-070) |
+| Ctrl+W, средняя кнопка мыши по вкладке | закрыть вкладку тула (D-070) |
 | Esc | отмена задачи → сброс → назад к сетке |
 | Enter | применить |
 | A, Ctrl+A | выделить всё (на холсте) |
