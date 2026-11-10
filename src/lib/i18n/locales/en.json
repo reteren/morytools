@@ -13,7 +13,6 @@
   "home.dropHint": "Drop files anywhere, paste with Ctrl+V or right-click files in Explorer",
   "home.pending": "{count} file(s) ready. Pick a tool",
   "home.pendingClear": "Clear",
-  "badge.preview": "Preview",
   "badge.planned": "Phase {phase}",
   "tool.compress.name": "Compress",
   "tool.compress.desc": "Make images, video and audio smaller without visible loss",

@@ -53,9 +53,8 @@
       <span class="serial">{serial}</span>
       <span class="lamp-row">
         <span class="led" class:on={highlighted || status === 'ready' || status === 'preview'} aria-hidden="true"></span>
-        {#if status === 'preview'}
-          <span class="badge">{t('badge.preview')}</span>
-        {:else if status === 'planned'}
+        <!-- No "Preview" stamp any more (2.7.16, author). -->
+        {#if status === 'planned'}
           <span class="badge">{t('badge.planned', { phase: info?.phase ?? '?' })}</span>
         {/if}
       </span>

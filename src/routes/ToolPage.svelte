@@ -9,14 +9,13 @@
   import { rustStyle, seedOf } from '../lib/rust'
   import { rustField } from '../lib/rustField'
   import { t } from '../lib/i18n/index.svelte'
-  import { navigate, toolInfo } from '../lib/stores/app.svelte'
+  import { navigate } from '../lib/stores/app.svelte'
   import { TOOL_META } from '../lib/tools/registry'
   import type { ToolId } from '../lib/types'
   import { toolComponent } from '../lib/tools/loaders'
   import Planned from './Planned.svelte'
 
   let { tool }: { tool: ToolId } = $props()
-  const status = $derived(toolInfo(tool)?.status ?? 'planned')
   // Loaded on first open (or already by the idle preload): src/lib/tools/loaders.ts.
   const ui = $derived(toolComponent(tool))
 </script>
@@ -27,8 +26,7 @@
     class="plate"
     use:rustField={{
       seed: seedOf(`head-${tool}`),
-      targets: '.back, .display, .badge .led, .tab, .vent',
-      clean: '.badge .stamp',
+      targets: '.back, .display, .tab, .vent',
       edges: [0.65, 0.95, 1, 0.95],
       edgeReach: 8,
       reach: 10,
@@ -49,9 +47,6 @@
       <span class="glyph"><Icon d={TOOL_META[tool].icon} size={16} /></span>
       <span class="title">{t(`tool.${tool}.name`)}</span>
     </span>
-    {#if status === 'preview'}
-      <span class="badge"><span class="led on" aria-hidden="true"></span><span class="stamp">{t('badge.preview')}</span></span>
-    {/if}
     <!-- Every open tool is a tab (D-070). -->
     <ToolTabs current={tool} />
     <span class="vent" aria-hidden="true"></span>
@@ -161,16 +156,6 @@
     .glyph {
       animation: none;
     }
-  }
-
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .badge .stamp {
-    font-size: var(--fs-2xs);
   }
 
   .vent {
