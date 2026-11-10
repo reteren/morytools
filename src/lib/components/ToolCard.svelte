@@ -27,8 +27,6 @@
   } = $props()
 
   const status = $derived(info?.status ?? 'planned')
-  /** Module number etched in the corner, like a part number. */
-  const serial = $derived(String(index + 1).padStart(2, '0'))
 </script>
 
 <!-- The slot carries the rust that gathers round the button (under all buttons). -->
@@ -50,7 +48,6 @@
   <span class="top">
     <span class="window well"><Icon d={TOOL_META[id].icon} size={24} /></span>
     <span class="meta">
-      <span class="serial">{serial}</span>
       <span class="lamp-row">
         <span class="led" class:on={highlighted || status === 'ready' || status === 'preview'} aria-hidden="true"></span>
         <!-- No "Preview" stamp any more (2.7.16, author). -->
@@ -200,13 +197,6 @@
     align-items: flex-end;
     gap: 6px;
     padding-right: 10px;
-  }
-
-  .serial {
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: var(--steel-1);
-    text-shadow: var(--stamp-shadow);
   }
 
   .lamp-row {
