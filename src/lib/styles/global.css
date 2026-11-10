@@ -893,8 +893,10 @@ details[open] > summary::before {
   box-shadow: inset 1px 1px 0 var(--steel-0), 0 0 6px color-mix(in srgb, var(--hot) 70%, transparent);
 }
 
+/* Holes only (grille.png is see-through round them, 2.9.0): the plate and its
+   rust show between them. `space`: whole holes only, never half a hole at the end. */
 .vent {
-  background: var(--tx-grille) 0 0 / 16px 16px;
+  background: var(--tx-grille) 0 0 / 16px 16px space no-repeat;
 }
 
 /* A lamp does not fade in, it flickers on. */

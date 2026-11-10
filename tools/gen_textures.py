@@ -1238,19 +1238,22 @@ def hazard() -> Image.Image:
 
 
 def grille() -> Image.Image:
-    image = Image.new("RGB", (8, 8), IRON[len(IRON) // 2])
+    """One punched hole. Only the hole and its lip are drawn: the plate round
+    it is transparent, so the iron and the rust under the grille (rustField)
+    run on between the holes (2.9.0, author: "a clean square of iron round
+    the holes, the rust breaks off"). The lip is shade and light laid over
+    whatever is below, not grey paint."""
+    image = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
     pixels = image.load()
     for y in range(8):
         for x in range(8):
             dx, dy = x - 3.5, y - 3.5
             distance = math.hypot(dx, dy)
             if distance < 2.05:
-                pixels[x, y] = SOOT[1] if y < 4 else SOOT[2]
+                pixels[x, y] = (*(SOOT[1] if y < 4 else SOOT[2]), 255)
             elif distance < 2.8:
-                if y >= 4:
-                    pixels[x, y] = IRON_LIGHT[3]
-                elif y <= 3:
-                    pixels[x, y] = IRON_DARK[1]
+                # Upper lip in the shadow of the hole, lower lip catching light.
+                pixels[x, y] = (0, 0, 0, 105) if y <= 3 else (255, 250, 240, 80)
     return image
 
 
