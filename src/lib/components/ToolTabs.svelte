@@ -4,9 +4,9 @@
   to switch, × or a middle click to close (the tool is unmounted and forgets
   its work; the Editor asks first when its picture is not saved).
   Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / PageUp switch, Ctrl+W closes
-  (App.svelte). Tabs keep their order when another one is picked; dragging a
-  tab moves it (app.tabOrder). The same strip stands on the home screen in
-  place of the old marquee (`big`, no lit tab).
+  (App.svelte). The tool on screen has no tab here: its name is on the
+  display. Tabs keep their order; dragging a tab moves it (app.tabOrder).
+  The same strip stands on the home screen in place of the old marquee (`big`).
 -->
 <script lang="ts">
   import { tick } from 'svelte'
@@ -17,24 +17,13 @@
   import { TOOL_META } from '../tools/registry'
   import type { ToolId } from '../types'
 
-  /** `current`: the tool whose header this strip is in, its tab is the lit one. `big`: the home screen's larger tabs. */
+  /** `current`: the tool whose header this strip is in, left out of the strip. `big`: the home screen's larger tabs. */
   let { current, big = false }: { current?: ToolId; big?: boolean } = $props()
 
   let strip: HTMLDivElement | undefined = $state()
 
-  // The lit tab is always in view, also after Ctrl+Tab past the edge.
-  $effect(() => {
-    void app.tabOrder.length
-    if (!current || app.route.name !== 'tool' || app.route.tool !== current) return
-    const tab = strip?.querySelector<HTMLElement>('.tab.on')
-    if (!strip || !tab) return
-    // By hand: scrollIntoView would also scroll the header and the page round it.
-    const left = tab.offsetLeft - strip.offsetLeft
-    const right = left + tab.offsetWidth
-    // 32 px: past the faded edge.
-    if (left - 32 < strip.scrollLeft) strip.scrollLeft = left - 32
-    else if (right + 32 > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right + 32 - strip.clientWidth
-  })
+  /** The tool on screen has no tab of its own: its name is already on the display (2.8.7, author). */
+  const shown = $derived(app.tabOrder.filter((id) => id !== current))
 
   let moreLeft = $state(false)
   let moreRight = $state(false)
@@ -96,13 +85,16 @@
     // Where the tab's left edge should be, kept inside the strip.
     const want = Math.max(box.left, Math.min(e.clientX - d.grab, box.right - d.el.offsetWidth))
     const centre = want + d.el.offsetWidth / 2
-    let to = 0
+    let before: ToolId | null = null
     for (const other of strip.querySelectorAll<HTMLElement>('.tab')) {
       if (other === d.el) continue
       const r = other.getBoundingClientRect()
-      if (r.left + r.width / 2 < centre) to++
+      if (r.left + r.width / 2 >= centre) {
+        before = other.dataset.tool as ToolId
+        break
+      }
     }
-    moveTab(d.id, to)
+    moveTab(d.id, before)
     await tick()
     if (drag !== d) return
     // Its slot now, without the shift it is drawn with.
@@ -124,7 +116,7 @@
 
   function pick(id: ToolId): void {
     if (swallowClick) return
-    if (id !== current) navigate({ name: 'tool', tool: id })
+    navigate({ name: 'tool', tool: id })
   }
 
   function auxClick(e: MouseEvent, id: ToolId): void {
@@ -146,10 +138,10 @@
   onwheel={wheel}
   onscroll={edges}
 >
-  {#each app.tabOrder as id (id)}
+  {#each shown as id (id)}
     <div
       class="tab well"
-      class:on={id === current}
+      data-tool={id}
       class:lifted={id === dragId}
       style:transform={id === dragId ? `translateX(${dragX}px)` : null}
       role="presentation"
@@ -160,8 +152,7 @@
       <button
         class="pick"
         role="tab"
-        aria-selected={id === current}
-        tabindex={id === current ? 0 : -1}
+        aria-selected="false"
         onmousedown={(e) => e.button === 1 && e.preventDefault()}
         onclick={() => pick(id)}
       >
@@ -276,15 +267,6 @@
     color: var(--lcd-dim);
   }
 
-  .tab.on {
-    color: var(--lcd-text);
-  }
-
-  .tab.on .glyph {
-    color: var(--hazard);
-    opacity: 1;
-  }
-
   .pick:focus-visible,
   .close:focus-visible {
     outline: 1px solid var(--lcd-text);
@@ -306,8 +288,7 @@
     cursor: default;
   }
 
-  /* The × shows on the lit tab and on the one under the pointer. */
-  .tab.on .close,
+  /* The × shows on the tab under the pointer. */
   .tab:hover .close,
   .close:focus-visible {
     opacity: 0.75;

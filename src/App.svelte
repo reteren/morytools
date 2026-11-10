@@ -210,9 +210,10 @@
          is up (D-053): coming back finds it as it was. A hidden slot is
          display: none, so the plate-drop plays again when it shows. -->
     {#each app.openTools as id (id)}
+      <!-- Tab to tab: the tool is just there, no plate drop (2.8.7, author: "remove the shake"). -->
       <div
         class="swap tool-slot"
-        class:instant={keyNav}
+        class:instant={keyNav || app.from.name === 'tool'}
         hidden={!(app.route.name === 'tool' && app.route.tool === id)}
         inert={!(app.route.name === 'tool' && app.route.tool === id)}
       >

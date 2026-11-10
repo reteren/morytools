@@ -12,6 +12,8 @@ export type Route = { name: 'home' } | { name: 'tool'; tool: ToolId } | { name: 
 
 export const app = $state({
   route: { name: 'home' } as Route,
+  /** The screen before this one: tab to tab switches without the plate drop (App.svelte). */
+  from: { name: 'home' } as Route,
   tools: [] as ToolInfo[],
   settings: null as Settings | null,
   /** Files dropped on the home screen, waiting for a tool to be picked. */
@@ -47,6 +49,11 @@ export function navigate(route: Route): void {
     app.openTools.push(route.tool)
     app.tabOrder.push(route.tool)
   }
+  go(route)
+}
+
+function go(route: Route): void {
+  app.from = app.route
   app.route = route
 }
 
@@ -69,12 +76,15 @@ export function onCloseTool(guard: CloseGuard): () => void {
   }
 }
 
-/** Drag a tab to another place in the strip (D-070). */
-export function moveTab(tool: ToolId, to: number): void {
+/** Drag a tab to another place in the strip (D-070): in front of `before`, or last when null. */
+export function moveTab(tool: ToolId, before: ToolId | null): void {
   const from = app.tabOrder.indexOf(tool)
-  if (from < 0 || from === to) return
-  app.tabOrder.splice(from, 1)
-  app.tabOrder.splice(to, 0, tool)
+  if (from < 0 || before === tool) return
+  const order = app.tabOrder.filter((id) => id !== tool)
+  const to = before === null ? order.length : order.indexOf(before)
+  if (to < 0) return
+  order.splice(to, 0, tool)
+  if (order.some((id, i) => id !== app.tabOrder[i])) app.tabOrder = order
 }
 
 /** Closes a tool's tab. The tab on screen hands over to its right neighbour, then the left one, then Home. */
@@ -90,10 +100,10 @@ export async function closeTool(tool: ToolId): Promise<void> {
   }
   const i = app.tabOrder.indexOf(tool)
   if (i < 0) return
-  if (screenKey(was) !== key) app.route = was
+  if (screenKey(was) !== key) go(was)
   else if (screenKey() === key) {
     const next = app.tabOrder[i + 1] ?? app.tabOrder[i - 1]
-    app.route = next ? { name: 'tool', tool: next } : { name: 'home' }
+    go(next ? { name: 'tool', tool: next } : { name: 'home' })
   }
   app.tabOrder.splice(i, 1)
   app.openTools.splice(app.openTools.indexOf(tool), 1)
