@@ -43,14 +43,18 @@ function apply(doc: EditorDoc, s: DocState): void {
   doc.changed()
 }
 
-/** Runs `mutate` (which may replace layers, the size, the selection) as one undo step. */
-export function docEdit(doc: EditorDoc, history: History, mutate: () => void): void {
+/**
+ * Runs `mutate` (which may replace layers, the size, the selection) as one undo step.
+ * Same `key` in a row: still one step (a shape edited after it was drawn).
+ */
+export function docEdit(doc: EditorDoc, history: History, mutate: () => void, key?: string): void {
   const before = capture(doc)
   mutate()
   doc.reconcilePicked()
   const after = capture(doc)
   let first = true
   history.execute({
+    key,
     do: () => {
       if (first) {
         first = false
@@ -188,8 +192,11 @@ export function uniqueName(doc: EditorDoc, base: string): string {
   }
 }
 
-/** `deselect`: the selection goes in the same undo step (a paste, as in Photoshop). */
-export function addLayer(doc: EditorDoc, history: History, layer: Layer, at?: number, deselect = false): void {
+/**
+ * `selection`, in the same undo step: null drops it (a paste, as in Photoshop),
+ * a mask replaces it (a new shape), undefined keeps it.
+ */
+export function addLayer(doc: EditorDoc, history: History, layer: Layer, at?: number, selection?: Mask | null, key?: string): void {
   docEdit(doc, history, () => {
     const active = doc.layer
     const siblings = active ? doc.siblings(active) : doc.layers
@@ -197,8 +204,8 @@ export function addLayer(doc: EditorDoc, history: History, layer: Layer, at?: nu
     siblings.splice(Math.max(0, Math.min(siblings.length, i)), 0, layer)
     doc.activeId = layer.id
     doc.picked = [layer.id]
-    if (deselect) doc.selection = null
-  })
+    if (selection !== undefined) doc.selection = selection
+  }, key)
 }
 
 /** Groups the picked top-level layers, preserving their stack order. */

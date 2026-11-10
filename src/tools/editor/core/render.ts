@@ -105,9 +105,15 @@ export class Renderer {
    * the last picture is gone (then the caller composites itself).
    */
   pixel(doc: EditorDoc, x: number, y: number): Uint8ClampedArray | null {
+    const c = this.picture(doc)
+    return c ? ctx2d(c).getImageData(x, y, 1, 1).data : null
+  }
+
+  /** The whole picture as last shown, while it stays cached (the Crop tool stretches it). */
+  picture(doc: EditorDoc): HTMLCanvasElement | null {
     const c = this.shown
     if (!c || c.width !== doc.width || c.height !== doc.height || !this.cache.store.holds(c)) return null
-    return ctx2d(c).getImageData(x, y, 1, 1).data
+    return c
   }
 
   /** Pixel grid when zoomed in far enough to place single pixels. */

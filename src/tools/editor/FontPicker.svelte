@@ -8,6 +8,7 @@
   import { tick } from 'svelte'
 
   import { t } from '../../lib/i18n/index.svelte'
+  import { rustField } from '../../lib/rustField'
 
   let {
     value,
@@ -79,7 +80,16 @@
     <span class="value">{value}</span>
   </button>
   {#if open}
-    <div bind:this={pop} class:fixed={floating} class="iron-frame ctx-menu pop" style:left={floating ? `${popLeft}px` : undefined} style:top={floating ? `${popTop}px` : undefined}>
+    <!-- A little rust on the frame round the search and the list (2.7.13,
+         author: "there is none at all"); the list itself stays clean. -->
+    <div
+      bind:this={pop}
+      class:fixed={floating}
+      class="iron-frame ctx-menu pop"
+      style:left={floating ? `${popLeft}px` : undefined}
+      style:top={floating ? `${popTop}px` : undefined}
+      use:rustField={{ seed: 5411, targets: '.search, .list', edges: [1, 0.9, 1, 0.9], edgeReach: 6, reach: 5, halo: 0.85, stains: 0.5, soft: 0.7, blend: true, smooth: 2 }}
+    >
       <input
         bind:this={search}
         class="field search"
@@ -131,8 +141,9 @@
     left: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     width: 260px;
+    padding: 7px;
   }
 
   .pop.fixed {

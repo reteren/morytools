@@ -9,7 +9,7 @@
   to Rust (editor_put_png, D-057) and goes through the usual save flow.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 
   import ColorField from '../../lib/components/ColorField.svelte'
@@ -33,6 +33,7 @@
   import { FILTERS, buildFilter, rememberValues, startValues, type FilterDef } from './core/filters'
   import {
     combine,
+    createMask,
     ellipseMask,
     featherMask,
     growMask,
@@ -263,8 +264,13 @@
   /** Steps inside one free transform: Ctrl+Z / Ctrl+Y walk them before it is applied. */
   let xformUndo: TransformState[] = []
   let xformRedo: TransformState[] = []
-  /** Crop tool: the frame waiting for Enter. */
+  /** Crop tool: the frame waiting for Enter (the whole picture when the tool is taken). */
   let cropRect = $state<Rect | null>(null)
+  /** Ctrl was held on the last drag of a frame edge: the picture is stretched into the frame, not cut. */
+  let cropStretch = $state(false)
+  /** Resize cursor over a frame edge or corner. */
+  let cropCursor = $state<string | null>(null)
+  type CropEdges = { l: boolean; r: boolean; t: boolean; b: boolean }
   let selMode = $state<CombineMode>('replace')
   let selAntialias = $state(true)
   let wandTolerance = $state(32)
@@ -478,6 +484,7 @@
     | { kind: 'stroke'; id: number; stroke: Stroke; scratch: HTMLCanvasElement }
     | { kind: 'rect'; id: number; tool: 'marquee' | 'ellipse' | 'shape' | 'gradient' | 'crop'; x0: number; y0: number; x1: number; y1: number; mode: CombineMode }
     | { kind: 'lasso'; id: number; points: { x: number; y: number }[]; mode: CombineMode }
+    | { kind: 'cropEdit'; id: number; edges: CropEdges; from: { x: number; y: number }; start: Rect }
     | {
         kind: 'move'
         id: number
@@ -735,7 +742,7 @@
   }
 
   function selectionOutline(): Float32Array[] {
-    const m = doc?.selection ?? null
+    const m = selPreview ?? doc?.selection ?? null
     if (!m) return []
     if (outlineFor !== m) {
       outline = maskOutline(m)
@@ -943,14 +950,43 @@
       const w = cr.width * view.zoom
       const h = cr.height * view.zoom
       ctx.save()
+      if (cropStretch) {
+        // Ctrl: the picture is stretched into the frame instead of cut.
+        const pic = renderer.picture(doc)
+        ctx.fillStyle = token('--well-0', '#1b1b1b')
+        ctx.fillRect(sx(0), sy(0), doc.width * view.zoom, doc.height * view.zoom)
+        if (pic) {
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
+          ctx.drawImage(pic, x0, y0, w, h)
+        }
+      }
       ctx.fillStyle = 'rgba(0,0,0,0.55)'
       ctx.beginPath()
       ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height)
       ctx.rect(x0, y0, w, h)
       ctx.fill('evenodd')
       ctx.setLineDash([])
+      // A heavier frame than a selection's: it is the picture's edge to be (author, 2.7.13).
+      const fx = Math.round(x0)
+      const fy = Math.round(y0)
+      const fw = Math.round(w)
+      const fh = Math.round(h)
+      ctx.lineWidth = 4
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)'
+      ctx.strokeRect(fx, fy, fw, fh)
+      ctx.lineWidth = 2
       ctx.strokeStyle = '#fff'
-      ctx.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(w), Math.round(h))
+      ctx.strokeRect(fx, fy, fw, fh)
+      ctx.lineWidth = 1
+      ctx.fillStyle = '#fff'
+      ctx.strokeStyle = '#000'
+      for (const hx of [fx, fx + Math.round(fw / 2), fx + fw])
+        for (const hy of [fy, fy + Math.round(fh / 2), fy + fh]) {
+          if (hx !== fx && hx !== fx + fw && hy !== fy && hy !== fy + fh) continue
+          ctx.fillRect(hx - 5, hy - 5, 10, 10)
+          ctx.strokeRect(hx - 4.5, hy - 4.5, 9, 9)
+        }
       // Rule of thirds, as Photoshop draws it.
       ctx.strokeStyle = 'rgba(255,255,255,0.35)'
       ctx.beginPath()
@@ -1112,7 +1148,7 @@
           // A pasted or dropped picture drops the selection (author, 2026-11-05).
           commitPending()
           history.label = t('editor.history.addPicture')
-          ops.addLayer(doc, history, l, undefined, true)
+          ops.addLayer(doc, history, l, undefined, null)
           stepDone()
         }
       } catch (e) {
@@ -1801,6 +1837,31 @@
     select(combine(mode === 'replace' ? null : doc.selection, shape, mode))
   }
 
+  /** Grow / Shrink as the dialog's slider stands, shown before Apply. */
+  let selPreview = $state.raw<Mask | null>(null)
+  let selPreviewFrame = 0
+
+  // Grow and Shrink are sliders and the outline follows them live (author, 2.7.13).
+  $effect(() => {
+    const kind = dialog
+    const amount = dlgAmount
+    cancelAnimationFrame(selPreviewFrame)
+    if (kind !== 'grow' && kind !== 'shrink') {
+      if (untrack(() => selPreview)) {
+        selPreview = null
+        requestRender()
+      }
+      return
+    }
+    selPreviewFrame = requestAnimationFrame(() => {
+      const m = doc?.selection
+      if (!m || dialog !== kind) return
+      const px = Math.round(amount)
+      selPreview = px > 0 ? (kind === 'grow' ? growMask(m, px) : shrinkMask(m, px)) : null
+      requestRender()
+    })
+  })
+
   function modifySelection(kind: 'feather' | 'grow' | 'shrink', amount: number): void {
     history.label = stepName(t(`editor.menu.${kind}`))
     dialog = null
@@ -1809,14 +1870,100 @@
     select(kind === 'feather' ? featherMask(m, amount) : kind === 'grow' ? growMask(m, Math.round(amount)) : shrinkMask(m, Math.round(amount)))
   }
 
+  function wholeRect(): Rect | null {
+    return doc ? { x: 0, y: 0, width: doc.width, height: doc.height } : null
+  }
+
+  function isWhole(r: Rect | null): boolean {
+    return !!doc && !!r && r.x === 0 && r.y === 0 && r.width === doc.width && r.height === doc.height
+  }
+
+  // The Crop tool starts on a frame round the whole picture, and comes back to
+  // one after a crop or an undo changes the size (author, 2.7.13).
+  $effect(() => {
+    if (tool !== 'crop' || !doc) return
+    void [doc.width, doc.height]
+    untrack(() => {
+      cropRect = wholeRect()
+      cropStretch = false
+      requestRender()
+    })
+  })
+
+  /** Which frame edges are under the pointer (8 screen px either side). */
+  function cropHit(p: { x: number; y: number }): CropEdges | null {
+    const r = cropRect
+    if (!r) return null
+    const tol = 8 / view.zoom
+    if (p.x < r.x - tol || p.x > r.x + r.width + tol || p.y < r.y - tol || p.y > r.y + r.height + tol) return null
+    const e: CropEdges = { l: Math.abs(p.x - r.x) < tol, r: Math.abs(p.x - r.x - r.width) < tol, t: Math.abs(p.y - r.y) < tol, b: Math.abs(p.y - r.y - r.height) < tol }
+    if (e.l && e.r) e.r = false
+    if (e.t && e.b) e.b = false
+    return e.l || e.r || e.t || e.b ? e : null
+  }
+
+  function cropCursorFor(e: CropEdges | null): string | null {
+    if (!e) return null
+    if ((e.l && e.t) || (e.r && e.b)) return 'nwse-resize'
+    if ((e.r && e.t) || (e.l && e.b)) return 'nesw-resize'
+    return e.l || e.r ? 'ew-resize' : 'ns-resize'
+  }
+
+  /** Crops to the frame, or with Ctrl held on the last drag stretches the picture to its size. */
   function applyCrop(): void {
     history.label = t('editor.tool.crop')
     const r = cropRect
-    cropRect = null
+    const stretch = cropStretch
+    cropStretch = false
     if (!doc || !r) return
-    ops.resizeCanvas(doc, history, r.width, r.height, -r.x, -r.y)
+    if (stretch ? r.width === doc.width && r.height === doc.height : isWhole(r)) {
+      cropRect = wholeRect()
+      requestRender()
+      return
+    }
+    cropRect = null
+    if (stretch) ops.resizeImage(doc, history, r.width, r.height, true)
+    else ops.resizeCanvas(doc, history, r.width, r.height, -r.x, -r.y)
     stepDone()
     fit()
+  }
+
+  function resetCrop(): void {
+    cropRect = wholeRect()
+    cropStretch = false
+    requestRender()
+  }
+
+  // Image > Remove semi-transparent pixels (author, 2.7.13): every pixel that
+  // is neither empty nor solid goes, inside the selection if there is one.
+  function removeSemiTransparent(): void {
+    const l = paintable()
+    if (!doc || !l) return
+    const sel = doc.selection
+    ops.pixelEdit(doc, history, l, () => {
+      const img = l.ctx.getImageData(0, 0, l.width, l.height)
+      const d = img.data
+      let changed = false
+      for (let y = 0, p = 0; y < l.height; y++) {
+        const dy = y + l.y
+        for (let x = 0; x < l.width; x++, p += 4) {
+          const a = d[p + 3]!
+          if (a === 0 || a === 255) continue
+          let k = 1
+          if (sel) {
+            const dx = x + l.x
+            k = dx < 0 || dy < 0 || dx >= sel.width || dy >= sel.height ? 0 : sel.data[dy * sel.width + dx]! / 255
+            if (k <= 0) continue
+          }
+          const na = Math.round(a * (1 - k))
+          if (na === 0) d[p] = d[p + 1] = d[p + 2] = 0
+          d[p + 3] = na
+          changed = true
+        }
+      }
+      if (changed) l.ctx.putImageData(img, 0, 0)
+    })
+    stepDone()
   }
 
   function cropToSelection(): void {
@@ -2844,9 +2991,16 @@
       case 'ellipse':
       case 'shape':
       case 'gradient':
-      case 'crop':
+      case 'crop': {
+        const edges = tool === 'crop' ? cropHit(p) : null
+        if (edges && cropRect) {
+          gesture = { kind: 'cropEdit', id, edges, from: p, start: { ...cropRect } }
+          cropStretch = e.ctrlKey
+          return
+        }
         gesture = { kind: 'rect', id, tool, x0: p.x, y0: p.y, x1: p.x, y1: p.y, mode: modeFrom(e) }
         return
+      }
       case 'lasso':
         gesture = { kind: 'lasso', id, points: [p], mode: modeFrom(e) }
         return
@@ -2999,6 +3153,7 @@
     if (magnetic && tool === 'magnetic' && !g) {
       magnetic = { ...magnetic, path: magnetic.lasso.move(p.x, p.y) }
     }
+    if (tool === 'crop' && !g) cropCursor = cropCursorFor(cropHit(p))
     if (!g || g.id !== e.pointerId) {
       requestRender()
       return
@@ -3038,6 +3193,22 @@
       case 'lasso':
         g.points.push(p)
         break
+      case 'cropEdit': {
+        const r = g.start
+        let x0 = r.x
+        let y0 = r.y
+        let x1 = r.x + r.width
+        let y1 = r.y + r.height
+        const dx = p.x - g.from.x
+        const dy = p.y - g.from.y
+        if (g.edges.l) x0 = Math.round(x0 + dx)
+        if (g.edges.r) x1 = Math.round(x1 + dx)
+        if (g.edges.t) y0 = Math.round(y0 + dy)
+        if (g.edges.b) y1 = Math.round(y1 + dy)
+        cropRect = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.max(1, Math.abs(x1 - x0)), height: Math.max(1, Math.abs(y1 - y0)) }
+        cropStretch = e.ctrlKey
+        break
+      }
       case 'move': {
         let dx = Math.round(p.x - g.x0)
         let dy = Math.round(p.y - g.y0)
@@ -3115,6 +3286,9 @@
     return Math.max(retouch.frequency, retouch.size / 25)
   }
 
+  /** Blur and Sharpen work at a fixed hardness, no slider (author, 2.7.13). */
+  const FIXED_HARDNESS = 0.4
+
   function retouchDab(g: Extract<Gesture, { kind: 'retouch' }>, x: number, y: number): Rect | null {
     const sel = doc?.selection ?? null
     const { size, hardness, strength } = retouch
@@ -3130,9 +3304,9 @@
       case 'bloat':
         return liquifyDab(g.img, x, y, liquify.size, liquify.strength, 'bloat', liquify.bloatInverse, sel)
       case 'blurBrush':
-        return blurDab(g.img, x, y, size, hardness, strength, sel)
+        return blurDab(g.img, x, y, size, FIXED_HARDNESS, strength, sel)
       case 'sharpen':
-        return sharpenDab(g.img, x, y, size, hardness, strength, sel)
+        return sharpenDab(g.img, x, y, size, FIXED_HARDNESS, strength, sel)
       case 'clone':
         return g.source && cloneOffset ? cloneDab(g.img, g.source, x, y, cloneOffset.x, cloneOffset.y, size, hardness, strength, sel) : null
       case 'dodge':
@@ -3382,7 +3556,8 @@
     const r: Rect = { x: Math.min(g.x0, g.x1), y: Math.min(g.y0, g.y1), width: Math.abs(g.x1 - g.x0), height: Math.abs(g.y1 - g.y0) }
     const tiny = r.width * view.zoom < 3 && r.height * view.zoom < 3
     if (g.tool === 'crop') {
-      cropRect = tiny ? null : { x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) }
+      cropRect = tiny ? wholeRect() : { x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) }
+      cropStretch = false
       return
     }
     if (g.tool === 'marquee' || g.tool === 'ellipse') {
@@ -3412,20 +3587,40 @@
       stepDone()
       return
     }
-    // A shape goes onto a new layer of its own.
+    // A shape goes onto a new layer of its own and becomes the selection; until
+    // the next click elsewhere its colour, kind, fill and stroke still change it
+    // (author, 2.7.13).
+    const spec: ShapeSpec = { x0: g.x0, y0: g.y0, x1: g.x1, y1: g.y1 }
+    const l = new Layer(ops.uniqueName(doc, t(`editor.shape.${shapeKind}`)), 1, 1, Math.floor(r.x), Math.floor(r.y))
+    drawShape(l, spec)
+    const key = `shape:${l.id}`
+    ops.addLayer(doc, history, l, undefined, shapeMask(l), key)
+    liveShape = { layer: l, spec, key, pos: history.position }
+    stepDone()
+  }
+
+  type ShapeSpec = { x0: number; y0: number; x1: number; y1: number }
+  /** The shape just drawn, still open to the colour and the shape options. */
+  let liveShape: { layer: Layer; spec: ShapeSpec; key: string; pos: number } | null = null
+
+  /** Draws the shape (as the options stand now) on its layer, replacing what was there. */
+  function drawShape(l: Layer, s: ShapeSpec): void {
+    const r = { x: Math.min(s.x0, s.x1), y: Math.min(s.y0, s.y1), width: Math.abs(s.x1 - s.x0), height: Math.abs(s.y1 - s.y0) }
     const pad = Math.ceil(shapeStroke) + 2
-    const box = { x: Math.floor(r.x) - pad, y: Math.floor(r.y) - pad, width: Math.ceil(r.width) + pad * 2, height: Math.ceil(r.height) + pad * 2 }
-    const l = new Layer(ops.uniqueName(doc, t(`editor.shape.${shapeKind}`)), box.width, box.height, box.x, box.y)
+    l.cover({ x: Math.floor(r.x) - pad, y: Math.floor(r.y) - pad, width: Math.ceil(r.width) + pad * 2, height: Math.ceil(r.height) + pad * 2 })
     const c = l.ctx
-    c.translate(-box.x, -box.y)
+    c.save()
+    c.setTransform(1, 0, 0, 1, 0, 0)
+    c.clearRect(0, 0, l.width, l.height)
+    c.translate(-l.x, -l.y)
     c.fillStyle = css(primary)
     c.strokeStyle = css(primary)
     c.lineWidth = shapeStroke
     c.lineCap = 'round'
     c.beginPath()
     if (shapeKind === 'line') {
-      c.moveTo(g.x0, g.y0)
-      c.lineTo(g.x1, g.y1)
+      c.moveTo(s.x0, s.y0)
+      c.lineTo(s.x1, s.y1)
       c.stroke()
     } else {
       if (shapeKind === 'rect') c.rect(r.x, r.y, r.width, r.height)
@@ -3435,9 +3630,49 @@
       if (shapeFill) c.fill()
       else c.stroke()
     }
-    c.setTransform(1, 0, 0, 1, 0, 0)
-    ops.addLayer(doc, history, l)
+    c.restore()
+    l.touch()
+  }
+
+  /** The shape's pixels as a selection over the document. */
+  function shapeMask(l: Layer): Mask | null {
+    const W = doc!.width
+    const H = doc!.height
+    const m = createMask(W, H)
+    const x0 = Math.max(0, l.x)
+    const y0 = Math.max(0, l.y)
+    const x1 = Math.min(W, l.x + l.width)
+    const y1 = Math.min(H, l.y + l.height)
+    if (x1 <= x0 || y1 <= y0) return null
+    const w = x1 - x0
+    const d = l.ctx.getImageData(x0 - l.x, y0 - l.y, w, y1 - y0).data
+    for (let y = y0; y < y1; y++) for (let x = 0, p = (y - y0) * w * 4 + 3, i = y * W + x0; x < w; x++, p += 4, i++) m.data[i] = d[p]!
+    return isEmpty(m) ? null : m
+  }
+
+  // The shape just drawn follows the colour and the shape options; the change
+  // joins its undo step (same history key).
+  $effect(() => {
+    void [primary[0], primary[1], primary[2], shapeKind, shapeFill, shapeStroke]
+    untrack(editLiveShape)
+  })
+
+  function editLiveShape(): void {
+    const s = liveShape
+    if (!s || !doc) return
+    if (tool !== 'shape' || history.position !== s.pos || history.canRedo || !doc.walk().includes(s.layer)) {
+      liveShape = null
+      return
+    }
+    drawShape(s.layer, s.spec)
+    const l = s.layer
+    ops.docEdit(doc, history, () => (doc!.selection = shapeMask(l)), s.key)
     stepDone()
+  }
+
+  /** A press anywhere but the shape options and the colours closes the shape. */
+  function closeLiveShape(target: EventTarget | null): void {
+    if (liveShape && !(target instanceof Element && target.closest('.options, .color, .swatches'))) liveShape = null
   }
 
   /** Corners of a triangle (apex up) or a flat-sided hexagon inside the box. */
@@ -3800,6 +4035,7 @@
     if (next !== 'quickSelect') quick = null
     else if (tool !== 'quickSelect') warmQuickSelect()
     if (cropRect && next !== 'crop') cropRect = null
+    cropCursor = null
     tool = next
     requestRender()
   }
@@ -3815,6 +4051,8 @@
   function onKey(e: KeyboardEvent): void {
     // Every key starts a new user action: steps it makes get its name or none.
     history.label = keyStepName(e)
+    // X and D change the colour, typing goes into the shape options: the shape stays open.
+    if (liveShape && !isEditable(e.target) && !['x', 'd', 'shift', 'control', 'alt'].includes(e.key.toLowerCase())) liveShape = null
     if (!onScreen() || e.defaultPrevented) return
     // Alt alone is taken: a bare Alt press and release left unhandled puts the
     // window into Windows menu mode, which swallows the wheel until the mouse
@@ -3848,9 +4086,9 @@
     }
     const k = shortcutKey(e)
     const ctrl = e.ctrlKey || e.metaKey
-    if (cropRect && (e.key === 'Escape' || e.key === 'Enter') && !isEditable(e.target)) {
+    if (cropRect && (e.key === 'Enter' || (e.key === 'Escape' && (cropStretch || !isWhole(cropRect)))) && !isEditable(e.target)) {
       if (e.key === 'Enter') applyCrop()
-      else cropRect = null
+      else resetCrop()
       e.preventDefault()
       e.stopPropagation()
       requestRender()
@@ -4087,6 +4325,7 @@
         { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
         { sep: true, label: t('editor.menu.deleteColor'), run: startDeleteColor, disabled: !doc },
         { label: t('editor.menu.replaceColor'), run: startReplaceColor, disabled: !doc },
+        { label: t('editor.menu.removeSemiTransparent'), run: removeSemiTransparent, disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
@@ -4159,7 +4398,7 @@
   const textFace = $derived(textEdit ? fontSpec(fontPreview ?? textEdit.font, textEdit.size * view.zoom) : '')
 </script>
 
-<svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onpointerdowncapture={() => (history.label = null)} onpointerdown={(e) => {
+<svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onblur={() => (liveShape = null)} onpointerdowncapture={(e) => ((history.label = null), closeLiveShape(e.target))} onpointerdown={(e) => {
   const target = e.target as HTMLElement
   if (menu && !target.closest('.menubar')) menu = null
   // A press anywhere but the text box, its tool options or the canvas (which handles it) places the text.
@@ -4196,7 +4435,7 @@
     class="top plate beam-b"
     use:rustField={{
       seed: 5101,
-      targets: '.menubar, .options .btn, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
+      targets: '.menubar, .options .btn, .options .led-key, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
       clean: '.options .label, .options .hint, .options .muted, .options .check',
       edges: [0.6, 0.85, 1, 0.9],
       edgeReach: 9,
@@ -4236,9 +4475,11 @@
       {#if tool === 'crop'}
         <span class="muted hint">{t('editor.cropHint')}</span>
         {#if cropRect}
-          <span class="muted">{cropRect.width} × {cropRect.height}</span>
-          <button class="btn" onclick={() => ((cropRect = null), requestRender())}>{t('action.cancel')}</button>
-          <button class="btn primary" onclick={applyCrop}>{t('editor.crop')}</button>
+          <span class="muted">{cropRect.width} × {cropRect.height}{cropStretch ? ` · ${t('editor.cropStretch')}` : ''}</span>
+          {#if cropStretch || !isWhole(cropRect)}
+            <button class="btn" onclick={resetCrop}>{t('action.cancel')}</button>
+            <button class="btn primary" onclick={applyCrop}>{t('editor.crop')}</button>
+          {/if}
         {/if}
       {:else if xform}
         <span class="muted hint">{t('editor.transformHint')}</span>
@@ -4266,7 +4507,9 @@
           {/if}
         {/if}
         {@render range(t('editor.opt.size'), retouch.size, 1, 1000, 1, (v) => (retouch.size = v), 'px')}
-        {@render range(t('editor.opt.hardness'), Math.round(retouch.hardness * 100), 0, 100, 1, (v) => (retouch.hardness = v / 100), '%')}
+        {#if tool !== 'blurBrush' && tool !== 'sharpen'}
+          {@render range(t('editor.opt.hardness'), Math.round(retouch.hardness * 100), 0, 100, 1, (v) => (retouch.hardness = v / 100), '%')}
+        {/if}
         {@render range(t('editor.opt.strength'), Math.round(retouch.strength * 100), 1, 100, 1, (v) => (retouch.strength = v / 100), '%')}
         {#if tool === 'smudge'}
           {@render range(t('editor.opt.frequency'), retouch.frequency, 1, 100, 1, (v) => (retouch.frequency = v), 'px')}
@@ -4325,7 +4568,7 @@
       {:else if tool === 'shape'}
         <div class="segments" role="group" aria-label={t('editor.opt.shape')}>
           {#each ['rect', 'triangle', 'ellipse', 'line', 'hexagon'] as const as s (s)}
-            <button class="btn" aria-pressed={shapeKind === s} onclick={() => (shapeKind = s)}>{t(`editor.shape.${s}`)}</button>
+            <button class="led-key wide menu-btn" aria-pressed={shapeKind === s} onclick={() => (shapeKind = s)}>{t(`editor.shape.${s}`)}</button>
           {/each}
         </div>
         {#if shapeKind !== 'line'}{@render check(t('editor.opt.fill'), shapeFill, (v) => (shapeFill = v))}{/if}
@@ -4411,7 +4654,7 @@
       class:zoom-out={tool === 'zoom' && alt}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
-      style:cursor={picking ? PICK_CURSOR : null}
+      style:cursor={picking ? PICK_CURSOR : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}
@@ -4570,7 +4813,7 @@
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'grow' || dialog === 'shrink'}
       class:picker={dialog === 'deleteColor' || dialog === 'replaceColor'}
       role="presentation"
       onpointerdown={(e) =>
@@ -4614,7 +4857,14 @@
             <p class="muted small">{t('editor.canvasSizeHint')}</p>
           {/if}
           <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={dialog === 'imageSize' ? imageSize : canvasSize}>{t('editor.apply')}</button></div>
-        {:else if dialog === 'feather' || dialog === 'grow' || dialog === 'shrink'}
+        {:else if dialog === 'grow' || dialog === 'shrink'}
+          {@const kind = dialog}
+          <h3 class="stamp">{t(`editor.menu.${kind}`)}</h3>
+          <div class="knobs">
+            {@render range(t('editor.amountPx'), dlgAmount, 1, 200, 1, (v) => (dlgAmount = v))}
+          </div>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => modifySelection(kind, dlgAmount)}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'feather'}
           {@const kind = dialog}
           <h3 class="stamp">{t(`editor.menu.${kind}`)}</h3>
           <label class="row"><span class="label">{t('editor.amountPx')}</span><input class="field" type="number" min="1" max="500" bind:value={dlgAmount} /></label>
@@ -4660,7 +4910,6 @@
             <span class="label">{t('editor.replaceColor.to')}</span>
             <span class="del-swatch" style:background={hex(repTo)}></span>
           </div>
-          <p class="muted small">{t('editor.replaceColor.hint')}</p>
           <div class="knobs">
             {@render range(t('editor.opt.tolerance'), repTolerance, 0, 255, 1, (v) => (repTolerance = v))}
             {@render range(t('editor.replaceColor.shades'), repShades, 0, 100, 1, (v) => (repShades = v))}
@@ -4739,6 +4988,7 @@
   }
 
   .menu-btn[aria-expanded='true'],
+  .menu-btn[aria-pressed='true'],
   .menu-btn:active {
     padding: 1px 9px 0 12px;
   }
@@ -4844,6 +5094,12 @@
   .segments {
     display: flex;
     gap: 2px;
+  }
+
+  /* Shape keys are lamps like the menu keys (2.7.13, author). */
+  .segments:has(.led-key) {
+    gap: 6px;
+    padding: 0 3px;
   }
 
   .hint {
