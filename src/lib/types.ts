@@ -118,7 +118,8 @@ export interface Settings {
   shell: { contextMenu: boolean; tools: ToolId[]; quickProgress: boolean }
   updates: { checkOnStart: boolean }
   /** `gradientFolder` null: Documents\morytools\Gradients. */
-  editor: { gradientFolder: string | null }
+  /** Snapping while dragging: to edges and to centre lines (D-071). */
+  editor: { gradientFolder: string | null; snapEdges: boolean; snapCenters: boolean }
   hotkeys: Record<string, string>
 }
 

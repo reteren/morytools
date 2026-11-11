@@ -6,6 +6,9 @@
 // centres of the other visible layers' pixels, within a few screen pixels.
 // The lines it sticks to are drawn as guides. Ctrl held while dragging turns
 // snapping off, as in Photoshop.
+//
+// Edges and centre lines are two switches in Settings › Editor (author,
+// 2026-11-11: "the centre one I am not sure I will keep"), both on by default.
 
 import type { Rect } from './mask'
 
@@ -25,16 +28,34 @@ export interface Snapped {
 /** Screen pixels within which an edge is caught. */
 export const SNAP_PX = 7
 
-/** Lines of a rectangle: both edges and the centre. */
-export function linesOf(r: Rect): { xs: number[]; ys: number[] } {
-  return { xs: [r.x, r.x + r.width / 2, r.x + r.width], ys: [r.y, r.y + r.height / 2, r.y + r.height] }
+/** Which lines of a rectangle take part: its edges, its centre lines, or both. */
+export interface SnapKinds {
+  edges: boolean
+  centers: boolean
 }
 
-export function targetsFrom(rects: Rect[]): SnapTargets {
+export const ALL_LINES: SnapKinds = { edges: true, centers: true }
+
+/** Lines of a rectangle: both edges and/or the centre. */
+export function linesOf(r: Rect, kinds: SnapKinds = ALL_LINES): { xs: number[]; ys: number[] } {
+  const xs: number[] = []
+  const ys: number[] = []
+  if (kinds.edges) {
+    xs.push(r.x, r.x + r.width)
+    ys.push(r.y, r.y + r.height)
+  }
+  if (kinds.centers) {
+    xs.push(r.x + r.width / 2)
+    ys.push(r.y + r.height / 2)
+  }
+  return { xs, ys }
+}
+
+export function targetsFrom(rects: Rect[], kinds: SnapKinds = ALL_LINES): SnapTargets {
   const xs = new Set<number>()
   const ys = new Set<number>()
   for (const r of rects) {
-    const l = linesOf(r)
+    const l = linesOf(r, kinds)
     l.xs.forEach((v) => xs.add(v))
     l.ys.forEach((v) => ys.add(v))
   }
@@ -54,8 +75,8 @@ function nearest(lines: number[], targets: number[], tol: number): { d: number; 
 }
 
 /** How to shift a rectangle (moved as a whole) so one of its lines meets a target, per axis. */
-export function snapMove(r: Rect, targets: SnapTargets, tol: number): Snapped {
-  const l = linesOf(r)
+export function snapMove(r: Rect, targets: SnapTargets, tol: number, kinds: SnapKinds = ALL_LINES): Snapped {
+  const l = linesOf(r, kinds)
   const x = nearest(l.xs, targets.xs, tol)
   const y = nearest(l.ys, targets.ys, tol)
   return { dx: x?.d ?? 0, dy: y?.d ?? 0, gx: x?.at ?? null, gy: y?.at ?? null }

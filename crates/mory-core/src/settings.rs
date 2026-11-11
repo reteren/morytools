@@ -183,12 +183,23 @@ impl Default for ShellSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorSettings {
     /// Folder of Photoshop `.grd` gradient presets the Editor lists and saves
     /// into. `None` = `Documents\morytools\Gradients`.
     pub gradient_folder: Option<PathBuf>,
+    /// Dragged things stick to the edges of the canvas and of other layers.
+    pub snap_edges: bool,
+    /// Dragged things also stick to the vertical and horizontal centre lines
+    /// of the canvas and of other layers.
+    pub snap_centers: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self { gradient_folder: None, snap_edges: true, snap_centers: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -269,6 +280,14 @@ mod tests {
         let s = load(&path);
         assert_eq!(s.version, SETTINGS_VERSION);
         assert_eq!(s.shell.tools, vec![ToolId::Compress, ToolId::PdfEditor]);
+    }
+
+    #[test]
+    fn editor_snapping_is_on_for_old_files() {
+        let old: Settings = serde_json::from_str(r#"{"editor":{"gradientFolder":null}}"#).unwrap();
+        assert!(old.editor.snap_edges && old.editor.snap_centers);
+        let off: Settings = serde_json::from_str(r#"{"editor":{"snapCenters":false}}"#).unwrap();
+        assert!(off.editor.snap_edges && !off.editor.snap_centers);
     }
 
     #[test]

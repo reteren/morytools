@@ -24,7 +24,7 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { rustField, rustFieldIf } from '../../lib/rustField'
-  import { onCloseTool, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onCloseTool, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
@@ -55,7 +55,7 @@
   import { MagneticLasso } from './core/magnetic'
   import { QuickAnalysis, QuickSelect } from './core/quickselect'
   import { AUTO_ENHANCE, refineMask, SOFT_EDGE } from './core/refine'
-  import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapTargets } from './core/snap'
+  import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapKinds, type SnapTargets } from './core/snap'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
   import { isEffectKind, type EffectRunner } from './core/composite'
@@ -63,7 +63,7 @@
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
-  import { corners, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
+  import { apply as applyAffine, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
@@ -892,7 +892,7 @@
     const sy = (y: number) => view.panY + y * view.zoom
     ctx.save()
     ctx.lineWidth = 1
-    if (snapGuides && (gesture?.kind === 'move' || gesture?.kind === 'xform')) {
+    if (snapGuides && (gesture?.kind === 'move' || gesture?.kind === 'xform' || gesture?.kind === 'rect')) {
       // Smart-guide lines across the whole view where the drag stuck.
       ctx.strokeStyle = token('--hazard', '#e8b400')
       ctx.beginPath()
@@ -1037,6 +1037,51 @@
     // While a layer is dragged the system cursor is hidden and this one is
     // drawn in the same frame as the pixels, so the two move together.
     if (g?.kind === 'move' && cursor) drawMoveCursor(ctx, sx(cursor.x), sy(cursor.y))
+    if (rotateCursor && cursor && xform) {
+      const b = xform.state.box
+      const c = applyAffine(xform.state.m, { x: b.x + b.width / 2, y: b.y + b.height / 2 })
+      drawRotateCursor(ctx, sx(cursor.x), sy(cursor.y), Math.atan2(cursor.y - c.y, cursor.x - c.x))
+    }
+    ctx.restore()
+  }
+
+  /**
+   * The turn cursor over the ring round a free-transform box (author,
+   * 2026-11-11): a short arc with a head at each end, bent round the box;
+   * `angle` points from the box's centre to the pointer. Drawn like the move
+   * cursor, white with a dark edge; the hotspot is the middle of the arc.
+   */
+  function drawRotateCursor(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number): void {
+    const r = 10
+    const span = 0.8
+    const head = 3.5
+    const cx = x - Math.cos(angle) * r
+    const cy = y - Math.sin(angle) * r
+    ctx.save()
+    ctx.setLineDash([])
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, angle - span, angle + span)
+    for (const side of [-1, 1]) {
+      const a = angle + side * span
+      const ex = cx + Math.cos(a) * r
+      const ey = cy + Math.sin(a) * r
+      // Onward along the arc at its end, and across it.
+      const tx = -Math.sin(a) * side
+      const ty = Math.cos(a) * side
+      const nx = Math.cos(a)
+      const ny = Math.sin(a)
+      ctx.moveTo(ex - tx * head + nx * head, ey - ty * head + ny * head)
+      ctx.lineTo(ex, ey)
+      ctx.lineTo(ex - tx * head - nx * head, ey - ty * head - ny * head)
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)'
+    ctx.lineWidth = 3.5
+    ctx.stroke()
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 1.5
+    ctx.stroke()
     ctx.restore()
   }
 
@@ -1517,12 +1562,39 @@
     return { canvas: c, rect }
   }
 
+  /**
+   * The pixels a free transform holds, as they look now, cropped to the canvas:
+   * drawn the way commitTransformNow draws them into the layer.
+   */
+  function transformedPiece(x: NonNullable<typeof xform>): { canvas: HTMLCanvasElement; rect: Rect } | null {
+    if (!doc || x.gradient) return null
+    const b = transformedBounds(x.state)
+    const x0 = Math.max(0, b.x)
+    const y0 = Math.max(0, b.y)
+    const x1 = Math.min(doc.width, b.x + b.width)
+    const y1 = Math.min(doc.height, b.y + b.height)
+    if (x1 <= x0 || y1 <= y0) return null
+    const rect = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    const c = newCanvas(rect.width, rect.height)
+    const g = ctx2d(c)
+    const m = x.state.m
+    g.setTransform(m.a, m.b, m.c, m.d, m.e - rect.x, m.f - rect.y)
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(x.source, x.state.box.x, x.state.box.y)
+    return { canvas: c, rect }
+  }
+
   async function copy(merged: boolean): Promise<void> {
     if (!doc) return
+    // The merged picture has no free transform in it until it is applied.
+    if (merged) commitPending()
     const l = doc.layer
+    // Mid free transform Ctrl+C takes the piece where it is now, not where it
+    // was before Ctrl+T, and the transform stays open (author, 2026-11-11).
+    const piece = !merged && xform && xform.layer === l ? transformedPiece(xform) : null
     const src = merged ? { canvas: await completePicture(), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
     if (!src) return
-    const cut = cutOut(src)
+    const cut = piece ?? cutOut(src)
     if (!cut) return
     try {
       const path = await stageCanvas(cut.canvas, `${doc.name}_copy`)
@@ -1546,6 +1618,8 @@
   }
 
   async function cut(): Promise<void> {
+    // Cutting takes the pixels out of the layer, so the transform goes in first.
+    commitPending()
     await copy(false)
     clearPixels()
   }
@@ -2940,6 +3014,10 @@
     history.label = t(`editor.tool.${tool}`)
     screen.setPointerCapture(e.pointerId)
     const id = e.pointerId
+    // Snap caches belong to one drag; the mouse's pointerId is the same every time.
+    moveSnap = null
+    rectSnap = null
+    snapGuides = null
     if (e.button === 1 || space || tool === 'hand') {
       gesture = { kind: 'pan', id, x: e.clientX, y: e.clientY, panX: view.panX, panY: view.panY }
       return
@@ -2960,16 +3038,24 @@
       select(null)
       return
     }
-    if (xform) {
-      // Outside the box drags rotate, as in Photoshop.
-      const hit = hitHandle(xform.state, p, view.zoom)
-      gesture = { kind: 'xform', id, handle: hit ?? 'rotate', from: p, start: xform.state, outside: hit === null, dragged: false }
-      return
-    }
     if (tool === 'zoom') {
       const r = screen.getBoundingClientRect()
       zoomAt(e.altKey ? 1 / 1.6 : 1.6, e.clientX - r.left, e.clientY - r.top)
       return
+    }
+    if (xform && tool !== 'eyedropper') {
+      // Handles and the inside work the box; a ring round it turns it, as in
+      // Photoshop. Past the ring the transform is applied and the tool does its
+      // own thing: a new selection, a stroke (author, 2026-11-11).
+      const at = xformAt(p)
+      if (at) {
+        gesture = { kind: 'xform', id, handle: at, from: p, start: xform.state, outside: hitHandle(xform.state, p, view.zoom) === null, dragged: false }
+        return
+      }
+      commitTransform()
+      // A selection tool makes its own new selection (or, with Shift / Alt,
+      // adds to or cuts from this one); any other tool drops it.
+      if (!SELECTION_TOOLS.has(tool)) select(null)
     }
     if (tool === 'eyedropper' || ((tool === 'brush' || tool === 'pencil' || tool === 'bucket') && e.altKey)) {
       gesture = { kind: 'pick', id, secondary: tool === 'eyedropper' && e.altKey }
@@ -3057,7 +3143,8 @@
           cropStretch = e.ctrlKey
           return
         }
-        gesture = { kind: 'rect', id, tool, x0: p.x, y0: p.y, x1: p.x, y1: p.y, mode: modeFrom(e) }
+        const q = tool === 'gradient' || tool === 'crop' || e.ctrlKey ? p : snapPoint(p)
+        gesture = { kind: 'rect', id, tool, x0: q.x, y0: q.y, x1: q.x, y1: q.y, mode: modeFrom(e) }
         return
       }
       case 'lasso':
@@ -3217,6 +3304,7 @@
       requestRender()
       return
     }
+    autoScroll(e)
     if (g.kind === 'quick') {
       g.points.push(p)
       if (!g.frame) g.frame = requestAnimationFrame(() => quickStep(g))
@@ -3241,10 +3329,16 @@
       case 'rect': {
         let x1 = p.x
         let y1 = p.y
+        snapGuides = null
         if (e.shiftKey && g.tool !== 'gradient') {
           const s = Math.max(Math.abs(x1 - g.x0), Math.abs(y1 - g.y0))
           x1 = g.x0 + Math.sign(x1 - g.x0 || 1) * s
           y1 = g.y0 + Math.sign(y1 - g.y0 || 1) * s
+        } else if (g.tool !== 'gradient' && g.tool !== 'crop' && !e.ctrlKey) {
+          // A frame or a shape being drawn sticks to edges and centres too (author, 2026-11-11).
+          const q = snapPoint(p)
+          x1 = q.x
+          y1 = q.y
         }
         gesture = { ...g, x1, y1 }
         break
@@ -3272,9 +3366,9 @@
         let dx = Math.round(p.x - g.x0)
         let dy = Math.round(p.y - g.y0)
         snapGuides = null
-        const s = e.ctrlKey ? null : moveSnapping(g)
+        const s = e.ctrlKey || !snapOn ? null : moveSnapping(g)
         if (s) {
-          const r = snapMove({ ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy }, s.targets, SNAP_PX / view.zoom)
+          const r = snapMove({ ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy }, s.targets, SNAP_PX / view.zoom, snapKinds)
           dx += Math.round(r.dx)
           dy += Math.round(r.dy)
           if (r.gx !== null || r.gy !== null) snapGuides = { x: r.gx, y: r.gy }
@@ -3312,7 +3406,7 @@
           const mods = { shift: e.shiftKey, alt: e.altKey }
           let state = dragTransform(g.start, g.handle, g.from, p, mods)
           snapGuides = null
-          if (!e.ctrlKey && !xform.gradient) state = snapTransform(g, p, state, mods)
+          if (!e.ctrlKey && snapOn && !xform.gradient) state = snapTransform(g, p, state, mods)
           xform = { ...xform, state }
           if (xform.gradient && xform.gradientBase) {
             const c = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
@@ -3417,6 +3511,86 @@
   }
 
   // ---- free transform ---------------------------------------------------------------
+
+  /**
+   * Screen pixels round a free-transform box where a press turns it. The author
+   * drew the edge of it on a screenshot (2026-11-11), about this far from the
+   * box; further out the transform is applied and the tool works as usual.
+   */
+  const ROTATE_RING_PX = 120
+
+  const SELECTION_TOOLS = new Set<Tool>(['marquee', 'ellipse', 'lasso', 'polygon', 'magnetic', 'quickSelect', 'wand'])
+
+  /** What a press at p does to the open free transform; null past the ring. */
+  function xformAt(p: { x: number; y: number }): Handle | null {
+    if (!xform) return null
+    const hit = hitHandle(xform.state, p, view.zoom)
+    if (hit) return hit
+    return distanceToBox(xform.state, p) * view.zoom <= ROTATE_RING_PX ? 'rotate' : null
+  }
+
+  /** The pointer is over the ring or the turn handle, or turning the box: the arc cursor shows. */
+  const rotateCursor = $derived(
+    !!xform && !!cursor && tool !== 'eyedropper' && tool !== 'zoom' && tool !== 'hand' && !space && (gesture ? gesture.kind === 'xform' && gesture.handle === 'rotate' : xformAt(cursor) === 'rotate'),
+  )
+
+  // ---- autoscroll -------------------------------------------------------------------
+  // Zoomed in, a frame, a selection, a stroke or a dragged layer that reaches the
+  // edge of the view carries the view along, as in Photoshop (author, 2026-11-11).
+
+  /** Screen pixels inside the view's edge where scrolling starts. */
+  const AUTOSCROLL_EDGE = 24
+  /** Fastest scroll, screen pixels a frame. */
+  const AUTOSCROLL_MAX = 32
+
+  type ScrollPointer = Pick<PointerEvent, 'clientX' | 'clientY' | 'pointerId' | 'pointerType' | 'pressure' | 'shiftKey' | 'altKey' | 'ctrlKey'>
+  let scrollPointer: ScrollPointer | null = null
+  let scrollFrame = 0
+
+  /** Signed speed on one axis: faster the further past the edge band the pointer is. */
+  function edgeSpeed(at: number, lo: number, hi: number): number {
+    if (at < lo + AUTOSCROLL_EDGE) return -Math.min(AUTOSCROLL_MAX, 2 + (lo + AUTOSCROLL_EDGE - at) * 0.35)
+    if (at > hi - AUTOSCROLL_EDGE) return Math.min(AUTOSCROLL_MAX, 2 + (at - hi + AUTOSCROLL_EDGE) * 0.35)
+    return 0
+  }
+
+  /** The pan a step may reach: no further than the scrollbars go, never back from past it. */
+  function clampPan(next: number, current: number, axis: { hi: number; range: number }): number {
+    const lo = axis.hi - axis.range
+    if (next < current) return Math.min(current, Math.max(lo, next))
+    if (next > current) return Math.max(current, Math.min(axis.hi, next))
+    return current
+  }
+
+  function autoScroll(e: ScrollPointer): void {
+    const g = gesture
+    if (!g || g.kind === 'pan' || g.kind === 'pick') return
+    scrollPointer = { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId, pointerType: e.pointerType, pressure: e.pressure, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey }
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScrollStep)
+  }
+
+  function stopAutoScroll(): void {
+    if (scrollFrame) cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
+    scrollPointer = null
+  }
+
+  function autoScrollStep(): void {
+    scrollFrame = 0
+    const q = scrollPointer
+    const g = gesture
+    if (!doc || !screen || !q || !g || g.id !== q.pointerId) return
+    const r = screen.getBoundingClientRect()
+    const vx = edgeSpeed(q.clientX, r.left, r.right)
+    const vy = edgeSpeed(q.clientY, r.top, r.bottom)
+    if (!vx && !vy) return
+    const panX = clampPan(view.panX - vx, view.panX, hAxis)
+    const panY = clampPan(view.panY - vy, view.panY, vAxis)
+    if (panX === view.panX && panY === view.panY) return
+    view = { ...view, panX, panY }
+    // The pointer stands still over a moving picture: the gesture goes on as if it moved.
+    onMove(q as PointerEvent)
+  }
 
   function startTransform(): void {
     const active = doc?.layer
@@ -3549,6 +3723,7 @@
   function onUp(e: PointerEvent): void {
     const g = gesture
     if (!g || g.id !== e.pointerId || !doc) return
+    stopAutoScroll()
     if (screen?.hasPointerCapture(e.pointerId)) screen.releasePointerCapture(e.pointerId)
     if (g.kind === 'retouch' && g.smudge) {
       g.released = true
@@ -3785,7 +3960,23 @@
       }
     }
     if (doc) walk(doc.layers)
-    return targetsFrom(rects)
+    return targetsFrom(rects, snapKinds)
+  }
+
+  /** Settings › Editor: what dragged things stick to; both on unless switched off. */
+  const snapKinds = $derived<SnapKinds>({ edges: app.settings?.editor?.snapEdges ?? true, centers: app.settings?.editor?.snapCenters ?? true })
+  const snapOn = $derived(snapKinds.edges || snapKinds.centers)
+
+  /** What the frame being drawn may stick to, worked out on its first use. */
+  let rectSnap: SnapTargets | null = null
+
+  /** A corner of a frame or shape being drawn, stuck to the nearest line within reach. */
+  function snapPoint(p: { x: number; y: number }): { x: number; y: number } {
+    if (!snapOn) return p
+    rectSnap ??= snapTargets(new Set())
+    const s = snapLines([p.x], [p.y], rectSnap, SNAP_PX / view.zoom)
+    if (s.gx !== null || s.gy !== null) snapGuides = { x: s.gx, y: s.gy }
+    return { x: p.x + s.dx, y: p.y + s.dy }
   }
 
   /** What a move gesture drags and what it may stick to; worked out on its first move. */
@@ -3820,7 +4011,7 @@
     }
     const r = box(state)
     if (g.handle === 'move') {
-      const s = snapMove(r, targets, tol)
+      const s = snapMove(r, targets, tol, snapKinds)
       if (s.gx !== null || s.gy !== null) snapGuides = { x: s.gx, y: s.gy }
       return { box: state.box, m: { ...m, e: m.e + s.dx, f: m.f + s.dy } }
     }
@@ -4718,7 +4909,7 @@
       class:zoom-out={tool === 'zoom' && alt}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
-      style:cursor={picking ? PICK_CURSOR : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
+      style:cursor={picking ? PICK_CURSOR : rotateCursor ? 'none' : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}

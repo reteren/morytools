@@ -207,3 +207,26 @@ export function transformedBounds(state: TransformState): Rect {
     height: Math.ceil(clean(Math.max(...points.map((p) => p.y)))) - y,
   }
 }
+
+/** Distance from p to the transformed box in document units: 0 inside it. */
+export function distanceToBox(state: TransformState, p: Point): number {
+  if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return Infinity
+  const inverse = invert(state.m)
+  if (inverse) {
+    const local = apply(inverse, p),
+      b = state.box
+    if (local.x >= b.x && local.y >= b.y && local.x <= b.x + b.width && local.y <= b.y + b.height) return 0
+  }
+  const q = corners(state)
+  let best = Infinity
+  for (let i = 0; i < 4; i++) {
+    const a = q[i]!,
+      c = q[(i + 1) % 4]!
+    const vx = c.x - a.x,
+      vy = c.y - a.y
+    const length2 = vx * vx + vy * vy
+    const k = length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / length2))
+    best = Math.min(best, Math.hypot(p.x - (a.x + vx * k), p.y - (a.y + vy * k)))
+  }
+  return best
+}

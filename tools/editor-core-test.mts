@@ -31,6 +31,7 @@ import {
   hitHandle,
   drag,
   transformedBounds,
+  distanceToBox,
 } from '../src/tools/editor/core/transform.ts'
 import {
   blurDab,
@@ -372,6 +373,15 @@ assert.equal(invert({ a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }), null)
 assert.equal(hitHandle(rotated, handlePoints(rotated, 2).rotate, 2), 'rotate')
 assert.equal(hitHandle(rotated, c, 2), 'move')
 assert.equal(hitHandle(rotated, { x: -500, y: -500 }, 2), null)
+// Ring round the box (author, 2026-11-11): 0 inside, the gap to the nearest edge outside.
+{
+  const plain = fromBox({ x: 10, y: 20, width: 100, height: 50 })
+  assert.equal(distanceToBox(plain, { x: 50, y: 40 }), 0)
+  near(distanceToBox(plain, { x: 130, y: 40 }), 20, 1e-12)
+  near(distanceToBox(plain, { x: 113, y: 74 }), 5, 1e-12)
+  assert.equal(distanceToBox(rotated, c), 0)
+  assert.equal(distanceToBox(plain, { x: Number.NaN, y: 0 }), Infinity)
+}
 near(
   Math.hypot(
     handlePoints(rotated, 2).rotate.x - handlePoints(rotated, 2).n.x,

@@ -193,6 +193,19 @@
       </fieldset>
 
       <fieldset>
+        <legend>{t('settings.editor')}</legend>
+        <label class="check">
+          <input type="checkbox" bind:checked={s.editor.snapEdges} onchange={saveSettingsSoon} />
+          {t('settings.editor.snapEdges')}
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={s.editor.snapCenters} onchange={saveSettingsSoon} />
+          {t('settings.editor.snapCenters')}
+        </label>
+        <p class="muted small">{t('settings.editor.snapNote')}</p>
+      </fieldset>
+
+      <fieldset>
         <legend>{t('settings.language')}</legend>
         <select class="field" bind:value={s.general.language} onchange={saveSettingsSoon}>
           <option value="system">{t('settings.language.system')}</option>
