@@ -24,7 +24,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
-  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, StagedResult, UpscaleModel, UpscaleParams } from '../../lib/types'
 
   interface Item {
@@ -223,7 +223,7 @@
       }
       if (!isCurrentResult(item, result)) return null
       item.savedPath = outcome.path
-      if (!quiet) toast(t('result.saved', { path: outcome.path }))
+      if (!quiet) toastSaved(outcome.path)
       return outcome.path
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -241,7 +241,7 @@
       const path = await ipc.saveResultTo(result.path, dest)
       if (!isCurrentResult(item, result)) return
       item.savedPath = path
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -252,7 +252,7 @@
     let last: string | null = null
     for (const item of items) last = (await saveItem(item, true)) ?? last
     if (last) {
-      toast(t('result.saved', { path: last }))
+      toastSaved(last)
       if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
     }
   }

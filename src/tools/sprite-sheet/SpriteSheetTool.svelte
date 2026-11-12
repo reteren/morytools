@@ -24,7 +24,7 @@
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type {
     FileInfo,
     JsonFormat,
@@ -316,7 +316,7 @@
         toast(errorText(ipc.asMoryError(e)))
       }
     }
-    toast(t('result.saved', { path }))
+    toastSaved(path)
   }
 
   async function saveResult(): Promise<void> {

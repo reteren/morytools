@@ -25,7 +25,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
-  import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, RipPoint, RipRegion, StagedResult } from '../../lib/types'
   import {
     at,
@@ -443,7 +443,7 @@
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
       item.savedPath = outcome.path
-      toast(t('result.saved', { path: outcome.path }))
+      toastSaved(outcome.path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -458,7 +458,7 @@
     try {
       const path = await ipc.saveResultTo(result.path, dest)
       item.savedPath = path
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }

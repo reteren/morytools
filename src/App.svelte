@@ -7,6 +7,7 @@
   import { onMount } from 'svelte'
   import { getCurrentWebview } from '@tauri-apps/api/webview'
   import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import { errorText, setSystemLanguages, t } from './lib/i18n/index.svelte'
   import * as ipc from './lib/ipc'
@@ -230,7 +231,14 @@
   {/if}
 
   {#if app.toast}
-    <div class="toast" role="status">{app.toast}</div>
+    <!-- Above every panel and girder of the window (2.9.2, author). -->
+    <div class="toast" role="status">
+      <span>{app.toast}</span>
+      {#if app.toastPath}
+        {@const path = app.toastPath}
+        <button class="btn primary" onclick={() => revealItemInDir(path).catch(() => toast(t('error.revealFile')))}>{t('toast.openFolder')}</button>
+      {/if}
+    </div>
   {/if}
 
   <Tooltip />
@@ -352,6 +360,10 @@
 
   .toast {
     position: absolute;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    gap: 12px;
     left: 50%;
     bottom: 18px;
     transform: translateX(-50%);
@@ -364,6 +376,10 @@
     font-size: var(--fs-sm);
     overflow-wrap: anywhere;
     animation: toast-in var(--dur-slow) var(--ease-clunk);
+  }
+
+  .toast .btn {
+    flex: none;
   }
 
   @keyframes toast-in {

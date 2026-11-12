@@ -22,7 +22,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { screenGuard, toast } from '../../lib/stores/app.svelte'
+  import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
 
   const STORE_KEY = 'morytools.textStyler'
@@ -281,7 +281,7 @@
       })
       if (!dest) return
       const path = await ipc.saveResultTo(staged.path, dest)
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }

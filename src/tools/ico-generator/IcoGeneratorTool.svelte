@@ -23,7 +23,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
-  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, IcoEntry, IcoOutput, IcoParams, IcoResult, MoryError, ResampleFilter } from '../../lib/types'
 
   interface Item {
@@ -287,7 +287,7 @@
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
       if (isCurrent()) item.savedPath = outcome.path
-      if (!quiet) toast(t('result.saved', { path: outcome.path }))
+      if (!quiet) toastSaved(outcome.path)
       return outcome.path
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -339,7 +339,7 @@
     try {
       const path = await ipc.saveResultTo(file.path, dest)
       item.savedPath = path
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -357,7 +357,7 @@
       }
     }
     if (last) {
-      toast(t('result.saved', { path: last }))
+      toastSaved(last)
       if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
     }
   }

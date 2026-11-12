@@ -27,7 +27,7 @@
   import * as ipc from '../../lib/ipc'
   import { formatBytes } from '../../lib/format'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
-  import { app, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, NobgMask, RepixEdit, RepixParams, RepixRect, RepixResult, StagedResult } from '../../lib/types'
   import { applyEdit, applyEdits, line, pixelAt, setPixel, toHex, topColors, type Rgb } from './edit'
 
@@ -532,7 +532,7 @@
       }
       if (!isCurrentResult(item, result)) return null
       item.savedPath = outcome.path
-      if (!quiet) toast(t('result.saved', { path: outcome.path }))
+      if (!quiet) toastSaved(outcome.path)
       return outcome.path
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -552,7 +552,7 @@
       const path = await ipc.saveResultTo(result.path, dest)
       if (!isCurrentResult(item, result)) return
       item.savedPath = path
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -569,7 +569,7 @@
       last = (await saveItem(item, true)) ?? last
     }
     if (last) {
-      toast(t('result.saved', { path: last }))
+      toastSaved(last)
       if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
     }
   }

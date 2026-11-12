@@ -11,7 +11,7 @@
   import type { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { toast } from '../../lib/stores/app.svelte'
+  import { toast, toastSaved } from '../../lib/stores/app.svelte'
   import { BLENDS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
   import { FILTERS, type FilterDef } from './core/filters'
@@ -293,7 +293,7 @@
         if (!overwrite) return
         result = await ipc.saveResult({ ...args, overwrite: true })
       }
-      toast(t('result.saved', { path: result.path }))
+      toastSaved(result.path)
     } catch (error) {
       toast(errorText(ipc.asMoryError(error)))
     }

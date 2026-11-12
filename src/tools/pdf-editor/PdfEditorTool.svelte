@@ -35,7 +35,7 @@
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { app, onFiles, screenGuard, screenKey, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onFiles, screenGuard, screenKey, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type {
     FileInfo,
     MoryError,
@@ -911,7 +911,7 @@
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
       done(outcome.path)
-      if (!quiet) toast(t('result.saved', { path: outcome.path }))
+      if (!quiet) toastSaved(outcome.path)
       return outcome.path
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -926,7 +926,7 @@
     try {
       const path = await ipc.saveResultTo(staged, dest)
       done(path)
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -943,7 +943,7 @@
     let last: string | null = null
     for (const d of docs) if (d.at > 0 || d.made || !planIsIdentity(d.plan, d.versions[d.at]!.path, d.versions[d.at]!.pages.length)) last = (await saveDoc(d, true)) ?? last
     if (last) {
-      toast(t('result.saved', { path: last }))
+      toastSaved(last)
       if (app.settings?.output.openFolderAfterSaveAll) void showInFolder(last)
     }
   }

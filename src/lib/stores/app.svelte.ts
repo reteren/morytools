@@ -5,7 +5,7 @@
 import { open } from '@tauri-apps/plugin-dialog'
 
 import * as ipc from '../ipc'
-import { setLanguage } from '../i18n/index.svelte'
+import { setLanguage, t } from '../i18n/index.svelte'
 import type { FileInfo, Settings, ToolId, ToolInfo } from '../types'
 
 export type Route = { name: 'home' } | { name: 'tool'; tool: ToolId } | { name: 'settings' }
@@ -20,6 +20,8 @@ export const app = $state({
   pending: [] as FileInfo[],
   /** A short message at the bottom of the window. */
   toast: null as string | null,
+  /** The file a "saved" toast is about: the toast then offers to show it in its folder. */
+  toastPath: null as string | null,
   /** Where files being dragged over the window are, in CSS pixels; null when none are. */
   dragAt: null as { x: number; y: number } | null,
   /** The screen (`screenKey`) that shows where a drop lands itself: no veil over the whole window there. */
@@ -133,10 +135,23 @@ export function toolInfo(id: ToolId): ToolInfo | undefined {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
-export function toast(message: string): void {
+export function toast(message: string, path: string | null = null): void {
   app.toast = message
+  app.toastPath = path
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (app.toast = null), 3500)
+  // A toast with a button stays longer, so there is time to reach it.
+  toastTimer = setTimeout(
+    () => {
+      app.toast = null
+      app.toastPath = null
+    },
+    path ? 7000 : 3500,
+  )
+}
+
+/** "Saved to …" with an Open in folder button while it shows. */
+export function toastSaved(path: string): void {
+  toast(t('result.saved', { path }), path)
 }
 
 // ---- settings -----------------------------------------------------------------

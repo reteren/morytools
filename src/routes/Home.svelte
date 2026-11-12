@@ -108,11 +108,12 @@
     height: 100%;
   }
 
-  /* Brand | tab bay | waiting files: the bay stands in the middle of the
-     header, the side columns share what is left. */
+  /* Brand | tab bay | waiting files: the bay takes all the width between
+     the brand and the right edge, on a big window as on the smallest one
+     (2.9.2, author). */
   header {
     display: grid;
-    grid-template-columns: 1fr minmax(0, 860px) 1fr;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 16px;
     padding: 14px 18px;

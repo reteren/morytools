@@ -24,7 +24,7 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { rustField, rustFieldIf } from '../../lib/rustField'
-  import { app, onCloseTool, onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { app, onCloseTool, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
@@ -324,6 +324,24 @@
   /** Size of the canvas area, CSS pixels. */
   let viewW = $state(0)
   let viewH = $state(0)
+
+  // A short window (2.9.2, author: the last keys and the colour plates went
+  // under the bottom edge). The tool keys go into two columns when one
+  // column does not fit; the colour square gives up height (down to 110 px)
+  // so the layers keep LAYERS_MIN_H of the right panel.
+  const LAYERS_MIN_H = 300
+  let toolsH = $state(0)
+  let sideH = $state(0)
+  let colorH = $state(0)
+  let squareH = $state(300)
+  // Padding, a 36 px key and a 5 px gap each, the plates' margin and height.
+  const twoColumns = $derived(toolsH > 0 && toolsH < 16 + PALETTE.length * 41 - 5 + 10 + 36)
+  $effect(() => {
+    if (!sideH || !colorH) return
+    // The colour field's parts under the square, measured.
+    const rest = colorH - untrack(() => squareH)
+    squareH = Math.max(110, Math.min(300, sideH - 16 - 10 - rest - LAYERS_MIN_H))
+  })
   /** Width of the bar under the selection, once it is drawn. */
   let selBarW = $state(0)
   let cursor = $state<{ x: number; y: number } | null>(null)
@@ -1397,7 +1415,7 @@
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
       doc.dirty = false
-      toast(t('result.saved', { path: outcome.path }))
+      toastSaved(outcome.path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
@@ -1431,7 +1449,7 @@
       }
       const path = await ipc.saveResultTo(file, dest)
       doc.dirty = false
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
@@ -1486,7 +1504,7 @@
       await ipc.editorSavePsd(id, dest, manifest, files, merged)
       if (staged.skipped > 0) toast(t('editor.psdExportSkipped', { count: staged.skipped }))
       doc.dirty = false
-      toast(t('result.saved', { path: dest }))
+      toastSaved(dest)
     } catch (e) {
       const err = ipc.asMoryError(e)
       if (err.code !== 'cancelled') toast(errorText(err))
@@ -1535,7 +1553,7 @@
       await ipc.editorSaveProject(path, manifest, files, masks)
       projectPath = path
       doc.dirty = false
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
@@ -2008,12 +2026,13 @@
     requestRender()
   }
 
-  // Image > Semi-transparent pixels (author, 2.7.13-2.7.14): every pixel that
-  // is neither empty nor solid is emptied or filled in, by the Fill slider:
-  // 0 % empties them all, 100 % makes them all solid, 50 % leaves them; in
-  // between the curve alpha^g keeps their order (g = ((1 - fill) / fill)^2).
-  // Inside the selection if there is one.
-  let semiFill = $state(0)
+  // Image > Semi-transparent pixels (author, 2.7.13, 2.9.2): every pixel that
+  // is neither empty nor solid becomes one or the other, by the Threshold
+  // slider, as Repix's threshold does: at least that opaque becomes solid,
+  // less becomes empty. No value leaves a semi-transparent pixel; the slider
+  // only moves how many are filled in and how many are removed. Inside the
+  // selection if there is one.
+  let semiThreshold = $state(50)
   let semiLayer: Layer | null = null
   let semiSrc: ImageData | null = null
   let semiFrame = 0
@@ -2032,10 +2051,10 @@
     const src = semiSrc
     if (!doc || !l || !src) return null
     const sel = doc.selection
-    const f = semiFill / 100
+    // 100 % keeps nothing: a semi-transparent pixel is below 255.
+    const cut = (semiThreshold / 100) * 255
     const lut = new Uint8ClampedArray(256)
-    const g = f <= 0 ? Infinity : f >= 1 ? 0 : ((1 - f) / f) ** 2
-    for (let a = 1; a < 255; a++) lut[a] = g === Infinity ? 0 : g === 0 ? 255 : Math.round(255 * (a / 255) ** g)
+    for (let a = 1; a < 255; a++) lut[a] = a >= cut ? 255 : 0
     const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height)
     const d = img.data
     for (let y = 0, p = 0; y < src.height; y++) {
@@ -2062,7 +2081,7 @@
   // Live: the layer shows the result while the slider moves.
   $effect(() => {
     if (dialog !== 'semiAlpha') return
-    void semiFill
+    void semiThreshold
     cancelAnimationFrame(semiFrame)
     semiFrame = requestAnimationFrame(() => {
       const l = semiLayer
@@ -4089,8 +4108,9 @@
     else if (cropRect) applyCrop()
     else if (tool === 'polygon') closePolygon()
     else if (tool === 'magnetic') closeMagnetic()
-    else if (tool === 'move') {
-      // A double-click on a text layer opens it for editing, as in Photoshop.
+    else if (tool === 'move' || tool === 'text' || SELECTION_TOOLS.has(tool)) {
+      // A double-click on a text layer opens it for editing, as in Photoshop;
+      // with the move, text and selection tools (2.9.2, author).
       const hit = textLayerAt(toDoc(e))
       if (hit) {
         setTool('text')
@@ -4843,6 +4863,8 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
+    class:two={twoColumns}
+    bind:clientHeight={toolsH}
     use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06, blend: true }}
   >
     {#each PALETTE as g, i (g.letter)}
@@ -5052,12 +5074,12 @@
   </main>
 
   <!-- colors and layers -->
-  <aside class="side plate rusted beam-l">
-    <div class="color">
+  <aside class="side plate rusted beam-l" bind:clientHeight={sideH}>
+    <div class="color" bind:clientHeight={colorH}>
       {#if editing === 'primary'}
-        <ColorField bind:color={primary} squareHeight={300} />
+        <ColorField bind:color={primary} squareHeight={squareH} />
       {:else}
-        <ColorField bind:color={secondary} squareHeight={300} />
+        <ColorField bind:color={secondary} squareHeight={squareH} />
       {/if}
     </div>
     {#if doc}
@@ -5123,7 +5145,7 @@
         {:else if dialog === 'semiAlpha'}
           <h3 class="stamp">{t('editor.menu.removeSemiTransparent')}</h3>
           <div class="knobs">
-            {@render range(t('editor.semiFill'), semiFill, 0, 100, 1, (v) => (semiFill = v))}
+            {@render range(t('editor.semiThreshold'), semiThreshold, 0, 100, 1, (v) => (semiThreshold = v), '%')}
           </div>
           <div class="actions"><button class="btn" onclick={closeSemiTransparent}>{t('action.cancel')}</button><button class="btn primary" onclick={applySemiTransparent}>{t('editor.apply')}</button></div>
         {:else if dialog === 'grow' || dialog === 'shrink'}
@@ -5203,7 +5225,7 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: 58px 1fr 280px;
+    grid-template-columns: auto 1fr 280px;
     grid-template-rows: auto 1fr;
     height: 100%;
     min-height: 0;
@@ -5380,8 +5402,23 @@
     flex-direction: column;
     align-items: center;
     gap: 5px;
+    width: 58px;
     padding: 8px 0;
     overflow-y: auto;
+  }
+
+  /* Two columns of keys on a short window, the plates centred under them. */
+  .tools.two {
+    display: grid;
+    grid-template-columns: 36px 36px;
+    align-content: start;
+    justify-content: center;
+    width: 96px;
+  }
+
+  .tools.two .swatches {
+    grid-column: 1 / -1;
+    justify-self: center;
   }
 
   /* Tool keys are LED keys (2.6.2, `.led-key` in global.css): the current
@@ -5582,7 +5619,8 @@
     min-width: 40px;
     min-height: 1.25em;
     padding: 0 2px;
-    border: 1px dashed var(--hazard);
+    /* Black, not yellow (2.9.2, author). */
+    border: 1px dashed var(--steel-0);
     background: transparent;
     line-height: 1.25;
     white-space: pre;

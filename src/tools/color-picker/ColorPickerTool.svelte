@@ -21,7 +21,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
-  import { onFiles, screenGuard, takePending, toast } from '../../lib/stores/app.svelte'
+  import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, PaletteColor, SimilarColors } from '../../lib/types'
   import { contrast, format, FORMATS, hex, oklch, parseHex, sortHue, type Rgb } from '../../lib/color'
 
@@ -390,7 +390,7 @@
       })
       if (!dest) return
       const path = await ipc.saveResultTo(staged.path, dest)
-      toast(t('result.saved', { path }))
+      toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
