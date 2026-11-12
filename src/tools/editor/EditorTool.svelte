@@ -326,16 +326,13 @@
   let viewH = $state(0)
 
   // A short window (2.9.2, author: the last keys and the colour plates went
-  // under the bottom edge). The tool keys go into two columns when one
-  // column does not fit; the colour square gives up height (down to 110 px)
-  // so the layers keep LAYERS_MIN_H of the right panel.
+  // under the bottom edge). The colour plates stick to the bottom of the
+  // tool column (CSS); the colour square gives up height (down to 110 px) so
+  // the layers keep LAYERS_MIN_H of the right panel.
   const LAYERS_MIN_H = 300
-  let toolsH = $state(0)
   let sideH = $state(0)
   let colorH = $state(0)
   let squareH = $state(300)
-  // Padding, a 36 px key and a 5 px gap each, the plates' margin and height.
-  const twoColumns = $derived(toolsH > 0 && toolsH < 16 + PALETTE.length * 41 - 5 + 10 + 36)
   $effect(() => {
     if (!sideH || !colorH) return
     // The colour field's parts under the square, measured.
@@ -4863,8 +4860,6 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
-    class:two={twoColumns}
-    bind:clientHeight={toolsH}
     use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06, blend: true }}
   >
     {#each PALETTE as g, i (g.letter)}
@@ -5225,7 +5220,7 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: auto 1fr 280px;
+    grid-template-columns: 58px 1fr 280px;
     grid-template-rows: auto 1fr;
     height: 100%;
     min-height: 0;
@@ -5402,23 +5397,8 @@
     flex-direction: column;
     align-items: center;
     gap: 5px;
-    width: 58px;
     padding: 8px 0;
     overflow-y: auto;
-  }
-
-  /* Two columns of keys on a short window, the plates centred under them. */
-  .tools.two {
-    display: grid;
-    grid-template-columns: 36px 36px;
-    align-content: start;
-    justify-content: center;
-    width: 96px;
-  }
-
-  .tools.two .swatches {
-    grid-column: 1 / -1;
-    justify-self: center;
   }
 
   /* Tool keys are LED keys (2.6.2, `.led-key` in global.css): the current
@@ -5470,8 +5450,12 @@
   /* Primary over secondary, as in Photoshop: two colour plates in steel
      bezels overlapping by half, centred under the tool keys. The one the
      colour picker edits wears a hazard bezel. */
+  /* On a short window the plates stay in sight: they stick to the bottom
+     of the column and the keys scroll under them (2.9.2, author). */
   .swatches {
-    position: relative;
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
     width: 36px;
     height: 36px;
     margin-top: 10px;
