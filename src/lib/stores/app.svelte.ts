@@ -6,6 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 
 import * as ipc from '../ipc'
 import { setLanguage, t } from '../i18n/index.svelte'
+import { applyDesign } from '../design.svelte'
 import type { FileInfo, Settings, ToolId, ToolInfo } from '../types'
 
 export type Route = { name: 'home' } | { name: 'tool'; tool: ToolId } | { name: 'settings' }
@@ -159,6 +160,7 @@ export function toastSaved(path: string): void {
 export function applyAppearance(s: Settings): void {
   const root = document.documentElement
   root.classList.toggle('reduced-motion', s.appearance.reducedMotion)
+  applyDesign(s.appearance)
   setLanguage(s.general.language)
 }
 

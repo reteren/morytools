@@ -9,9 +9,12 @@
   import { LANGUAGE_NAMES, errorText, t } from '../lib/i18n/index.svelte'
   import PackCard from '../lib/components/PackCard.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
+  import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import type { ConflictPolicy, ToolId, Win11MenuStatus } from '../lib/types'
+
+  const DESIGNS = ['foundry', 'simple'] as const
 
   const CONFLICTS: ConflictPolicy[] = ['add-number', 'overwrite', 'ask']
 
@@ -186,11 +189,30 @@
 
       <fieldset>
         <legend>{t('settings.appearance')}</legend>
+        <div class="stack">
+          <span class="label">{t('settings.appearance.design')}</span>
+          <div class="radio" role="radiogroup" aria-label={t('settings.appearance.design')}>
+            {#each DESIGNS as d (d)}
+              <label>
+                <input type="radio" name="design" value={d} bind:group={s.appearance.design} onchange={saveSettingsSoon} />
+                {t(`settings.appearance.design.${d}`)}
+              </label>
+            {/each}
+          </div>
+          <p class="muted small">{t('settings.appearance.designNote')}</p>
+        </div>
         <label class="check">
           <input type="checkbox" bind:checked={s.appearance.reducedMotion} onchange={saveSettingsSoon} />
           {t('settings.appearance.reducedMotion')}
         </label>
       </fieldset>
+
+      {#if s.appearance.design === 'simple'}
+        <fieldset class="theme">
+          <legend>{t('settings.theme')}</legend>
+          <ThemeEditor appearance={s.appearance} onchange={saveSettingsSoon} />
+        </fieldset>
+      {/if}
 
       <fieldset>
         <legend>{t('settings.editor')}</legend>
@@ -392,5 +414,14 @@
 
   p {
     margin: 0;
+  }
+  /* ---- Simple design (D-072) ---------------------------------------------- */
+  :global(:root[data-design='simple']) .display {
+    animation: none;
+  }
+
+  :global(:root[data-design='simple']) .arrow {
+    border-inline-end-color: var(--text-1);
+    filter: none;
   }
 </style>

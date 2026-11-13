@@ -3,6 +3,11 @@ import App from './App.svelte'
 import QuickProgress from './quick/QuickProgress.svelte'
 import './lib/styles/tokens.css'
 import './lib/styles/global.css'
+import './lib/styles/simple.css'
+import { applyCachedDesign } from './lib/design.svelte'
+
+// The skin first, so the first frame is already the right one (D-072).
+applyCachedDesign()
 
 // No WebView2 default menus (Back, Refresh, Print, Emoji, Paste…) anywhere,
 // text fields included (the author, 2.3.6). Our own menus (timeline, PDF

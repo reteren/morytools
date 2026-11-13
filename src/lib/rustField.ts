@@ -20,6 +20,8 @@
  * The host gets `isolation: isolate`; the canvas sits under its content.
  */
 
+import { isSimple, onDesignChange } from './design.svelte'
+
 export interface RustOptions {
   /** Same seed, same stains: a plate keeps its look between visits. */
   seed: number
@@ -498,6 +500,14 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
   let frame = 0
   const draw = () => {
     frame = 0
+    // The Simple design has no rust (D-072): free the canvas, paint again
+    // if the design comes back to Foundry.
+    if (isSimple()) {
+      canvas.width = 0
+      canvas.height = 0
+      last = ''
+      return
+    }
     const hb = host.getBoundingClientRect()
     if (hb.width < 4 || hb.height < 4) return
     const w = Math.ceil(hb.width / TEXEL)
@@ -532,6 +542,7 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
   mutations.observe(host, { childList: true, subtree: true })
   // Fonts settle the width of text buttons after the first frame.
   void document.fonts?.ready.then(schedule)
+  const offDesign = onDesignChange(schedule)
   schedule()
 
   return {
@@ -543,6 +554,7 @@ export function rustField(host: HTMLElement, initial: RustOptions) {
       cancelAnimationFrame(frame)
       resize.disconnect()
       mutations.disconnect()
+      offDesign()
       box.remove()
     },
   }

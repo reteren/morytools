@@ -388,4 +388,36 @@
       transform: translate(-50%, 12px);
     }
   }
+
+  /* ---- Simple design (D-072): the frame keeps its width, loses its iron - */
+  :global(:root[data-design='simple']) .beam-v.frame,
+  :global(:root[data-design='simple']) .beam-h.frame {
+    background: transparent;
+  }
+
+  :global(:root[data-design='simple']) .beam-h.frame::after {
+    display: none;
+  }
+
+  :global(:root[data-design='simple']) .swap {
+    animation: none;
+  }
+
+  :global(:root[data-design='simple']) .drop-veil {
+    border-image: none;
+    border-color: transparent;
+    border-radius: var(--r-lg);
+    outline: 2px dashed var(--accent);
+    outline-offset: -10px;
+    background: var(--accent-soft);
+    box-shadow: none;
+    animation: none;
+  }
+
+  :global(:root[data-design='simple']) .toast {
+    border-radius: var(--r-md);
+    background: var(--surface-3);
+    box-shadow: 0 0 0 1px var(--border-2), var(--shadow-2);
+    color: var(--text-1);
+  }
 </style>

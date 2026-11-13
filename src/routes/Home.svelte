@@ -356,4 +356,38 @@
     grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
     gap: 16px;
   }
+
+  /* ---- Simple design (D-072): same boxes, no iron ---------------------- */
+  :global(:root[data-design='simple']) .tab-bay {
+    border-radius: var(--r-md);
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--border-1);
+  }
+
+  :global(:root[data-design='simple']) .rivet {
+    visibility: hidden;
+  }
+
+  :global(:root[data-design='simple']) .channel {
+    background: none;
+    box-shadow: none;
+  }
+
+  :global(:root[data-design='simple']) .channel::after {
+    display: none;
+  }
+
+  :global(:root[data-design='simple']) .channel :global(.tab .glyph) {
+    color: var(--accent);
+  }
+
+  /* No door: nothing rolls over the cards. */
+  :global(:root[data-design='simple']) .bay {
+    display: none;
+  }
+
+  :global(:root[data-design='simple']) .yard {
+    background: transparent;
+    box-shadow: none;
+  }
 </style>

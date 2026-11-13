@@ -197,4 +197,46 @@
     outline: 1px solid var(--hazard);
     outline-offset: 1px;
   }
+
+  /* ---- Simple design (D-072): a flat bar, same boxes ------------------- */
+  :global(:root[data-design='simple']) .titlebar {
+    background: transparent;
+  }
+
+  :global(:root[data-design='simple']) .rv {
+    visibility: hidden;
+  }
+
+  :global(:root[data-design='simple']) .name {
+    color: var(--text-2);
+    text-shadow: none;
+  }
+
+  :global(:root[data-design='simple']) .tb-btn,
+  :global(:root[data-design='simple']) .tb-btn:active {
+    border-radius: var(--r-xs);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-2);
+  }
+
+  :global(:root[data-design='simple']) .tb-btn:hover {
+    background: var(--overlay-1);
+    box-shadow: none;
+    color: var(--text-1);
+  }
+
+  :global(:root[data-design='simple']) .tb-btn.close:hover {
+    background: var(--danger);
+    box-shadow: none;
+    color: var(--text-bright);
+  }
+
+  :global(:root[data-design='simple']) .tb-btn:active svg {
+    transform: none;
+  }
+
+  :global(:root[data-design='simple']) .tb-btn svg {
+    shape-rendering: auto;
+  }
 </style>

@@ -81,4 +81,22 @@
       animation: none;
     }
   }
+  /* ---- Simple design (D-072): a plain caption, no terminal --------------- */
+  :global(:root[data-design='simple']) .slot {
+    border-radius: var(--r-lg);
+    background: var(--surface-1);
+  }
+
+  :global(:root[data-design='simple']) .readout {
+    color: var(--text-2);
+  }
+
+  :global(:root[data-design='simple']) .status {
+    text-shadow: none;
+  }
+
+  :global(:root[data-design='simple']) .cursor {
+    visibility: hidden;
+    animation: none;
+  }
 </style>

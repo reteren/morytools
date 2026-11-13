@@ -79,12 +79,101 @@ impl Default for GeneralSettings {
     }
 }
 
-/// Foundry is the only design (D-047). Files from before 0.7.9 still carry
-/// `theme` and `accent`; serde skips them as unknown fields.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// The app's two skins over one layout (D-072): Foundry, the default, and
+/// Simple, a flat design with Rebuffer's colour themes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Design {
+    #[default]
+    Foundry,
+    Simple,
+}
+
+impl Design {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "foundry" => Some(Self::Foundry),
+            "simple" => Some(Self::Simple),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Foundry => "foundry",
+            Self::Simple => "simple",
+        }
+    }
+}
+
+/// The Simple design's colours (D-072, src/lib/theme/colors.ts): five picked
+/// colours, everything else is derived in the UI. Hex `#rrggbb`; the UI
+/// replaces anything it cannot read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeColors {
+    pub base: String,
+    pub accent: String,
+    pub text: String,
+    pub board: String,
+    pub work: String,
+}
+
+impl Default for ThemeColors {
+    /// The Hive preset.
+    fn default() -> Self {
+        Self {
+            base: "#232323".into(),
+            accent: "#e8b030".into(),
+            text: "#d6d6d6".into(),
+            board: "#161616".into(),
+            work: "#1b1b1b".into(),
+        }
+    }
+}
+
+/// A theme the user saved in the theme editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserTheme {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub colors: ThemeColors,
+}
+
+/// Only the Simple design reads `theme`, `colors` and `user_themes`; Foundry
+/// has one palette. Files from before 0.7.9 still carry `accent`, which serde
+/// skips, and maybe an old `theme` name, which still names a preset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppearanceSettings {
+    #[serde(deserialize_with = "design_or_default")]
+    pub design: Design,
+    /// The preset the colours came from; "" = the user's unsaved colours.
+    pub theme: String,
+    pub colors: ThemeColors,
+    pub user_themes: Vec<UserTheme>,
     pub reduced_motion: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            design: Design::Foundry,
+            theme: DEFAULT_THEME.into(),
+            colors: ThemeColors::default(),
+            user_themes: Vec::new(),
+            reduced_motion: false,
+        }
+    }
+}
+
+pub const DEFAULT_THEME: &str = "hive";
+
+/// A design written by a newer version must not throw the whole file away.
+fn design_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Design, D::Error> {
+    let text = String::deserialize(d)?;
+    Ok(Design::parse(&text).unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -310,7 +399,8 @@ mod tests {
     fn partial_file_fills_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        // A pre-Foundry file: `theme` and `accent` were retired (D-047).
+        // A pre-Foundry file: `accent` was retired (D-047), `theme` is read
+        // again for the Simple design (D-072).
         fs::write(
             &path,
             r##"{ "appearance": { "theme": "wine", "accent": "#ff0000", "reducedMotion": true }, "futureField": 1 }"##,
@@ -318,8 +408,33 @@ mod tests {
         .unwrap();
         let s = load(&path);
         assert!(s.appearance.reduced_motion);
+        assert_eq!(s.appearance.theme, "wine");
+        assert_eq!(s.appearance.design, Design::Foundry);
         assert!(s.privacy.strip_metadata);
         assert_eq!(s.output.name_template, DEFAULT_TEMPLATE);
+    }
+
+    #[test]
+    fn design_round_trips_and_unknown_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings::default();
+        assert_eq!(s.appearance.design, Design::Foundry);
+        assert_eq!(s.appearance.theme, DEFAULT_THEME);
+        s.appearance.design = Design::Simple;
+        s.appearance.theme = String::new();
+        s.appearance.colors.accent = "#ff0000".into();
+        s.appearance.user_themes.push(UserTheme {
+            id: "user-1".into(),
+            name: "Mine".into(),
+            colors: s.appearance.colors.clone(),
+        });
+        save(&path, &s).unwrap();
+        assert_eq!(load(&path).appearance, s.appearance);
+        fs::write(&path, r#"{ "appearance": { "design": "chrome", "reducedMotion": true } }"#).unwrap();
+        let s = load(&path);
+        assert_eq!(s.appearance.design, Design::Foundry);
+        assert!(s.appearance.reduced_motion);
     }
 
     #[test]

@@ -235,4 +235,55 @@
     opacity: 0.85;
     line-height: 1.35;
   }
+
+  /* ---- Simple design (D-072): a flat card that does not move ----------- */
+  :global(:root[data-design='simple']) .card,
+  :global(:root[data-design='simple']) .card:hover,
+  :global(:root[data-design='simple']) .card:active {
+    border-radius: var(--r-md);
+    box-shadow: 0 0 0 1px var(--border-1);
+    filter: none;
+    transform: none;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      opacity var(--dur-med) var(--ease-out);
+  }
+
+  :global(:root[data-design='simple']) .card:hover {
+    background: var(--surface-4);
+    box-shadow: 0 0 0 1px var(--border-2);
+  }
+
+  :global(:root[data-design='simple']) .card.highlighted {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
+  :global(:root[data-design='simple']) .rivet {
+    visibility: hidden;
+  }
+
+  :global(:root[data-design='simple']) .window {
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--border-1);
+  }
+
+  :global(:root[data-design='simple']) .card:hover .window,
+  :global(:root[data-design='simple']) .card.highlighted .window {
+    color: var(--accent);
+    filter: none;
+  }
+
+  :global(:root[data-design='simple']) .badge {
+    color: var(--text-3);
+  }
+
+  :global(:root[data-design='simple']) .nameplate {
+    background: none;
+    box-shadow: none;
+  }
+
+  :global(:root[data-design='simple']) .desc {
+    color: var(--text-2);
+    opacity: 1;
+  }
 </style>

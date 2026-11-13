@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { isSimple } from '../design.svelte'
 
   const BAR = 14 // ::-webkit-scrollbar width / height (global.css)
   const MIN_THUMB = 28
@@ -40,6 +41,7 @@
     resize()
 
     const reduced = () =>
+      isSimple() ||
       document.documentElement.classList.contains('reduced-motion') ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
 

@@ -170,4 +170,14 @@
   .body {
     min-height: 0;
   }
+
+  /* ---- Simple design (D-072) ---------------------------------------------- */
+  :global(:root[data-design='simple']) .glyph,
+  :global(:root[data-design='simple']) .title {
+    animation: none;
+  }
+
+  :global(:root[data-design='simple']) .arrow {
+    filter: none;
+  }
 </style>

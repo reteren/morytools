@@ -7,6 +7,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import saw from '../../assets/foundry/saw.png'
+  import { look } from '../design.svelte'
 
   let {
     size = 28,
@@ -121,8 +122,13 @@
 </script>
 
 <span bind:this={root} class="saw-spinner" style:--size="{size}px" style:--spill="{spill}px" aria-hidden="true">
-  <canvas bind:this={canvas} width={size + spill * 2} height={size + spill * 2}></canvas>
-  <img src={saw} alt="" class:spinning={animating} width={size} height={size} draggable="false" />
+  {#if look.design === 'simple'}
+    <!-- Simple (D-072): a plain ring, no canvas, no sparks. -->
+    <span class="ring" class:spinning={spinning && visible && pageVisible && !reducedMotion}></span>
+  {:else}
+    <canvas bind:this={canvas} width={size + spill * 2} height={size + spill * 2}></canvas>
+    <img src={saw} alt="" class:spinning={animating} width={size} height={size} draggable="false" />
+  {/if}
 </span>
 
 <style>
@@ -152,6 +158,18 @@
 
   .spinning {
     animation: spin 0.45s linear infinite;
+  }
+
+  .ring {
+    position: absolute;
+    inset: 15%;
+    border: max(2px, calc(var(--size) / 10)) solid var(--border-2);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+  }
+
+  .ring.spinning {
+    animation-duration: 0.8s;
   }
 
   @keyframes spin {

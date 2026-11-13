@@ -1,3 +1,6 @@
+import type { ThemeColors } from './theme/colors'
+import type { ThemePreset } from './theme/presets'
+
 // Mirrors of the Rust types that cross IPC. Keep in sync with
 // crates/mory-core (tool.rs, media.rs, settings.rs, launch.rs, error.rs) and
 // src-tauri/src/commands.rs.
@@ -105,7 +108,14 @@ export type OutputLocation = 'folder' | 'next-to-original'
 export interface Settings {
   version: number
   general: { language: string }
-  appearance: { reducedMotion: boolean }
+  /** Only the Simple design reads `theme`, `colors`, `userThemes` (D-072, src/lib/theme). `theme` '' = unsaved colours. */
+  appearance: {
+    design: 'foundry' | 'simple'
+    theme: string
+    colors: ThemeColors
+    userThemes: ThemePreset[]
+    reducedMotion: boolean
+  }
   output: {
     location: OutputLocation
     folder: string | null

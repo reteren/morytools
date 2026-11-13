@@ -286,4 +286,9 @@
     color: var(--hazard);
     opacity: 1;
   }
+
+  /* ---- Simple design (D-072) -------------------------------------------- */
+  :global(:root[data-design='simple']) .tab {
+    border-radius: var(--r-sm);
+  }
 </style>
