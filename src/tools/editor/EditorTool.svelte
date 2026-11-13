@@ -326,10 +326,18 @@
   let viewH = $state(0)
 
   // A short window (2.9.2, author: the last keys and the colour plates went
-  // under the bottom edge). The colour plates stick to the bottom of the
-  // tool column (CSS); the colour square gives up height (down to 110 px) so
-  // the layers keep LAYERS_MIN_H of the right panel.
+  // under the bottom edge). The spaces between the tool keys shrink (down to
+  // none) until the colour plates fit; the colour square gives up height
+  // (down to 110 px) so the layers keep LAYERS_MIN_H of the right panel.
   const LAYERS_MIN_H = 300
+  let toolsH = $state(0)
+  // The keys and the plates are 36 px each; at full size the spaces are the
+  // 8 px padding at both ends, 5 px between keys and 10 px above the plates.
+  const keySpace = $derived.by(() => {
+    if (!toolsH) return 1
+    const room = toolsH - (PALETTE.length + 1) * 36
+    return Math.max(0, Math.min(1, room / (16 + (PALETTE.length - 1) * 5 + 10)))
+  })
   let sideH = $state(0)
   let colorH = $state(0)
   let squareH = $state(300)
@@ -4860,6 +4868,8 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
+    bind:clientHeight={toolsH}
+    style:--key-space={keySpace}
     use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06, blend: true }}
   >
     {#each PALETTE as g, i (g.letter)}
@@ -5396,9 +5406,9 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 5px;
-    padding: 8px 0;
-    overflow-y: auto;
+    gap: calc(5px * var(--key-space, 1));
+    padding: calc(8px * var(--key-space, 1)) 0;
+    overflow: hidden;
   }
 
   /* Tool keys are LED keys (2.6.2, `.led-key` in global.css): the current
@@ -5450,15 +5460,11 @@
   /* Primary over secondary, as in Photoshop: two colour plates in steel
      bezels overlapping by half, centred under the tool keys. The one the
      colour picker edits wears a hazard bezel. */
-  /* On a short window the plates stay in sight: they stick to the bottom
-     of the column and the keys scroll under them (2.9.2, author). */
   .swatches {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
+    position: relative;
     width: 36px;
     height: 36px;
-    margin-top: 10px;
+    margin-top: calc(10px * var(--key-space, 1));
     flex: none;
   }
 
