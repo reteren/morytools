@@ -7,6 +7,11 @@
 ; so the old one steps aside first and goes at the next reboot. Uninstalling
 ; removes the package (that asks for administrator rights, only if it is
 ; registered).
+; A held DLL makes the finish page offer a reboot: "later" is the default
+; choice, so Enter or a hasty click does not restart the PC (2.9.5, author).
+; This file is included before the pages, so the finish page sees it.
+!define MUI_FINISHPAGE_REBOOTLATER_DEFAULT
+
 !macro NSIS_HOOK_PREINSTALL
   Delete "$INSTDIR\morytools_shell.dll.old"
   IfFileExists "$INSTDIR\morytools_shell.dll" 0 morytools_dll_free
