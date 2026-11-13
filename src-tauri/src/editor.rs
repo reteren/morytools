@@ -22,6 +22,17 @@ pub async fn editor_fonts() -> Vec<String> {
     tauri::async_runtime::spawn_blocking(editor::fonts::installed_families).await.unwrap_or_default()
 }
 
+/// The file of an installed font family, or None; the Editor loads it as a
+/// FontFace when the WebView does not know the family (installed after start).
+#[tauri::command]
+pub async fn editor_font_file(family: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || editor::fonts::font_file(&family))
+        .await
+        .ok()
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 pub async fn editor_put_png(
     state: State<'_, AppState>,

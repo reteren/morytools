@@ -327,3 +327,5 @@ export const editorSavePsd = (jobId: string, path: string, manifest: ProjectMani
   invoke<void>('editor_save_psd', { jobId, path, manifest, layers, merged })
 
 export const editorFonts = () => invoke<string[]>('editor_fonts')
+/** The file of an installed font family (null if unknown), to load it as a FontFace. */
+export const editorFontFile = (family: string) => invoke<string | null>('editor_font_file', { family })

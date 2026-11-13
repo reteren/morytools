@@ -94,6 +94,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             editor::editor_fonts,
+            editor::editor_font_file,
             editor::editor_put_png,
             editor::editor_filter,
             editor::editor_filter_raw,

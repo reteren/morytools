@@ -65,6 +65,7 @@
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { apply as applyAffine, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
+  import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
   import GradientEditor from './GradientEditor.svelte'
@@ -314,6 +315,12 @@
   let fonts = $state<string[]>(FONTS)
   /** The font under the pointer in a font list: shown on the text until the pointer leaves. */
   let fontPreview = $state<string | null>(null)
+  // A font installed while morytools runs is unknown to WebView2: load it
+  // from its file as soon as it is picked, previewed or edited.
+  $effect(() => {
+    const face = fontPreview ?? textEdit?.font
+    if (face) void ensureFont(face)
+  })
   /** The colour picker of the text box is open. */
   let textColorOpen = $state(false)
   let shapeKind = $state<ShapeKind>('rect')

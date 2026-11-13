@@ -2,16 +2,33 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
-static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+/// Lower-case family -> (family as named in the font, the file it is in).
+type Fonts = BTreeMap<String, (String, Option<PathBuf>)>;
+
+static FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
 
 /// Enumerate once per process. Registry values cover both machine and user installs.
 pub fn installed_families() -> Vec<String> {
-    FAMILIES.get_or_init(discover).clone()
+    let mut cache = FONTS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_insert_with(discover).values().map(|(family, _)| family.clone()).collect()
 }
 
-fn discover() -> Vec<String> {
+/// The font file of an installed family, for the Editor to load it itself:
+/// WebView2 reads the system fonts once when it starts, so a font installed
+/// while morytools runs is in this list but not in the browser. A family not
+/// seen yet triggers one new scan, for fonts installed since the last one.
+pub fn font_file(family: &str) -> Option<PathBuf> {
+    let key = family.to_lowercase();
+    let mut cache = FONTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.as_ref().is_some_and(|f| f.contains_key(&key)) {
+        *cache = Some(discover());
+    }
+    cache.as_ref()?.get(&key)?.1.clone()
+}
+
+fn discover() -> Fonts {
     #[cfg(windows)]
     {
         let script = r#"[Console]::OutputEncoding = [Text.Encoding]::UTF8; foreach ($hive in @('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')) { $key = 'Registry::' + $hive + '\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'; try { $item = Get-Item -LiteralPath $key -ErrorAction Stop; foreach ($name in $item.GetValueNames()) { $value = $item.GetValue($name); if ($value -is [string]) { [Console]::WriteLine($hive + "`t" + $name + "`t" + $value) } } } catch {} }"#;
@@ -31,24 +48,28 @@ fn discover() -> Vec<String> {
                 let from_file = font_path.as_deref().and_then(font_file_families);
                 if let Some(families) = from_file {
                     for family in families {
-                        insert(&mut names, family);
+                        insert(&mut names, family, font_path.clone());
                     }
                 } else if let Some(family) = cleanup_registry_name(registry_name) {
-                    insert(&mut names, family);
+                    insert(&mut names, family, font_path.clone());
                 }
             }
         }
-        names.into_values().collect()
+        names
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        Fonts::new()
     }
 }
 
-fn insert(names: &mut BTreeMap<String, String>, family: String) {
-    let key = family.to_lowercase();
-    names.entry(key).or_insert(family);
+/// The first file seen for a family wins (its regular face is usually listed
+/// first); a later entry only fills in a file the first one lacked.
+fn insert(names: &mut Fonts, family: String, path: Option<PathBuf>) {
+    let entry = names.entry(family.to_lowercase()).or_insert((family, None));
+    if entry.1.is_none() {
+        entry.1 = path;
+    }
 }
 
 fn cleanup_registry_name(name: &str) -> Option<String> {
@@ -121,13 +142,13 @@ fn font_file_families(path: &Path) -> Option<Vec<String>> {
     } else {
         vec![0]
     };
-    let mut names = BTreeMap::new();
+    let mut names = Fonts::new();
     for offset in offsets {
         for family in face_families(&data, offset) {
-            insert(&mut names, family);
+            insert(&mut names, family, None);
         }
     }
-    (!names.is_empty()).then(|| names.into_values().collect())
+    (!names.is_empty()).then(|| names.into_values().map(|(family, _)| family).collect())
 }
 
 fn be16(data: &[u8], at: usize) -> Option<u16> {
@@ -217,11 +238,19 @@ mod tests {
 
     #[test]
     fn case_insensitive_dedupe_and_sort() {
-        let mut names = BTreeMap::new();
-        insert(&mut names, "Segoe UI".into());
-        insert(&mut names, "segoe ui".into());
-        insert(&mut names, "Arial".into());
-        assert_eq!(names.into_values().collect::<Vec<_>>(), vec!["Arial", "Segoe UI"]);
+        let mut names = Fonts::new();
+        insert(&mut names, "Segoe UI".into(), None);
+        insert(&mut names, "segoe ui".into(), Some(PathBuf::from("segoeui.ttf")));
+        insert(&mut names, "Arial".into(), Some(PathBuf::from("arial.ttf")));
+        insert(&mut names, "arial".into(), Some(PathBuf::from("arialbd.ttf")));
+        let all: Vec<_> = names.into_values().collect();
+        assert_eq!(
+            all,
+            vec![
+                ("Arial".to_string(), Some(PathBuf::from("arial.ttf"))),
+                ("Segoe UI".to_string(), Some(PathBuf::from("segoeui.ttf"))),
+            ]
+        );
     }
 
     #[cfg(windows)]
@@ -230,5 +259,6 @@ mod tests {
         let names = installed_families();
         assert!(!names.is_empty());
         assert!(names.windows(2).all(|pair| pair[0].to_lowercase() < pair[1].to_lowercase()));
+        assert!(font_file("Arial").is_some_and(|p| p.is_file()));
     }
 }
