@@ -1381,7 +1381,7 @@
   "fontmaker.gridValue": "{n} px per em",
   "fontmaker.pixelTip": "Every cell becomes a square in the font. Hand assist works in Vector mode.",
   "fontmaker.pen.thinning": "Thinning",
-  "fontmaker.pen.thinningTip": "How much speed or pressure changes the width; below zero, faster is thicker",
+  "fontmaker.pen.thinningTip": "How much pen pressure changes the width (a mouse has none)",
   "fontmaker.pen.streamline": "Streamline",
   "fontmaker.pen.streamlineTip": "How far the line lags behind the pointer: more is steadier",
   "fontmaker.pen.smoothing": "Smoothing",
@@ -1390,7 +1390,7 @@
   "fontmaker.pen.taperEnd": "Taper end",
   "fontmaker.pen.taperTip": "Length of the pointed end, font units (0: round)",
   "fontmaker.pen.simulate": "Width from speed",
-  "fontmaker.pen.simulateTip": "Without a pen, faster strokes are thinner",
+  "fontmaker.pen.simulateTip": "Faster strokes are thinner, like ink from a real pen",
   "fontmaker.pen.reset": "Reset brush",
   "fontmaker.previewSizeTip": "Text size, also of the PNG",
   "fontmaker.pngColor": "Color",
@@ -1399,5 +1399,7 @@
   "fontmaker.savePngTip": "The line above as a picture, transparent unless a background is on. No font needed",
   "fontmaker.copyPng": "Copy PNG",
   "fontmaker.copyPngTip": "Copy the line above as a picture",
-  "fontmaker.pickerDone": "Done"
+  "fontmaker.pickerDone": "Done",
+  "fontmaker.pen.speed": "Speed effect",
+  "fontmaker.pen.speedTip": "How much thinner a fast stroke gets: at 100 a quick flick is a sixth of the brush"
 }

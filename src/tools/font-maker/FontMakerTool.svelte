@@ -14,7 +14,7 @@
   be saved as `.moryfont`.
 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { open, save } from '@tauri-apps/plugin-dialog'
 
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -132,8 +132,8 @@
       snap: true,
       mirror: false,
       stencil: true,
-      stencilFont: 'Arial',
-      stencilOpacity: 0.22,
+      stencilFont: 'B612 Mono',
+      stencilOpacity: 0.65,
       previewText: '',
       previewSize: 48,
       pngColor: '#000000',
@@ -219,6 +219,8 @@
   interface Change {
     glyphs: [string, FontGlyph | undefined, FontGlyph | undefined][]
     meta?: [Meta, Meta]
+    /** Brush, stencil, PNG and other panel settings, as JSON. */
+    ui?: [string, string]
     /** Changes with the same key in quick succession merge (typing a name). */
     key?: string
     at: number
@@ -239,8 +241,9 @@
 
   function push(c: Change): void {
     const last = undoStack[undoStack.length - 1]
-    if (c.key && last?.key === c.key && c.at - last.at < COALESCE_MS && c.meta && last.meta) {
-      last.meta[1] = c.meta[1]
+    if (c.key && last?.key === c.key && c.at - last.at < COALESCE_MS && (c.meta || c.ui)) {
+      if (c.meta && last.meta) last.meta[1] = c.meta[1]
+      if (c.ui && last.ui) last.ui[1] = c.ui[1]
       last.at = c.at
     } else {
       undoStack.push(c)
@@ -258,6 +261,7 @@
       else delete project.glyphs[g[0]]
     }
     if (c.meta) Object.assign(project, copy(c.meta[side - 1]))
+    if (c.ui) setUi(side === 1 ? c.ui[0] : c.ui[1])
     if (c.ch) current = c.ch
     changed()
     layout()
@@ -306,6 +310,74 @@
     push({ glyphs, meta: [before, after], key: coalesce, at: Date.now() })
     changed()
   }
+
+  /** Settings Ctrl+Z covers besides the project: every slider, box and pick in the panels. */
+  function uiState() {
+    return {
+      vectorTool,
+      pixelTool,
+      size,
+      pixelSize,
+      pen: $state.snapshot(pen),
+      snap,
+      mirror: mirrorOn,
+      stencil,
+      stencilFont,
+      stencilOpacity,
+      previewSize,
+      pngColor: $state.snapshot(pngColor),
+      pngBackground,
+      pngBackgroundColor: $state.snapshot(pngBackgroundColor),
+    }
+  }
+
+  /** The JSON of the settings Undo last put back: its echo is not a new change. */
+  let uiApplied = ''
+  let uiLast = ''
+
+  function setUi(json: string): void {
+    const u = JSON.parse(json) as ReturnType<typeof uiState>
+    uiApplied = json
+    vectorTool = u.vectorTool
+    pixelTool = u.pixelTool
+    size = u.size
+    pixelSize = u.pixelSize
+    pen = u.pen
+    snap = u.snap
+    mirrorOn = u.mirror
+    stencil = u.stencil
+    stencilFont = u.stencilFont
+    stencilOpacity = u.stencilOpacity
+    previewSize = u.previewSize
+    pngColor = u.pngColor
+    pngBackground = u.pngBackground
+    pngBackgroundColor = u.pngBackgroundColor
+  }
+
+  // Every settings change is an undo step; a slider dragged is one step.
+  $effect(() => {
+    const now = JSON.stringify(uiState())
+    untrack(() => {
+      if (!uiLast || now === uiApplied) {
+        uiLast = now
+        uiApplied = ''
+        return
+      }
+      if (now === uiLast) return
+      const before = JSON.parse(uiLast) as Record<string, unknown>
+      const after = JSON.parse(now) as Record<string, unknown>
+      // Keys one level down, so two brush sliders moved one after the other stay two steps.
+      const flat = (o: Record<string, unknown>) =>
+        Object.entries(o).flatMap(([k, v]) =>
+          v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v).map(([j, w]) => [`${k}.${j}`, w] as const) : [[k, v] as const],
+        )
+      const was = new Map(flat(before).map(([k, v]) => [k, JSON.stringify(v)]))
+      const keys = flat(after).filter(([k, v]) => was.get(k) !== JSON.stringify(v)).map(([k]) => k)
+      push({ glyphs: [], ui: [uiLast, now], key: `ui:${keys.join(',')}`, at: Date.now() })
+      uiLast = now
+      redraw()
+    })
+  })
 
   function clearGlyph(): void {
     if (!isDrawn(project, glyph)) return
@@ -356,6 +428,7 @@
 
   // Vector drawing in progress: screen samples, or a Shift line.
   let input: InputPoint[] | null = null
+  let inputTimes: number[] = []
   let realPressure = false
   let lineFrom: { x: number; y: number } | null = null
   let lineTo: { x: number; y: number } | null = null
@@ -577,6 +650,7 @@
     const out = strokeOutline(samples, pen, {
       size: size * view.scale,
       pxPerUnit: view.scale,
+      times: isLine ? null : inputTimes,
       realPressure,
       eraser: erasing,
       last,
@@ -625,6 +699,7 @@
     } else {
       realPressure = e.pointerType === 'pen' && e.pressure > 0
       input = [[...localXY(e), pressureOf(e)]]
+      inputTimes = [e.timeStamp]
     }
     redraw()
   }
@@ -649,7 +724,10 @@
     }
     if (!input) return
     const events = e.getCoalescedEvents?.() ?? []
-    for (const ev of events.length ? events : [e]) input.push([...localXY(ev), pressureOf(ev)])
+    for (const ev of events.length ? events : [e]) {
+      input.push([...localXY(ev), pressureOf(ev)])
+      inputTimes.push(ev.timeStamp)
+    }
     redraw()
   }
 
@@ -1206,7 +1284,7 @@
           {t('fontmaker.assistOn')}
         </label>
         {#if pen.assist}
-          {#each [['thinning', -0.99, 0.99], ['streamline', 0, 0.99], ['smoothing', 0, 0.99]] as const as [k, min, max] (k)}
+          {#each [['thinning', 0, 0.99], ['streamline', 0, 0.99], ['smoothing', 0, 0.99]] as const as [k, min, max] (k)}
             <label class="opt" title={t(`fontmaker.pen.${k}Tip`)}>
               <span class="row-head small">{t(`fontmaker.pen.${k}`)} <span class="mono">{pen[k].toFixed(2)}</span></span>
               <input type="range" {min} {max} step="0.01" bind:value={pen[k]} />
@@ -1222,6 +1300,12 @@
             <input type="checkbox" bind:checked={pen.simulatePressure} />
             {t('fontmaker.pen.simulate')}
           </label>
+          {#if pen.simulatePressure}
+            <label class="opt" title={t('fontmaker.pen.speedTip')}>
+              <span class="row-head small">{t('fontmaker.pen.speed')} <span class="mono">{Math.round(pen.speed * 100)}</span></span>
+              <input type="range" min="0" max="1" step="0.01" bind:value={pen.speed} />
+            </label>
+          {/if}
           <button class="btn" onclick={() => (pen = { ...DEFAULT_PEN })}>{t('fontmaker.pen.reset')}</button>
         {/if}
         <label class="check" title={t('fontmaker.snapTip')}>
