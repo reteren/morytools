@@ -13,6 +13,10 @@
 
   Mix: several styles in one text (blended inside every word, a style per
   word, or one over another). Ctrl+click or the + on a card adds a style.
+
+  Symbols (under the styles): decorative Unicode symbols by theme and whole
+  blocks; a click puts one into the text where the caret is, a right click
+  copies it.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -24,6 +28,7 @@
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
+  import { SYMBOL_SETS } from './symbols'
 
   const STORE_KEY = 'morytools.textStyler'
   const DEBOUNCE_MS = 60
@@ -44,7 +49,12 @@
     pictureHeight: number | null
     mix: string[]
     mixBy: TextMixMode
+    symbolSet: string
+    recentSymbols: string[]
   }
+
+  /** How many symbols "Recent" keeps. */
+  const RECENT_MAX = 48
 
   const saved = load()
   let presets = $state<TextPreset[]>([])
@@ -62,6 +72,11 @@
   let mix = $state<string[]>(saved.mix)
   let mixMode = $state<TextMixMode>(saved.mixBy)
   let mixResult = $state('')
+  let symbolSet = $state(saved.symbolSet)
+  let recentSymbols = $state<string[]>(saved.recentSymbols)
+  let input: HTMLTextAreaElement
+  const symbolSets = $derived(recentSymbols.length ? [{ id: 'recent', symbols: recentSymbols }, ...SYMBOL_SETS] : SYMBOL_SETS)
+  const shownSymbols = $derived((symbolSets.find((x) => x.id === symbolSet) ?? symbolSets[0]!).symbols)
   let mixRequest = 0
   let picture = $state<StagedResult | null>(null)
   let pictureFor = ''
@@ -98,6 +113,8 @@
       pictureHeight: null,
       mix: [],
       mixBy: 'blend',
+      symbolSet: 'favorites',
+      recentSymbols: [],
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
@@ -122,6 +139,8 @@
         pictureHeight,
         mix,
         mixBy: mixMode,
+        symbolSet,
+        recentSymbols,
       }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
@@ -205,6 +224,34 @@
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
+  }
+
+  // ---- symbols ------------------------------------------------------------------------
+
+  /** Into the text where the caret is (or over the selection); Ctrl+Z takes it back. */
+  function insertSymbol(sym: string): void {
+    input.focus()
+    // execCommand keeps the field's own undo; a field that refuses gets the plain way.
+    if (!document.execCommand('insertText', false, sym)) {
+      const { selectionStart: a, selectionEnd: b } = input
+      text = text.slice(0, a) + sym + text.slice(b)
+      changed()
+      queueMicrotask(() => input.setSelectionRange(a + sym.length, a + sym.length))
+    }
+    recentSymbols = [sym, ...recentSymbols.filter((x) => x !== sym)].slice(0, RECENT_MAX)
+    remember()
+  }
+
+  function pickSet(id: string): void {
+    symbolSet = id
+    remember()
+  }
+
+  function codeOf(sym: string): string {
+    return [...sym]
+      .filter((c) => c !== '\uFE0E')
+      .map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`)
+      .join(' ')
   }
 
   // ---- picture --------------------------------------------------------------------
@@ -342,6 +389,7 @@
   <aside class="input well beam-r">
     <label class="label" for="text-styler-input">{t('text.input')}</label>
     <textarea
+      bind:this={input}
       class="field"
       id="text-styler-input"
       placeholder={t('text.placeholder')}
@@ -352,55 +400,89 @@
     <span class="small muted">{t('text.chars', { count: [...text].length })}</span>
   </aside>
 
-  <!-- every style -->
-  <main class="styles well">
-    <section>
-      <div class="group-head">
-        <h3 class="small muted">{t('text.group.mix')}</h3>
-      </div>
-      <button class="card mix-card" class:active={isMix} onclick={() => (selected = MIX, remember())} ondblclick={() => copy(mixResult)}>
-        <span class="name small">
-          {#if mix.length > 0}
-            {mix.map((id) => t(`text.preset.${id}`)).join(' + ')} · {t(`text.mix.mode.${mixMode}`)}
-          {:else}
-            {t('text.mix.empty')}
-          {/if}
-        </span>
-        {#if mixResult}<span class="glyphs">{mixResult}</span>{/if}
-      </button>
-    </section>
-    {#each groups as g (g.group)}
+  <div class="center">
+    <!-- every style -->
+    <main class="styles well">
       <section>
-        <h3 class="small muted">{t(`text.group.${g.group}`)}</h3>
-        <div class="cards">
-          {#each g.items as p (p.id)}
-            {@const inMix = mix.indexOf(p.id)}
-            <div class="cell">
-              <button
-                class="card"
-                class:active={p.id === chosen?.id}
-                class:mixed={inMix >= 0}
-                title={t('text.cardTip')}
-                onclick={(e) => choose(e, p.id)}
-                ondblclick={(e) => e.ctrlKey || copy(results[p.id] ?? '')}
-              >
-                <span class="name small">{t(`text.preset.${p.id}`)}</span>
-                <span class="glyphs">{results[p.id] ?? ''}</span>
-              </button>
-              <button
-                class="to-mix btn"
-                class:on={inMix >= 0}
-                class:primary={inMix >= 0}
-                title={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
-                aria-label={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
-                onclick={() => toggleMix(p.id)}>{inMix >= 0 ? inMix + 1 : '+'}</button
-              >
-            </div>
+        <div class="group-head">
+          <h3 class="small muted">{t('text.group.mix')}</h3>
+        </div>
+        <button class="card mix-card" class:active={isMix} onclick={() => (selected = MIX, remember())} ondblclick={() => copy(mixResult)}>
+          <span class="name small">
+            {#if mix.length > 0}
+              {mix.map((id) => t(`text.preset.${id}`)).join(' + ')} · {t(`text.mix.mode.${mixMode}`)}
+            {:else}
+              {t('text.mix.empty')}
+            {/if}
+          </span>
+          {#if mixResult}<span class="glyphs">{mixResult}</span>{/if}
+        </button>
+      </section>
+      {#each groups as g (g.group)}
+        <section>
+          <h3 class="small muted">{t(`text.group.${g.group}`)}</h3>
+          <div class="cards">
+            {#each g.items as p (p.id)}
+              {@const inMix = mix.indexOf(p.id)}
+              <div class="cell">
+                <button
+                  class="card"
+                  class:active={p.id === chosen?.id}
+                  class:mixed={inMix >= 0}
+                  title={t('text.cardTip')}
+                  onclick={(e) => choose(e, p.id)}
+                  ondblclick={(e) => e.ctrlKey || copy(results[p.id] ?? '')}
+                >
+                  <span class="name small">{t(`text.preset.${p.id}`)}</span>
+                  <span class="glyphs">{results[p.id] ?? ''}</span>
+                </button>
+                <button
+                  class="to-mix btn"
+                  class:on={inMix >= 0}
+                  class:primary={inMix >= 0}
+                  title={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
+                  aria-label={inMix >= 0 ? t('text.mix.remove') : t('text.mix.add')}
+                  onclick={() => toggleMix(p.id)}>{inMix >= 0 ? inMix + 1 : '+'}</button
+                >
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/each}
+    </main>
+
+    <!-- symbols to put into the text -->
+    <section class="symbols well beam-t" aria-label={t('text.symbols')}>
+      <nav class="sets" aria-label={t('text.symbols')}>
+        <h3 class="small muted">{t('text.symbols')}</h3>
+        {#each symbolSets as set, i (set.id)}
+          {#if set.id.startsWith('block.') && !symbolSets[i - 1]?.id.startsWith('block.')}
+            <h3 class="small muted blocks-head">{t('text.symbols.blocks')}</h3>
+          {/if}
+          <button class="set small" class:active={set.id === (symbolSets.find((x) => x.id === symbolSet) ?? symbolSets[0]!).id} onclick={() => pickSet(set.id)}>
+            <span>{t(`text.symbols.set.${set.id}`)}</span>
+            <span class="count">{set.symbols.length}</span>
+          </button>
+        {/each}
+      </nav>
+      <div class="board">
+        <div class="keys">
+          {#each shownSymbols as sym (sym)}
+            <button
+              class="key glyphs"
+              title={`${codeOf(sym)} · ${t('text.symbols.keyTip')}`}
+              onclick={() => insertSymbol(sym)}
+              oncontextmenu={(e) => {
+                e.preventDefault()
+                void copy(sym)
+              }}>{sym}</button
+            >
           {/each}
         </div>
-      </section>
-    {/each}
-  </main>
+        <span class="hint small muted">{t('text.symbols.hint')}</span>
+      </div>
+    </section>
+  </div>
 
   <!-- the chosen style -->
   <aside class="panel plate rusted beam-l">
@@ -628,9 +710,108 @@
     font-size: var(--fs-lg);
   }
 
+  .center {
+    display: grid;
+    grid-template-rows: 1fr 260px;
+    min-width: 0;
+    min-height: 0;
+  }
+
   .styles {
     overflow: auto;
+    min-height: 0;
     padding: 12px 16px 24px;
+  }
+
+  .symbols {
+    display: grid;
+    grid-template-columns: 190px 1fr;
+    min-height: 0;
+  }
+
+  .sets {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow: auto;
+    padding: 10px 8px 10px 12px;
+    box-shadow: inset -1px 0 0 var(--steel-0);
+  }
+
+  .sets h3 {
+    margin: 0 0 6px 4px;
+  }
+
+  .sets .blocks-head {
+    margin-top: 10px;
+  }
+
+  .set {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .set:hover {
+    background: var(--well-2);
+  }
+
+  .set.active {
+    background: var(--well-3);
+    box-shadow: inset 2px 0 0 var(--hazard);
+  }
+
+  .set .count {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .board {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .keys {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+    align-content: start;
+    gap: 2px;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px;
+  }
+
+  .key {
+    height: 36px;
+    padding: 0;
+    border: 0;
+    background: var(--well-0);
+    color: inherit;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .key:hover {
+    background: var(--well-3);
+    box-shadow: inset 0 -2px 0 var(--hazard);
+  }
+
+  .key:active {
+    box-shadow: var(--pressed);
+  }
+
+  .hint {
+    padding: 4px 12px 8px;
   }
 
   section + section {
