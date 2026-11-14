@@ -1284,7 +1284,7 @@
           {t('fontmaker.assistOn')}
         </label>
         {#if pen.assist}
-          {#each [['thinning', 0, 0.99], ['streamline', 0, 0.99], ['smoothing', 0, 0.99]] as const as [k, min, max] (k)}
+          {#each [['streamline', 0, 0.99], ['smoothing', 0, 0.99]] as const as [k, min, max] (k)}
             <label class="opt" title={t(`fontmaker.pen.${k}Tip`)}>
               <span class="row-head small">{t(`fontmaker.pen.${k}`)} <span class="mono">{pen[k].toFixed(2)}</span></span>
               <input type="range" {min} {max} step="0.01" bind:value={pen[k]} />
