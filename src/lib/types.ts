@@ -20,6 +20,7 @@ export type ToolId =
   | 'editor'
   | 'text-styler'
   | 'repix'
+  | 'font-maker'
 
 export type ToolStatus = 'ready' | 'preview' | 'planned'
 
@@ -877,4 +878,47 @@ export interface OpenedPsd {
   manifest: ProjectManifest
   layers: string[]
   notes: PsdNotes
+}
+
+// ---- Font Maker (crates/mory-tools/src/font_maker/mod.rs) --------------------
+
+export type FontMode = 'vector' | 'pixel'
+export type FontFormat = 'ttf'
+
+export interface FontMetrics {
+  ascender: number
+  descender: number
+  capHeight: number
+  xHeight: number
+}
+
+export interface FontSpacing {
+  left: number
+  right: number
+  space: number
+}
+
+/** Points `[x, y, radius]` in font units (1000 per em, y up). */
+export interface FontStroke {
+  points: [number, number, number][]
+  erase: boolean
+}
+
+export interface FontGlyph {
+  strokes: FontStroke[]
+  /** Pixel mode: filled cells `[column, row]`. */
+  cells: [number, number][]
+  left: number | null
+  right: number | null
+}
+
+export interface FontProject {
+  version: number
+  name: string
+  mode: FontMode
+  metrics: FontMetrics
+  grid: number
+  spacing: FontSpacing
+  /** One character → its drawing. */
+  glyphs: Record<string, FontGlyph>
 }

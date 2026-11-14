@@ -3100,6 +3100,7 @@ dependencies = [
  "vtracer",
  "webp-animation",
  "windows 0.61.3",
+ "winreg 0.55.0",
  "zip",
 ]
 

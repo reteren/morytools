@@ -19,6 +19,7 @@ const LOADERS: Partial<Record<ToolId, Loader>> = {
   'sprite-sheet': () => import('../../tools/sprite-sheet/SpriteSheetTool.svelte'),
   converter: () => import('../../tools/converter/ConverterTool.svelte'),
   'text-styler': () => import('../../tools/text-styler/TextStylerTool.svelte'),
+  'font-maker': () => import('../../tools/font-maker/FontMakerTool.svelte'),
   'pdf-editor': () => import('../../tools/pdf-editor/PdfEditorTool.svelte'),
   editor: () => import('../../tools/editor/EditorTool.svelte'),
 }

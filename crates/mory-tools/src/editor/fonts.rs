@@ -28,6 +28,16 @@ pub fn font_file(family: &str) -> Option<PathBuf> {
     cache.as_ref()?.get(&key)?.1.clone()
 }
 
+/// Drops the cached list: the next call scans again (a font was installed).
+pub fn forget() {
+    *FONTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[cfg(test)]
+pub(crate) fn face_families_for_test(data: &[u8]) -> Vec<String> {
+    face_families(data, 0)
+}
+
 fn discover() -> Fonts {
     #[cfg(windows)]
     {

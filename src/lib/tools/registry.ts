@@ -69,6 +69,11 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: [],
     icon: 'M4 7V5h12v2M10 5v14M7 19h6M15 13l2-2 2 2M17 11v8',
   },
+  // Drawn in the tool, no files.
+  'font-maker': {
+    accepts: [],
+    icon: 'M4 20L10 4h1l6 16M6.5 14h8M17 4c1.5 2 2.5 4 3 7',
+  },
 }
 
 /** Grid order: the iloveimg-style essentials first, then the rest. */
@@ -85,6 +90,7 @@ export const TOOL_ORDER: ToolId[] = [
   'color-picker',
   'sprite-sheet',
   'text-styler',
+  'font-maker',
   'pdf-editor',
   'editor',
 ]

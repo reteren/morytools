@@ -64,6 +64,8 @@ import {
   type SaveOutcome,
   type Settings,
   type StagedResult,
+  type FontFormat,
+  type FontProject,
   type ToolId,
   type ToolInfo,
 } from './types'
@@ -329,3 +331,14 @@ export const editorSavePsd = (jobId: string, path: string, manifest: ProjectMani
 export const editorFonts = () => invoke<string[]>('editor_fonts')
 /** The file of an installed font family (null if unknown), to load it as a FontFace. */
 export const editorFontFile = (family: string) => invoke<string | null>('editor_font_file', { family })
+
+// ---- font maker ---------------------------------------------------------------
+
+export const fontBuild = (project: FontProject, format: FontFormat) =>
+  invoke<StagedResult>('font_build', { project, format })
+export const fontInstall = (project: FontProject) => invoke<string>('font_install', { project })
+/** Saves to `path`, or to the autosave file when null. */
+export const fontProjectSave = (path: string | null, project: FontProject) =>
+  invoke<void>('font_project_save', { path, project })
+/** Opens `path`, or the autosave (null when there is none). */
+export const fontProjectLoad = (path: string | null) => invoke<FontProject | null>('font_project_load', { path })

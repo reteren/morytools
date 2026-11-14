@@ -104,6 +104,7 @@ pub fn tool_label(tool: ToolId) -> &'static str {
         ToolId::PdfEditor => "PDF Editor",
         ToolId::Editor => "Editor",
         ToolId::TextStyler => "Text Styler",
+        ToolId::FontMaker => "Font Maker",
         ToolId::Repix => "Repix",
     }
 }

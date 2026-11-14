@@ -6,6 +6,7 @@ mod clipboard;
 mod commands;
 mod editor;
 mod explorer;
+mod font_maker;
 mod launches;
 mod logging;
 mod quick;
@@ -95,6 +96,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             editor::editor_fonts,
             editor::editor_font_file,
+            font_maker::font_build,
+            font_maker::font_install,
+            font_maker::font_project_save,
+            font_maker::font_project_load,
             editor::editor_put_png,
             editor::editor_filter,
             editor::editor_filter_raw,
