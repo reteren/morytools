@@ -684,8 +684,20 @@
     return snap ? snapToGuides(y, guides, 14 / view.scale) : y
   }
 
+  /** Middle button held: the view follows the pointer, like a hand. */
+  let grab: { x: number; y: number } | null = null
+  let grabbing = $state(false)
+
   function onDown(e: PointerEvent): void {
+    if (e.button === 1 && !input && !lineFrom && !work) {
+      e.preventDefault()
+      canvas.setPointerCapture(e.pointerId)
+      grab = { x: e.clientX, y: e.clientY }
+      grabbing = true
+      return
+    }
     if (e.button !== 0 && e.button !== 2) return
+    if (grab) return
     canvas.setPointerCapture(e.pointerId)
     if (pixel) {
       pixelDown(e)
@@ -705,6 +717,13 @@
   }
 
   function onMove(e: PointerEvent): void {
+    if (grab) {
+      panX += e.clientX - grab.x
+      panY += e.clientY - grab.y
+      grab = { x: e.clientX, y: e.clientY }
+      layout()
+      return
+    }
     hover = localXY(e)
     if (!input && !lineFrom && !work) redraw()
     if (pixel) {
@@ -731,7 +750,14 @@
     redraw()
   }
 
-  function onUp(): void {
+  function onUp(e: PointerEvent): void {
+    if (grab) {
+      if (e.type === 'pointercancel' || e.button === 1) {
+        grab = null
+        grabbing = false
+      }
+      return
+    }
     if (pixel) {
       pixelUp()
       return
@@ -1157,6 +1183,7 @@
         <canvas
           bind:this={canvas}
           class:erasing={pixel ? pixelTool === 'eraser' : vectorTool === 'eraser'}
+          class:grabbing
           onpointerdown={onDown}
           onpointermove={onMove}
           onpointerup={onUp}
@@ -1166,6 +1193,11 @@
             redraw()
           }}
           oncontextmenu={(e) => e.preventDefault()}
+          onmousedown={(e) => {
+            // No autoscroll circle on the middle button.
+            if (e.button === 1) e.preventDefault()
+          }}
+          onauxclick={(e) => e.preventDefault()}
         ></canvas>
         {#if !loaded}<span class="loading small muted">{t('fontmaker.loading')}</span>{/if}
         <span class="hint small muted">{t(pixel ? 'fontmaker.hintPixel' : 'fontmaker.hint')}</span>
@@ -1555,6 +1587,10 @@
 
   canvas.erasing {
     cursor: cell;
+  }
+
+  canvas.grabbing {
+    cursor: grabbing;
   }
 
   .hint,
