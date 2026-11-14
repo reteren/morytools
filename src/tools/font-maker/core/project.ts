@@ -28,7 +28,7 @@ export function normalize(raw: Partial<FontProject> | null | undefined): FontPro
   const glyphs: Record<string, FontGlyph> = {}
   for (const [ch, g] of Object.entries(raw.glyphs ?? {})) {
     if ([...ch].length !== 1 || !g) continue
-    glyphs[ch] = { ...emptyGlyph(), ...g }
+    glyphs[ch] = { ...emptyGlyph(), ...g, strokes: (g.strokes ?? []).map((s) => ({ ...s, points: s.points ?? [], outline: s.outline ?? [], erase: !!s.erase })) }
   }
   return {
     ...base,
@@ -42,5 +42,7 @@ export function normalize(raw: Partial<FontProject> | null | undefined): FontPro
 /** Whether the glyph has ink for the project's mode. */
 export function isDrawn(project: FontProject, glyph: FontGlyph | undefined): boolean {
   if (!glyph) return false
-  return project.mode === 'pixel' ? glyph.cells.length > 0 : glyph.strokes.some((s) => !s.erase && s.points.length > 0)
+  return project.mode === 'pixel'
+    ? glyph.cells.length > 0
+    : glyph.strokes.some((s) => !s.erase && (s.points.length > 0 || s.outline.length >= 3))
 }

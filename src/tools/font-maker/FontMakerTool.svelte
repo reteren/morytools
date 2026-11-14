@@ -3,13 +3,15 @@
   and get a real font.
 
     every character, with progress (left) · the glyph canvas and a live line
-    of text in the font being made (center) · brush, hand assist, stencil,
-    guides, spacing, export (right)
+    of text in the font being made, savable as PNG (center) · mode, brush,
+    hand assist, stencil, guides, spacing, export (right)
 
-  The drawing stays here (strokes in font units); Rust paints, traces and
-  writes the font (`font_build`). The live line is that font, built into
-  staging after each change and loaded as a FontFace. The project is kept
-  in an autosave file and can be saved as `.moryfont`.
+  Two modes: Vector (perfect-freehand brush strokes, kept as outlines in font
+  units) and Bitmap (cells of a grid, a resolution per em). Rust paints,
+  traces and writes the font (`font_build`) and draws the live line as PNG
+  (`font_render_png`). Undo covers every change to the project, the fields of
+  the side panel included. The project is kept in an autosave file and can
+  be saved as `.moryfont`.
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte'
@@ -20,25 +22,42 @@
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
-  import type { FontGlyph, FontProject, FontStroke } from '../../lib/types'
+  import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
   import FontPicker from '../editor/FontPicker.svelte'
   import { ensureFont } from '../editor/core/fontload'
-  import { line, mirror, snapAngle, snapToGuides, StrokeBuilder, taper, type StrokePoint } from './core/assist'
+  import {
+    DEFAULT_PEN,
+    mirrorOutline,
+    snapAngle,
+    snapToGuides,
+    straight,
+    strokeOutline,
+    type InputPoint,
+    type PenSettings,
+  } from './core/assist'
   import { ALL_CHARS, CHAR_GROUPS } from './core/charset'
+  import { brushCells, cellSize, floodArea, key, lineCells, parse, resample, type Cell } from './core/pixels'
   import { emptyGlyph, isDrawn, newProject, normalize } from './core/project'
-  import { inkBounds, paintStroke, paintStrokes, toScreen, toUnits, token, type View } from './core/render'
+  import { inkBounds, paintCells, paintOutline, paintStrokes, toScreen, toUnits, token, type View } from './core/render'
 
   const PREFS_KEY = 'morytools.fontMaker'
   const AUTOSAVE_MS = 800
   const PREVIEW_MS = 450
   const HISTORY_MAX = 300
+  /** Typing in one field within this time is one undo step. */
+  const COALESCE_MS = 1200
+  const GRIDS = [8, 10, 12, 14, 16, 20, 24, 32, 48, 64]
+
+  type VectorTool = 'brush' | 'eraser'
+  type PixelTool = 'pencil' | 'eraser' | 'fill'
 
   interface Prefs {
     current: string
-    tool: 'brush' | 'eraser'
+    vectorTool: VectorTool
+    pixelTool: PixelTool
     size: number
-    assist: boolean
-    strength: number
+    pixelSize: number
+    pen: PenSettings
     snap: boolean
     mirror: boolean
     stencil: boolean
@@ -46,16 +65,20 @@
     stencilOpacity: number
     previewText: string
     previewSize: number
+    pngColor: string
+    pngBackground: boolean
+    pngBackgroundColor: string
   }
 
   const prefs = loadPrefs()
   let project = $state<FontProject>(newProject())
   let loaded = $state(false)
   let current = $state(prefs.current)
-  let tool = $state<'brush' | 'eraser'>(prefs.tool)
+  let vectorTool = $state<VectorTool>(prefs.vectorTool)
+  let pixelTool = $state<PixelTool>(prefs.pixelTool)
   let size = $state(prefs.size)
-  let assist = $state(prefs.assist)
-  let strength = $state(prefs.strength)
+  let pixelSize = $state(prefs.pixelSize)
+  let pen = $state<PenSettings>(prefs.pen)
   let snap = $state(prefs.snap)
   let mirrorOn = $state(prefs.mirror)
   let stencil = $state(prefs.stencil)
@@ -63,22 +86,21 @@
   let stencilOpacity = $state(prefs.stencilOpacity)
   let previewText = $state(prefs.previewText)
   let previewSize = $state(prefs.previewSize)
+  let pngColor = $state(prefs.pngColor)
+  let pngBackground = $state(prefs.pngBackground)
+  let pngBackgroundColor = $state(prefs.pngBackgroundColor)
   let fonts = $state<string[]>([])
   let previewFamily = $state<string | null>(null)
   let busy = $state(false)
   let confirmNew = $state(false)
 
-  // Undo: whole-glyph snapshots, newest last.
-  type Change = { ch: string; before: FontGlyph | undefined; after: FontGlyph | undefined }
-  let undoStack: Change[] = []
-  let redoStack: Change[] = []
-  let canUndo = $state(false)
-  let canRedo = $state(false)
-
+  const pixel = $derived(project.mode === 'pixel')
   const glyph = $derived(project.glyphs[current])
-  const drawnCount = $derived(ALL_CHARS.filter((c) => isDrawn(project, project.glyphs[c])).length)
+  const drawnChars = $derived(ALL_CHARS.filter((c) => isDrawn(project, project.glyphs[c])))
+  const drawnCount = $derived(drawnChars.length)
   /** The live line when nothing is typed: every drawn character. */
-  const drawnText = $derived(ALL_CHARS.filter((c) => isDrawn(project, project.glyphs[c])).join(''))
+  const drawnText = $derived(drawnChars.join(''))
+  const lineText = $derived(previewText || drawnText)
   const guides = $derived([
     project.metrics.descender,
     0,
@@ -90,10 +112,11 @@
   function loadPrefs(): Prefs {
     const fallback: Prefs = {
       current: 'A',
-      tool: 'brush',
+      vectorTool: 'brush',
+      pixelTool: 'pencil',
       size: 70,
-      assist: true,
-      strength: 0.5,
+      pixelSize: 1,
+      pen: { ...DEFAULT_PEN },
       snap: true,
       mirror: false,
       stencil: true,
@@ -101,10 +124,15 @@
       stencilOpacity: 0.22,
       previewText: '',
       previewSize: 48,
+      pngColor: '#000000',
+      pngBackground: false,
+      pngBackgroundColor: '#ffffff',
     }
     try {
       const raw = localStorage.getItem(PREFS_KEY)
-      return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<Prefs>) } : fallback
+      if (!raw) return fallback
+      const saved = JSON.parse(raw) as Partial<Prefs>
+      return { ...fallback, ...saved, pen: { ...DEFAULT_PEN, ...saved.pen } }
     } catch {
       return fallback
     }
@@ -113,10 +141,11 @@
   $effect(() => {
     const values: Prefs = {
       current,
-      tool,
+      vectorTool,
+      pixelTool,
       size,
-      assist,
-      strength,
+      pixelSize,
+      pen: $state.snapshot(pen),
       snap,
       mirror: mirrorOn,
       stencil,
@@ -124,6 +153,9 @@
       stencilOpacity,
       previewText,
       previewSize,
+      pngColor,
+      pngBackground,
+      pngBackgroundColor,
     }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(values))
@@ -144,6 +176,7 @@
     saveTimer = setTimeout(() => void ipc.fontProjectSave(null, $state.snapshot(project)).catch(() => {}), AUTOSAVE_MS)
     if (previewTimer) clearTimeout(previewTimer)
     previewTimer = setTimeout(() => void rebuildPreview(), PREVIEW_MS)
+    redraw()
   }
 
   async function rebuildPreview(): Promise<void> {
@@ -167,62 +200,104 @@
     }
   }
 
-  function setGlyph(ch: string, next: FontGlyph | undefined): void {
-    if (next) project.glyphs[ch] = next
-    else delete project.glyphs[ch]
-    changed()
+  // ---- undo -----------------------------------------------------------------------
+
+  /** Everything but the glyphs: name, mode, grid, guides, spacing. */
+  type Meta = Omit<FontProject, 'glyphs' | 'version'>
+  interface Change {
+    glyphs: [string, FontGlyph | undefined, FontGlyph | undefined][]
+    meta?: [Meta, Meta]
+    /** Changes with the same key in quick succession merge (typing a name). */
+    key?: string
+    at: number
+    /** The glyph to show after undoing or redoing. */
+    ch?: string
   }
 
-  function clone(g: FontGlyph | undefined): FontGlyph | undefined {
-    return g ? (JSON.parse(JSON.stringify($state.snapshot(g))) as FontGlyph) : undefined
+  let undoStack: Change[] = []
+  let redoStack: Change[] = []
+  let canUndo = $state(false)
+  let canRedo = $state(false)
+
+  const copy = <T,>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify($state.snapshot(v))) as T))
+  const metaOf = (p: FontProject): Meta => {
+    const { glyphs: _g, version: _v, ...meta } = $state.snapshot(p)
+    return copy(meta)
   }
 
-  /** A change to one glyph that Undo can take back. */
-  function edit(ch: string, make: (g: FontGlyph) => FontGlyph): void {
-    const before = clone(project.glyphs[ch])
-    const after = make(clone(before) ?? emptyGlyph())
-    undoStack.push({ ch, before, after: clone(after) })
-    if (undoStack.length > HISTORY_MAX) undoStack.shift()
+  function push(c: Change): void {
+    const last = undoStack[undoStack.length - 1]
+    if (c.key && last?.key === c.key && c.at - last.at < COALESCE_MS && c.meta && last.meta) {
+      last.meta[1] = c.meta[1]
+      last.at = c.at
+    } else {
+      undoStack.push(c)
+      if (undoStack.length > HISTORY_MAX) undoStack.shift()
+    }
     redoStack = []
     canUndo = true
     canRedo = false
-    setGlyph(ch, after)
+  }
+
+  function applyChange(c: Change, side: 1 | 2): void {
+    for (const g of c.glyphs) {
+      const v = copy(g[side])
+      if (v) project.glyphs[g[0]] = v
+      else delete project.glyphs[g[0]]
+    }
+    if (c.meta) Object.assign(project, copy(c.meta[side - 1]))
+    if (c.ch) current = c.ch
+    changed()
+    layout()
   }
 
   function undo(): void {
     const c = undoStack.pop()
     if (!c) return
     redoStack.push(c)
-    current = c.ch
-    setGlyph(c.ch, clone(c.before))
+    applyChange(c, 1)
     canUndo = undoStack.length > 0
     canRedo = true
-    redraw()
   }
 
   function redo(): void {
     const c = redoStack.pop()
     if (!c) return
     undoStack.push(c)
-    current = c.ch
-    setGlyph(c.ch, clone(c.after))
+    applyChange(c, 2)
     canUndo = true
     canRedo = redoStack.length > 0
-    redraw()
+  }
+
+  /** A change to one glyph. */
+  function edit(ch: string, make: (g: FontGlyph) => FontGlyph): void {
+    const before = copy(project.glyphs[ch])
+    const after = make(copy(before) ?? emptyGlyph())
+    push({ glyphs: [[ch, before, copy(after)]], at: Date.now(), ch })
+    project.glyphs[ch] = after
+    changed()
+  }
+
+  /** A change to the project's settings (and, for a new grid, its glyphs). */
+  function editMeta(mutate: (p: FontProject) => void, coalesce?: string): void {
+    const before = metaOf(project)
+    const glyphsBefore = copy(project.glyphs)
+    mutate(project)
+    const after = metaOf(project)
+    if (JSON.stringify(before) === JSON.stringify(after)) return
+    const glyphs: Change['glyphs'] = []
+    for (const ch of new Set([...Object.keys(glyphsBefore), ...Object.keys(project.glyphs)])) {
+      const a = glyphsBefore[ch]
+      const b = project.glyphs[ch]
+      if (JSON.stringify(a) !== JSON.stringify($state.snapshot(b))) glyphs.push([ch, a, copy(b)])
+    }
+    push({ glyphs, meta: [before, after], key: coalesce, at: Date.now() })
+    changed()
   }
 
   function clearGlyph(): void {
     if (!isDrawn(project, glyph)) return
-    edit(current, (g) => ({ ...g, strokes: [], cells: [] }))
-    redraw()
-  }
-
-  function addStroke(points: StrokePoint[], erase: boolean): void {
-    if (points.length === 0) return
-    const round = (p: StrokePoint): StrokePoint => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10, Math.round(p[2] * 10) / 10]
-    const strokes: FontStroke[] = [{ points: points.map(round), erase }]
-    if (mirrorOn) strokes.push({ points: mirror(points, 500).map(round), erase })
-    edit(current, (g) => ({ ...g, strokes: [...g.strokes, ...strokes] }))
+    edit(current, (g) => (pixel ? { ...g, cells: [] } : { ...g, strokes: [] }))
   }
 
   function select(ch: string): void {
@@ -235,6 +310,21 @@
     select(ALL_CHARS[(i + by + ALL_CHARS.length) % ALL_CHARS.length]!)
   }
 
+  function setMode(mode: FontMode): void {
+    editMeta((p) => (p.mode = mode))
+    layout()
+  }
+
+  function setGrid(grid: number): void {
+    const from = project.grid
+    editMeta((p) => {
+      p.grid = grid
+      for (const [ch, g] of Object.entries(p.glyphs)) {
+        if (g.cells.length) p.glyphs[ch] = { ...g, cells: resample(g.cells, from, grid) }
+      }
+    })
+  }
+
   // ---- canvas ---------------------------------------------------------------------
 
   let wrap: HTMLDivElement
@@ -244,12 +334,24 @@
   let view: View = { ox: 0, oy: 0, scale: 1 }
   let cssW = 0
   let cssH = 0
-  let builder: StrokeBuilder | null = null
-  let lineFrom: { x: number; y: number } | null = null
-  let lineTo: { x: number; y: number } | null = null
   let frame = 0
 
+  // Vector drawing in progress: screen samples, or a Shift line.
+  let input: InputPoint[] | null = null
+  let realPressure = false
+  let lineFrom: { x: number; y: number } | null = null
+  let lineTo: { x: number; y: number } | null = null
+  let erasing = false
+
+  // Bitmap drawing in progress: the glyph's cells as they will be.
+  let work: Set<string> | null = null
+  let workBase: Set<string> | null = null
+  let lastCell: Cell | null = null
+  let lineStart: Cell | null = null
+  let paintValue = true
+
   function layout(): void {
+    if (!wrap || !canvas) return
     const rect = wrap.getBoundingClientRect()
     cssW = Math.max(1, rect.width)
     cssH = Math.max(1, rect.height)
@@ -272,6 +374,12 @@
     })
   }
 
+  /** The bitmap box in cells: [first column, first row, end column, end row). */
+  function pixelBox(): [number, number, number, number] {
+    const cell = cellSize(project.grid)
+    return [-2, Math.floor(project.metrics.descender / cell) - 1, project.grid + 2, Math.ceil(project.metrics.ascender / cell) + 1]
+  }
+
   function paint(): void {
     const ctx = canvas?.getContext('2d')
     if (!ctx) return
@@ -283,12 +391,36 @@
     const text = token('--lcd-text', '#ddd')
     const accent = token('--hazard', '#e8b030')
 
+    // Bitmap grid.
+    if (pixel) {
+      const cell = cellSize(project.grid)
+      if (cell * view.scale >= 5) {
+        const [c0, r0, c1, r1] = pixelBox()
+        ctx.save()
+        ctx.globalAlpha = 0.35
+        ctx.strokeStyle = faint
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        for (let c = c0; c <= c1; c++) {
+          const [x] = toScreen(view, c * cell, 0)
+          ctx.moveTo(Math.round(x) + 0.5, toScreen(view, 0, r1 * cell)[1])
+          ctx.lineTo(Math.round(x) + 0.5, toScreen(view, 0, r0 * cell)[1])
+        }
+        for (let r = r0; r <= r1; r++) {
+          const [, y] = toScreen(view, 0, r * cell)
+          ctx.moveTo(toScreen(view, c0 * cell, 0)[0], Math.round(y) + 0.5)
+          ctx.lineTo(toScreen(view, c1 * cell, 0)[0], Math.round(y) + 0.5)
+        }
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+
     // Side lines of the em box and, when mirroring, its axis.
     ctx.lineWidth = 1
     ctx.setLineDash([3, 5])
     ctx.strokeStyle = faint
-    const xs = mirrorOn ? [0, 500, 1000] : [0, 1000]
-    for (const x of xs) {
+    for (const x of mirrorOn ? [0, 500, 1000] : [0, 1000]) {
       const [sx] = toScreen(view, x, 0)
       ctx.beginPath()
       ctx.moveTo(Math.round(sx) + 0.5, 0)
@@ -331,54 +463,90 @@
     ink.height = canvas.height
     const ictx = ink.getContext('2d')!
     ictx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    paintStrokes(ictx, view, glyph?.strokes ?? [], text)
-    const live = livePoints()
-    if (live.length) {
-      paintStroke(ictx, view, live, tool === 'eraser', text)
-      if (mirrorOn) paintStroke(ictx, view, mirror(live, 500), tool === 'eraser', text)
+    if (pixel) {
+      const cells = work ? [...work].map(parse) : (glyph?.cells ?? [])
+      paintCells(ictx, view, cells, cellSize(project.grid), text)
+    } else {
+      paintStrokes(ictx, view, glyph?.strokes ?? [], text)
+      const live = liveOutline(false)
+      if (live.length) {
+        paintOutline(ictx, view, live, erasing, text)
+        if (mirrorOn) paintOutline(ictx, view, mirrorOutline(live, 500), erasing, text)
+      }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.drawImage(ink, 0, 0)
   }
 
-  function livePoints(): StrokePoint[] {
-    if (builder) return builder.current()
-    if (lineFrom && lineTo) return line([lineFrom.x, lineFrom.y, size / 2], [lineTo.x, lineTo.y, size / 2], size / 2, 2)
-    return []
+  /** The stroke being drawn, font units. */
+  function liveOutline(last: boolean): [number, number][] {
+    let samples: InputPoint[] | null = null
+    let isLine = false
+    if (lineFrom && lineTo) {
+      samples = straight(toScreen(view, lineFrom.x, lineFrom.y), toScreen(view, lineTo.x, lineTo.y))
+      isLine = true
+    } else if (input) samples = input
+    if (!samples || samples.length === 0) return []
+    const out = strokeOutline(samples, pen, {
+      size: size * view.scale,
+      pxPerUnit: view.scale,
+      realPressure,
+      eraser: erasing,
+      last,
+      straight: isLine,
+    })
+    return out.map(([x, y]) => {
+      const [ux, uy] = toUnits(view, x, y)
+      return [Math.round(ux * 10) / 10, Math.round(uy * 10) / 10]
+    })
+  }
+
+  function localXY(e: PointerEvent): [number, number] {
+    const rect = canvas.getBoundingClientRect()
+    return [e.clientX - rect.left, e.clientY - rect.top]
   }
 
   function unitsAt(e: PointerEvent): { x: number; y: number } {
-    const rect = canvas.getBoundingClientRect()
-    const [x, y] = toUnits(view, e.clientX - rect.left, e.clientY - rect.top)
+    const [x, y] = toUnits(view, ...localXY(e))
     return { x, y }
   }
 
-  const pressureOf = (e: PointerEvent): number | null => (e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : null)
+  function cellAt(e: PointerEvent): Cell {
+    const p = unitsAt(e)
+    const cell = cellSize(project.grid)
+    return [Math.floor(p.x / cell), Math.floor(p.y / cell)]
+  }
+
+  const pressureOf = (e: PointerEvent): number => (e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5)
 
   function snapY(y: number): number {
     return snap ? snapToGuides(y, guides, 14 / view.scale) : y
   }
 
   function onDown(e: PointerEvent): void {
-    if (e.button !== 0) return
+    if (e.button !== 0 && e.button !== 2) return
     canvas.setPointerCapture(e.pointerId)
-    const p = unitsAt(e)
+    if (pixel) {
+      pixelDown(e)
+      return
+    }
+    erasing = vectorTool === 'eraser' || e.button === 2
     if (e.shiftKey) {
+      const p = unitsAt(e)
       lineFrom = { x: p.x, y: snapY(p.y) }
       lineTo = lineFrom
     } else {
-      builder = new StrokeBuilder(
-        { on: assist, strength, radius: size / 2, pxPerUnit: view.scale, erase: tool === 'eraser' },
-        p.x,
-        p.y,
-        e.timeStamp,
-        pressureOf(e),
-      )
+      realPressure = e.pointerType === 'pen' && e.pressure > 0
+      input = [[...localXY(e), pressureOf(e)]]
     }
     redraw()
   }
 
   function onMove(e: PointerEvent): void {
+    if (pixel) {
+      pixelMove(e)
+      return
+    }
     if (lineFrom) {
       const end = snapAngle(lineFrom, unitsAt(e))
       const y = snapY(end.y)
@@ -390,37 +558,96 @@
       redraw()
       return
     }
-    if (!builder) return
-    const events = e.getCoalescedEvents?.() ?? [e]
-    for (const ev of events.length ? events : [e]) {
-      const p = unitsAt(ev)
-      builder.move(p.x, p.y, ev.timeStamp, pressureOf(ev))
-    }
+    if (!input) return
+    const events = e.getCoalescedEvents?.() ?? []
+    for (const ev of events.length ? events : [e]) input.push([...localXY(ev), pressureOf(ev)])
     redraw()
   }
 
-  function onUp(e: PointerEvent): void {
-    const erase = tool === 'eraser'
-    if (lineFrom && lineTo) {
-      const r = size / 2
-      let pts = line([lineFrom.x, lineFrom.y, r], [lineTo.x, lineTo.y, r], r)
-      if (assist && !erase) pts = taper(pts)
-      addStroke(pts, erase)
-    } else if (builder) {
-      addStroke(builder.finish(e.timeStamp), erase)
+  function onUp(): void {
+    if (pixel) {
+      pixelUp()
+      return
     }
-    builder = null
+    const outline = liveOutline(true)
+    if (outline.length >= 3) {
+      const strokes: FontStroke[] = [{ points: [], outline, erase: erasing }]
+      if (mirrorOn) strokes.push({ points: [], outline: mirrorOutline(outline, 500), erase: erasing })
+      edit(current, (g) => ({ ...g, strokes: [...g.strokes, ...strokes] }))
+    }
+    input = null
     lineFrom = null
     lineTo = null
     redraw()
   }
 
+  // ---- bitmap drawing -------------------------------------------------------------
+
+  function mirrored(cells: Cell[]): Cell[] {
+    return mirrorOn ? [...cells, ...cells.map(([c, r]): Cell => [project.grid - 1 - c, r])] : cells
+  }
+
+  function stamp(cells: Cell[]): void {
+    if (!work) return
+    for (const [c, r] of mirrored(cells.flatMap((cell) => brushCells(cell, pixelSize)))) {
+      if (paintValue) work.add(key(c, r))
+      else work.delete(key(c, r))
+    }
+  }
+
+  function pixelDown(e: PointerEvent): void {
+    const cell = cellAt(e)
+    workBase = new Set((glyph?.cells ?? []).map((c) => key(...c)))
+    work = new Set(workBase)
+    paintValue = !(pixelTool === 'eraser' || e.button === 2)
+    if (pixelTool === 'fill') {
+      for (const [c, r] of floodArea(work, cell, pixelBox())) {
+        if (paintValue) work.add(key(c, r))
+        else work.delete(key(c, r))
+      }
+      pixelUp()
+      return
+    }
+    lineStart = e.shiftKey ? cell : null
+    lastCell = cell
+    stamp([cell])
+    redraw()
+  }
+
+  function pixelMove(e: PointerEvent): void {
+    if (!work || !lastCell) return
+    const cell = cellAt(e)
+    if (lineStart) {
+      // A straight line from where the button went down, redrawn as it moves.
+      work = new Set(workBase)
+      stamp(lineCells(lineStart, cell))
+    } else if (cell[0] !== lastCell[0] || cell[1] !== lastCell[1]) {
+      stamp(lineCells(lastCell, cell))
+    }
+    lastCell = cell
+    redraw()
+  }
+
+  function pixelUp(): void {
+    if (work && workBase) {
+      const next = work
+      const base = workBase
+      const changedCells = next.size !== base.size || [...next].some((k) => !base.has(k))
+      if (changedCells) edit(current, (g) => ({ ...g, cells: [...next].map(parse) }))
+    }
+    work = null
+    workBase = null
+    lastCell = null
+    lineStart = null
+    redraw()
+  }
+
   // ---- thumbnails -----------------------------------------------------------------
 
-  function thumb(node: HTMLCanvasElement, g: FontGlyph | undefined) {
-    let last: FontGlyph | undefined | null = null
-    const draw = (next: FontGlyph | undefined) => {
-      if (next === last) return
+  function thumb(node: HTMLCanvasElement, arg: { g: FontGlyph | undefined; pixel: boolean; grid: number }) {
+    let last: typeof arg | null = null
+    const draw = (next: typeof arg) => {
+      if (last && next.g === last.g && next.pixel === last.pixel && next.grid === last.grid) return
       last = next
       const ctx = node.getContext('2d')
       if (!ctx) return
@@ -431,15 +658,24 @@
       node.height = Math.round(h * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, w, h)
-      if (!next) return
-      const box = inkBounds(next.strokes)
+      const g = next.g
+      if (!g) return
+      const cell = cellSize(next.grid)
+      const box: [number, number, number, number] | null = next.pixel
+        ? g.cells.length
+          ? [Math.min(...g.cells.map((c) => c[0])) * cell, 0, (Math.max(...g.cells.map((c) => c[0])) + 1) * cell, 0]
+          : null
+        : inkBounds(g.strokes)
       const top = project.metrics.ascender + 50
       const bottom = project.metrics.descender - 50
       const scale = Math.min(h / (top - bottom), box ? w / Math.max(1, box[2] - box[0] + 100) : 1)
       const mid = box ? (box[0] + box[2]) / 2 : 500
-      paintStrokes(ctx, { scale, ox: w / 2 - mid * scale, oy: h / 2 + ((top + bottom) / 2) * scale }, next.strokes, token('--lcd-text', '#ddd'))
+      const v = { scale, ox: w / 2 - mid * scale, oy: h / 2 + ((top + bottom) / 2) * scale }
+      const color = token('--lcd-text', '#ddd')
+      if (next.pixel) paintCells(ctx, v, g.cells, cell, color)
+      else paintStrokes(ctx, v, g.strokes, color)
     }
-    draw(g)
+    draw(arg)
     return { update: draw }
   }
 
@@ -476,6 +712,52 @@
     }
   }
 
+  function rgb(hex: string): [number, number, number] {
+    const n = Number.parseInt(hex.slice(1), 16)
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+  }
+
+  async function linePng() {
+    return ipc.fontRenderPng($state.snapshot(project), lineText, {
+      size: previewSize,
+      color: rgb(pngColor),
+      background: pngBackground ? rgb(pngBackgroundColor) : null,
+      padding: 0.25,
+    })
+  }
+
+  async function savePng(): Promise<void> {
+    if (!lineText.trim() || busy) return
+    busy = true
+    try {
+      const dest = await save({
+        defaultPath: `${project.name.trim() || 'My Font'}.png`,
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+      })
+      if (!dest) return
+      const staged = await linePng()
+      toastSaved(await ipc.saveResultTo(staged.path, dest))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      busy = false
+    }
+  }
+
+  async function copyPng(): Promise<void> {
+    if (!lineText.trim() || busy) return
+    busy = true
+    try {
+      const staged = await linePng()
+      await ipc.copyImageToClipboard(staged.path)
+      toast(t('result.copied'))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      busy = false
+    }
+  }
+
   async function saveProject(): Promise<void> {
     try {
       const dest = await save({
@@ -495,8 +777,7 @@
       const path = await open({ multiple: false, filters: [{ name: 'morytools font', extensions: ['moryfont'] }] })
       if (typeof path !== 'string') return
       const p = await ipc.fontProjectLoad(path)
-      if (!p) return
-      replaceProject(normalize(p))
+      if (p) replaceProject(normalize(p))
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -520,19 +801,26 @@
     return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : null
   }
 
+  /** Typing not yet committed: Ctrl+Z belongs to the field until Enter or leaving it. */
+  function typing(e: Event): void {
+    ;(e.currentTarget as HTMLElement).dataset.dirty = '1'
+  }
+
+  function committed(e: Event): void {
+    delete (e.currentTarget as HTMLElement).dataset.dirty
+  }
+
   function setMetric(key: keyof FontProject['metrics'], raw: string, min: number, max: number): void {
     const v = intField(raw, min, max)
     if (v === null) return
-    project.metrics[key] = v
-    changed()
+    editMeta((p) => (p.metrics[key] = v))
     layout()
   }
 
   function setSpacing(key: keyof FontProject['spacing'], raw: string): void {
     const v = intField(raw, key === 'space' ? 0 : -500, 2000)
     if (v === null) return
-    project.spacing[key] = v
-    changed()
+    editMeta((p) => (p.spacing[key] = v))
   }
 
   function setBearing(side: 'left' | 'right', raw: string): void {
@@ -549,25 +837,35 @@
     if (!onScreen()) return
     const k = shortcutKey(e)
     const mod = e.ctrlKey || e.metaKey
-    if (mod && !e.altKey) {
-      if (k === 'z' && !e.shiftKey) {
-        e.preventDefault()
-        undo()
-      } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
-        e.preventDefault()
-        redo()
-      } else if (k === 's' && !e.shiftKey) {
-        e.preventDefault()
-        void saveFont()
-      }
+    if (mod && !e.altKey && (k === 'z' || k === 'y')) {
+      const el = e.target as HTMLElement
+      // A field being typed in, or one with text of its own (the live line), undoes its typing.
+      if (isEditable(el) && (el.dataset.dirty === '1' || el.dataset.nativeUndo !== undefined)) return
+      e.preventDefault()
+      if (k === 'y' || e.shiftKey) redo()
+      else undo()
       return
     }
-    if (isEditable(e.target) || e.altKey) return
-    if (k === 'b') tool = 'brush'
-    else if (k === 'e') tool = 'eraser'
-    else if (k === '[') size = Math.max(4, size - 6)
-    else if (k === ']') size = Math.min(300, size + 6)
-    else if (k === 'arrowright') step(1)
+    if (mod && !e.altKey && !e.shiftKey && k === 's') {
+      e.preventDefault()
+      void saveFont()
+      return
+    }
+    if (isEditable(e.target) || mod || e.altKey) return
+    if (k === 'b' || k === 'p') {
+      if (pixel) pixelTool = 'pencil'
+      else vectorTool = 'brush'
+    } else if (k === 'e') {
+      if (pixel) pixelTool = 'eraser'
+      else vectorTool = 'eraser'
+    } else if (k === 'g' && pixel) pixelTool = 'fill'
+    else if (k === '[') {
+      if (pixel) pixelSize = Math.max(1, pixelSize - 1)
+      else size = Math.max(4, size - 6)
+    } else if (k === ']') {
+      if (pixel) pixelSize = Math.min(8, pixelSize + 1)
+      else size = Math.min(300, size + 6)
+    } else if (k === 'arrowright') step(1)
     else if (k === 'arrowleft') step(-1)
     else if (k === 'delete') clearGlyph()
     else return
@@ -575,13 +873,13 @@
     redraw()
   }
 
-  // Redraw when the font of the stencil arrives, the design or theme changes, or options move.
+  // Redraw when the stencil's font arrives, or options move.
   $effect(() => {
     const face = stencilFont
     void ensureFont(face).then(() => redraw())
   })
   $effect(() => {
-    void [stencil, stencilOpacity, mirrorOn, current, glyph]
+    void [stencil, stencilOpacity, mirrorOn, current, glyph, pixel, project.grid]
     redraw()
   })
 
@@ -648,7 +946,7 @@
               {@const drawn = isDrawn(project, project.glyphs[ch])}
               <button class="cell" class:active={ch === current} class:drawn data-ch={ch} title={ch} onclick={() => select(ch)}>
                 {#if drawn}
-                  <canvas class="thumb" use:thumb={project.glyphs[ch]}></canvas>
+                  <canvas class="thumb" use:thumb={{ g: project.glyphs[ch], pixel, grid: project.grid }}></canvas>
                 {:else}
                   <span class="ghost-char">{ch}</span>
                 {/if}
@@ -662,51 +960,85 @@
 
   <!-- the glyph -->
   <main class="board">
-    <div class="toolbar">
-      <span class="current-char" title={`U+${(current.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`}>{current}</span>
+    <div class="toolbar plate beam-b">
+      <span class="current-char stamp" title={`U+${(current.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`}>{current}</span>
       <div class="segmented" role="group" aria-label={t('fontmaker.tool')}>
-        <button class="btn" aria-pressed={tool === 'brush'} title={`${t('fontmaker.brushTip')} (B)`} onclick={() => (tool = 'brush')}>{t('fontmaker.brush')}</button>
-        <button class="btn" aria-pressed={tool === 'eraser'} title={`${t('fontmaker.eraserTip')} (E)`} onclick={() => (tool = 'eraser')}>{t('fontmaker.eraser')}</button>
+        {#if pixel}
+          <button class="btn" aria-pressed={pixelTool === 'pencil'} title={`${t('fontmaker.pencilTip')} (B)`} onclick={() => (pixelTool = 'pencil')}>{t('fontmaker.pencil')}</button>
+          <button class="btn" aria-pressed={pixelTool === 'eraser'} title={`${t('fontmaker.eraserTip')} (E)`} onclick={() => (pixelTool = 'eraser')}>{t('fontmaker.eraser')}</button>
+          <button class="btn" aria-pressed={pixelTool === 'fill'} title={`${t('fontmaker.fillTip')} (G)`} onclick={() => (pixelTool = 'fill')}>{t('fontmaker.fill')}</button>
+        {:else}
+          <button class="btn" aria-pressed={vectorTool === 'brush'} title={`${t('fontmaker.brushTip')} (B)`} onclick={() => (vectorTool = 'brush')}>{t('fontmaker.brush')}</button>
+          <button class="btn" aria-pressed={vectorTool === 'eraser'} title={`${t('fontmaker.eraserTip')} (E)`} onclick={() => (vectorTool = 'eraser')}>{t('fontmaker.eraser')}</button>
+        {/if}
       </div>
-      <label class="size small" title={`${t('fontmaker.sizeTip')} ([ ])`}>
+      <label class="size small" title={`${t(pixel ? 'fontmaker.pixelSizeTip' : 'fontmaker.sizeTip')} ([ ])`}>
         {t('fontmaker.size')}
-        <input type="range" min="4" max="300" step="2" bind:value={size} />
-        <span class="mono">{size}</span>
+        {#if pixel}
+          <input type="range" min="1" max="8" step="1" bind:value={pixelSize} />
+          <span class="mono">{pixelSize}</span>
+        {:else}
+          <input type="range" min="4" max="300" step="2" bind:value={size} />
+          <span class="mono">{size}</span>
+        {/if}
       </label>
       <span class="grow"></span>
-      <button class="btn" disabled={!canUndo} title={`${t('fontmaker.undo')} (Ctrl+Z)`} onclick={undo}>{t('fontmaker.undo')}</button>
-      <button class="btn" disabled={!canRedo} title={`${t('fontmaker.redo')} (Ctrl+Y)`} onclick={redo}>{t('fontmaker.redo')}</button>
-      <button class="btn" disabled={!isDrawn(project, glyph)} title={`${t('fontmaker.clear')} (Del)`} onclick={clearGlyph}>{t('fontmaker.clear')}</button>
+      <button class="btn primary" disabled={!canUndo} title={`${t('fontmaker.undo')} (Ctrl+Z)`} onclick={undo}>{t('fontmaker.undo')}</button>
+      <button class="btn primary" disabled={!canRedo} title={`${t('fontmaker.redo')} (Ctrl+Shift+Z)`} onclick={redo}>{t('fontmaker.redo')}</button>
+      <button class="btn primary" disabled={!isDrawn(project, glyph)} title={`${t('fontmaker.clear')} (Del)`} onclick={clearGlyph}>{t('fontmaker.clear')}</button>
     </div>
 
-    <div class="canvas-wrap well" bind:this={wrap}>
-      <canvas
-        bind:this={canvas}
-        class:erasing={tool === 'eraser'}
-        onpointerdown={onDown}
-        onpointermove={onMove}
-        onpointerup={onUp}
-        onpointercancel={onUp}
-      ></canvas>
-      {#if !loaded}<span class="loading small muted">{t('fontmaker.loading')}</span>{/if}
-      <span class="hint small muted">{t('fontmaker.hint')}</span>
-    </div>
-
-    <div class="preview well">
-      <div class="preview-head">
-        <input class="field grow" placeholder={t('fontmaker.previewPlaceholder')} bind:value={previewText} spellcheck="false" />
-        <label class="size small">
-          <input type="range" min="12" max="160" step="2" bind:value={previewSize} />
-          <span class="mono">{previewSize}</span>
-        </label>
+    <div class="work">
+      <div class="canvas-wrap well" bind:this={wrap}>
+        <canvas
+          bind:this={canvas}
+          class:erasing={pixel ? pixelTool === 'eraser' : vectorTool === 'eraser'}
+          onpointerdown={onDown}
+          onpointermove={onMove}
+          onpointerup={onUp}
+          onpointercancel={onUp}
+          oncontextmenu={(e) => e.preventDefault()}
+        ></canvas>
+        {#if !loaded}<span class="loading small muted">{t('fontmaker.loading')}</span>{/if}
+        <span class="hint small muted">{t(pixel ? 'fontmaker.hintPixel' : 'fontmaker.hint')}</span>
       </div>
-      {#if previewFamily}
-        <p class="preview-text" style:font-family={`"${previewFamily}", serif`} style:font-size={`${previewSize}px`}>
-          {previewText || drawnText}
-        </p>
-      {:else}
-        <p class="small muted">{t('fontmaker.previewEmpty')}</p>
-      {/if}
+
+      <div class="preview well">
+        <div class="preview-head">
+          <input
+            class="field grow"
+            data-native-undo
+            placeholder={t('fontmaker.previewPlaceholder')}
+            bind:value={previewText}
+            spellcheck="false"
+          />
+          <label class="size small" title={t('fontmaker.previewSizeTip')}>
+            <input type="range" min="12" max="200" step="2" bind:value={previewSize} />
+            <span class="mono">{previewSize}</span>
+          </label>
+        </div>
+        {#if previewFamily}
+          <p class="preview-text" style:font-family={`"${previewFamily}", serif`} style:font-size={`${previewSize}px`}>{lineText}</p>
+        {:else}
+          <p class="small muted">{t('fontmaker.previewEmpty')}</p>
+        {/if}
+        <div class="png">
+          <label class="color small" title={t('fontmaker.pngColor')}>
+            <input type="color" bind:value={pngColor} />
+            {t('fontmaker.pngColor')}
+          </label>
+          <label class="check small">
+            <input type="checkbox" bind:checked={pngBackground} />
+            {t('fontmaker.pngBackground')}
+          </label>
+          {#if pngBackground}
+            <input type="color" aria-label={t('fontmaker.pngBackground')} bind:value={pngBackgroundColor} />
+          {/if}
+          <span class="grow"></span>
+          <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.copyPngTip')} onclick={copyPng}>{t('fontmaker.copyPng')}</button>
+          <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.savePngTip')} onclick={savePng}>{t('fontmaker.savePng')}</button>
+        </div>
+      </div>
     </div>
   </main>
 
@@ -714,31 +1046,80 @@
   <aside class="panel plate rusted beam-l">
     <label class="opt">
       <span class="label">{t('fontmaker.name')}</span>
-      <input class="field" maxlength="63" bind:value={project.name} oninput={changed} spellcheck="false" />
+      <input
+        class="field"
+        maxlength="63"
+        value={project.name}
+        oninput={(e) => {
+          const v = e.currentTarget.value
+          editMeta((p) => (p.name = v), 'name')
+        }}
+        spellcheck="false"
+      />
     </label>
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.assist')}</legend>
-      <label class="check" title={t('fontmaker.assistTip')}>
-        <input type="checkbox" bind:checked={assist} />
-        {t('fontmaker.assistOn')}
-      </label>
-      {#if assist}
-        <label class="opt">
-          <span class="row-head small">{t('fontmaker.strength')} <span class="mono">{Math.round(strength * 100)}</span></span>
-          <input type="range" min="0" max="1" step="0.05" bind:value={strength} />
+    <div class="opt">
+      <span class="label">{t('fontmaker.mode')}</span>
+      <div class="segmented" role="group" aria-label={t('fontmaker.mode')}>
+        <button class="btn" aria-pressed={!pixel} title={t('fontmaker.mode.vectorTip')} onclick={() => setMode('vector')}>{t('fontmaker.mode.vector')}</button>
+        <button class="btn" aria-pressed={pixel} title={t('fontmaker.mode.pixelTip')} onclick={() => setMode('pixel')}>{t('fontmaker.mode.pixel')}</button>
+      </div>
+    </div>
+
+    {#if pixel}
+      <fieldset class="opt">
+        <legend>{t('fontmaker.bitmap')}</legend>
+        <label class="opt" title={t('fontmaker.gridTip')}>
+          <span class="small">{t('fontmaker.grid')}</span>
+          <select class="field" value={project.grid} onchange={(e) => setGrid(Number(e.currentTarget.value))}>
+            {#each GRIDS as g (g)}
+              <option value={g}>{t('fontmaker.gridValue', { n: g })}</option>
+            {/each}
+          </select>
         </label>
-      {/if}
-      <label class="check" title={t('fontmaker.snapTip')}>
-        <input type="checkbox" bind:checked={snap} />
-        {t('fontmaker.snap')}
-      </label>
-      <label class="check" title={t('fontmaker.mirrorTip')}>
-        <input type="checkbox" bind:checked={mirrorOn} />
-        {t('fontmaker.mirror')}
-      </label>
-      <p class="small muted">{t('fontmaker.lineTip')}</p>
-    </fieldset>
+        <label class="check" title={t('fontmaker.mirrorTip')}>
+          <input type="checkbox" bind:checked={mirrorOn} />
+          {t('fontmaker.mirror')}
+        </label>
+        <p class="small muted">{t('fontmaker.pixelTip')}</p>
+      </fieldset>
+    {:else}
+      <fieldset class="opt">
+        <legend>{t('fontmaker.assist')}</legend>
+        <label class="check" title={t('fontmaker.assistTip')}>
+          <input type="checkbox" bind:checked={pen.assist} />
+          {t('fontmaker.assistOn')}
+        </label>
+        {#if pen.assist}
+          {#each [['thinning', -0.99, 0.99], ['streamline', 0, 0.99], ['smoothing', 0, 0.99]] as const as [k, min, max] (k)}
+            <label class="opt" title={t(`fontmaker.pen.${k}Tip`)}>
+              <span class="row-head small">{t(`fontmaker.pen.${k}`)} <span class="mono">{pen[k].toFixed(2)}</span></span>
+              <input type="range" {min} {max} step="0.01" bind:value={pen[k]} />
+            </label>
+          {/each}
+          {#each [['taperStart', 0, 600], ['taperEnd', 0, 600]] as const as [k, min, max] (k)}
+            <label class="opt" title={t('fontmaker.pen.taperTip')}>
+              <span class="row-head small">{t(`fontmaker.pen.${k}`)} <span class="mono">{pen[k]}</span></span>
+              <input type="range" {min} {max} step="10" bind:value={pen[k]} />
+            </label>
+          {/each}
+          <label class="check" title={t('fontmaker.pen.simulateTip')}>
+            <input type="checkbox" bind:checked={pen.simulatePressure} />
+            {t('fontmaker.pen.simulate')}
+          </label>
+          <button class="btn" onclick={() => (pen = { ...DEFAULT_PEN })}>{t('fontmaker.pen.reset')}</button>
+        {/if}
+        <label class="check" title={t('fontmaker.snapTip')}>
+          <input type="checkbox" bind:checked={snap} />
+          {t('fontmaker.snap')}
+        </label>
+        <label class="check" title={t('fontmaker.mirrorTip')}>
+          <input type="checkbox" bind:checked={mirrorOn} />
+          {t('fontmaker.mirror')}
+        </label>
+        <p class="small muted">{t('fontmaker.lineTip')}</p>
+      </fieldset>
+    {/if}
 
     <fieldset class="opt">
       <legend>{t('fontmaker.stencil')}</legend>
@@ -769,7 +1150,9 @@
               {min}
               {max}
               value={project.metrics[key]}
+              oninput={typing}
               onchange={(e) => {
+                committed(e)
                 setMetric(key, e.currentTarget.value, min, max)
                 e.currentTarget.value = String(project.metrics[key])
               }}
@@ -782,42 +1165,38 @@
     <fieldset class="opt">
       <legend>{t('fontmaker.spacing')}</legend>
       <div class="numbers">
-        <label class="small" title={t('fontmaker.bearingTip')}>
-          {t('fontmaker.left', { ch: current })}
-          <input
-            class="field"
-            type="text"
-            inputmode="numeric"
-            use:numeric
-            placeholder={String(project.spacing.left)}
-            value={glyph?.left ?? ''}
-            onchange={(e) => setBearing('left', e.currentTarget.value)}
-          />
-        </label>
-        <label class="small" title={t('fontmaker.bearingTip')}>
-          {t('fontmaker.right', { ch: current })}
-          <input
-            class="field"
-            type="text"
-            inputmode="numeric"
-            use:numeric
-            placeholder={String(project.spacing.right)}
-            value={glyph?.right ?? ''}
-            onchange={(e) => setBearing('right', e.currentTarget.value)}
-          />
-        </label>
-        {#each ['left', 'right', 'space'] as const as key (key)}
-          <label class="small">
-            {t(`fontmaker.spacing.${key}`)}
+        {#each ['left', 'right'] as const as side (side)}
+          <label class="small" title={t('fontmaker.bearingTip')}>
+            {t(`fontmaker.${side}`, { ch: current })}
             <input
               class="field"
               type="text"
               inputmode="numeric"
               use:numeric
-              value={project.spacing[key]}
+              placeholder={String(project.spacing[side])}
+              value={glyph?.[side] ?? ''}
+              oninput={typing}
               onchange={(e) => {
-                setSpacing(key, e.currentTarget.value)
-                e.currentTarget.value = String(project.spacing[key])
+                committed(e)
+                setBearing(side, e.currentTarget.value)
+              }}
+            />
+          </label>
+        {/each}
+        {#each ['left', 'right', 'space'] as const as k (k)}
+          <label class="small">
+            {t(`fontmaker.spacing.${k}`)}
+            <input
+              class="field"
+              type="text"
+              inputmode="numeric"
+              use:numeric
+              value={project.spacing[k]}
+              oninput={typing}
+              onchange={(e) => {
+                committed(e)
+                setSpacing(k, e.currentTarget.value)
+                e.currentTarget.value = String(project.spacing[k])
               }}
             />
           </label>
@@ -935,23 +1314,35 @@
   .board {
     display: flex;
     flex-direction: column;
-    gap: 8px;
     min-width: 0;
     min-height: 0;
-    padding: 12px;
   }
 
+  /* A steel strip across the top of the board, like the PDF Editor's page bar. */
   .toolbar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px;
+    box-shadow: none;
   }
 
   .current-char {
-    min-width: 1.4em;
-    font-size: var(--fs-xl, 20px);
-    text-align: center;
+    display: grid;
+    place-items: center;
+    min-width: 30px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: var(--fs-lg);
+  }
+
+  .work {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 10px 12px 12px;
   }
 
   .grow {
@@ -965,7 +1356,7 @@
   }
 
   .size input {
-    width: 72px;
+    width: 60px;
   }
 
   .canvas-wrap {
@@ -1003,25 +1394,35 @@
 
   .preview {
     display: flex;
+    flex: none;
     flex-direction: column;
     gap: 6px;
-    flex: none;
-    height: 132px;
+    height: 168px;
     padding: 10px 12px;
-    overflow: auto;
   }
 
-  .preview-head {
+  .preview-head,
+  .png {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 8px;
   }
 
   .preview-text {
+    flex: 1;
+    min-height: 0;
     margin: 0;
+    overflow: auto;
     line-height: 1.25;
     color: var(--lcd-text);
     overflow-wrap: anywhere;
+  }
+
+  .color {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .panel {
@@ -1065,6 +1466,10 @@
   .segmented {
     display: flex;
     gap: 4px;
+  }
+
+  .segmented .btn {
+    flex: 1;
   }
 
   .numbers {

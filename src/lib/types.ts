@@ -898,10 +898,21 @@ export interface FontSpacing {
   space: number
 }
 
-/** Points `[x, y, radius]` in font units (1000 per em, y up). */
+/** Font units: 1000 per em, y up. */
 export interface FontStroke {
+  /** Strokes from 2.9.8; newer ones keep their outline instead. */
   points: [number, number, number][]
+  /** The brush's closed outline, font units, filled non-zero. */
+  outline: [number, number][]
   erase: boolean
+}
+
+/** Live line as PNG (font_maker::render::TextPng). */
+export interface FontTextPng {
+  size: number
+  color: [number, number, number]
+  background: [number, number, number] | null
+  padding: number
 }
 
 export interface FontGlyph {

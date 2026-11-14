@@ -48,6 +48,12 @@ pub fn paint_strokes(strokes: &[Stroke], scale: f32) -> Option<Bitmap> {
             lo = [lo[0].min(p[0] - r), lo[1].min(p[1] - r)];
             hi = [hi[0].max(p[0] + r), hi[1].max(p[1] + r)];
         }
+        if s.outline.len() >= 3 {
+            for p in &s.outline {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+        }
     }
     if lo[0] > hi[0] || !lo.iter().chain(&hi).all(|v| v.is_finite()) {
         return None;
@@ -63,6 +69,11 @@ pub fn paint_strokes(strokes: &[Stroke], scale: f32) -> Option<Bitmap> {
     let h = (hi[1] * scale).ceil() as i32 + 2 - oy;
     let mut bitmap = Bitmap::new(ox, oy, w, h);
     for s in strokes {
+        if s.outline.len() >= 3 {
+            let poly: Vec<[f32; 2]> = s.outline.iter().map(|p| [p[0] * scale, p[1] * scale]).collect();
+            fill_polygon(&mut bitmap, &poly, !s.erase);
+            continue;
+        }
         let points = thin(&s.points);
         let scaled: Vec<[f32; 3]> =
             points.iter().map(|p| [p[0] * scale, p[1] * scale, p[2].abs() * scale]).collect();
@@ -117,6 +128,40 @@ fn capsule(bitmap: &mut Bitmap, a: [f32; 3], b: [f32; 3], value: bool) {
             let rad = (a[2] + (b[2] - a[2]) * t).max(0.5);
             if px * px + py * py <= rad * rad {
                 bitmap.set(x, y, value);
+            }
+        }
+    }
+}
+
+/// A closed polygon, non-zero winding: every pixel whose centre is inside.
+fn fill_polygon(bitmap: &mut Bitmap, poly: &[[f32; 2]], value: bool) {
+    let (y_lo, y_hi) = poly.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+    if !y_lo.is_finite() || !y_hi.is_finite() {
+        return;
+    }
+    let n = poly.len();
+    let mut crossings: Vec<(f32, i32)> = Vec::new();
+    for y in (y_lo.floor() as i32)..=(y_hi.ceil() as i32) {
+        let cy = y as f32 + 0.5;
+        crossings.clear();
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            if (a[1] <= cy && b[1] > cy) || (b[1] <= cy && a[1] > cy) {
+                let x = a[0] + (cy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                crossings.push((x, if b[1] > a[1] { 1 } else { -1 }));
+            }
+        }
+        crossings.sort_by(|p, q| p.0.total_cmp(&q.0));
+        let mut winding = 0;
+        for pair in crossings.windows(2) {
+            winding += pair[0].1;
+            if winding != 0 {
+                // Pixels whose centre lies in [x0, x1).
+                let x0 = (pair[0].0 - 0.5).ceil() as i32;
+                let x1 = (pair[1].0 - 0.5).ceil() as i32;
+                for x in x0..x1 {
+                    bitmap.set(x, y, value);
+                }
             }
         }
     }

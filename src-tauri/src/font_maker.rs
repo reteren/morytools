@@ -6,7 +6,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use mory_core::MoryError;
-use mory_tools::font_maker::{self, install, Format, Project};
+use mory_tools::font_maker::{
+    self, install,
+    render::{self, TextPng},
+    Format, Project,
+};
 use tauri::State;
 
 use crate::{commands::StagedResult, config_dir, AppState};
@@ -15,9 +19,11 @@ fn blocking_err(e: impl std::fmt::Display) -> MoryError {
     MoryError::Other(e.to_string())
 }
 
-/// Where the open project is kept between runs.
+/// Where the open project is kept between runs. Debug builds keep their own,
+/// so testing never overwrites the drawing of the installed app.
 fn autosave_path() -> PathBuf {
-    config_dir().join("font-maker").join("autosave.moryfont")
+    let name = if cfg!(debug_assertions) { "autosave-dev.moryfont" } else { "autosave.moryfont" };
+    config_dir().join("font-maker").join(name)
 }
 
 /// Builds the font into staging. Used for the live preview line and for Save.
@@ -63,6 +69,29 @@ pub async fn font_project_load(path: Option<String>) -> Result<Option<Project>, 
             return Ok(None);
         }
         font_maker::load_project(&path).map(Some)
+    })
+    .await
+    .map_err(blocking_err)?
+}
+
+/// The live line drawn with the project's glyphs into a staged PNG.
+#[tauri::command]
+pub async fn font_render_png(
+    state: State<'_, AppState>,
+    project: Project,
+    text: String,
+    params: TextPng,
+) -> Result<StagedResult, MoryError> {
+    let output = state.staging.new_file(&font_maker::postscript_name(&project), "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (w, h) = render::render_text(&project, &text, &params, &output)?;
+        let bytes = fs::metadata(&output)?.len();
+        Ok(StagedResult {
+            path: output.to_string_lossy().into_owned(),
+            bytes,
+            width: Some(w),
+            height: Some(h),
+        })
     })
     .await
     .map_err(blocking_err)?

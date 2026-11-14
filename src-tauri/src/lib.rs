@@ -100,6 +100,7 @@ pub fn run() {
             font_maker::font_install,
             font_maker::font_project_save,
             font_maker::font_project_load,
+            font_maker::font_render_png,
             editor::editor_put_png,
             editor::editor_filter,
             editor::editor_filter_raw,

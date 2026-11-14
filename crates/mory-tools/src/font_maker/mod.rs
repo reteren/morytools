@@ -11,6 +11,7 @@
 
 pub mod install;
 mod raster;
+pub mod render;
 mod sfnt;
 mod trace;
 
@@ -70,12 +71,14 @@ impl Default for Spacing {
     }
 }
 
-/// One brush stroke: points `[x, y, radius]` in font units. An eraser
-/// stroke clears what the strokes before it painted.
+/// One brush stroke in font units: a closed `outline` (the polygon the
+/// brush left, filled non-zero) or, in projects from 2.9.8, `points`
+/// `[x, y, radius]`. An eraser stroke clears what the strokes before it painted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Stroke {
     pub points: Vec<[f32; 3]>,
+    pub outline: Vec<[f32; 2]>,
     pub erase: bool,
 }
 
@@ -93,7 +96,9 @@ pub struct Glyph {
 impl Glyph {
     fn is_empty(&self, mode: Mode) -> bool {
         match mode {
-            Mode::Vector => !self.strokes.iter().any(|s| !s.erase && !s.points.is_empty()),
+            Mode::Vector => {
+                !self.strokes.iter().any(|s| !s.erase && (!s.points.is_empty() || s.outline.len() >= 3))
+            }
             Mode::Pixel => self.cells.is_empty(),
         }
     }
@@ -276,7 +281,7 @@ mod tests {
     use super::*;
 
     fn stroke(points: &[[f32; 3]]) -> Stroke {
-        Stroke { points: points.to_vec(), erase: false }
+        Stroke { points: points.to_vec(), ..Stroke::default() }
     }
 
     pub(crate) fn sample_project() -> Project {
@@ -326,7 +331,11 @@ mod tests {
         let erased = Glyph {
             strokes: vec![
                 stroke(&[[0.0, 0.0, 40.0], [0.0, 500.0, 40.0]]),
-                Stroke { points: vec![[0.0, -100.0, 80.0], [0.0, 600.0, 80.0]], erase: true },
+                Stroke {
+                    points: vec![[0.0, -100.0, 80.0], [0.0, 600.0, 80.0]],
+                    erase: true,
+                    ..Stroke::default()
+                },
             ],
             ..Glyph::default()
         };
@@ -334,6 +343,27 @@ mod tests {
         assert_eq!(outline(&p, &Glyph::default()), None);
         p.mode = Mode::Pixel;
         assert_eq!(outline(&p, &Glyph::default()), None);
+    }
+
+    #[test]
+    fn outline_strokes_fill_like_brush_strokes() {
+        let p = Project::default();
+        // A 100 × 600 rectangle as a brush outline.
+        let rect = Stroke {
+            outline: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 600.0], [0.0, 600.0]],
+            ..Stroke::default()
+        };
+        let o = outline(&p, &Glyph { strokes: vec![rect.clone()], ..Glyph::default() }).unwrap();
+        assert_eq!(o.contours.len(), 1);
+        assert!((195..=205).contains(&o.advance), "{}", o.advance);
+        // An eraser outline cuts a hole through the middle.
+        let hole = Stroke {
+            outline: vec![[30.0, 200.0], [70.0, 200.0], [70.0, 400.0], [30.0, 400.0]],
+            erase: true,
+            ..Stroke::default()
+        };
+        let o = outline(&p, &Glyph { strokes: vec![rect, hole], ..Glyph::default() }).unwrap();
+        assert_eq!(o.contours.len(), 2);
     }
 
     #[test]

@@ -66,6 +66,7 @@ import {
   type StagedResult,
   type FontFormat,
   type FontProject,
+  type FontTextPng,
   type ToolId,
   type ToolInfo,
 } from './types'
@@ -336,6 +337,9 @@ export const editorFontFile = (family: string) => invoke<string | null>('editor_
 
 export const fontBuild = (project: FontProject, format: FontFormat) =>
   invoke<StagedResult>('font_build', { project, format })
+/** The live line drawn with the project's glyphs, as a staged PNG. */
+export const fontRenderPng = (project: FontProject, text: string, params: FontTextPng) =>
+  invoke<StagedResult>('font_render_png', { project, text, params })
 export const fontInstall = (project: FontProject) => invoke<string>('font_install', { project })
 /** Saves to `path`, or to the autosave file when null. */
 export const fontProjectSave = (path: string | null, project: FontProject) =>
