@@ -69,12 +69,18 @@
     pngColor: string
     pngBackground: boolean
     pngBackgroundColor: string
+    /** The .moryfont the drawing was last opened from or saved to. */
+    projectPath: string | null
+    /** Changes since it was saved there. */
+    unsaved: boolean
   }
 
   const prefs = loadPrefs()
   let project = $state<FontProject>(newProject())
   let loaded = $state(false)
   let current = $state(prefs.current)
+  let projectPath = $state<string | null>(prefs.projectPath)
+  let unsaved = $state(prefs.unsaved)
   let vectorTool = $state<VectorTool>(prefs.vectorTool)
   let pixelTool = $state<PixelTool>(prefs.pixelTool)
   let size = $state(prefs.size)
@@ -139,6 +145,8 @@
       pngColor: '#000000',
       pngBackground: false,
       pngBackgroundColor: '#ffffff',
+      projectPath: null,
+      unsaved: false,
     }
     try {
       const raw = localStorage.getItem(PREFS_KEY)
@@ -168,6 +176,8 @@
       pngColor: hexOf(pngColor),
       pngBackground,
       pngBackgroundColor: hexOf(pngBackgroundColor),
+      projectPath,
+      unsaved,
     }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(values))
@@ -184,6 +194,7 @@
   let previewFace: FontFace | null = null
 
   function changed(): void {
+    unsaved = true
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void ipc.fontProjectSave(null, $state.snapshot(project)).catch(() => {}), AUTOSAVE_MS)
     if (previewTimer) clearTimeout(previewTimer)
@@ -946,26 +957,47 @@
     }
   }
 
+  /** Save: into the file the project came from; the first time, it asks where. */
   async function saveProject(): Promise<void> {
+    if (!projectPath) return saveProjectAs()
+    await writeProject(projectPath)
+  }
+
+  async function saveProjectAs(): Promise<void> {
     try {
       const dest = await save({
-        defaultPath: `${project.name.trim() || 'My Font'}.moryfont`,
+        defaultPath: projectPath ?? `${project.name.trim() || 'My Font'}.moryfont`,
         filters: [{ name: 'morytools font', extensions: ['moryfont'] }],
       })
-      if (!dest) return
+      if (dest) await writeProject(dest)
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
+  }
+
+  async function writeProject(dest: string): Promise<void> {
+    try {
       await ipc.fontProjectSave(dest, $state.snapshot(project))
+      projectPath = dest
+      unsaved = false
       toastSaved(dest)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
   }
 
+  /** The project file's name, for the panel. */
+  const projectFile = $derived(projectPath ? projectPath.split(/[\\/]/).pop()! : null)
+
   async function openProject(): Promise<void> {
     try {
       const path = await open({ multiple: false, filters: [{ name: 'morytools font', extensions: ['moryfont'] }] })
       if (typeof path !== 'string') return
       const p = await ipc.fontProjectLoad(path)
-      if (p) replaceProject(normalize(p))
+      if (!p) return
+      replaceProject(normalize(p))
+      projectPath = path
+      unsaved = false
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
@@ -1267,31 +1299,63 @@
 
   <!-- options -->
   <aside class="panel plate rusted beam-l">
-    <label class="opt">
-      <span class="label">{t('fontmaker.name')}</span>
-      <input
-        class="field"
-        maxlength="63"
-        value={project.name}
-        oninput={(e) => {
-          const v = e.currentTarget.value
-          editMeta((p) => (p.name = v), 'name')
-        }}
-        spellcheck="false"
-      />
-    </label>
-
-    <div class="opt">
-      <span class="label">{t('fontmaker.mode')}</span>
-      <div class="segmented" role="group" aria-label={t('fontmaker.mode')}>
-        <button class="btn" aria-pressed={!pixel} title={t('fontmaker.mode.vectorTip')} onclick={() => setMode('vector')}>{t('fontmaker.mode.vector')}</button>
-        <button class="btn" aria-pressed={pixel} title={t('fontmaker.mode.pixelTip')} onclick={() => setMode('pixel')}>{t('fontmaker.mode.pixel')}</button>
+    <section class="bay">
+      <div class="bay-head">
+        <span class="label">{t('fontmaker.project')}</span>
+        <span class="file small" class:unsaved title={projectPath ?? ''}>
+          {projectFile ? `${projectFile}${unsaved ? ' *' : ''}` : t('fontmaker.notSaved')}
+        </span>
       </div>
-    </div>
+      <div class="buttons">
+        <button class="btn" title={t('fontmaker.openTip')} onclick={openProject}>{t('fontmaker.open')}</button>
+        <button class="btn" title={t('fontmaker.saveTip')} onclick={saveProject}>{t('fontmaker.save')}</button>
+        <button class="btn" title={t('fontmaker.saveAsTip')} onclick={saveProjectAs}>{t('fontmaker.saveProject')}</button>
+        <button class="btn" title={t('fontmaker.newTip')} onclick={() => (confirmNew = true)}>{t('fontmaker.new')}</button>
+      </div>
+      {#if confirmNew}
+        <div class="confirm" role="alertdialog" aria-label={t('fontmaker.new')}>
+          <span class="small">{t('fontmaker.newAsk')}</span>
+          <div class="buttons">
+            <button class="btn" onclick={() => (confirmNew = false)}>{t('fontmaker.cancel')}</button>
+            <button
+              class="btn primary"
+              onclick={() => {
+                replaceProject(newProject())
+                projectPath = null
+                unsaved = false
+              }}
+            >{t('fontmaker.new')}</button>
+          </div>
+        </div>
+      {/if}
+    </section>
+
+    <section class="bay">
+      <label class="opt">
+        <span class="label">{t('fontmaker.name')}</span>
+        <input
+          class="field"
+          maxlength="63"
+          value={project.name}
+          oninput={(e) => {
+            const v = e.currentTarget.value
+            editMeta((p) => (p.name = v), 'name')
+          }}
+          spellcheck="false"
+        />
+      </label>
+
+      <div class="opt">
+        <span class="label">{t('fontmaker.mode')}</span>
+        <div class="segmented" role="group" aria-label={t('fontmaker.mode')}>
+          <button class="btn" aria-pressed={!pixel} title={t('fontmaker.mode.vectorTip')} onclick={() => setMode('vector')}>{t('fontmaker.mode.vector')}</button>
+          <button class="btn" aria-pressed={pixel} title={t('fontmaker.mode.pixelTip')} onclick={() => setMode('pixel')}>{t('fontmaker.mode.pixel')}</button>
+        </div>
+      </div>
+    </section>
 
     {#if pixel}
-      <section class="opt">
-        <div class="divider"></div>
+      <section class="bay">
         <span class="label">{t('fontmaker.bitmap')}</span>
         <label class="opt" title={t('fontmaker.gridTip')}>
           <span class="small">{t('fontmaker.grid')}</span>
@@ -1308,8 +1372,7 @@
         <p class="small muted">{t('fontmaker.pixelTip')}</p>
       </section>
     {:else}
-      <section class="opt">
-        <div class="divider"></div>
+      <section class="bay">
         <span class="label">{t('fontmaker.assist')}</span>
         <label class="check" title={t('fontmaker.assistTip')}>
           <input type="checkbox" bind:checked={pen.assist} />
@@ -1352,8 +1415,7 @@
       </section>
     {/if}
 
-    <section class="opt">
-      <div class="divider"></div>
+    <section class="bay">
       <span class="label">{t('fontmaker.stencil')}</span>
       <label class="check">
         <input type="checkbox" bind:checked={stencil} />
@@ -1368,9 +1430,7 @@
       {/if}
     </section>
 
-
-    <section class="opt">
-      <div class="divider"></div>
+    <section class="bay">
       <span class="label">{t('fontmaker.spacing')}</span>
       <div class="numbers">
         {#each ['left', 'right'] as const as side (side)}
@@ -1412,8 +1472,7 @@
       </div>
     </section>
 
-    <section class="opt">
-      <div class="divider"></div>
+    <section class="bay">
       <span class="label">{t('fontmaker.export')}</span>
       <button class="btn primary" disabled={drawnCount === 0 || busy} title={`${t('fontmaker.saveTtfTip')} (Ctrl+S)`} onclick={saveFont}>
         {t('fontmaker.saveTtf')}
@@ -1423,24 +1482,6 @@
       </button>
     </section>
 
-    <section class="opt">
-      <div class="divider"></div>
-      <span class="label">{t('fontmaker.project')}</span>
-      <div class="buttons">
-        <button class="btn" onclick={openProject}>{t('fontmaker.open')}</button>
-        <button class="btn" onclick={saveProject}>{t('fontmaker.saveProject')}</button>
-        <button class="btn" onclick={() => (confirmNew = true)}>{t('fontmaker.new')}</button>
-      </div>
-      {#if confirmNew}
-        <div class="confirm" role="alertdialog" aria-label={t('fontmaker.new')}>
-          <span class="small">{t('fontmaker.newAsk')}</span>
-          <div class="buttons">
-            <button class="btn" onclick={() => (confirmNew = false)}>{t('fontmaker.cancel')}</button>
-            <button class="btn primary" onclick={() => replaceProject(newProject())}>{t('fontmaker.new')}</button>
-          </div>
-        </div>
-      {/if}
-    </section>
   </aside>
 </div>
 
@@ -1636,10 +1677,63 @@
   .panel {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     min-height: 0;
     overflow: auto;
-    padding: 24px 20px 20px;
+    padding: 20px 16px 16px;
+  }
+
+  /* A group of settings: a shallow tray pressed into the plate, darker than
+     it, so its keys stand on something instead of lying on the same steel. */
+  .bay {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px 10px;
+    background: color-mix(in srgb, var(--steel-2) 72%, transparent);
+    box-shadow: inset 1px 1px 0 var(--steel-1), inset 2px 2px 0 rgb(0 0 0 / 0.12), inset -1px -1px 0 var(--steel-4);
+  }
+
+  /* Its caption: stamped, with a short yellow mark in front. */
+  .bay > .label,
+  .bay-head > .label,
+  .bay > .opt:first-child > .label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .bay > .label::before,
+  .bay-head > .label::before,
+  .bay > .opt:first-child > .label::before {
+    content: '';
+    width: 3px;
+    height: 10px;
+    background: var(--hazard);
+    box-shadow: 1px 1px 0 var(--steel-1);
+  }
+
+  .bay-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .file {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+
+  .file.unsaved {
+    color: var(--ink-plate);
+    font-weight: 700;
+  }
+
+  .bay-head + .buttons .btn {
+    flex: 1 1 auto;
   }
 
   .panel > :global(*) {
@@ -1704,12 +1798,19 @@
 
   .buttons .btn {
     flex: 1;
+    min-width: 0;
+    padding-inline: 4px;
   }
 
-  .divider {
-    height: 2px;
-    margin-bottom: 4px;
-    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
+  :global(:root[data-design='simple']) .bay {
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--border-1);
+  }
+
+  :global(:root[data-design='simple']) .bay > .label::before,
+  :global(:root[data-design='simple']) .bay-head > .label::before,
+  :global(:root[data-design='simple']) .bay > .opt:first-child > .label::before {
+    box-shadow: none;
   }
 
   /* The chosen tool: a yellow line along the bottom of its key. */

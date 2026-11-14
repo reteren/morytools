@@ -1399,5 +1399,11 @@
   "fontmaker.copyPngTip": "Copy the line above as a picture",
   "fontmaker.pickerDone": "Done",
   "fontmaker.pen.speed": "Speed effect",
-  "fontmaker.pen.speedTip": "How much thinner a fast stroke gets: at 100 a quick flick is a sixth of the brush"
+  "fontmaker.pen.speedTip": "How much thinner a fast stroke gets: at 100 a quick flick is a sixth of the brush",
+  "fontmaker.save": "Save",
+  "fontmaker.saveTip": "Save the project into its file (the first time, choose where)",
+  "fontmaker.saveAsTip": "Save the project into a new .moryfont file",
+  "fontmaker.openTip": "Open a .moryfont project",
+  "fontmaker.newTip": "Start a new font",
+  "fontmaker.notSaved": "not saved yet"
 }
