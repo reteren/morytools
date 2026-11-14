@@ -1683,15 +1683,55 @@
     padding: 20px 16px 16px;
   }
 
-  /* A group of settings: a shallow tray pressed into the plate, darker than
-     it, so its keys stand on something instead of lying on the same steel. */
+  /* A group of settings: its own small plate bolted onto the panel (2.10.6,
+     author: the flat grey tray "is not a colour of the program"). Another
+     grain of steel, a shade colder, an iron edge, a rivet in each corner and
+     rust eating in from the edges, a different crust on each plate. */
   .bay {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 10px 10px;
-    background: color-mix(in srgb, var(--steel-2) 72%, transparent);
-    box-shadow: inset 1px 1px 0 var(--steel-1), inset 2px 2px 0 rgb(0 0 0 / 0.12), inset -1px -1px 0 var(--steel-4);
+    padding: 12px 16px 14px;
+    background:
+      var(--tx-rivet) left 4px top 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right 4px top 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) left 4px bottom 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right 4px bottom 4px / var(--rivet) var(--rivet) no-repeat,
+      var(--bay-t) var(--bay-at, 0px) top / 576px 24px repeat-x,
+      var(--bay-b) var(--bay-ab, 0px) bottom / 576px 24px repeat-x,
+      var(--bay-l) left var(--bay-at, 0px) / 24px 576px repeat-y,
+      var(--bay-r) right var(--bay-ab, 0px) / 24px 576px repeat-y,
+      linear-gradient(rgb(20 24 30 / 0.16), rgb(20 24 30 / 0.16)),
+      var(--tx-plate-2) var(--bay-at, 0px) 0 / 256px 256px,
+      var(--steel-3);
+    box-shadow:
+      var(--raised),
+      2px 3px 0 rgb(0 0 0 / 0.28);
+  }
+
+  .bay:nth-child(3n + 1) {
+    --bay-t: var(--rust-2-t);
+    --bay-b: var(--rust-2-b);
+    --bay-l: var(--rust-2-l);
+    --bay-r: var(--rust-2-r);
+  }
+
+  .bay:nth-child(3n + 2) {
+    --bay-t: var(--rust-4-t);
+    --bay-b: var(--rust-4-b);
+    --bay-l: var(--rust-4-l);
+    --bay-r: var(--rust-4-r);
+    --bay-at: -170px;
+    --bay-ab: -60px;
+  }
+
+  .bay:nth-child(3n) {
+    --bay-t: var(--rust-5-t);
+    --bay-b: var(--rust-5-b);
+    --bay-l: var(--rust-5-l);
+    --bay-r: var(--rust-5-r);
+    --bay-at: -300px;
+    --bay-ab: -410px;
   }
 
   /* Its caption: stamped, with a short yellow mark in front. */
