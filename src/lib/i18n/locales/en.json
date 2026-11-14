@@ -1324,7 +1324,7 @@
   "fontmaker.redo": "Redo",
   "fontmaker.clear": "Clear",
   "fontmaker.loading": "Opening the last project…",
-  "fontmaker.hint": "Shift: straight line · right button: erase · ← →: next letter",
+  "fontmaker.hint": "Shift: straight line · right button: erase · Ctrl+wheel: zoom · wheel: move · Ctrl+0: fit",
   "fontmaker.previewPlaceholder": "Type to try the font",
   "fontmaker.previewEmpty": "Draw a letter and it shows up here in your font.",
   "fontmaker.name": "Font name",
@@ -1340,7 +1340,6 @@
   "fontmaker.stencil": "Stencil",
   "fontmaker.stencilOn": "Show a stencil letter",
   "fontmaker.stencilOpacity": "Opacity",
-  "fontmaker.guides": "Guides",
   "fontmaker.guide.ascender": "Ascender",
   "fontmaker.guide.capHeight": "Cap height",
   "fontmaker.guide.xHeight": "x-height",
@@ -1365,7 +1364,7 @@
   "fontmaker.new": "New",
   "fontmaker.newAsk": "Start a new font? The drawing on screen is lost unless it is saved as a project.",
   "fontmaker.cancel": "Cancel",
-  "fontmaker.hintPixel": "Shift: straight line · right button: erase · ← →: next letter",
+  "fontmaker.hintPixel": "Shift: straight line · right button: erase · Ctrl+wheel: zoom · wheel: move · Ctrl+0: fit",
   "fontmaker.pencil": "Pencil",
   "fontmaker.pencilTip": "Fill cells",
   "fontmaker.fill": "Fill",
@@ -1399,5 +1398,6 @@
   "fontmaker.savePng": "Save PNG…",
   "fontmaker.savePngTip": "The line above as a picture, transparent unless a background is on. No font needed",
   "fontmaker.copyPng": "Copy PNG",
-  "fontmaker.copyPngTip": "Copy the line above as a picture"
+  "fontmaker.copyPngTip": "Copy the line above as a picture",
+  "fontmaker.pickerDone": "Done"
 }

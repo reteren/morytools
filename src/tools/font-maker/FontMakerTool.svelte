@@ -23,6 +23,7 @@
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
+  import ColorField from '../../lib/components/ColorField.svelte'
   import FontPicker from '../editor/FontPicker.svelte'
   import { ensureFont } from '../editor/core/fontload'
   import {
@@ -86,9 +87,11 @@
   let stencilOpacity = $state(prefs.stencilOpacity)
   let previewText = $state(prefs.previewText)
   let previewSize = $state(prefs.previewSize)
-  let pngColor = $state(prefs.pngColor)
+  let pngColor = $state<[number, number, number]>(rgb(prefs.pngColor))
   let pngBackground = $state(prefs.pngBackground)
-  let pngBackgroundColor = $state(prefs.pngBackgroundColor)
+  let pngBackgroundColor = $state<[number, number, number]>(rgb(prefs.pngBackgroundColor))
+  /** Which colour's picker is open under the live line. */
+  let picking = $state<'text' | 'background' | null>(null)
   let fonts = $state<string[]>([])
   let previewFamily = $state<string | null>(null)
   let busy = $state(false)
@@ -108,6 +111,15 @@
     project.metrics.capHeight,
     project.metrics.ascender,
   ])
+
+  function rgb(hex: string): [number, number, number] {
+    const n = Number.parseInt(hex.slice(1), 16)
+    return Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [0, 0, 0]
+  }
+
+  function hexOf([r, g, b]: [number, number, number]): string {
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+  }
 
   function loadPrefs(): Prefs {
     const fallback: Prefs = {
@@ -153,9 +165,9 @@
       stencilOpacity,
       previewText,
       previewSize,
-      pngColor,
+      pngColor: hexOf(pngColor),
       pngBackground,
-      pngBackgroundColor,
+      pngBackgroundColor: hexOf(pngBackgroundColor),
     }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(values))
@@ -332,6 +344,12 @@
   let canvas: HTMLCanvasElement
   let ink: HTMLCanvasElement | null = null
   let view: View = { ox: 0, oy: 0, scale: 1 }
+  /** Zoom on top of "whole glyph in view", and how far the view is moved, CSS px. */
+  let zoom = 1
+  let panX = 0
+  let panY = 0
+  /** Pointer over the canvas, for the brush circle; null when outside. */
+  let hover: [number, number] | null = null
   let cssW = 0
   let cssH = 0
   let frame = 0
@@ -361,9 +379,40 @@
     const top = project.metrics.ascender + 160
     const bottom = project.metrics.descender - 160
     const units = { w: 1100, h: top - bottom }
-    const scale = Math.min(cssW / units.w, cssH / units.h) * 0.96
-    view = { scale, ox: cssW / 2 - 500 * scale, oy: cssH / 2 + ((top + bottom) / 2) * scale }
+    const scale = Math.min(cssW / units.w, cssH / units.h) * 0.96 * zoom
+    view = { scale, ox: cssW / 2 - 500 * scale + panX, oy: cssH / 2 + ((top + bottom) / 2) * scale + panY }
     redraw()
+  }
+
+  /** Ctrl+wheel zooms around the pointer; the wheel moves the view (Shift: sideways). */
+  function onWheel(e: WheelEvent): void {
+    e.preventDefault()
+    const [sx, sy] = [e.offsetX, e.offsetY]
+    if (e.ctrlKey || e.metaKey) {
+      const [ux, uy] = toUnits(view, sx, sy)
+      zoom = Math.min(16, Math.max(0.25, zoom * Math.exp(-e.deltaY * 0.0015)))
+      panX = 0
+      panY = 0
+      layout()
+      // Keep the point under the pointer where it was.
+      const [nx, ny] = toScreen(view, ux, uy)
+      panX = sx - nx
+      panY = sy - ny
+    } else {
+      const lines = e.deltaMode === 1 ? 32 : 1
+      const dx = (e.shiftKey ? e.deltaY : e.deltaX) * lines
+      const dy = (e.shiftKey ? 0 : e.deltaY) * lines
+      panX -= dx
+      panY -= dy
+    }
+    layout()
+  }
+
+  function fitView(): void {
+    zoom = 1
+    panX = 0
+    panY = 0
+    layout()
   }
 
   function redraw(): void {
@@ -476,6 +525,44 @@
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.drawImage(ink, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+    // The eraser's path stays visible while it is drawn, so erasing is never silent.
+    if (!pixel && erasing) {
+      const live = liveOutline(false)
+      if (live.length) {
+        ctx.save()
+        ctx.globalAlpha = 0.35
+        paintOutline(ctx, view, live, false, token('--danger', '#d04a3a'))
+        if (mirrorOn) paintOutline(ctx, view, mirrorOutline(live, 500), false, token('--danger', '#d04a3a'))
+        ctx.restore()
+      }
+    }
+
+    // What the brush covers, under the pointer.
+    if (hover) {
+      const eraser = pixel ? pixelTool === 'eraser' : vectorTool === 'eraser'
+      ctx.save()
+      ctx.lineWidth = 1
+      ctx.strokeStyle = eraser ? token('--danger', '#d04a3a') : accent
+      ctx.setLineDash(eraser ? [3, 3] : [])
+      ctx.beginPath()
+      if (pixel) {
+        const cell = cellSize(project.grid)
+        const [ux, uy] = toUnits(view, ...hover)
+        const n = pixelTool === 'fill' ? 1 : pixelSize
+        const from = -Math.floor((n - 1) / 2)
+        const c = Math.floor(ux / cell) + from
+        const r = Math.floor(uy / cell) + from
+        const [x0, y0] = toScreen(view, c * cell, (r + n) * cell)
+        const [x1, y1] = toScreen(view, (c + n) * cell, r * cell)
+        ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0))
+      } else {
+        ctx.arc(hover[0], hover[1], Math.max(2, (size * view.scale) / 2), 0, Math.PI * 2)
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
   }
 
   /** The stroke being drawn, font units. */
@@ -543,6 +630,8 @@
   }
 
   function onMove(e: PointerEvent): void {
+    hover = localXY(e)
+    if (!input && !lineFrom && !work) redraw()
     if (pixel) {
       pixelMove(e)
       return
@@ -712,16 +801,11 @@
     }
   }
 
-  function rgb(hex: string): [number, number, number] {
-    const n = Number.parseInt(hex.slice(1), 16)
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-  }
-
   async function linePng() {
     return ipc.fontRenderPng($state.snapshot(project), lineText, {
       size: previewSize,
-      color: rgb(pngColor),
-      background: pngBackground ? rgb(pngBackgroundColor) : null,
+      color: $state.snapshot(pngColor),
+      background: pngBackground ? $state.snapshot(pngBackgroundColor) : null,
       padding: 0.25,
     })
   }
@@ -810,13 +894,6 @@
     delete (e.currentTarget as HTMLElement).dataset.dirty
   }
 
-  function setMetric(key: keyof FontProject['metrics'], raw: string, min: number, max: number): void {
-    const v = intField(raw, min, max)
-    if (v === null) return
-    editMeta((p) => (p.metrics[key] = v))
-    layout()
-  }
-
   function setSpacing(key: keyof FontProject['spacing'], raw: string): void {
     const v = intField(raw, key === 'space' ? 0 : -500, 2000)
     if (v === null) return
@@ -846,6 +923,11 @@
       else undo()
       return
     }
+    if (mod && !e.altKey && !e.shiftKey && k === '0') {
+      e.preventDefault()
+      fitView()
+      return
+    }
     if (mod && !e.altKey && !e.shiftKey && k === 's') {
       e.preventDefault()
       void saveFont()
@@ -865,7 +947,8 @@
     } else if (k === ']') {
       if (pixel) pixelSize = Math.min(8, pixelSize + 1)
       else size = Math.min(300, size + 6)
-    } else if (k === 'arrowright') step(1)
+    } else if (k === '0' && mod) fitView()
+    else if (k === 'arrowright') step(1)
     else if (k === 'arrowleft') step(-1)
     else if (k === 'delete') clearGlyph()
     else return
@@ -886,6 +969,8 @@
   onMount(() => {
     const ro = new ResizeObserver(() => layout())
     ro.observe(wrap)
+    // Not passive: the wheel zooms and moves the canvas, never the page.
+    canvas.addEventListener('wheel', onWheel, { passive: false })
     const mo = new MutationObserver(() => redraw())
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-design', 'style'] })
     void ipc.editorFonts().then((list) => (fonts = list))
@@ -904,6 +989,7 @@
     return () => {
       ro.disconnect()
       mo.disconnect()
+      canvas.removeEventListener('wheel', onWheel)
       if (saveTimer) {
         clearTimeout(saveTimer)
         void ipc.fontProjectSave(null, $state.snapshot(project)).catch(() => {})
@@ -997,6 +1083,10 @@
           onpointermove={onMove}
           onpointerup={onUp}
           onpointercancel={onUp}
+          onpointerleave={() => {
+            hover = null
+            redraw()
+          }}
           oncontextmenu={(e) => e.preventDefault()}
         ></canvas>
         {#if !loaded}<span class="loading small muted">{t('fontmaker.loading')}</span>{/if}
@@ -1022,17 +1112,40 @@
         {:else}
           <p class="small muted">{t('fontmaker.previewEmpty')}</p>
         {/if}
+        {#if picking}
+          <div class="picker plate" role="dialog" aria-label={t(picking === 'text' ? 'fontmaker.pngColor' : 'fontmaker.pngBackground')}>
+            {#if picking === 'text'}
+              <ColorField bind:color={pngColor} squareHeight={110} />
+            {:else}
+              <ColorField bind:color={pngBackgroundColor} squareHeight={110} />
+            {/if}
+            <button class="btn" onclick={() => (picking = null)}>{t('fontmaker.pickerDone')}</button>
+          </div>
+        {/if}
         <div class="png">
-          <label class="color small" title={t('fontmaker.pngColor')}>
-            <input type="color" bind:value={pngColor} />
+          <button
+            class="swatch-btn btn small"
+            aria-pressed={picking === 'text'}
+            title={t('fontmaker.pngColor')}
+            onclick={() => (picking = picking === 'text' ? null : 'text')}
+          >
+            <span class="swatch" style:background={hexOf(pngColor)}></span>
             {t('fontmaker.pngColor')}
-          </label>
+          </button>
           <label class="check small">
             <input type="checkbox" bind:checked={pngBackground} />
             {t('fontmaker.pngBackground')}
           </label>
           {#if pngBackground}
-            <input type="color" aria-label={t('fontmaker.pngBackground')} bind:value={pngBackgroundColor} />
+            <button
+              class="swatch-btn btn small"
+              aria-pressed={picking === 'background'}
+              title={t('fontmaker.pngBackground')}
+              aria-label={t('fontmaker.pngBackground')}
+              onclick={() => (picking = picking === 'background' ? null : 'background')}
+            >
+              <span class="swatch" style:background={hexOf(pngBackgroundColor)}></span>
+            </button>
           {/if}
           <span class="grow"></span>
           <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.copyPngTip')} onclick={copyPng}>{t('fontmaker.copyPng')}</button>
@@ -1067,8 +1180,9 @@
     </div>
 
     {#if pixel}
-      <fieldset class="opt">
-        <legend>{t('fontmaker.bitmap')}</legend>
+      <section class="opt">
+        <div class="divider"></div>
+        <span class="label">{t('fontmaker.bitmap')}</span>
         <label class="opt" title={t('fontmaker.gridTip')}>
           <span class="small">{t('fontmaker.grid')}</span>
           <select class="field" value={project.grid} onchange={(e) => setGrid(Number(e.currentTarget.value))}>
@@ -1082,10 +1196,11 @@
           {t('fontmaker.mirror')}
         </label>
         <p class="small muted">{t('fontmaker.pixelTip')}</p>
-      </fieldset>
+      </section>
     {:else}
-      <fieldset class="opt">
-        <legend>{t('fontmaker.assist')}</legend>
+      <section class="opt">
+        <div class="divider"></div>
+        <span class="label">{t('fontmaker.assist')}</span>
         <label class="check" title={t('fontmaker.assistTip')}>
           <input type="checkbox" bind:checked={pen.assist} />
           {t('fontmaker.assistOn')}
@@ -1118,11 +1233,12 @@
           {t('fontmaker.mirror')}
         </label>
         <p class="small muted">{t('fontmaker.lineTip')}</p>
-      </fieldset>
+      </section>
     {/if}
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.stencil')}</legend>
+    <section class="opt">
+      <div class="divider"></div>
+      <span class="label">{t('fontmaker.stencil')}</span>
       <label class="check">
         <input type="checkbox" bind:checked={stencil} />
         {t('fontmaker.stencilOn')}
@@ -1134,36 +1250,12 @@
           <input type="range" min="0.05" max="0.8" step="0.01" bind:value={stencilOpacity} />
         </label>
       {/if}
-    </fieldset>
+    </section>
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.guides')}</legend>
-      <div class="numbers">
-        {#each [['ascender', 100, 1500], ['capHeight', 100, 1500], ['xHeight', 50, 1500], ['descender', -800, 0]] as const as [key, min, max] (key)}
-          <label class="small">
-            {t(`fontmaker.guide.${key}`)}
-            <input
-              class="field"
-              type="text"
-              inputmode="numeric"
-              use:numeric
-              {min}
-              {max}
-              value={project.metrics[key]}
-              oninput={typing}
-              onchange={(e) => {
-                committed(e)
-                setMetric(key, e.currentTarget.value, min, max)
-                e.currentTarget.value = String(project.metrics[key])
-              }}
-            />
-          </label>
-        {/each}
-      </div>
-    </fieldset>
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.spacing')}</legend>
+    <section class="opt">
+      <div class="divider"></div>
+      <span class="label">{t('fontmaker.spacing')}</span>
       <div class="numbers">
         {#each ['left', 'right'] as const as side (side)}
           <label class="small" title={t('fontmaker.bearingTip')}>
@@ -1202,20 +1294,22 @@
           </label>
         {/each}
       </div>
-    </fieldset>
+    </section>
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.export')}</legend>
+    <section class="opt">
+      <div class="divider"></div>
+      <span class="label">{t('fontmaker.export')}</span>
       <button class="btn primary" disabled={drawnCount === 0 || busy} title={`${t('fontmaker.saveTtfTip')} (Ctrl+S)`} onclick={saveFont}>
         {t('fontmaker.saveTtf')}
       </button>
       <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.installTip')} onclick={installFont}>
         {t('fontmaker.install')}
       </button>
-    </fieldset>
+    </section>
 
-    <fieldset class="opt">
-      <legend>{t('fontmaker.project')}</legend>
+    <section class="opt">
+      <div class="divider"></div>
+      <span class="label">{t('fontmaker.project')}</span>
       <div class="buttons">
         <button class="btn" onclick={openProject}>{t('fontmaker.open')}</button>
         <button class="btn" onclick={saveProject}>{t('fontmaker.saveProject')}</button>
@@ -1230,7 +1324,7 @@
           </div>
         </div>
       {/if}
-    </fieldset>
+    </section>
   </aside>
 </div>
 
@@ -1419,12 +1513,6 @@
     overflow-wrap: anywhere;
   }
 
-  .color {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
   .panel {
     display: flex;
     flex-direction: column;
@@ -1496,6 +1584,45 @@
 
   .buttons .btn {
     flex: 1;
+  }
+
+  .divider {
+    height: 2px;
+    margin-bottom: 4px;
+    box-shadow: inset 0 1px 0 var(--steel-1), inset 0 2px 0 var(--steel-4);
+  }
+
+  /* The chosen tool: a yellow line along the bottom of its key. */
+  .toolbar .segmented .btn[aria-pressed='true'] {
+    box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
+  }
+
+  .preview {
+    position: relative;
+  }
+
+  .picker {
+    position: absolute;
+    right: 12px;
+    bottom: 48px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 260px;
+    padding: 12px;
+  }
+
+  .swatch-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .swatch {
+    width: 16px;
+    height: 16px;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.5);
   }
 
   .confirm {

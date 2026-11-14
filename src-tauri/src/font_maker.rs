@@ -11,7 +11,7 @@ use mory_tools::font_maker::{
     render::{self, TextPng},
     Format, Project,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{commands::StagedResult, config_dir, AppState};
 
@@ -19,10 +19,16 @@ fn blocking_err(e: impl std::fmt::Display) -> MoryError {
     MoryError::Other(e.to_string())
 }
 
-/// Where the open project is kept between runs. Debug builds keep their own,
-/// so testing never overwrites the drawing of the installed app.
-fn autosave_path() -> PathBuf {
-    let name = if cfg!(debug_assertions) { "autosave-dev.moryfont" } else { "autosave.moryfont" };
+/// Where the open project is kept between runs. A build with another
+/// identifier (the test copy) keeps its own, so testing never overwrites the
+/// drawing of the installed app.
+fn autosave_path(app: &AppHandle) -> PathBuf {
+    let id = &app.config().identifier;
+    let name = if id == "com.reteren.morytools" {
+        "autosave.moryfont".to_string()
+    } else {
+        format!("autosave-{id}.moryfont")
+    };
     config_dir().join("font-maker").join(name)
 }
 
@@ -52,8 +58,12 @@ pub async fn font_install(project: Project) -> Result<String, MoryError> {
 
 /// Saves the project: to `path`, or to the autosave file when None.
 #[tauri::command]
-pub async fn font_project_save(path: Option<String>, project: Project) -> Result<(), MoryError> {
-    let path = path.map(PathBuf::from).unwrap_or_else(autosave_path);
+pub async fn font_project_save(
+    app: AppHandle,
+    path: Option<String>,
+    project: Project,
+) -> Result<(), MoryError> {
+    let path = path.map(PathBuf::from).unwrap_or_else(|| autosave_path(&app));
     tauri::async_runtime::spawn_blocking(move || font_maker::save_project(&path, &project))
         .await
         .map_err(blocking_err)?
@@ -61,9 +71,9 @@ pub async fn font_project_save(path: Option<String>, project: Project) -> Result
 
 /// Opens a project: `path`, or the autosave (None when there is none yet).
 #[tauri::command]
-pub async fn font_project_load(path: Option<String>) -> Result<Option<Project>, MoryError> {
+pub async fn font_project_load(app: AppHandle, path: Option<String>) -> Result<Option<Project>, MoryError> {
     let explicit = path.is_some();
-    let path = path.map(PathBuf::from).unwrap_or_else(autosave_path);
+    let path = path.map(PathBuf::from).unwrap_or_else(|| autosave_path(&app));
     tauri::async_runtime::spawn_blocking(move || {
         if !explicit && !path.exists() {
             return Ok(None);
