@@ -345,6 +345,8 @@
     const room = toolsH - (PALETTE.length + 1) * 36
     return Math.max(0, Math.min(1, room / (16 + (PALETTE.length - 1) * 5 + 10)))
   })
+  /** Room left under the keys for the column's foot (a vent and hazard tape), px. */
+  const footRoom = $derived(toolsH ? toolsH - (PALETTE.length + 1) * 36 - (16 + (PALETTE.length - 1) * 5 + 10) : 0)
   let sideH = $state(0)
   let colorH = $state(0)
   let squareH = $state(300)
@@ -4774,7 +4776,11 @@
       edgeReach: 9,
       reach: 12,
       soft: 0.7,
-      stains: 0.7,
+      // More rust over the open iron and a few runs (3.0.0, author: "too
+      // much plain iron, break it up with rust").
+      stains: 1,
+      floor: 0.12,
+      drips: 0.08,
       blend: true,
       // Rust fades into the iron, no hard rim (2.7.6, author).
       smooth: 3,
@@ -4923,7 +4929,7 @@
     class="tools plate beam-r"
     bind:clientHeight={toolsH}
     style:--key-space={keySpace}
-    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, drips: 0.06, blend: true }}
+    use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches, .foot', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, floor: 0.22, drips: 0.14, blend: true }}
   >
     {#each PALETTE as g, i (g.letter)}
       {@const it = slotItem(i)}
@@ -4952,6 +4958,16 @@
       <button class="swatch secondary" style:background={hex(secondary)} aria-label={t('editor.secondary')} aria-pressed={editing === 'secondary'} onclick={() => (editing = 'secondary')}></button>
       <button class="swatch primary" style:background={hex(primary)} aria-label={t('editor.primary')} aria-pressed={editing === 'primary'} onclick={() => (editing = 'primary')}></button>
     </div>
+    <!-- Down the empty end of a tall column: a bolted vent and a strip of
+         hazard tape (3.0.0, author: "add rust and bits so it is not boring").
+         Shown only where the keys leave room for it. -->
+    {#if footRoom > 150}
+      <div class="foot" aria-hidden="true">
+        <span class="tape"></span>
+        <span class="vent-box"><span class="vent-slots"></span></span>
+        <span class="tape"></span>
+      </div>
+    {/if}
   </aside>
 
   {#if flyout}
@@ -5132,7 +5148,11 @@
   </main>
 
   <!-- colors and layers -->
-  <aside class="side plate rusted beam-l" bind:clientHeight={sideH}>
+  <aside
+    class="side plate rusted beam-l"
+    bind:clientHeight={sideH}
+    use:rustField={{ seed: 5503, targets: '.color, .layer-actions', edges: [0.5, 0.8, 1, 0.6], edgeReach: 9, reach: 10, halo: 0.9, soft: 0.8, stains: 1, floor: 0.12, drips: 0.1, blend: true, smooth: 2 }}
+  >
     <div class="color" bind:clientHeight={colorH}>
       {#if editing === 'primary'}
         <ColorField bind:color={primary} squareHeight={squareH} />
@@ -5533,6 +5553,52 @@
   /* Primary over secondary, as in Photoshop: two colour plates in steel
      bezels overlapping by half, centred under the tool keys. The one the
      colour picker edits wears a hazard bezel. */
+  .foot {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  .tape {
+    width: 40px;
+    height: 10px;
+    background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 1px 2px 0 rgb(0 0 0 / 0.3);
+    opacity: 0.9;
+  }
+
+  /* A small vent bolted to the column: a sunken frame, a rivet in each corner. */
+  .vent-box {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 84px;
+    background:
+      var(--tx-rivet) left 2px top 2px / 6px 6px no-repeat,
+      var(--tx-rivet) right 2px top 2px / 6px 6px no-repeat,
+      var(--tx-rivet) left 2px bottom 2px / 6px 6px no-repeat,
+      var(--tx-rivet) right 2px bottom 2px / 6px 6px no-repeat,
+      var(--tx-plate-3) 0 0 / 256px 256px var(--steel-2);
+    box-shadow: var(--raised), 1px 2px 0 rgb(0 0 0 / 0.3);
+  }
+
+  .vent-slots {
+    width: 18px;
+    height: 62px;
+    background: repeating-linear-gradient(var(--steel-0) 0 3px, var(--steel-4) 3px 4px, transparent 4px 7px), var(--steel-1);
+    box-shadow: var(--sunken);
+  }
+
+  :global(:root[data-design='simple']) .foot {
+    display: none;
+  }
+
   .swatches {
     position: relative;
     width: 36px;
