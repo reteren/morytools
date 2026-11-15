@@ -10,7 +10,8 @@ import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
 import type { GradientValue } from './gradient'
 
-export type Blend =
+/** Modes the 2D canvas draws itself (its globalCompositeOperation names). */
+export type NativeBlend =
   | 'normal'
   | 'multiply'
   | 'screen'
@@ -28,31 +29,35 @@ export type Blend =
   | 'color'
   | 'luminosity'
 
-/** In the order Photoshop lists them (groups: darken, lighten, contrast, compare, color). */
-export const BLENDS: Blend[] = [
-  'normal',
-  'darken',
-  'multiply',
-  'color-burn',
-  'lighten',
-  'screen',
-  'color-dodge',
-  'overlay',
-  'soft-light',
-  'hard-light',
-  'difference',
-  'exclusion',
-  'hue',
-  'saturation',
-  'color',
-  'luminosity',
+/** Photoshop's modes the canvas lacks: computed per pixel in blend.ts. */
+export type CustomBlend =
+  | 'dissolve'
+  | 'linear-burn'
+  | 'darker-color'
+  | 'linear-dodge'
+  | 'lighter-color'
+  | 'vivid-light'
+  | 'linear-light'
+  | 'pin-light'
+  | 'hard-mix'
+  | 'subtract'
+  | 'divide'
+
+export type Blend = NativeBlend | CustomBlend
+
+/** In the order Photoshop lists them, in its groups (normal, darken, lighten, contrast, compare, color). */
+export const BLEND_GROUPS: Blend[][] = [
+  ['normal', 'dissolve'],
+  ['darken', 'multiply', 'color-burn', 'linear-burn', 'darker-color'],
+  ['lighten', 'screen', 'color-dodge', 'linear-dodge', 'lighter-color'],
+  ['overlay', 'soft-light', 'hard-light', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix'],
+  ['difference', 'exclusion', 'subtract', 'divide'],
+  ['hue', 'saturation', 'color', 'luminosity'],
 ]
 
-export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect'
+export const BLENDS: Blend[] = BLEND_GROUPS.flat()
 
-export function compositeOp(blend: Blend): GlobalCompositeOperation {
-  return blend === 'normal' ? 'source-over' : blend
-}
+export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect'
 
 export function newCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas')

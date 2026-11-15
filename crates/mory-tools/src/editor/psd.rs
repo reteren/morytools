@@ -35,7 +35,9 @@ pub struct PsdNotes {
     pub used_composite: bool,
 }
 
-const BLENDS: [(&[u8; 4], &str); 16] = [
+/// Photoshop's layer blend keys and the editor's names for them (every mode
+/// but Pass through, which only groups have).
+pub(crate) const BLENDS: [(&[u8; 4], &str); 27] = [
     (b"norm", "normal"),
     (b"mul ", "multiply"),
     (b"scrn", "screen"),
@@ -52,6 +54,17 @@ const BLENDS: [(&[u8; 4], &str); 16] = [
     (b"sat ", "saturation"),
     (b"colr", "color"),
     (b"lum ", "luminosity"),
+    (b"diss", "dissolve"),
+    (b"lbrn", "linear-burn"),
+    (b"dkCl", "darker-color"),
+    (b"lddg", "linear-dodge"),
+    (b"lgCl", "lighter-color"),
+    (b"vLit", "vivid-light"),
+    (b"lLit", "linear-light"),
+    (b"pLit", "pin-light"),
+    (b"hMix", "hard-mix"),
+    (b"fsub", "subtract"),
+    (b"fdiv", "divide"),
 ];
 
 struct Reader<'a> {
@@ -803,8 +816,55 @@ fn set_sat(c: [f32; 3], value: f32) -> [f32; 3] {
     }
 }
 
+fn burn(b: f32, s: f32) -> f32 {
+    if b >= 1.0 {
+        1.0
+    } else if s <= 0.0 {
+        0.0
+    } else {
+        1.0 - ((1.0 - b) / s).min(1.0)
+    }
+}
+
+fn dodge(b: f32, s: f32) -> f32 {
+    if b <= 0.0 {
+        0.0
+    } else if s >= 1.0 {
+        1.0
+    } else {
+        (b / (1.0 - s)).min(1.0)
+    }
+}
+
+/// Dissolve's dots, as src/tools/editor/core/blend.ts places them: [0, 1).
+fn dissolve_noise(x: u32, y: u32) -> f32 {
+    let mut n = 0x6469_7373 ^ x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b);
+    n ^= n >> 16;
+    n = n.wrapping_mul(0x7feb_352d);
+    n ^= n >> 15;
+    n = n.wrapping_mul(0x846c_a68b);
+    n ^= n >> 16;
+    (n >> 8) as f32 / 16_777_216.0
+}
+
+/// The mixed colour of a blend mode (the editor's blend.ts and its shader do the same).
 fn blend(back: [f32; 3], source: [f32; 3], mode: &str) -> [f32; 3] {
+    let total = |c: [f32; 3]| c[0] + c[1] + c[2];
     match mode {
+        "darker-color" => {
+            if total(source) < total(back) {
+                source
+            } else {
+                back
+            }
+        }
+        "lighter-color" => {
+            if total(source) > total(back) {
+                source
+            } else {
+                back
+            }
+        }
         "hue" => set_lum(set_sat(source, sat(back)), lum(back)),
         "saturation" => set_lum(set_sat(back, sat(source)), lum(back)),
         "color" => set_lum(source, lum(back)),
@@ -823,22 +883,43 @@ fn blend(back: [f32; 3], source: [f32; 3], mode: &str) -> [f32; 3] {
                 }
                 "darken" => b.min(s),
                 "lighten" => b.max(s),
-                "color-dodge" => {
-                    if b == 0.0 {
-                        0.0
-                    } else if s == 1.0 {
-                        1.0
+                "color-dodge" => dodge(b, s),
+                "color-burn" => burn(b, s),
+                "linear-burn" => (b + s - 1.0).max(0.0),
+                "linear-dodge" => (b + s).min(1.0),
+                "vivid-light" => {
+                    if s <= 0.5 {
+                        burn(b, 2.0 * s)
                     } else {
-                        (b / (1.0 - s)).min(1.0)
+                        dodge(b, 2.0 * s - 1.0)
                     }
                 }
-                "color-burn" => {
-                    if b == 1.0 {
-                        1.0
-                    } else if s == 0.0 {
-                        0.0
+                "linear-light" => (b + 2.0 * s - 1.0).clamp(0.0, 1.0),
+                "pin-light" => {
+                    if s <= 0.5 {
+                        b.min(2.0 * s)
                     } else {
-                        1.0 - ((1.0 - b) / s).min(1.0)
+                        b.max(2.0 * s - 1.0)
+                    }
+                }
+                // On bytes, as Photoshop: white where the two add up to 255 or more.
+                "hard-mix" => {
+                    if (b + s) * 255.0 >= 254.5 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                "subtract" => (b - s).max(0.0),
+                "divide" => {
+                    if s <= 0.0 {
+                        if b <= 0.0 {
+                            0.0
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        (b / s).min(1.0)
                     }
                 }
                 "hard-light" => {
@@ -886,7 +967,10 @@ fn composite(
             if x < 0 || x >= i64::from(canvas.width()) {
                 continue;
             }
-            let a = f32::from(pixel[3]) / 255.0 * opacity;
+            let mut a = f32::from(pixel[3]) / 255.0 * opacity;
+            if layer.blend == "dissolve" {
+                a = if a > 0.0 && dissolve_noise(x as u32, y as u32) < a { 1.0 } else { 0.0 };
+            }
             if a == 0.0 {
                 continue;
             }
@@ -1229,6 +1313,48 @@ mod tests {
         assert!(!t.visible);
         assert_eq!(image::open(&files[0]).unwrap().to_rgba8(), bottom);
         assert_eq!(image::open(&files[1]).unwrap().to_rgba8(), top);
+    }
+
+    #[test]
+    fn photoshop_only_modes_mix_and_survive_a_round_trip() {
+        let (b, s) = ([0.6, 0.2, 1.0], [0.6, 0.5, 0.0]);
+        let near = |m: &str, want: [f32; 3]| {
+            let got = blend(b, s, m);
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5), "{m}: {got:?}");
+        };
+        near("linear-burn", [0.2, 0.0, 0.0]);
+        near("linear-dodge", [1.0, 0.7, 1.0]);
+        near("subtract", [0.0, 0.0, 1.0]);
+        near("divide", [1.0, 0.4, 1.0]);
+        near("linear-light", [0.8, 0.2, 0.0]);
+        near("pin-light", [0.6, 0.2, 0.0]);
+        near("hard-mix", [1.0, 0.0, 1.0]);
+        near("vivid-light", [0.75, 0.2, 1.0]);
+        near("darker-color", s);
+        near("lighter-color", b);
+
+        let dir = tempfile::tempdir().unwrap();
+        let pixels = RgbaImage::from_pixel(2, 2, Rgba([90, 90, 90, 255]));
+        let modes = ["dissolve", "linear-dodge", "hard-mix", "divide"];
+        let mut files = Vec::new();
+        for i in 0..modes.len() {
+            let f = dir.path().join(format!("{i}.png"));
+            pixels.save(&f).unwrap();
+            files.push(f);
+        }
+        let manifest = ProjectManifest {
+            version: 1,
+            width: 2,
+            height: 2,
+            layers: modes.iter().map(|m| layer(m, m, 1.0, 0, 0, true)).collect(),
+        };
+        let psd = dir.path().join("modes.psd");
+        save_psd(&psd, &manifest, &files, &ctx()).unwrap();
+        let out = dir.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        let (m, _, notes) = open_psd(&psd, &out, &ctx()).unwrap();
+        assert_eq!(notes.skipped, 0);
+        assert_eq!(m.layers.iter().map(|l| l.blend.as_str()).collect::<Vec<_>>(), modes);
     }
 
     #[test]

@@ -97,6 +97,49 @@ vec2 cellPoint(ivec2 g, float cell) {
 const SHADERS: Record<string, string> = {
   copy: `void main() { color = px(ivec2(pix())); }`,
 
+  // A layer (aux, premultiplied, the backdrop's size) over the backdrop (src)
+  // in one of the custom blend modes of blend.ts; k.x is its id there.
+  blend: `
+float burnC(float b, float s) { return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }
+float dodgeC(float b, float s) { return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }
+float mixC(int m, float b, float s) {
+  if (m == 2) return max(0.0, b + s - 1.0);
+  if (m == 4) return min(1.0, b + s);
+  if (m == 6) return s <= 0.5 ? burnC(b, 2.0 * s) : dodgeC(b, 2.0 * s - 1.0);
+  if (m == 7) return clamp(b + 2.0 * s - 1.0, 0.0, 1.0);
+  if (m == 8) return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
+  if (m == 9) return (b + s) * 255.0 >= 254.5 ? 1.0 : 0.0;
+  if (m == 10) return max(0.0, b - s);
+  if (m == 11) return s <= 0.0 ? (b <= 0.0 ? 0.0 : 1.0) : min(1.0, b / s);
+  return s;
+}
+float dots(uvec2 p) {
+  uint n = 0x64697373u ^ (p.x * 0x9e3779b9u) ^ (p.y * 0x85ebca6bu);
+  n ^= n >> 16u;
+  n *= 0x7feb352du;
+  n ^= n >> 15u;
+  n *= 0x846ca68bu;
+  n ^= n >> 16u;
+  return float(n >> 8u) / 16777216.0;
+}
+void main() {
+  ivec2 p = ivec2(pix());
+  vec4 b = px(p);
+  vec4 s = auxPx(p);
+  int m = int(k.x);
+  if (m == 1) s = s.a > 0.0 && dots(uvec2(p)) < s.a ? vec4(s.rgb / s.a, 1.0) : vec4(0.0);
+  if (s.a <= 0.0) { color = b; return; }
+  vec3 cs = s.rgb / s.a;
+  vec3 cb = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
+  float ss = cs.r + cs.g + cs.b;
+  float sb = cb.r + cb.g + cb.b;
+  vec3 mixed = m == 3 ? (ss < sb ? cs : cb)
+    : m == 5 ? (ss > sb ? cs : cb)
+    : vec3(mixC(m, cb.r, cs.r), mixC(m, cb.g, cs.g), mixC(m, cb.b, cs.b));
+  vec3 c = (1.0 - b.a) * cs + b.a * mixed;
+  color = vec4(s.a * c + (1.0 - s.a) * b.rgb, s.a + b.a * (1.0 - s.a));
+}`,
+
   // Half size: one bilinear tap in the middle of each 2x2 block averages it.
   halve: `void main() { color = at(pix() * 2.0 + 0.5); }`,
 
@@ -720,6 +763,25 @@ export function deleteColorInto(out: HTMLCanvasElement, src: HTMLCanvasElement, 
     return drawOut(e, out)
   } catch (err) {
     console.error('GPU delete color failed', err)
+    return false
+  }
+}
+
+/**
+ * `layer` (premultiplied, `acc`'s size) blended onto `acc` in place with the
+ * custom mode `id` of blend.ts. False when WebGL2 is missing or the picture
+ * is too big: the caller blends on the CPU.
+ */
+export function blendInto(acc: HTMLCanvasElement, layer: HTMLCanvasElement, id: number): boolean {
+  const e = setup()
+  if (!e || acc.width > e.max || acc.height > e.max || acc.width < 1 || acc.height < 1) return false
+  try {
+    const back = upload(e, e.source, acc)
+    const top = upload(e, e.extra, layer)
+    pass(e, 'blend', back, null, back.w, back.h, { k: [id] }, top)
+    return drawOut(e, acc)
+  } catch (err) {
+    console.error('GPU blend failed', err)
     return false
   }
 }

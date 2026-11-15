@@ -14,7 +14,8 @@
 // from a stale input can never be shown later as if it were current.
 
 import type { EditorFilter } from '../../../lib/types'
-import type { Blend, Layer } from './doc.svelte'
+import { drawBlended } from './blend'
+import type { Layer } from './doc.svelte'
 import { filterInto, gpuKind } from './gpufilters'
 import { gradientLut, renderGradient, type GradientValue } from './gradient'
 
@@ -168,10 +169,6 @@ function context(c: HTMLCanvasElement): CanvasRenderingContext2D {
   return g
 }
 
-function op(blend: Blend): GlobalCompositeOperation {
-  return blend === 'normal' ? 'source-over' : blend
-}
-
 function copy(src: HTMLCanvasElement): HTMLCanvasElement {
   const out = canvas(src.width, src.height)
   context(out).drawImage(src, 0, 0)
@@ -197,12 +194,7 @@ function drawOnto(acc: HTMLCanvasElement, src: HTMLCanvasElement, x: number, y: 
     sx = 0
     sy = 0
   }
-  const target = context(acc)
-  target.globalAlpha = amountOf(layer)
-  target.globalCompositeOperation = op(layer.blend)
-  target.drawImage(source, sx, sy)
-  target.globalAlpha = 1
-  target.globalCompositeOperation = 'source-over'
+  drawBlended(context(acc), source, sx, sy, layer.blend, amountOf(layer))
   if (source !== src) release(source)
 }
 
@@ -253,9 +245,7 @@ function blendEffect(acc: HTMLCanvasElement, filtered: HTMLCanvasElement, layer:
   let blended = filtered
   if (layer.blend !== 'normal') {
     blended = copy(acc)
-    const g = context(blended)
-    g.globalCompositeOperation = op(layer.blend)
-    g.drawImage(filtered, 0, 0)
+    drawBlended(context(blended), filtered, 0, 0, layer.blend)
     if (own) release(filtered)
   }
   if (!cov) return blended !== filtered ? blended : own ? filtered : copy(filtered)

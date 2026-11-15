@@ -12,7 +12,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { toast, toastSaved } from '../../lib/stores/app.svelte'
-  import { BLENDS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
+  import { BLEND_GROUPS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
   import { FILTERS, type FilterDef } from './core/filters'
 
@@ -355,7 +355,7 @@
       <Dropdown
         value={active.blend}
         label={t('editor.blend')}
-        options={BLENDS.map((b) => ({ value: b, label: t(`editor.blendMode.${b}`) }))}
+        options={BLEND_GROUPS.flatMap((group) => group.map((b, i) => ({ value: b, label: t(`editor.blendMode.${b}`), divider: i === 0 })))}
         onChange={commitBlend}
         onPreview={previewBlend}
       />

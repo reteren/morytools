@@ -76,25 +76,7 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
         ) {
             return Err(invalid("unknown project layer kind"));
         }
-        if !matches!(
-            layer.blend.as_str(),
-            "normal"
-                | "multiply"
-                | "screen"
-                | "overlay"
-                | "darken"
-                | "lighten"
-                | "color-dodge"
-                | "color-burn"
-                | "hard-light"
-                | "soft-light"
-                | "difference"
-                | "exclusion"
-                | "hue"
-                | "saturation"
-                | "color"
-                | "luminosity"
-        ) {
+        if !super::psd::BLENDS.iter().any(|(_, name)| *name == layer.blend) {
             return Err(invalid("unknown layer blend mode"));
         }
         for child in &layer.children {

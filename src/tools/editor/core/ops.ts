@@ -3,7 +3,8 @@
 // build new Layer objects and keep the old ones, so undo is a swap of lists.
 
 import type { History } from '../../../lib/history'
-import { compositeOp, ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
+import { drawBlended } from './blend'
+import { ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
 import type { Mask } from './mask'
 
 interface DocState {
@@ -364,13 +365,7 @@ function mergeLayers(pool: MergeSource[], name: string): Layer {
   const y1 = Math.max(...pool.map((l) => l.y + l.height))
   const out = new Layer(name, x1 - x0, y1 - y0, x0, y0)
   const g = out.ctx
-  for (const l of pool) {
-    g.globalAlpha = l.opacity
-    g.globalCompositeOperation = compositeOp(l.blend)
-    g.drawImage(l.canvas, l.x - x0, l.y - y0)
-  }
-  g.globalAlpha = 1
-  g.globalCompositeOperation = 'source-over'
+  for (const l of pool) drawBlended(g, l.canvas, l.x - x0, l.y - y0, l.blend, l.opacity)
   return out
 }
 
