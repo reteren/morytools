@@ -561,11 +561,11 @@ fieldset.engraved legend {
 
 /* ---- buttons ----------------------------------------------------------- */
 
-/* A key of dark blued gunmetal (3.0.0, author: "these silly iron buttons
-   blend into the background; still iron, but not the same iron"): the plate
-   grain under a dark film, a lit top-left bevel, a black rim, a shadow cast
-   on the plate, light stamped letters and a small rivet at each end. Pressed
-   or chosen, it sinks and its letters light up yellow. */
+/* A key of the same steel as the plates, a shade darker (3.0.0; 3.0.1,
+   author: the dark gunmetal keys "stand out of the program's iron"): the
+   plate grain under a light film, a lit top-left bevel, a black rim and a
+   shadow cast on the plate set it apart; stamped letters, a small rivet at
+   each end. Pressed or chosen, it sinks and darkens. */
 .btn {
   --key-rivets:
     var(--tx-rivet) left 4px center / 6px 6px no-repeat,
@@ -580,19 +580,18 @@ fieldset.engraved legend {
   border-radius: 0;
   background:
     var(--key-rivets),
-    linear-gradient(rgb(34 38 44 / 0.58), rgb(34 38 44 / 0.58)),
+    linear-gradient(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.1)),
     var(--tx-plate-3) 0 0 / 256px 256px,
-    var(--steel-2);
+    var(--steel-3);
   box-shadow:
-    inset 1px 1px 0 #a9adb2,
-    inset -1px -1px 0 #1d1f22,
-    inset 0 -2px 0 rgb(0 0 0 / 0.22),
+    inset 1px 1px 0 var(--steel-5),
+    inset -1px -1px 0 var(--steel-1),
     0 0 0 1px var(--steel-0),
-    1px 2px 0 rgb(0 0 0 / 0.35);
-  color: #ecebe7;
+    2px 3px 0 rgb(0 0 0 / 0.32);
+  color: var(--ink-plate);
   font-weight: 700;
   font-size: var(--fs-sm);
-  text-shadow: 0 1px 0 rgb(0 0 0 / 0.7);
+  text-shadow: var(--stamp-shadow);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -605,22 +604,19 @@ fieldset.engraved legend {
 }
 
 .btn:hover:not(:disabled) {
-  filter: brightness(1.14);
+  filter: brightness(1.08);
 }
 
 .btn:not(.primary, .ghost):active:not(:disabled),
 .btn:not(.primary, .ghost)[aria-pressed='true'] {
   background:
     var(--key-rivets),
-    linear-gradient(rgb(20 22 26 / 0.72), rgb(20 22 26 / 0.72)),
+    linear-gradient(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.22)),
     var(--tx-plate-3) 0 0 / 256px 256px,
-    var(--steel-2);
+    var(--steel-3);
   box-shadow:
-    inset 1px 1px 0 #111,
-    inset 2px 2px 0 rgb(0 0 0 / 0.4),
-    inset -1px -1px 0 #6d7177,
+    var(--pressed),
     0 0 0 1px var(--steel-0);
-  color: var(--hazard);
 }
 
 /* Primary and ghost keys keep their own face when pressed. */
@@ -635,9 +631,9 @@ fieldset.engraved legend {
 }
 
 .btn:disabled {
-  color: #8d9094;
-  text-shadow: 0 1px 0 rgb(0 0 0 / 0.5);
-  filter: saturate(0.6) brightness(0.9);
+  color: var(--steel-1);
+  text-shadow: var(--stamp-shadow);
+  filter: saturate(0.6);
   cursor: default;
 }
 
