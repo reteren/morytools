@@ -260,6 +260,8 @@
 
 :where(:root[data-design='simple']) .led-key {
   border-image: none;
+  text-shadow: none;
+  filter: none;
   border-radius: var(--r-sm);
   background: var(--surface-2);
   box-shadow: inset 0 0 0 1px var(--border-1);

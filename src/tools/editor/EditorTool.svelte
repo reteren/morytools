@@ -5335,8 +5335,8 @@
     position: relative;
   }
 
-  /* Yellow lamp keys like the rest of the Editor (2.7.6, author); the lamp
-     itself comes from .led-key in global.css. */
+  /* Yellow keys like the rest of the Editor; the key itself comes from
+     .led-key in global.css (as .btn.primary since 3.0.0). */
   .menu-btn {
     display: inline-flex;
     align-items: center;
@@ -5349,8 +5349,11 @@
 
   /* Open menu: the key stays pressed in. */
   .menu-btn[aria-expanded='true'] {
-    border-image-source: var(--led-down);
-    box-shadow: 0 0 4px color-mix(in srgb, var(--hazard) 35%, transparent);
+    background: var(--tx-noise) 0 0 / 128px 128px, #d9aa1c;
+    box-shadow:
+      inset 1px 1px 0 #6e5408,
+      inset -1px -1px 0 #ffe27a,
+      0 0 0 1px rgb(0 0 0 / 0.42);
   }
 
   .menu-btn[aria-expanded='true'],

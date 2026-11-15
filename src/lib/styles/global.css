@@ -469,65 +469,56 @@ fieldset.engraved legend {
 
 /* An entry on such a plate: stamped ink on the iron; under the pointer it
    sinks into a dark slot and lights up like a display. */
-/* An LED key (2.6.2; a flat #ECBD2A lamp since 2.6.5; very slightly raised
-   since 2.7.6, author: "a little convex, one pixel on the edges, no more"):
-   a dark outline round a flat face whose top and left edge is one pixel
-   lighter and bottom and right edge one pixel darker (led.png, drawn at 1 px
-   a texel). A nine-slice keeps the edges whole pixels at any key size: 3 px
-   off each side. Under the pointer the lamp is a little lighter
-   (led-hover.png); held down, and for the switch that is on (aria-pressed),
-   a little darker with the edge turned over, pushed in (led-down.png), and
-   the icon pressed in a pixel. Add `.wide` for a wide key (the layer keys). */
+/* A yellow key of the Editor (menus, tools, layer keys, All tools). Since
+   3.0.0 it is made like `.btn.primary` (author: "I love this button, its
+   yellow and its barely visible black frame; make every yellow key of the
+   Photoshop like it, with a thinner black frame"): the hazard yellow with
+   the noise grain, a light top-left lip, a darker bottom-right one and a
+   faint black rim. Under the pointer a touch lighter; held down, and for
+   the switch that is on (aria-pressed), the lips turn over and the icon
+   sinks a pixel. `.wide` is kept for the markup; it changes nothing now. */
 .led-key {
-  --led: var(--tx-led);
-  --led-hover: var(--tx-led-hover);
-  --led-down: var(--tx-led-down);
   position: relative;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  background: none;
-  border-image: var(--led) 3 fill / 3px / 0 stretch;
-  image-rendering: pixelated;
-  /* A lit lamp spills a little light round its socket. */
-  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--hazard) 45%, transparent);
-  color: #3a2804;
-  transition: box-shadow var(--dur-fast) var(--ease-out);
+  border-radius: 0;
+  background: var(--tx-noise) 0 0 / 128px 128px, var(--hazard);
+  box-shadow:
+    inset 1px 1px 0 #fff0a8,
+    inset -1px -1px 0 #9a7810,
+    0 0 0 1px rgb(0 0 0 / 0.42);
+  color: var(--hazard-ink);
+  text-shadow: 0 1px 0 rgb(255 255 255 / 0.35);
   font: inherit;
   cursor: default;
-}
-
-.led-key.wide {
-  --led: var(--tx-led-wide);
-  --led-hover: var(--tx-led-wide-hover);
-  --led-down: var(--tx-led-wide-down);
+  transition: filter var(--dur-fast) var(--ease-out);
 }
 
 .led-key svg {
   position: relative;
-  filter: drop-shadow(0 1px 0 rgb(255 250 210 / 0.6));
+  filter: drop-shadow(0 1px 0 rgb(255 250 210 / 0.5));
 }
 
 .led-key:hover:not(:disabled) {
-  border-image-source: var(--led-hover);
-  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--hazard) 60%, transparent);
+  filter: brightness(1.07);
 }
 
 .led-key:active:not(:disabled),
 .led-key[aria-pressed='true'] {
-  border-image-source: var(--led-down);
-  box-shadow: 0 0 4px color-mix(in srgb, var(--hazard) 35%, transparent);
+  background: var(--tx-noise) 0 0 / 128px 128px, #d9aa1c;
+  box-shadow:
+    inset 1px 1px 0 #6e5408,
+    inset -1px -1px 0 #ffe27a,
+    0 0 0 1px rgb(0 0 0 / 0.42);
+  filter: none;
 }
 
 .led-key:active:not(:disabled) svg,
 .led-key[aria-pressed='true'] svg {
   transform: translate(1px, 1px);
-  filter: drop-shadow(0 1px 0 rgb(255 225 120 / 0.35));
-}
-
-.led-key[aria-pressed='true']:hover {
-  border-image-source: var(--led);
+  filter: none;
 }
 
 .led-key:focus-visible {
@@ -536,7 +527,8 @@ fieldset.engraved legend {
 }
 
 .led-key:disabled {
-  filter: saturate(0.3) brightness(0.7);
+  background: var(--tx-noise) 0 0 / 128px 128px, #9c8c58;
+  color: #5a5236;
 }
 
 .plate-item {
