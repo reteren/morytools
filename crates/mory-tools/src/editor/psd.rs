@@ -6,6 +6,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -139,6 +140,20 @@ struct Record<'a> {
     channels: Vec<(i16, usize, &'a [u8])>,
     section: u32,
     unknown_blend: bool,
+    /// Clipped to the layer under it (Alt+click between layers in Photoshop).
+    clipped: bool,
+    mask: Option<LayerMask>,
+}
+
+/// The pixel mask of a layer (channel -2): a rectangle in document
+/// coordinates and the value everywhere outside it.
+#[derive(Clone, Copy)]
+struct LayerMask {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    default: u8,
 }
 
 fn record<'a>(r: &mut Reader<'a>) -> MoryResult<Record<'a>> {
@@ -164,11 +179,12 @@ fn record<'a>(r: &mut Reader<'a>) -> MoryResult<Record<'a>> {
     let key = r.array::<4>()?;
     let blend = BLENDS.iter().find(|(k, _)| **k == key).map(|(_, name)| *name);
     let opacity = f32::from(r.u8()?) / 255.0;
-    r.u8()?; // Clipping groups are outside the raster editor model.
+    // The editor has no clipping or masks: both are baked into the layer's alpha.
+    let clipped = r.u8()? != 0;
     let flags = r.u8()?;
     r.u8()?;
     let mut extra = r.section()?;
-    extra.section()?; // Separate masks are not retained by the editor model.
+    let mask = mask_info(&mut extra.section()?)?;
     extra.section()?; // Blend ranges.
     let len = extra.u8()? as usize;
     let mut name = String::from_utf8_lossy(extra.take(len)?).into_owned();
@@ -228,7 +244,84 @@ fn record<'a>(r: &mut Reader<'a>) -> MoryResult<Record<'a>> {
         channels,
         section,
         unknown_blend: blend.is_none(),
+        clipped,
+        mask,
     })
+}
+
+/// The layer mask data block; None when there is none or it is turned off.
+fn mask_info(r: &mut Reader<'_>) -> MoryResult<Option<LayerMask>> {
+    if r.rest().len() < 18 {
+        return Ok(None);
+    }
+    let (top, left, bottom, right) = (r.i32()?, r.i32()?, r.i32()?, r.i32()?);
+    let default = r.u8()?;
+    let flags = r.u8()?;
+    let (Ok(width), Ok(height)) = (
+        u32::try_from(i64::from(right) - i64::from(left)),
+        u32::try_from(i64::from(bottom) - i64::from(top)),
+    ) else {
+        return Ok(None);
+    };
+    // Bit 1: the mask is turned off.
+    if flags & 2 != 0 {
+        return Ok(None);
+    }
+    Ok(Some(LayerMask { x: left, y: top, width, height, default }))
+}
+
+/// Rows `rows` and columns `cols` of one 8-bit plane of `width` x `height`:
+/// a layer far bigger than the canvas is decoded only where it can be seen.
+fn decode_plane_part(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    rows: Range<usize>,
+    cols: Range<usize>,
+    ctx: &JobContext,
+) -> MoryResult<Vec<u8>> {
+    let (w, h) = (width as usize, height as usize);
+    let mut out = Vec::new();
+    out.try_reserve_exact(rows.len() * cols.len())
+        .map_err(|_| invalid("not enough memory for PSD channels"))?;
+    let mut r = Reader::new(data);
+    match r.u16()? {
+        0 => {
+            r.take(rows.start * w)?;
+            for _ in rows {
+                ctx.check()?;
+                out.extend_from_slice(&r.take(w)?[cols.clone()]);
+            }
+        }
+        1 => {
+            let lengths = (0..h).map(|_| r.u16().map(usize::from)).collect::<MoryResult<Vec<_>>>()?;
+            let mut row = Vec::with_capacity(w);
+            for (i, len) in lengths.into_iter().enumerate() {
+                let packed = r.take(len)?;
+                if !rows.contains(&i) {
+                    continue;
+                }
+                ctx.check()?;
+                row.clear();
+                unpack(packed, w, &mut row)?;
+                out.extend_from_slice(&row[cols.clone()]);
+            }
+        }
+        _ => {
+            let all = decode_planes(data, width, height, 8, 1, ctx)?;
+            for y in rows {
+                out.extend_from_slice(&all[y * w + cols.start..y * w + cols.end]);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The part of `0..len` (placed at `at`) that falls inside `lo..hi`.
+fn overlap(at: i64, len: u32, lo: i64, hi: i64) -> Range<usize> {
+    let a = (lo - at).clamp(0, i64::from(len)) as usize;
+    let b = (hi - at).clamp(0, i64::from(len)) as usize;
+    a..b.max(a)
 }
 
 fn unpack(src: &[u8], expected: usize, out: &mut Vec<u8>) -> MoryResult<()> {
@@ -349,30 +442,88 @@ fn decode_planes(
     Ok(out)
 }
 
-fn layer_pixels(record: &Record<'_>, ctx: &JobContext) -> MoryResult<Option<RgbaImage>> {
+/// A layer's pixels and where they go, its mask baked into the alpha. A layer
+/// too big for the editor keeps only the part over the canvas.
+fn layer_pixels(
+    record: &Record<'_>,
+    canvas: (u32, u32),
+    ctx: &JobContext,
+) -> MoryResult<Option<(RgbaImage, i32, i32)>> {
     if record.width == 0
         || record.height == 0
         || (0..3).any(|id| !record.channels.iter().any(|(c, n, _)| *c == id && *n > 2))
     {
         return Ok(None);
     }
-    dimensions(record.width, record.height)?;
-    let mut out = RgbaImage::from_pixel(record.width, record.height, Rgba([0, 0, 0, 255]));
+    let (lx, ly) = (i64::from(record.layer.x), i64::from(record.layer.y));
+    let (mut cols, mut rows) = (0..record.width as usize, 0..record.height as usize);
+    if dimensions(record.width, record.height).is_err() {
+        cols = overlap(lx, record.width, 0, i64::from(canvas.0));
+        rows = overlap(ly, record.height, 0, i64::from(canvas.1));
+        if cols.is_empty() || rows.is_empty() {
+            return Ok(None);
+        }
+    }
+    let (w, h) = (cols.len() as u32, rows.len() as u32);
+    dimensions(w, h)?;
+    let (x, y) = (lx + cols.start as i64, ly + rows.start as i64);
+    let mut out = RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 255]));
     for (id, _, data) in &record.channels {
         let channel = match *id {
             -1 => 3,
             0..=2 => *id as usize,
             _ => continue,
         };
-        let decoded = decode_planes(data, record.width, record.height, 8, 1, ctx)?;
-        for (y, row) in out.rows_mut().enumerate() {
+        let decoded = decode_plane_part(data, record.width, record.height, rows.clone(), cols.clone(), ctx)?;
+        for (p, v) in out.pixels_mut().zip(decoded) {
+            p[channel] = v;
+        }
+    }
+    let mask_data = record.channels.iter().find(|(c, n, _)| *c == -2 && *n > 2);
+    if let (Some(mask), Some((_, _, data))) = (record.mask, mask_data) {
+        // Only the part of the mask under the layer is decoded.
+        let (mx0, my0) = (i64::from(mask.x), i64::from(mask.y));
+        let mc = overlap(mx0, mask.width, x, x + i64::from(w));
+        let mr = overlap(my0, mask.height, y, y + i64::from(h));
+        let plane = if mc.is_empty() || mr.is_empty() {
+            Vec::new()
+        } else {
+            decode_plane_part(data, mask.width, mask.height, mr.clone(), mc.clone(), ctx)?
+        };
+        for (py, row) in out.rows_mut().enumerate() {
             ctx.check()?;
-            for (x, p) in row.enumerate() {
-                p[channel] = decoded[y * record.width as usize + x];
+            let my = y + py as i64 - my0;
+            for (px, p) in row.enumerate() {
+                let mx = x + px as i64 - mx0;
+                let inside = my >= mr.start as i64
+                    && my < mr.end as i64
+                    && mx >= mc.start as i64
+                    && mx < mc.end as i64;
+                let v = if inside {
+                    plane[(my as usize - mr.start) * mc.len() + mx as usize - mc.start]
+                } else {
+                    mask.default
+                };
+                p[3] = mul(p[3], v);
             }
         }
     }
-    Ok(Some(out))
+    Ok(Some((out, x as i32, y as i32)))
+}
+
+fn mul(a: u8, b: u8) -> u8 {
+    ((u16::from(a) * u16::from(b) + 127) / 255) as u8
+}
+
+/// Clipping baked in: the layer keeps its alpha only where the base under it has some.
+fn clip_to(image: &mut RgbaImage, at: (i32, i32), base: &RgbaImage, base_at: (i32, i32)) {
+    for (px, py, p) in image.enumerate_pixels_mut() {
+        let bx = i64::from(at.0) + i64::from(px) - i64::from(base_at.0);
+        let by = i64::from(at.1) + i64::from(py) - i64::from(base_at.1);
+        let inside = bx >= 0 && by >= 0 && bx < i64::from(base.width()) && by < i64::from(base.height());
+        let a = if inside { base.get_pixel(bx as u32, by as u32)[3] } else { 0 };
+        p[3] = mul(p[3], a);
+    }
 }
 
 fn lab_rgb(n: [f32; 3]) -> [f32; 3] {
@@ -525,29 +676,47 @@ pub fn open_psd(
         let mut pixels = 0u64;
         if h.depth == 8 && h.mode == 3 {
             let count = records.len().max(1);
+            // What clipped layers are cut by: the last unclipped layer under them.
+            let mut base: Option<(RgbaImage, (i32, i32), bool)> = None;
             for rec in records {
                 ctx.check()?;
                 if rec.section != 0 {
                     if rec.section == 1 || rec.section == 2 {
                         notes.flattened_groups += 1;
                     }
+                    base = None;
                     continue;
                 }
                 if rec.unknown_blend {
                     notes.skipped += 1;
                 }
-                pixels += u64::from(rec.width) * u64::from(rec.height);
-                if pixels > MAX_TOTAL_PIXELS {
-                    return Err(invalid("PSD exceeds 512 megapixels across layers"));
-                }
-                if let Some(image) = layer_pixels(&rec, ctx)? {
-                    if manifest.layers.len() >= MAX_LAYERS {
-                        return Err(invalid("PSD exceeds 256 raster layers"));
+                let decoded = layer_pixels(&rec, (h.width, h.height), ctx)?;
+                if let Some((image, ..)) = &decoded {
+                    pixels += u64::from(image.width()) * u64::from(image.height());
+                    if pixels > MAX_TOTAL_PIXELS {
+                        return Err(invalid("PSD exceeds 512 megapixels across layers"));
                     }
-                    stage_layer(out_dir, &mut manifest, &mut paths, rec.layer, &image)?;
-                } else {
-                    notes.skipped += 1;
                 }
+                let Some((mut image, x, y)) = decoded else {
+                    if !rec.clipped {
+                        base = None;
+                    }
+                    notes.skipped += 1;
+                    continue;
+                };
+                if manifest.layers.len() >= MAX_LAYERS {
+                    return Err(invalid("PSD exceeds 256 raster layers"));
+                }
+                let mut layer = rec.layer;
+                (layer.x, layer.y) = (x, y);
+                if !rec.clipped {
+                    base = Some((image.clone(), (x, y), layer.visible));
+                } else if let Some((b, at, visible)) = &base {
+                    clip_to(&mut image, (x, y), b, *at);
+                    // A hidden base hides what is clipped to it.
+                    layer.visible &= *visible;
+                }
+                stage_layer(out_dir, &mut manifest, &mut paths, layer, &image)?;
                 ctx.progress(0.1 + 0.8 * manifest.layers.len() as f32 / count as f32);
             }
         }
@@ -1068,5 +1237,128 @@ mod tests {
         let p = dir.path().join("bad.psd");
         fs::write(&p, b"8BPS\0\x01not a real file").unwrap();
         assert!(open_psd(&p, dir.path(), &ctx()).is_err());
+    }
+
+    /// One layer record of a hand-built PSD: rectangle, clipping, an optional
+    /// mask (rectangle + default), and every channel as one RLE value per row.
+    type Rect = (i32, i32, u32, u32);
+
+    struct Hand {
+        rect: Rect,
+        clipped: bool,
+        mask: Option<(Rect, u8, u8)>,
+        rgba: [u8; 4],
+    }
+
+    fn rle_plane(width: u32, height: u32, value: u8) -> Vec<u8> {
+        let mut row = Vec::new();
+        let mut left = width as usize;
+        while left > 0 {
+            let run = left.min(128);
+            row.extend_from_slice(&[(1i16 - run as i16) as u8, value]);
+            left -= run;
+        }
+        let mut out = 1u16.to_be_bytes().to_vec();
+        for _ in 0..height {
+            out.extend_from_slice(&(row.len() as u16).to_be_bytes());
+        }
+        for _ in 0..height {
+            out.extend_from_slice(&row);
+        }
+        out
+    }
+
+    fn hand_psd(width: u32, height: u32, layers: &[Hand]) -> Vec<u8> {
+        let mut records = Vec::new();
+        let mut data = Vec::new();
+        for l in layers {
+            let (x, y, w, h) = l.rect;
+            let mut channels: Vec<(i16, Vec<u8>)> = [-1i16, 0, 1, 2]
+                .iter()
+                .map(|&c| (c, rle_plane(w, h, l.rgba[(c + 4) as usize % 4])))
+                .collect();
+            if let Some(((_, _, mw, mh), _, value)) = l.mask {
+                channels.push((-2, rle_plane(mw, mh, value)));
+            }
+            for v in [y, x, y + h as i32, x + w as i32] {
+                records.extend_from_slice(&v.to_be_bytes());
+            }
+            records.extend_from_slice(&(channels.len() as u16).to_be_bytes());
+            for (id, bytes) in &channels {
+                records.extend_from_slice(&id.to_be_bytes());
+                records.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+                data.extend_from_slice(bytes);
+            }
+            records.extend_from_slice(b"8BIMnorm");
+            records.extend_from_slice(&[255, u8::from(l.clipped), 0, 0]);
+            let mut extra = Vec::new();
+            match l.mask {
+                Some(((mx, my, mw, mh), default, _)) => {
+                    extra.extend_from_slice(&20u32.to_be_bytes());
+                    for v in [my, mx, my + mh as i32, mx + mw as i32] {
+                        extra.extend_from_slice(&v.to_be_bytes());
+                    }
+                    extra.extend_from_slice(&[default, 0, 0, 0]);
+                }
+                None => extra.extend_from_slice(&0u32.to_be_bytes()),
+            }
+            extra.extend_from_slice(&0u32.to_be_bytes());
+            extra.extend_from_slice(&[1, b'L', 0, 0]);
+            records.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+            records.extend_from_slice(&extra);
+        }
+        let mut info = (layers.len() as i16).to_be_bytes().to_vec();
+        info.extend_from_slice(&records);
+        info.extend_from_slice(&data);
+        if info.len() % 2 == 1 {
+            info.push(0);
+        }
+        let mut out = b"8BPS\0\x01\0\0\0\0\0\0\0\x04".to_vec();
+        out.extend_from_slice(&height.to_be_bytes());
+        out.extend_from_slice(&width.to_be_bytes());
+        out.extend_from_slice(&[0, 8, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut section = (info.len() as u32).to_be_bytes().to_vec();
+        section.extend_from_slice(&info);
+        section.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&(section.len() as u32).to_be_bytes());
+        out.extend_from_slice(&section);
+        out.extend_from_slice(&0u16.to_be_bytes());
+        out.extend(std::iter::repeat_n(0u8, (width * height * 4) as usize));
+        out
+    }
+
+    #[test]
+    fn masks_and_clipping_are_baked_and_huge_layers_cropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hand.psd");
+        let psd = hand_psd(
+            4,
+            2,
+            &[
+                // Base: the left half only.
+                Hand { rect: (0, 0, 2, 2), clipped: false, mask: None, rgba: [255, 0, 0, 255] },
+                // Clipped to it: the whole canvas, seen only over the base.
+                Hand { rect: (0, 0, 4, 2), clipped: true, mask: None, rgba: [0, 0, 255, 255] },
+                // Masked: the lower row; the mask covers columns 2..4 at 50 %, nothing elsewhere.
+                Hand {
+                    rect: (0, 1, 4, 1),
+                    clipped: false,
+                    mask: Some(((2, 0, 2, 2), 0, 128)),
+                    rgba: [0, 255, 0, 255],
+                },
+                // Wider than the editor allows: kept only over the canvas.
+                Hand { rect: (-10, 0, 30_001, 1), clipped: false, mask: None, rgba: [9, 9, 9, 255] },
+            ],
+        );
+        fs::write(&path, psd).unwrap();
+        let (manifest, paths, _) = open_psd(&path, &dir.path().join("out"), &ctx()).unwrap();
+        assert_eq!(manifest.layers.len(), 4);
+        let alpha = |i: usize| -> Vec<u8> { load_png(&paths[i]).unwrap().pixels().map(|p| p[3]).collect() };
+        assert_eq!(alpha(1), vec![255, 255, 0, 0, 255, 255, 0, 0]);
+        assert_eq!(alpha(2), vec![0, 0, 128, 128]);
+        let wide = load_png(&paths[3]).unwrap();
+        assert_eq!(wide.dimensions(), (4, 1));
+        assert_eq!((manifest.layers[3].x, manifest.layers[3].y), (0, 0));
+        assert_eq!(wide.get_pixel(0, 0).0, [9, 9, 9, 255]);
     }
 }
