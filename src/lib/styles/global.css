@@ -561,11 +561,12 @@ fieldset.engraved legend {
 
 /* ---- buttons ----------------------------------------------------------- */
 
-/* A key of the same steel as the plates, a shade darker (3.0.0; 3.0.1,
-   author: the dark gunmetal keys "stand out of the program's iron"): the
-   plate grain under a light film, a lit top-left bevel, a black rim and a
-   shadow cast on the plate set it apart; stamped letters, a small rivet at
-   each end. Pressed or chosen, it sinks and darkens. */
+/* A key of cast iron coloured like the scrollbar slider (3.0.2, author: the
+   brushed-metal keys, the plates' own grain, had to go; keep metal, lose the
+   lines). The face is the slider's light under a grain with no direction
+   (--key-face, --tx-key-grain), a black rim and a shadow cast on the plate
+   set it apart; stamped letters, a small rivet at each side. Pressed or
+   chosen, the light turns over and it sinks. */
 .btn {
   --key-rivets:
     var(--tx-rivet) left 4px center / 6px 6px no-repeat,
@@ -580,12 +581,10 @@ fieldset.engraved legend {
   border-radius: 0;
   background:
     var(--key-rivets),
-    linear-gradient(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.1)),
-    var(--tx-plate-3) 0 0 / 256px 256px,
+    var(--tx-key-grain) 0 0 / 64px 64px,
+    var(--key-face),
     var(--steel-3);
   box-shadow:
-    inset 1px 1px 0 var(--steel-5),
-    inset -1px -1px 0 var(--steel-1),
     0 0 0 1px var(--steel-0),
     2px 3px 0 rgb(0 0 0 / 0.32);
   color: var(--ink-plate);
@@ -611,12 +610,10 @@ fieldset.engraved legend {
 .btn:not(.primary, .ghost)[aria-pressed='true'] {
   background:
     var(--key-rivets),
-    linear-gradient(rgb(0 0 0 / 0.22), rgb(0 0 0 / 0.22)),
-    var(--tx-plate-3) 0 0 / 256px 256px,
-    var(--steel-3);
-  box-shadow:
-    var(--pressed),
-    0 0 0 1px var(--steel-0);
+    var(--tx-key-grain) 0 0 / 64px 64px,
+    var(--key-face-down),
+    var(--steel-2);
+  box-shadow: 0 0 0 1px var(--steel-0);
 }
 
 /* Primary and ghost keys keep their own face when pressed. */

@@ -1427,6 +1427,35 @@ def scroll_thumb(seed: int = 4950) -> dict[str, Image.Image]:
     }
 
 
+def key_grain(seed: int = 5200, texels: int = 32) -> Image.Image:
+    """The grain of a key's face (3.0.2, author: no brushed metal on the keys,
+    but still metal, coloured like the scrollbar slider). A cast, shot-blasted
+    face instead of lines: no direction at all. Soft blotches of a slightly
+    lighter and darker skin, fine pits and a few bright points, all see-through
+    so the slider-coloured gradient under it shows. Tiles both ways: the
+    blotches are blurred on a torus, the pits are texel noise."""
+    rng = np.random.default_rng(seed)
+    size = texels
+    # Blotches: white noise blurred with a wrapped Gaussian (periodic via FFT).
+    field = rng.standard_normal((size, size))
+    f = np.fft.fftfreq(size)
+    fy, fx = np.meshgrid(f, f, indexing="ij")
+    blot = np.real(np.fft.ifft2(np.fft.fft2(field) * np.exp(-(fx ** 2 + fy ** 2) * (2 * math.pi * 2.2) ** 2 / 2)))
+    blot = blot / (np.abs(blot).max() + 1e-9)  # -1 .. 1
+    shade = 0.08 * blot  # + lighter skin, - darker skin
+    pits = rng.random((size, size))
+    shade = np.where(pits < 0.06, shade - 0.15, shade)  # dark pits
+    shade = np.where(pits > 0.975, shade + 0.18, shade)  # bright points
+    shade += 0.035 * rng.standard_normal((size, size))  # fine sand
+    rgba = np.zeros((size, size, 4))
+    light = shade > 0
+    rgba[light, :3] = 255
+    rgba[~light, :3] = (24, 20, 19)  # soot, a little red like steel-0
+    rgba[..., 3] = np.clip(np.abs(shade), 0, 1) * 255
+    texel = Image.fromarray(np.round(rgba).astype(np.uint8), "RGBA")
+    return texel.resize((size * 2, size * 2), Image.NEAREST)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     horizontal = beam_h()
@@ -1440,6 +1469,7 @@ def main() -> None:
         "beam-h.png": horizontal,
         "beam-v.png": horizontal.transpose(Image.Transpose.ROTATE_90),
         "rivet.png": rivet(),
+        "key-grain.png": key_grain(),
         "hazard.png": hazard(),
         "grille.png": grille(),
         "noise.png": dust_noise(),
