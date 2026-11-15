@@ -471,6 +471,7 @@
   "color.format.cmyk": "CMYK",
   "repix.needsPacks": "Remove background uses the same AI model as the Remove background tool. Install the runtime and the model once, or switch the option off:",
   "repix.size": "Size",
+  "repix.ownSizeTip": "Side of the square sprite in pixels, 1 to {max}. Or pick one of the sizes below",
   "repix.removeBg": "Remove background",
   "repix.threshold": "Threshold: {value}",
   "repix.thresholdTip": "How much of each sprite pixel must be the object. Higher trims the outline harder and drops stray specks",

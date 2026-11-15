@@ -59,6 +59,8 @@
 
   const PACKS = ['onnxruntime', 'birefnet'] as const
   const SIZES = [16, 32, 64, 128, 256]
+  /** Largest side the engine takes (crates/mory-tools/src/repix MAX_SIZE). */
+  const MAX_SIZE = 1024
   const TOOLS: Tool[] = ['draw', 'erase', 'fill', 'pick', 'select']
   const TOOL_KEYS: Record<string, Tool> = { b: 'draw', e: 'erase', g: 'fill', i: 'pick', m: 'select' }
 
@@ -771,6 +773,30 @@
   <!-- settings -->
   <aside class="panel plate rusted beam-l">
     <span class="label">{t('repix.size')}</span>
+    <!-- Any size typed in (author, 3.0.0); the sprite is always square, so one number. -->
+    <label class="own-size" title={t('repix.ownSizeTip', { max: MAX_SIZE })}>
+      <input
+        class="field"
+        type="number"
+        min="1"
+        max={MAX_SIZE}
+        step="1"
+        value={size}
+        onchange={(e) => {
+          const v = Math.round(Number(e.currentTarget.value))
+          if (!Number.isFinite(v) || v < 1) {
+            e.currentTarget.value = String(size)
+            return
+          }
+          const next = Math.min(MAX_SIZE, v)
+          e.currentTarget.value = String(next)
+          if (next === size) return
+          size = next
+          optionsChanged()
+        }}
+      />
+      <span class="small">× {size} px</span>
+    </label>
     <div class="segments">
       {#each SIZES as s (s)}
         <button class="btn" aria-pressed={size === s} onclick={() => {
@@ -1044,6 +1070,16 @@
     flex-direction: row;
     align-items: center;
     gap: 8px;
+  }
+
+  .own-size {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .own-size .field {
+    width: 76px;
   }
 
   .segments {
