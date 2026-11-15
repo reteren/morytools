@@ -569,34 +569,71 @@ fieldset.engraved legend {
 
 /* ---- buttons ----------------------------------------------------------- */
 
+/* A key of dark blued gunmetal (3.0.0, author: "these silly iron buttons
+   blend into the background; still iron, but not the same iron"): the plate
+   grain under a dark film, a lit top-left bevel, a black rim, a shadow cast
+   on the plate, light stamped letters and a small rivet at each end. Pressed
+   or chosen, it sinks and its letters light up yellow. */
 .btn {
+  --key-rivets:
+    var(--tx-rivet) left 4px center / 6px 6px no-repeat,
+    var(--tx-rivet) right 4px center / 6px 6px no-repeat;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 0;
   border-radius: 0;
-  background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
-  box-shadow: var(--raised);
-  color: var(--ink-plate);
+  background:
+    var(--key-rivets),
+    linear-gradient(rgb(34 38 44 / 0.58), rgb(34 38 44 / 0.58)),
+    var(--tx-plate-3) 0 0 / 256px 256px,
+    var(--steel-2);
+  box-shadow:
+    inset 1px 1px 0 #a9adb2,
+    inset -1px -1px 0 #1d1f22,
+    inset 0 -2px 0 rgb(0 0 0 / 0.22),
+    0 0 0 1px var(--steel-0),
+    1px 2px 0 rgb(0 0 0 / 0.35);
+  color: #ecebe7;
   font-weight: 700;
   font-size: var(--fs-sm);
-  text-shadow: var(--stamp-shadow);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.7);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
   transition: filter var(--dur-fast) var(--ease-out);
 }
 
-.btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+/* Small keys are too short for rivets. */
+.btn.small {
+  --key-rivets: linear-gradient(transparent, transparent);
 }
 
-.btn:active:not(:disabled),
-.btn[aria-pressed='true'] {
-  box-shadow: var(--pressed);
+.btn:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+
+.btn:not(.primary, .ghost):active:not(:disabled),
+.btn:not(.primary, .ghost)[aria-pressed='true'] {
+  background:
+    var(--key-rivets),
+    linear-gradient(rgb(20 22 26 / 0.72), rgb(20 22 26 / 0.72)),
+    var(--tx-plate-3) 0 0 / 256px 256px,
+    var(--steel-2);
+  box-shadow:
+    inset 1px 1px 0 #111,
+    inset 2px 2px 0 rgb(0 0 0 / 0.4),
+    inset -1px -1px 0 #6d7177,
+    0 0 0 1px var(--steel-0);
+  color: var(--hazard);
+}
+
+/* Primary and ghost keys keep their own face when pressed. */
+.btn.primary:active:not(:disabled),
+.btn.primary[aria-pressed='true'] {
   filter: brightness(0.93);
 }
 
@@ -606,9 +643,9 @@ fieldset.engraved legend {
 }
 
 .btn:disabled {
-  color: var(--steel-1);
-  text-shadow: var(--stamp-shadow);
-  filter: saturate(0.6);
+  color: #8d9094;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.5);
+  filter: saturate(0.6) brightness(0.9);
   cursor: default;
 }
 
