@@ -563,8 +563,8 @@ fieldset.engraved legend {
 
 /* A key of cast iron coloured like the scrollbar slider (3.0.2, author: the
    brushed-metal keys, the plates' own grain, had to go; keep metal, lose the
-   lines). The face is the slider's light under a grain with no direction
-   (--key-face, --tx-key-grain), a black rim and a shadow cast on the plate
+   lines; 3.0.3: no grain either, a clean face). The face is the slider's
+   light (--key-face), a black rim and a shadow cast on the plate
    set it apart; stamped letters, a small rivet at each side. Pressed or
    chosen, the light turns over and it sinks. */
 .btn {
@@ -581,7 +581,6 @@ fieldset.engraved legend {
   border-radius: 0;
   background:
     var(--key-rivets),
-    var(--tx-key-grain) 0 0 / 64px 64px,
     var(--key-face),
     var(--steel-3);
   box-shadow:
@@ -610,7 +609,6 @@ fieldset.engraved legend {
 .btn:not(.primary, .ghost)[aria-pressed='true'] {
   background:
     var(--key-rivets),
-    var(--tx-key-grain) 0 0 / 64px 64px,
     var(--key-face-down),
     var(--steel-2);
   box-shadow: 0 0 0 1px var(--steel-0);
