@@ -462,6 +462,50 @@
   let dlgWidth = $state(1920)
   let dlgHeight = $state(1080)
   let dlgKeep = $state(true)
+  // New picture (3.0.0, author): the common sizes as presets, then still
+  // editable; with "keep proportions" one side follows the other.
+  const NEW_PRESETS: { w: number; h: number; name: string }[] = [
+    { w: 1024, h: 1024, name: 'square' },
+    { w: 2048, h: 2048, name: 'square' },
+    { w: 512, h: 512, name: 'icon' },
+    { w: 1920, h: 1080, name: 'fullHd' },
+    { w: 1280, h: 720, name: 'hd' },
+    { w: 2560, h: 1440, name: 'qhd' },
+    { w: 3840, h: 2160, name: 'uhd' },
+    { w: 1080, h: 1920, name: 'story' },
+    { w: 1080, h: 1350, name: 'portrait' },
+    { w: 1600, h: 1200, name: 'classic' },
+    { w: 2480, h: 3508, name: 'a4' },
+    { w: 1500, h: 500, name: 'banner' },
+  ]
+  let newKeep = $state(false)
+  /** Width over height that "keep proportions" holds. */
+  let newRatio = $state(16 / 9)
+
+  /** "16:9" for 1920 x 1080; A4 has no small ratio and gets its own name. */
+  function ratioText(w: number, h: number): string {
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+    const g = gcd(w, h) || 1
+    const a = w / g
+    const b = h / g
+    return a <= 32 && b <= 32 ? `${a}:${b}` : (w / h).toFixed(2)
+  }
+
+  function pickNewPreset(p: { w: number; h: number }): void {
+    dlgWidth = p.w
+    dlgHeight = p.h
+    newRatio = p.w / p.h
+  }
+
+  function scaleNew(k: number): void {
+    dlgWidth = Math.max(1, Math.min(30000, Math.round(dlgWidth * k)))
+    dlgHeight = Math.max(1, Math.min(30000, Math.round(dlgHeight * k)))
+  }
+
+  function setNewKeep(on: boolean): void {
+    newKeep = on
+    if (on && dlgWidth > 0 && dlgHeight > 0) newRatio = dlgWidth / dlgHeight
+  }
   let dlgSmooth = $state(true)
   let dlgBackground = $state<'white' | 'transparent' | 'secondary'>('white')
   let dlgAmount = $state(4)
@@ -2218,11 +2262,13 @@
 
   function setDlgWidth(v: number): void {
     if (dialog === 'imageSize' && dlgKeep && dlgBase) dlgHeight = Math.max(1, Math.round((v * dlgBase.height) / dlgBase.width))
+    if (dialog === 'new' && newKeep && v > 0) dlgHeight = Math.max(1, Math.min(30000, Math.round(v / newRatio)))
     dlgWidth = v
   }
 
   function setDlgHeight(v: number): void {
     if (dialog === 'imageSize' && dlgKeep && dlgBase) dlgWidth = Math.max(1, Math.round((v * dlgBase.width) / dlgBase.height))
+    if (dialog === 'new' && newKeep && v > 0) dlgWidth = Math.max(1, Math.min(30000, Math.round(v * newRatio)))
     dlgHeight = v
   }
 
@@ -5121,6 +5167,7 @@
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
         class:replace-dialog={dialog === 'replaceColor'}
+        class:new-dialog={dialog === 'new'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
@@ -5132,8 +5179,24 @@
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
-          <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" bind:value={dlgWidth} /></label>
-          <label class="row"><span class="label">{t('editor.height')}</span><input class="field" type="number" min="1" max="30000" bind:value={dlgHeight} /></label>
+          <div class="presets" role="group" aria-label={t('editor.presets')}>
+            {#each NEW_PRESETS as p (`${p.w}x${p.h}`)}
+              <button class="btn preset" aria-pressed={dlgWidth === p.w && dlgHeight === p.h} onclick={() => pickNewPreset(p)}>
+                <span class="dims">{p.w} × {p.h}</span>
+                <span class="tag">{ratioText(p.w, p.h)} · {t(`editor.preset.${p.name}`)}</span>
+              </button>
+            {/each}
+          </div>
+          <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" value={dlgWidth} oninput={(e) => setDlgWidth(Number(e.currentTarget.value))} /></label>
+          <label class="row"><span class="label">{t('editor.height')}</span><input class="field" type="number" min="1" max="30000" value={dlgHeight} oninput={(e) => setDlgHeight(Number(e.currentTarget.value))} /></label>
+          <div class="row">
+            <span class="label muted small">{dlgWidth > 0 && dlgHeight > 0 ? ratioText(Math.round(dlgWidth), Math.round(dlgHeight)) : ''}</span>
+            <div class="scale">
+              <button class="btn small" title={t('editor.halveTip')} onclick={() => scaleNew(0.5)}>÷2</button>
+              <button class="btn small" title={t('editor.doubleTip')} onclick={() => scaleNew(2)}>×2</button>
+            </div>
+          </div>
+          {@render check(t('editor.keepRatio'), newKeep, setNewKeep)}
           <div class="row">
             <span class="label">{t('editor.backgroundFill')}</span>
             <Dropdown value={dlgBackground} label={t('editor.backgroundFill')} options={[
@@ -5925,6 +5988,10 @@
     width: min(440px, calc(100% - 2 * var(--beam)));
   }
 
+  .new-dialog {
+    width: min(500px, calc(100% - 2 * var(--beam)));
+  }
+
   /* 340 px looked squeezed; the author asked for 60% more (2026-11-05). */
   .gradient-dialog {
     width: min(544px, calc(100% - 2 * var(--beam)));
@@ -5978,6 +6045,40 @@
     grid-template-columns: 120px 1fr;
     align-items: center;
     gap: 8px;
+  }
+
+  .presets {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .preset {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    height: auto;
+    padding: 5px 8px;
+  }
+
+  .preset .dims {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .preset .tag {
+    font-size: var(--fs-2xs);
+    font-weight: 400;
+    opacity: 0.8;
+  }
+
+  .preset[aria-pressed='true'] {
+    box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
+  }
+
+  .scale {
+    display: flex;
+    gap: 6px;
   }
 
   .actions {

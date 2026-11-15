@@ -20,6 +20,7 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
+  import ColorButton from '../../lib/components/ColorButton.svelte'
   import { save } from '@tauri-apps/plugin-dialog'
 
   import { errorText, t } from '../../lib/i18n/index.svelte'
@@ -641,10 +642,7 @@
           >
         </div>
         <div class="colors">
-          <label class="color small">
-            <input type="color" value={textColor} oninput={(e) => { textColor = e.currentTarget.value; remember() }} />
-            {t('text.textColor')}
-          </label>
+          <ColorButton value={textColor} label={t('text.textColor')} onChange={(hex) => { textColor = hex; remember() }} />
           <div class="segmented" role="group" aria-label={t('text.background')}>
             {#each ['none', 'color'] as const as option (option)}
               <button
@@ -658,12 +656,7 @@
             {/each}
           </div>
           {#if background === 'color'}
-            <input
-              type="color"
-              aria-label={t('text.background')}
-              value={backgroundColor}
-              oninput={(e) => { backgroundColor = e.currentTarget.value; remember() }}
-            />
+            <ColorButton value={backgroundColor} label={t('text.background')} showLabel={false} onChange={(hex) => { backgroundColor = hex; remember() }} />
           {/if}
         </div>
         {#if picture}
@@ -1039,21 +1032,6 @@
 
   .colors .segmented {
     flex: 1;
-  }
-
-  .color {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  input[type='color'] {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    box-shadow: var(--raised);
-    cursor: pointer;
   }
 
   .preview {

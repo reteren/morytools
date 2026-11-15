@@ -17,6 +17,7 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import Dropdown from '../../lib/components/Dropdown.svelte'
+  import ColorButton from '../../lib/components/ColorButton.svelte'
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import BatchBar from '../../lib/components/BatchBar.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
@@ -594,10 +595,7 @@
         <label class="check"><input type="checkbox" bind:checked={params.ddsMipmaps} disabled={busy} onchange={changed} /> {t('convert.mipmaps')}</label>
       {/if}
       {#if target === 'jpg' || target === 'hdr'}
-        <label class="check">
-          <input type="color" value={backgroundHex} disabled={busy} onchange={(e) => setBackground(e.currentTarget.value)} />
-          {t('convert.background')}
-        </label>
+        <ColorButton value={backgroundHex} label={t('convert.background')} disabled={busy} live={false} onChange={setBackground} />
       {/if}
       {#if hasSvg && kind === 'image'}
         {@render number(t('convert.svgScale'), params.svgScale, 0.01, 64, (v) => (params.svgScale = v))}
@@ -909,15 +907,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-
-  input[type='color'] {
-    width: 28px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    background: var(--well-0);
-    box-shadow: var(--sunken);
   }
 
   .small {

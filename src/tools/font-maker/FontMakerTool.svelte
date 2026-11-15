@@ -23,7 +23,7 @@
   import { evalNumber, numeric } from '../../lib/numeric'
   import { onFiles, screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
-  import ColorField from '../../lib/components/ColorField.svelte'
+  import ColorButton from '../../lib/components/ColorButton.svelte'
   import FontPicker from '../editor/FontPicker.svelte'
   import { ensureFont } from '../editor/core/fontload'
   import {
@@ -96,8 +96,6 @@
   let pngColor = $state<[number, number, number]>(rgb(prefs.pngColor))
   let pngBackground = $state(prefs.pngBackground)
   let pngBackgroundColor = $state<[number, number, number]>(rgb(prefs.pngBackgroundColor))
-  /** Which colour's picker is open under the live line. */
-  let picking = $state<'text' | 'background' | null>(null)
   let fonts = $state<string[]>([])
   let previewFamily = $state<string | null>(null)
   let busy = $state(false)
@@ -1299,40 +1297,14 @@
         {:else}
           <p class="small muted">{t('fontmaker.previewEmpty')}</p>
         {/if}
-        {#if picking}
-          <div class="picker plate" role="dialog" aria-label={t(picking === 'text' ? 'fontmaker.pngColor' : 'fontmaker.pngBackground')}>
-            {#if picking === 'text'}
-              <ColorField bind:color={pngColor} squareHeight={110} />
-            {:else}
-              <ColorField bind:color={pngBackgroundColor} squareHeight={110} />
-            {/if}
-            <button class="btn" onclick={() => (picking = null)}>{t('fontmaker.pickerDone')}</button>
-          </div>
-        {/if}
         <div class="png">
-          <button
-            class="swatch-btn btn small"
-            aria-pressed={picking === 'text'}
-            title={t('fontmaker.pngColor')}
-            onclick={() => (picking = picking === 'text' ? null : 'text')}
-          >
-            <span class="swatch" style:background={hexOf(pngColor)}></span>
-            {t('fontmaker.pngColor')}
-          </button>
+          <ColorButton value={hexOf(pngColor)} label={t('fontmaker.pngColor')} onChange={(hex) => (pngColor = rgb(hex))} />
           <label class="check small">
             <input type="checkbox" bind:checked={pngBackground} />
             {t('fontmaker.pngBackground')}
           </label>
           {#if pngBackground}
-            <button
-              class="swatch-btn btn small"
-              aria-pressed={picking === 'background'}
-              title={t('fontmaker.pngBackground')}
-              aria-label={t('fontmaker.pngBackground')}
-              onclick={() => (picking = picking === 'background' ? null : 'background')}
-            >
-              <span class="swatch" style:background={hexOf(pngBackgroundColor)}></span>
-            </button>
+            <ColorButton value={hexOf(pngBackgroundColor)} label={t('fontmaker.pngBackground')} showLabel={false} onChange={(hex) => (pngBackgroundColor = rgb(hex))} />
           {/if}
           <span class="grow"></span>
           <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.copyPngTip')} onclick={copyPng}>{t('fontmaker.copyPng')}</button>
@@ -1905,30 +1877,6 @@
 
   .preview {
     position: relative;
-  }
-
-  .picker {
-    position: absolute;
-    right: 12px;
-    bottom: 48px;
-    z-index: 5;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: 260px;
-    padding: 12px;
-  }
-
-  .swatch-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .swatch {
-    width: 16px;
-    height: 16px;
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.5);
   }
 
   .confirm {

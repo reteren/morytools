@@ -24,6 +24,7 @@
 
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
+  import ColorButton from '../../lib/components/ColorButton.svelte'
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
@@ -1124,10 +1125,7 @@
 {/snippet}
 
 {#snippet color(label: string, value: [number, number, number], apply: (c: [number, number, number]) => void)}
-  <label class="check">
-    <input type="color" value={rgbToHex(value)} disabled={busy} onchange={(e) => apply(hexToRgb(e.currentTarget.value))} />
-    {label}
-  </label>
+  <ColorButton value={rgbToHex(value)} {label} disabled={busy} onChange={(hex) => apply(hexToRgb(hex))} />
 {/snippet}
 
 {#snippet button(label: string, onclick: () => void, disabled = false)}
@@ -1857,15 +1855,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-
-  input[type='color'] {
-    width: 28px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    background: var(--well-0);
-    box-shadow: var(--sunken);
   }
 
   .signature {
