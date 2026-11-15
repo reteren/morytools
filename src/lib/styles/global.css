@@ -561,16 +561,23 @@ fieldset.engraved legend {
 
 /* ---- buttons ----------------------------------------------------------- */
 
-/* A key of cast iron coloured like the scrollbar slider (3.0.2, author: the
-   brushed-metal keys, the plates' own grain, had to go; keep metal, lose the
-   lines; 3.0.3: no grain either, a clean face). The face is the slider's
-   light (--key-face), a black rim and a shadow cast on the plate
-   set it apart; stamped letters, a small rivet at each side. Pressed or
-   chosen, the light turns over and it sinks. */
+/* A key of the program's plain iron with rust (3.0.4, author: none of the
+   cast or slider-coloured faces, "just ordinary iron with rust"). The
+   plate's own steel under a shallow rusted rim of its own (--tx-key-rust-*:
+   the plates' crusts reach 10+ px in and swallowed a key whole). Keys next
+   to each other are shifted along the strips, so neighbours never wear the
+   same crust. A lit bevel, a
+   black rim and a shadow cast on the plate; stamped letters, a small rivet
+   at each side. Pressed or chosen, it sinks and darkens. */
 .btn {
   --key-rivets:
     var(--tx-rivet) left 4px center / 6px 6px no-repeat,
     var(--tx-rivet) right 4px center / 6px 6px no-repeat;
+  --key-rust:
+    var(--tx-key-rust-t) var(--key-ro, 0px) top / 384px 16px repeat-x,
+    var(--tx-key-rust-b) var(--key-ro2, -96px) bottom / 384px 16px repeat-x,
+    var(--tx-key-rust-l) left var(--key-ro2, -96px) / 16px 384px repeat-y,
+    var(--tx-key-rust-r) right var(--key-ro, 0px) / 16px 384px repeat-y;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -581,10 +588,11 @@ fieldset.engraved legend {
   border-radius: 0;
   background:
     var(--key-rivets),
-    var(--key-face),
+    var(--key-rust),
+    var(--plate-tx, var(--tx-plate)) var(--key-ro, 0px) var(--key-ro2, 0px) / 256px 256px,
     var(--steel-3);
   box-shadow:
-    0 0 0 1px var(--steel-0),
+    var(--raised),
     2px 3px 0 rgb(0 0 0 / 0.32);
   color: var(--ink-plate);
   font-weight: 700;
@@ -594,6 +602,16 @@ fieldset.engraved legend {
   cursor: pointer;
   user-select: none;
   transition: filter var(--dur-fast) var(--ease-out);
+}
+
+.btn:nth-child(3n + 2) {
+  --key-ro: -137px;
+  --key-ro2: -251px;
+}
+
+.btn:nth-child(3n + 3) {
+  --key-ro: -283px;
+  --key-ro2: -41px;
 }
 
 /* Small keys are too short for rivets. */
@@ -609,9 +627,11 @@ fieldset.engraved legend {
 .btn:not(.primary, .ghost)[aria-pressed='true'] {
   background:
     var(--key-rivets),
-    var(--key-face-down),
-    var(--steel-2);
-  box-shadow: 0 0 0 1px var(--steel-0);
+    linear-gradient(rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.18)),
+    var(--key-rust),
+    var(--plate-tx, var(--tx-plate)) var(--key-ro, 0px) var(--key-ro2, 0px) / 256px 256px,
+    var(--steel-3);
+  box-shadow: var(--pressed), 0 0 0 1px var(--steel-0);
 }
 
 /* Primary and ghost keys keep their own face when pressed. */

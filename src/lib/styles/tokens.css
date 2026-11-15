@@ -74,25 +74,12 @@
   --tx-hazard: url('../../assets/foundry/hazard.png');
   --tx-grille: url('../../assets/foundry/grille.png');
   --tx-noise: url('../../assets/foundry/noise.png');
-  /* A key's face (3.0.2, author: no brushed metal on the keys, metal coloured
-     like the scrollbar slider; 3.0.3: no grain): the slider's own light, a
-     lit edge on top, the iron cooling down the face into soot at the bottom.
-     Pressed, the light turns over. */
-  --key-face: linear-gradient(
-    #d6d7d8 0 2px,
-    #c4c6c8 2px 4px,
-    #b3b5b7 4px,
-    #7c7f82 calc(100% - 4px),
-    #5e5f61 calc(100% - 4px) calc(100% - 2px),
-    #3e3a39 calc(100% - 2px)
-  );
-  --key-face-down: linear-gradient(
-    #3e3a39 0 2px,
-    #5e5f61 2px 4px,
-    #6f7275 4px,
-    #95989b calc(100% - 2px),
-    #b3b5b7 calc(100% - 2px)
-  );
+  /* A key's shallow rusted rim, one strip a side, 1 px a texel (3.0.4,
+     tools/gen_textures.py KEY_FRAME). */
+  --tx-key-rust-t: url('../../assets/foundry/key-rust-t.png');
+  --tx-key-rust-b: url('../../assets/foundry/key-rust-b.png');
+  --tx-key-rust-l: url('../../assets/foundry/key-rust-l.png');
+  --tx-key-rust-r: url('../../assets/foundry/key-rust-r.png');
   /* The Editor's keys: square yellow LEDs with a domed face, 2 px per
      texel, seven yellows (2.6.2, tools/gen_textures.py led_key). A square
      one for the tools and a wide one for the layer keys, each lit three

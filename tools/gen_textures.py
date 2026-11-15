@@ -371,6 +371,11 @@ FRAMES = {
     "plate-frame-5.png": (2600, -0.04, 9.0, 0.62, 4, 0.4),   # mostly clean, rust in spots
 }
 
+# The keys' own rust (3.0.4, author: "just ordinary iron with rust"): the
+# plates' crusts reach 10+ px in and swallowed a 28 px key whole, so the keys
+# get a shallow one, a rusted rim with patches, shipped as key-rust-*.png.
+KEY_FRAME = (2700, -0.04, 1.0, 0.6, 0, 0.4)
+
 
 def rust_sheet(seed: int = 4100, density: float = 0.34) -> Image.Image:
     """The home rack: iron with rust patches on it; every patch's rim is
@@ -1484,6 +1489,10 @@ def main() -> None:
         images[f"rust-{index}-tr.png"] = frame.crop((inner, 0, size, border))
         images[f"rust-{index}-bl.png"] = frame.crop((0, inner, border, size))
         images[f"rust-{index}-br.png"] = frame.crop((inner, inner, size, size))
+    key = halved(plate_frame(*KEY_FRAME))
+    for side, box in {"t": (border, 0, inner, border), "b": (border, inner, inner, size),
+                      "l": (0, border, border, inner), "r": (inner, border, size, inner)}.items():
+        images[f"key-rust-{side}.png"] = key.crop(box)
     for pattern in ("frame-h.png", "frame-v*.png", "corner-*.png", "elbow-*.png", "title-keys.png"):
         for stale in OUT.glob(pattern):
             stale.unlink()

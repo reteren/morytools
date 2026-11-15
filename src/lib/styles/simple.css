@@ -84,8 +84,10 @@
   --tx-hazard: none;
   --tx-grille: none;
   --tx-noise: none;
-  --key-face: none;
-  --key-face-down: none;
+  --tx-key-rust-t: none;
+  --tx-key-rust-b: none;
+  --tx-key-rust-l: none;
+  --tx-key-rust-r: none;
   --tx-led: none;
   --tx-led-hover: none;
   --tx-led-down: none;
