@@ -1403,7 +1403,7 @@
   "fontmaker.save": "Save",
   "fontmaker.saveTip": "Save the project into its file (the first time, choose where)",
   "fontmaker.saveAsTip": "Save the project into a new .moryfont file",
-  "fontmaker.openTip": "Open a .moryfont project",
+  "fontmaker.openTip": "Open a .moryfont project, or a font file (TTF, OTF, WOFF) to edit its letters. Dropping one here works too",
   "fontmaker.newTip": "Start a new font",
   "fontmaker.notSaved": "not saved yet",
   "text.symbols": "Symbols",
@@ -1441,5 +1441,8 @@
   "text.symbols.set.block.box": "Box and block",
   "text.symbols.set.block.punctuation": "Punctuation",
   "text.symbols.set.block.currency": "Currency",
-  "text.symbols.set.block.braille": "Braille"
+  "text.symbols.set.block.braille": "Braille",
+  "fontmaker.openFilter": "Projects and fonts",
+  "fontmaker.fontFiles": "Fonts",
+  "fontmaker.imported": "{name}: {count} letters opened for editing. Ctrl+Z brings back your drawing"
 }

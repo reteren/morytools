@@ -50,6 +50,8 @@ image_dds = "0.7.2"
 psd = "0.3.5"
 # Converter 10e: pictures traced into SVG paths.
 vtracer = "0.6"
+# Font Maker opens TTF / OTF / WOFF files as projects (the same skrifa resvg reads fonts with).
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 djvu-rs = { version = "0.43.0", default-features = false, features = ["std", "pdf"] }
 
 # HEIC and AVIF are read through Windows Imaging Component, with the codecs

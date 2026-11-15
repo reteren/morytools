@@ -31,6 +31,7 @@
 | `djvu-rs` 0.43 (+ подкрейты `djvu-*`) | DjVu → страницы, PDF, текст | MIT | 10 |
 | `image_dds` 0.7 (+ `intel_tex_2`, ISPC Texture Compressor) | DDS с BCn | MIT | 10 |
 | `psd` 0.3 | чтение PSD (сведённая картинка) | MIT | 10 |
+| `skrifa` 0.44 (+ `read-fonts`; уже был в сборке через `usvg`) | контуры и метрики TTF / OTF / WOFF для открытия шрифта в Font Maker | MIT / Apache-2.0 | 15 |
 | Windows Imaging Component | чтение HEIC / AVIF кодеками Windows | часть Windows | 10 |
 
 ## Пакеты (отдельные программы)

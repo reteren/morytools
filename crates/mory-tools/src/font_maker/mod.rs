@@ -9,6 +9,7 @@
 //! and tracing after means overlapping strokes, erasers and self-crossing
 //! lines need no boolean operations on curves (D-073).
 
+pub mod import;
 pub mod install;
 mod raster;
 pub mod render;

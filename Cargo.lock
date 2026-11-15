@@ -3094,6 +3094,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
+ "skrifa",
  "tempfile",
  "tiff 0.11.3",
  "tracing",

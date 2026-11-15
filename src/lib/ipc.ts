@@ -346,3 +346,5 @@ export const fontProjectSave = (path: string | null, project: FontProject) =>
   invoke<void>('font_project_save', { path, project })
 /** Opens `path`, or the autosave (null when there is none). */
 export const fontProjectLoad = (path: string | null) => invoke<FontProject | null>('font_project_load', { path })
+/** A font file (TTF, OTF, TTC, WOFF) as a new project with the glyphs of `chars`. */
+export const fontImport = (path: string, chars: string[]) => invoke<FontProject>('font_import', { path, chars })

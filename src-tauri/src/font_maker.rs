@@ -84,6 +84,16 @@ pub async fn font_project_load(app: AppHandle, path: Option<String>) -> Result<O
     .map_err(blocking_err)?
 }
 
+/// A TTF / OTF / WOFF file as a new project: the glyphs of `chars` it has.
+#[tauri::command]
+pub async fn font_import(path: String, chars: Vec<String>) -> Result<Project, MoryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        font_maker::import::import_font(&PathBuf::from(path), &chars)
+    })
+    .await
+    .map_err(blocking_err)?
+}
+
 /// The live line drawn with the project's glyphs into a staged PNG.
 #[tauri::command]
 pub async fn font_render_png(

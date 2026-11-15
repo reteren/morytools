@@ -21,7 +21,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
-  import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
+  import { onFiles, screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
   import ColorField from '../../lib/components/ColorField.svelte'
   import FontPicker from '../editor/FontPicker.svelte'
@@ -989,18 +989,57 @@
   /** The project file's name, for the panel. */
   const projectFile = $derived(projectPath ? projectPath.split(/[\\/]/).pop()! : null)
 
+  /** Font files Open and a drop take in besides projects. */
+  const FONT_EXTS = ['ttf', 'otf', 'ttc', 'otc', 'woff', 'woff2']
+
   async function openProject(): Promise<void> {
     try {
-      const path = await open({ multiple: false, filters: [{ name: 'morytools font', extensions: ['moryfont'] }] })
-      if (typeof path !== 'string') return
-      const p = await ipc.fontProjectLoad(path)
-      if (!p) return
-      replaceProject(normalize(p))
-      projectPath = path
-      unsaved = false
+      const path = await open({
+        multiple: false,
+        filters: [
+          { name: t('fontmaker.openFilter'), extensions: ['moryfont', ...FONT_EXTS] },
+          { name: 'morytools font', extensions: ['moryfont'] },
+          { name: t('fontmaker.fontFiles'), extensions: FONT_EXTS },
+        ],
+      })
+      if (typeof path === 'string') await openPath(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }
+  }
+
+  /** A project opens as it is; a font file becomes a new project to edit. */
+  async function openPath(path: string): Promise<void> {
+    const ext = path.split('.').pop()?.toLowerCase() ?? ''
+    if (FONT_EXTS.includes(ext)) return importFont(path)
+    if (ext !== 'moryfont') {
+      toast(t('files.unsupported', { name: path.split(/[\\/]/).pop() ?? path, ext }))
+      return
+    }
+    const p = await ipc.fontProjectLoad(path)
+    if (!p) return
+    replaceProject(normalize(p))
+    projectPath = path
+    unsaved = false
+  }
+
+  /** Its glyphs replace the drawing as one step: Ctrl+Z brings the drawing back. */
+  async function importFont(path: string): Promise<void> {
+    const p = normalize(await ipc.fontImport(path, ALL_CHARS))
+    const before = $state.snapshot(project)
+    const keys = new Set([...Object.keys(before.glyphs), ...Object.keys(p.glyphs)])
+    push({
+      glyphs: [...keys].map((k) => [k, copy(before.glyphs[k]), copy(p.glyphs[k])]),
+      meta: [metaOf(project), metaOf(p)],
+      at: Date.now(),
+      ch: current,
+    })
+    project = p
+    confirmNew = false
+    projectPath = null
+    changed()
+    layout()
+    toast(t('fontmaker.imported', { name: p.name, count: Object.keys(p.glyphs).length }))
   }
 
   function replaceProject(p: FontProject): void {
@@ -1110,6 +1149,11 @@
     const mo = new MutationObserver(() => redraw())
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-design', 'style'] })
     void ipc.editorFonts().then((list) => (fonts = list))
+    // A dropped font file or project opens here (only the first of several).
+    const offFiles = onFiles((files) => {
+      const first = files[0]
+      if (first) void openPath(first.path).catch((e) => toast(errorText(ipc.asMoryError(e))))
+    })
     void ipc
       .fontProjectLoad(null)
       .then((p) => {
@@ -1123,6 +1167,7 @@
         void rebuildPreview()
       })
     return () => {
+      offFiles()
       ro.disconnect()
       mo.disconnect()
       canvas.removeEventListener('wheel', onWheel)
