@@ -215,17 +215,6 @@
     filter: brightness(0.8);
   }
 
-  /* On the home screen every tab is lit like the title display: white
-     letters, a yellow glyph (2.9.1, author). */
-  .channel :global(.tab) {
-    color: var(--lcd-text);
-  }
-
-  .channel :global(.tab .glyph) {
-    color: var(--hazard);
-    opacity: 1;
-  }
-
   .channel :global(.tabs) {
     position: relative;
     z-index: 1;
@@ -375,10 +364,6 @@
 
   :global(:root[data-design='simple']) .channel::after {
     display: none;
-  }
-
-  :global(:root[data-design='simple']) .channel :global(.tab .glyph) {
-    color: var(--accent);
   }
 
   /* No door: nothing rolls over the cards. */

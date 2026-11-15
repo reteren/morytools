@@ -201,15 +201,16 @@
     display: none;
   }
 
-  /* A small readout per tool, a sibling of the title display: dark while
-     the tool waits, lit like the display for the tool on screen. */
+  /* A small readout per tool, a sibling of the title display, lit like it:
+     white letters, a yellow glyph, on the home screen and in every tool
+     alike (2.9.1 and 3.0.0, author: in a tool they went grey). */
   .tab {
     display: flex;
     align-items: center;
     flex: none;
     max-width: 200px;
     height: 24px;
-    color: var(--lcd-faint);
+    color: var(--lcd-text);
   }
 
   /* The tab in hand floats over its neighbours. */
@@ -242,7 +243,11 @@
   .glyph {
     display: inline-grid;
     flex: none;
-    opacity: 0.7;
+    color: var(--hazard);
+  }
+
+  :global(:root[data-design='simple']) .glyph {
+    color: var(--accent);
   }
 
   .name {
@@ -252,7 +257,7 @@
   }
 
   .tab:hover {
-    color: var(--lcd-dim);
+    color: var(--text-bright);
   }
 
   .pick:focus-visible,
