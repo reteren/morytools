@@ -356,22 +356,92 @@
     box-shadow: none;
   }
 
-  /* A cabinet of engraved groups; columns so the tall Packs group does not
-     leave holes next to it. */
+  /* A cabinet of bolted plates; columns so the tall Packs group does not
+     leave holes next to it. On a wide window it takes three or four
+     columns and stays centred (3.0.0, author: "style the settings better
+     on a big screen": two narrow columns left two thirds of it empty). */
   .cabinet {
-    columns: 2 380px;
-    column-gap: 24px;
-    padding: 28px 32px 40px;
-    max-width: 1100px;
+    columns: 4 400px;
+    column-gap: 28px;
+    max-width: 1760px;
+    margin: 0 auto;
+    padding: 32px 40px 48px;
   }
 
+  /* Every group is its own plate bolted onto the sheet: a rivet in each
+     corner, rust creeping in from its edges (a different crust per plate),
+     a cast shadow, and its name on a dark plaque with a yellow mark. */
   .cabinet fieldset {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 10px;
-    margin-bottom: 24px;
-    padding: 14px 14px 16px;
+    margin: 0 0 28px;
+    padding: 46px 20px 20px;
     break-inside: avoid;
+    background:
+      var(--tx-rivet) left 5px top 5px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right 5px top 5px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) left 5px bottom 5px / var(--rivet) var(--rivet) no-repeat,
+      var(--tx-rivet) right 5px bottom 5px / var(--rivet) var(--rivet) no-repeat,
+      var(--group-t) var(--group-at, 0px) top / 576px 24px repeat-x,
+      var(--group-b) var(--group-ab, 0px) bottom / 576px 24px repeat-x,
+      var(--group-l) left var(--group-at, 0px) / 24px 576px repeat-y,
+      var(--group-r) right var(--group-ab, 0px) / 24px 576px repeat-y,
+      linear-gradient(rgb(20 24 30 / 0.14), rgb(20 24 30 / 0.14)),
+      var(--tx-plate-2) var(--group-at, 0px) 0 / 256px 256px,
+      var(--steel-3);
+    box-shadow:
+      var(--raised),
+      3px 4px 0 rgb(0 0 0 / 0.3);
+  }
+
+  .cabinet fieldset:nth-child(3n + 1) {
+    --group-t: var(--rust-2-t);
+    --group-b: var(--rust-2-b);
+    --group-l: var(--rust-2-l);
+    --group-r: var(--rust-2-r);
+  }
+
+  .cabinet fieldset:nth-child(3n + 2) {
+    --group-t: var(--rust-4-t);
+    --group-b: var(--rust-4-b);
+    --group-l: var(--rust-4-l);
+    --group-r: var(--rust-4-r);
+    --group-at: -170px;
+    --group-ab: -60px;
+  }
+
+  .cabinet fieldset:nth-child(3n) {
+    --group-t: var(--rust-5-t);
+    --group-b: var(--rust-5-b);
+    --group-l: var(--rust-5-l);
+    --group-r: var(--rust-5-r);
+    --group-at: -300px;
+    --group-ab: -410px;
+  }
+
+  .cabinet legend {
+    position: absolute;
+    top: 14px;
+    left: 18px;
+    padding: 4px 12px 4px 20px;
+    background: var(--well-0);
+    box-shadow: var(--sunken), 0 1px 0 var(--steel-4);
+    color: var(--lcd-text);
+    text-shadow: none;
+    font-size: var(--fs-xs);
+  }
+
+  .cabinet legend::before {
+    content: '';
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    width: 4px;
+    height: 10px;
+    background: var(--hazard);
+    transform: translateY(-50%);
   }
 
   .radio {
@@ -416,6 +486,22 @@
     margin: 0;
   }
   /* ---- Simple design (D-072) ---------------------------------------------- */
+  :global(:root[data-design='simple']) .cabinet fieldset {
+    background: var(--surface-2);
+    border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--border-1);
+  }
+
+  :global(:root[data-design='simple']) .cabinet legend {
+    background: none;
+    box-shadow: none;
+    color: var(--text-2);
+  }
+
+  :global(:root[data-design='simple']) .cabinet legend::before {
+    background: var(--accent);
+  }
+
   :global(:root[data-design='simple']) .display {
     animation: none;
   }
