@@ -277,8 +277,11 @@ pub async fn editor_open_psd(
     .await
 }
 
-/// Writes the document as a layered PSD (plus the merged image Photoshop shows in previews).
+/// Writes the document as a layered PSD, or PSB by the file's extension (plus
+/// the merged image Photoshop shows in previews). `masks` follow the layers
+/// (the same tree order), None for a layer without one.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn editor_save_psd(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -286,12 +289,21 @@ pub async fn editor_save_psd(
     path: String,
     manifest: ProjectManifest,
     layers: Vec<String>,
+    masks: Vec<Option<String>>,
     merged: Option<String>,
-) -> Result<(), MoryError> {
+) -> Result<editor::psd::PsdSaved, MoryError> {
     let layers: Vec<PathBuf> = layers.into_iter().map(PathBuf::from).collect();
+    let masks: Vec<Option<PathBuf>> = masks.into_iter().map(|m| m.map(PathBuf::from)).collect();
     let merged = merged.map(PathBuf::from);
     run_job(&app, &state, &job_id, move |ctx| {
-        editor::psd::save_psd_with_merged(Path::new(&path), &manifest, &layers, merged.as_deref(), ctx)
+        editor::psd::save_psd_with_merged(
+            Path::new(&path),
+            &manifest,
+            &layers,
+            &masks,
+            merged.as_deref(),
+            ctx,
+        )
     })
     .await
 }

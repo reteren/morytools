@@ -30,7 +30,7 @@
   import { Stroke, DEFAULT_BRUSH, type BrushOptions, type StrokeKind } from './core/brush'
   import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas, type Blend, type PixelSnapshot } from './core/doc.svelte'
   import { floodFill, gradientFill } from './core/fill'
-  import { GRADIENT_PRESETS, renderGradient, type GradientValue } from './core/gradient'
+  import { GRADIENT_PRESETS, type GradientValue } from './core/gradient'
   import { FILTERS, buildFilter, rememberValues, startValues, type FilterDef } from './core/filters'
   import {
     combine,
@@ -1249,7 +1249,7 @@
         await openProject(info.path)
         continue
       }
-      if (info.ext.toLowerCase() === 'psd') {
+      if (info.ext.toLowerCase() === 'psd' || info.ext.toLowerCase() === 'psb') {
         await openPsd(info.path)
         continue
       }
@@ -1293,14 +1293,14 @@
     const picked = await openDialog({
       multiple: false,
       filters: [
-        { name: t('editor.filesAll'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'avif', 'heic', 'qoi', 'dds', 'hdr', 'psd', PROJECT_EXT] },
+        { name: t('editor.filesAll'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'avif', 'heic', 'qoi', 'dds', 'hdr', 'psd', 'psb', PROJECT_EXT] },
       ],
     })
     if (typeof picked !== 'string') return
     doc = null
     const [info] = await ipc.probeFiles([picked])
     if (picked.toLowerCase().endsWith('.' + PROJECT_EXT)) await openProject(picked)
-    else if (picked.toLowerCase().endsWith('.psd')) await openPsd(picked)
+    else if (/\.ps[db]$/i.test(picked)) await openPsd(picked)
     else if (info) await add([info])
   }
 
@@ -1394,7 +1394,15 @@
       }
       const n = r.notes
       if (n.usedComposite) toast(t('editor.psdComposite'))
-      else if (n.skipped > 0 || n.flattenedGroups > 0) toast(t('editor.psdNotes', { skipped: n.skipped, groups: n.flattenedGroups }))
+      else {
+        const lines = [
+          n.effectsBaked > 0 ? t('editor.psdEffects', { count: n.effectsBaked }) : '',
+          n.flattenedGroups > 0 ? t('editor.psdGroups', { count: n.flattenedGroups }) : '',
+          n.skipped > 0 ? t('editor.psdSkipped', { count: n.skipped }) : '',
+          n.unsupported.length > 0 ? t('editor.psdUnsupported', { list: n.unsupported.join(', ') }) : '',
+        ].filter(Boolean)
+        if (lines.length > 0) toast(lines.join(' · '))
+      }
     } catch (e) {
       const err = ipc.asMoryError(e)
       if (err.code !== 'cancelled') toast(errorText(err))
@@ -1494,13 +1502,14 @@
       filters: [
         ...SAVE_FORMATS.map((f) => ({ name: f.toUpperCase(), extensions: f === 'jpg' ? ['jpg', 'jpeg'] : f === 'tiff' ? ['tiff', 'tif'] : [f] })),
         { name: 'PSD', extensions: ['psd'] },
+        { name: 'PSB', extensions: ['psb'] },
         { name: t('editor.project'), extensions: [PROJECT_EXT] },
       ],
     })
     if (!dest) return
     const ext = dest.split('.').pop()?.toLowerCase() ?? 'png'
     if (ext === PROJECT_EXT) return saveProject(dest)
-    if (ext === 'psd') return savePsd(dest)
+    if (ext === 'psd' || ext === 'psb') return savePsd(dest)
     busy = t('editor.saving')
     try {
       const staged = await stageCanvas(await completePicture(), doc.name)
@@ -1555,18 +1564,19 @@
     return { manifest: { version: 2, width: d.width, height: d.height, layers }, files, masks }
   }
 
+  /** A layered PSD or PSB: groups, gradient maps, adjustments, fills and masks as Photoshop's own (Rust maps them). */
   async function savePsd(dest: string): Promise<void> {
     if (!doc || busy) return
     busy = t('editor.saving')
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const staged = await stagePsdLayers(doc)
+      const staged = await stageLayers(doc)
       const merged = await stageCanvas(await completePicture(), `${doc.name}-merged`)
-      const manifest = staged.files.length > 0 ? staged.manifest : { ...staged.manifest, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal' as Blend, x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] }
-      const files = staged.files.length > 0 ? staged.files : [merged]
-      await ipc.editorSavePsd(id, dest, manifest, files, merged)
-      if (staged.skipped > 0) toast(t('editor.psdExportSkipped', { count: staged.skipped }))
+      const empty = staged.files.length === 0
+      const manifest = empty ? { ...staged.manifest, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal' as Blend, x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] } : staged.manifest
+      const saved = await ipc.editorSavePsd(id, dest, manifest, empty ? [merged] : staged.files, empty ? [null] : staged.masks, merged)
+      if (saved.skipped > 0) toast(t('editor.psdExportSkipped', { count: saved.skipped }))
       doc.dirty = false
       toastSaved(dest)
     } catch (e) {
@@ -1576,32 +1586,6 @@
       if (jobId === id) jobId = null
       busy = null
     }
-  }
-
-  async function stagePsdLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[]; skipped: number }> {
-    const files: string[] = []
-    const layers: ProjectLayer[] = []
-    let skipped = 0
-    async function visit(nodes: Layer[]): Promise<void> {
-      for (const l of nodes) {
-        if (l.kind === 'group') { await visit(l.children); continue }
-        if (l.kind === 'modifier' || l.kind === 'effect' || l.kind === 'gradientMap') { skipped++; continue }
-        let pixels = newCanvas(l.width, l.height)
-        if (l.kind === 'gradient' && l.gradientValue) {
-          renderGradient(pixels, l.gradientValue.gradient, l.gradientValue.style, l.gradientValue.params, l.width, l.height)
-        } else ctx2d(pixels).drawImage(l.canvas, 0, 0)
-        if (l.mask) {
-          const g = ctx2d(pixels)
-          g.globalCompositeOperation = 'destination-in'
-          g.drawImage(l.mask, -l.x, -l.y)
-          g.globalCompositeOperation = 'source-over'
-        }
-        files.push(await stageCanvas(pixels, `psd-layer-${l.id}`))
-        layers.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: l.x, y: l.y, locked: l.locked, file: '', kind: 'raster', params: {}, children: [] })
-      }
-    }
-    await visit(d.layers)
-    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files, skipped }
   }
 
   async function saveProject(dest?: string): Promise<void> {

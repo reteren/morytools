@@ -1,10 +1,12 @@
 //! Raster editor operations. The webview owns the live canvas; Rust owns file IO and filters.
 
+mod descriptor;
 pub mod filters;
 pub mod fonts;
 pub mod grd;
 pub mod project;
 pub mod psd;
+mod psd_fx;
 
 use std::io::{BufReader, Cursor};
 use std::path::Path;

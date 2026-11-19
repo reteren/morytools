@@ -27,7 +27,7 @@ pub enum MediaKind {
 
 const IMAGE: &[&str] = &[
     "png", "jpg", "jpeg", "jfif", "webp", "bmp", "tif", "tiff", "tga", "ico", "cur", "dds", "hdr", "avif",
-    "heic", "heif", "psd", "qoi",
+    "heic", "heif", "psd", "psb", "qoi",
 ];
 const ANIMATED: &[&str] = &["gif", "apng"];
 const VIDEO: &[&str] = &["mp4", "mkv", "mov", "webm", "avi", "wmv", "flv", "m4v", "mpg", "mpeg", "ts", "3gp"];

@@ -879,9 +879,14 @@ export interface OpenedProject {
 export interface PsdNotes {
   /** Layers without pixels and unknown blend modes (shown as Normal). */
   skipped: number
+  /** Pass-through groups whose layers went up a level. */
   flattenedGroups: number
-  /** 16/32-bit, CMYK, Lab or indexed PSD: only its merged image was read. */
+  /** Indexed, bitmap or multichannel PSD: only its merged image was read. */
   usedComposite: boolean
+  /** Layer effects (overlays, stroke, shadows, glows) baked into pixels. */
+  effectsBaked: number
+  /** What the editor cannot show, by Photoshop's names (Curves, Levels, …). */
+  unsupported: string[]
 }
 
 export interface OpenedPsd {

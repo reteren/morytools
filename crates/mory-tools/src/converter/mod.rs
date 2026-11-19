@@ -59,7 +59,7 @@ use crate::imageio;
 /// What the picture engine reads (lower case, no dot).
 pub const READ: &[&str] = &[
     "png", "jpg", "jpeg", "jfif", "webp", "avif", "gif", "bmp", "tif", "tiff", "tga", "ico", "cur", "dds",
-    "hdr", "qoi", "heic", "heif", "psd", "svg",
+    "hdr", "qoi", "heic", "heif", "psd", "psb", "svg",
 ];
 
 /// What the picture engine writes, in the order the UI offers them.
@@ -588,9 +588,20 @@ fn decode_dds(path: &Path) -> MoryResult<Decoded> {
 }
 
 fn decode_psd(path: &Path) -> MoryResult<Decoded> {
-    let psd = psd::Psd::from_bytes(&fs::read(path)?).map_err(|e| MoryError::Image(format!("PSD: {e}")))?;
-    let rgba = RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
-        .ok_or_else(|| MoryError::Image("PSD: bad pixel buffer".into()))?;
+    let parsed = psd::Psd::from_bytes(&fs::read(path)?)
+        .map_err(|e| MoryError::Image(format!("PSD: {e}")))
+        .and_then(|psd| {
+            RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
+                .ok_or_else(|| MoryError::Image("PSD: bad pixel buffer".into()))
+        });
+    // PSB (and what the psd crate cannot read): the picture Photoshop stored.
+    let rgba = match parsed {
+        Ok(rgba) => rgba,
+        Err(e) => {
+            let ctx = mory_core::JobContext::new(mory_core::CancelToken::new(), |_| {});
+            crate::editor::psd::merged_image(path, &ctx).map_err(|_| e)?
+        }
+    };
     Ok(plain(DynamicImage::ImageRgba8(rgba)))
 }
 
@@ -609,7 +620,7 @@ pub fn decode(path: &Path, params: &ConvertParams) -> MoryResult<Decoded> {
     match canonical(&media::extension(path)) {
         "svg" => decode_svg(path, params.svg_scale),
         "dds" => decode_dds(path),
-        "psd" => decode_psd(path),
+        "psd" | "psb" => decode_psd(path),
         "heic" | "avif" => decode_wic(path),
         "ico" | "cur" => {
             let largest = ico_generator::entries(path)?

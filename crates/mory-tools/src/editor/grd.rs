@@ -14,12 +14,11 @@ use std::path::{Path, PathBuf};
 use mory_core::MoryResult;
 use serde::{Deserialize, Serialize};
 
+use super::descriptor::{gradient_of, Descriptor, Reader, Value, Writer};
 use super::invalid;
 
 /// Largest `.grd` read; Photoshop's own preset libraries are well under this.
 const MAX_GRD_BYTES: u64 = 32 * 1024 * 1024;
-/// Positions in a `.grd` are integers out of this.
-const LOCATION_SCALE: f64 = 4096.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,151 +81,6 @@ pub struct PresetFolder {
 
 // ---- reading ------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-enum Value {
-    Descriptor(Descriptor),
-    List(Vec<Value>),
-    Double(f64),
-    Text(String),
-    Enum(String),
-    Long(i32),
-    Other,
-}
-
-#[derive(Debug, Clone, Default)]
-struct Descriptor {
-    class_id: String,
-    items: Vec<(String, Value)>,
-}
-
-impl Descriptor {
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-    }
-}
-
-struct Reader<'a> {
-    data: &'a [u8],
-    pos: usize,
-    depth: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn bytes(&mut self, n: usize) -> MoryResult<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|&e| e <= self.data.len());
-        let Some(end) = end else {
-            return Err(invalid(format!("the .grd file ends early at byte {}", self.pos)));
-        };
-        let s = &self.data[self.pos..end];
-        self.pos = end;
-        Ok(s)
-    }
-
-    fn u8(&mut self) -> MoryResult<u8> {
-        Ok(self.bytes(1)?[0])
-    }
-
-    fn u16(&mut self) -> MoryResult<u16> {
-        let b = self.bytes(2)?;
-        Ok(u16::from_be_bytes([b[0], b[1]]))
-    }
-
-    fn u32(&mut self) -> MoryResult<u32> {
-        let b = self.bytes(4)?;
-        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
-    fn f64(&mut self) -> MoryResult<f64> {
-        let b = self.bytes(8)?;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(b);
-        Ok(f64::from_be_bytes(a))
-    }
-
-    /// A length-prefixed ID; length zero means a 4-byte OSType code (`"Clrs"`).
-    fn id(&mut self) -> MoryResult<String> {
-        let len = self.u32()? as usize;
-        let n = if len == 0 { 4 } else { len };
-        Ok(String::from_utf8_lossy(self.bytes(n)?).into_owned())
-    }
-
-    /// u32 count of UTF-16BE units (with a trailing NUL), then the units.
-    fn unicode(&mut self) -> MoryResult<String> {
-        let len = self.u32()? as usize;
-        let raw = self.bytes(len.checked_mul(2).ok_or_else(|| invalid("bad .grd string"))?)?;
-        let mut units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        while units.last() == Some(&0) {
-            units.pop();
-        }
-        Ok(String::from_utf16_lossy(&units))
-    }
-
-    fn descriptor(&mut self) -> MoryResult<Descriptor> {
-        self.depth += 1;
-        if self.depth > 64 {
-            return Err(invalid("the .grd file nests too deep"));
-        }
-        let _display_name = self.unicode()?;
-        let class_id = self.id()?;
-        let count = self.u32()?;
-        let mut items = Vec::new();
-        for _ in 0..count {
-            let key = self.id()?;
-            let value = self.value()?;
-            items.push((key, value));
-        }
-        self.depth -= 1;
-        Ok(Descriptor { class_id, items })
-    }
-
-    fn value(&mut self) -> MoryResult<Value> {
-        let tag = self.bytes(4)?;
-        Ok(match tag {
-            b"Objc" | b"GlbO" => Value::Descriptor(self.descriptor()?),
-            b"VlLs" => {
-                let count = self.u32()?;
-                let mut v = Vec::new();
-                for _ in 0..count {
-                    v.push(self.value()?);
-                }
-                Value::List(v)
-            }
-            b"doub" => Value::Double(self.f64()?),
-            b"UntF" => {
-                self.bytes(4)?;
-                Value::Double(self.f64()?)
-            }
-            b"TEXT" => Value::Text(self.unicode()?),
-            b"enum" => {
-                let _type = self.id()?;
-                Value::Enum(self.id()?)
-            }
-            b"long" => Value::Long(self.u32()? as i32),
-            b"bool" => {
-                self.u8()?;
-                Value::Other
-            }
-            b"type" | b"GlbC" => {
-                self.unicode()?;
-                self.id()?;
-                Value::Other
-            }
-            b"alis" | b"tdta" => {
-                let len = self.u32()? as usize;
-                self.bytes(len)?;
-                Value::Other
-            }
-            other => {
-                return Err(invalid(format!(
-                    "unsupported .grd value {:?} at byte {}",
-                    String::from_utf8_lossy(other),
-                    self.pos - 4
-                )))
-            }
-        })
-    }
-}
-
 fn collect(v: &Value, out: &mut Vec<Descriptor>) {
     match v {
         Value::Descriptor(d) => {
@@ -242,154 +96,12 @@ fn collect(v: &Value, out: &mut Vec<Descriptor>) {
     }
 }
 
-fn number(v: Option<&Value>) -> Option<f64> {
-    match v {
-        Some(Value::Double(d)) => Some(*d),
-        Some(Value::Long(l)) => Some(f64::from(*l)),
-        _ => None,
-    }
-}
-
-fn location(d: &Descriptor) -> f64 {
-    (number(d.get("Lctn")).unwrap_or(0.0) / LOCATION_SCALE).clamp(0.0, 1.0)
-}
-
-fn midpoint(d: &Descriptor) -> f64 {
-    (number(d.get("Mdpn")).unwrap_or(50.0) / 100.0).clamp(0.0, 1.0)
-}
-
-/// Several presets in the wild carry runs of stops at one position ahead of
-/// the real ramp; the last of each run is the one that leads on (Regradient).
-fn dedup<T>(mut v: Vec<T>, pos: impl Fn(&T) -> f64) -> Vec<T> {
-    v.sort_by(|a, b| pos(a).total_cmp(&pos(b)));
-    let mut out: Vec<T> = Vec::with_capacity(v.len());
-    for item in v {
-        if out.last().is_some_and(|last| (pos(last) - pos(&item)).abs() < 1e-9) {
-            out.pop();
-        }
-        out.push(item);
-    }
-    out
-}
-
-fn gradient_of(d: &Descriptor) -> Option<NamedGradient> {
-    if matches!(d.get("GrdF"), Some(Value::Enum(v)) if v == "ClNs") {
-        return None;
-    }
-    let Some(Value::List(colors)) = d.get("Clrs") else { return None };
-    let mut color_stops = Vec::new();
-    for item in colors {
-        let Value::Descriptor(stop) = item else { continue };
-        // Foreground / background stops ("Type" = FrgC / BckC) carry no colour
-        // of their own; Photoshop's defaults are black and white.
-        let kind = match stop.get("Type") {
-            Some(Value::Enum(t)) => t.as_str(),
-            _ => "UsrS",
-        };
-        let color = match stop.get("Clr ") {
-            Some(Value::Descriptor(c)) => rgb(c),
-            _ => None,
-        }
-        .unwrap_or(if kind == "BckC" { [255, 255, 255] } else { [0, 0, 0] });
-        color_stops.push(ColorStop { position: location(stop), color, midpoint: midpoint(stop) });
-    }
-    if color_stops.is_empty() {
-        return None;
-    }
-    let mut opacity_stops = Vec::new();
-    if let Some(Value::List(items)) = d.get("Trns") {
-        for item in items {
-            let Value::Descriptor(stop) = item else { continue };
-            let alpha = (number(stop.get("Opct")).unwrap_or(100.0) / 100.0).clamp(0.0, 1.0);
-            opacity_stops.push(OpacityStop { position: location(stop), alpha, midpoint: midpoint(stop) });
-        }
-    }
-    let name = match d.get("Nm  ") {
-        Some(Value::Text(s)) if !s.trim().is_empty() => strip_resource_name(s),
-        _ => String::new(),
-    };
-    Some(NamedGradient {
-        name,
-        gradient: Gradient {
-            color_stops: dedup(color_stops, |s| s.position),
-            opacity_stops: dedup(opacity_stops, |s| s.position),
-        },
-    })
-}
-
-/// Photoshop's built-in names look like `$$$/DefaultGradient/BlackWhite=Black, White`.
-fn strip_resource_name(s: &str) -> String {
-    match s.strip_prefix("$$$/").and_then(|rest| rest.split_once('=')) {
-        Some((_, shown)) => shown.to_string(),
-        None => s.to_string(),
-    }
-}
-
-/// Colour as RGB bytes; HSB, Lab, CMYK and greyscale stops become their RGB.
-fn rgb(c: &Descriptor) -> Option<[u8; 3]> {
-    let f = |k: &str| number(c.get(k));
-    let byte = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-    match c.class_id.as_str() {
-        "RGBC" => Some([byte(f("Rd  ")?), byte(f("Grn ")?), byte(f("Bl  ")?)]),
-        "HSBC" => {
-            let (h, s, b) = (f("H   ")?, f("Strt")? / 100.0, f("Brgh")? / 100.0);
-            let c = b * s;
-            let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-            let (r, g, bl) = match (h.rem_euclid(360.0) / 60.0) as u32 {
-                0 => (c, x, 0.0),
-                1 => (x, c, 0.0),
-                2 => (0.0, c, x),
-                3 => (0.0, x, c),
-                4 => (x, 0.0, c),
-                _ => (c, 0.0, x),
-            };
-            let m = b - c;
-            Some([byte((r + m) * 255.0), byte((g + m) * 255.0), byte((bl + m) * 255.0)])
-        }
-        "Grsc" => {
-            let v = byte((1.0 - f("Gry ")? / 100.0) * 255.0);
-            Some([v, v, v])
-        }
-        "CMYC" => {
-            let k = 1.0 - f("Blck")? / 100.0;
-            let ch = |v: f64| byte((1.0 - v / 100.0) * k * 255.0);
-            Some([ch(f("Cyn ")?), ch(f("Mgnt")?), ch(f("Ylw ")?)])
-        }
-        "LbCl" => {
-            let (l, a, b) = (f("Lmnc")?, f("A   ")?, f("B   ")?);
-            let fy = (l + 16.0) / 116.0;
-            let inv = |t: f64| {
-                if t > 6.0 / 29.0 {
-                    t * t * t
-                } else {
-                    3.0 * (6.0f64 / 29.0).powi(2) * (t - 4.0 / 29.0)
-                }
-            };
-            let (x, y, z) = (0.950_47 * inv(fy + a / 500.0), inv(fy), 1.088_83 * inv(fy - b / 200.0));
-            let gamma = |v: f64| {
-                let v = v.clamp(0.0, 1.0);
-                if v <= 0.003_130_8 {
-                    12.92 * v
-                } else {
-                    1.055 * v.powf(1.0 / 2.4) - 0.055
-                }
-            };
-            Some([
-                byte(gamma(3.2406 * x - 1.5372 * y - 0.4986 * z) * 255.0),
-                byte(gamma(-0.9689 * x + 1.8758 * y + 0.0415 * z) * 255.0),
-                byte(gamma(0.0557 * x - 0.2040 * y + 1.0570 * z) * 255.0),
-            ])
-        }
-        _ => None,
-    }
-}
-
 /// Every stop gradient in a `.grd` file, in file order.
 pub fn parse(bytes: &[u8]) -> MoryResult<Vec<NamedGradient>> {
     if bytes.len() < 10 || &bytes[..4] != b"8BGR" {
         return Err(invalid("not a Photoshop gradient file (.grd)"));
     }
-    let mut r = Reader { data: &bytes[4..], pos: 0, depth: 0 };
+    let mut r = Reader::new(&bytes[4..]);
     let version = r.u16()?;
     if version != 5 {
         return Err(invalid(format!(
@@ -426,67 +138,6 @@ pub fn read(path: &Path) -> MoryResult<Vec<NamedGradient>> {
 
 // ---- writing ------------------------------------------------------------------
 
-struct Writer(Vec<u8>);
-
-impl Writer {
-    fn u32(&mut self, v: u32) {
-        self.0.extend_from_slice(&v.to_be_bytes());
-    }
-
-    fn id(&mut self, id: &str) {
-        if id.len() == 4 {
-            self.u32(0);
-        } else {
-            self.u32(id.len() as u32);
-        }
-        self.0.extend_from_slice(id.as_bytes());
-    }
-
-    fn unicode(&mut self, s: &str) {
-        let units: Vec<u16> = s.encode_utf16().collect();
-        self.u32(units.len() as u32 + 1);
-        for u in units {
-            self.0.extend_from_slice(&u.to_be_bytes());
-        }
-        self.0.extend_from_slice(&[0, 0]);
-    }
-
-    fn descriptor(&mut self, name: &str, class: &str, items: usize) {
-        self.unicode(name);
-        self.id(class);
-        self.u32(items as u32);
-    }
-
-    fn key(&mut self, key: &str, tag: &[u8; 4]) {
-        self.id(key);
-        self.0.extend_from_slice(tag);
-    }
-
-    fn double(&mut self, key: &str, v: f64) {
-        self.key(key, b"doub");
-        self.0.extend_from_slice(&v.to_be_bytes());
-    }
-
-    fn long(&mut self, key: &str, v: i32) {
-        self.key(key, b"long");
-        self.0.extend_from_slice(&v.to_be_bytes());
-    }
-
-    fn enumerated(&mut self, key: &str, kind: &str, value: &str) {
-        self.key(key, b"enum");
-        self.id(kind);
-        self.id(value);
-    }
-}
-
-fn loc(p: f64) -> i32 {
-    (p.clamp(0.0, 1.0) * LOCATION_SCALE).round() as i32
-}
-
-fn mid(m: f64) -> i32 {
-    (m.clamp(0.0, 1.0) * 100.0).round().clamp(5.0, 95.0) as i32
-}
-
 /// A `.grd` file Photoshop opens: one stop gradient per entry.
 pub fn write(gradients: &[NamedGradient]) -> Vec<u8> {
     let mut w = Writer(b"8BGR".to_vec());
@@ -498,47 +149,7 @@ pub fn write(gradients: &[NamedGradient]) -> Vec<u8> {
     for g in gradients {
         w.0.extend_from_slice(b"Objc");
         w.descriptor("", "Grdn", 1);
-        w.key("Grad", b"Objc");
-        w.descriptor("Gradient", "Grdn", 5);
-        w.key("Nm  ", b"TEXT");
-        w.unicode(&g.name);
-        w.enumerated("GrdF", "GrdF", "CstS");
-        w.double("Intr", LOCATION_SCALE);
-        let mut colors = g.gradient.color_stops.clone();
-        colors.sort_by(|a, b| a.position.total_cmp(&b.position));
-        w.key("Clrs", b"VlLs");
-        w.u32(colors.len() as u32);
-        for s in &colors {
-            w.0.extend_from_slice(b"Objc");
-            w.descriptor("", "Clrt", 4);
-            w.key("Clr ", b"Objc");
-            w.descriptor("", "RGBC", 3);
-            w.double("Rd  ", f64::from(s.color[0]));
-            w.double("Grn ", f64::from(s.color[1]));
-            w.double("Bl  ", f64::from(s.color[2]));
-            w.enumerated("Type", "Clry", "UsrS");
-            w.long("Lctn", loc(s.position));
-            w.long("Mdpn", mid(s.midpoint));
-        }
-        let mut opacity = g.gradient.opacity_stops.clone();
-        if opacity.is_empty() {
-            opacity = vec![
-                OpacityStop { position: 0.0, alpha: 1.0, midpoint: 0.5 },
-                OpacityStop { position: 1.0, alpha: 1.0, midpoint: 0.5 },
-            ];
-        }
-        opacity.sort_by(|a, b| a.position.total_cmp(&b.position));
-        w.key("Trns", b"VlLs");
-        w.u32(opacity.len() as u32);
-        for s in &opacity {
-            w.0.extend_from_slice(b"Objc");
-            w.descriptor("", "TrnS", 3);
-            w.key("Opct", b"UntF");
-            w.0.extend_from_slice(b"#Prc");
-            w.0.extend_from_slice(&(s.alpha.clamp(0.0, 1.0) * 100.0).to_be_bytes());
-            w.long("Lctn", loc(s.position));
-            w.long("Mdpn", mid(s.midpoint));
-        }
+        w.gradient("Grad", &g.name, &g.gradient);
     }
     w.0
 }

@@ -330,8 +330,9 @@ export const editorDecode = (path: string) => invoke<StagedResult>('editor_decod
 
 export const editorOpenPsd = (jobId: string, path: string) => invoke<OpenedPsd>('editor_open_psd', { jobId, path })
 
-export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[], merged?: string) =>
-  invoke<void>('editor_save_psd', { jobId, path, manifest, layers, merged })
+/** PSD or PSB by the extension of `path`; `masks` follow `layers`. Returns what had to be left out. */
+export const editorSavePsd = (jobId: string, path: string, manifest: ProjectManifest, layers: string[], masks: Array<string | null>, merged?: string) =>
+  invoke<{ skipped: number }>('editor_save_psd', { jobId, path, manifest, layers, masks, merged })
 
 export const editorFonts = () => invoke<string[]>('editor_fonts')
 /** The file of an installed font family (null if unknown), to load it as a FontFace. */
