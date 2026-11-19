@@ -465,21 +465,26 @@
   let dlgHeight = $state(1080)
   let dlgKeep = $state(true)
   // New picture (3.0.0, author): the common sizes as presets, then still
-  // editable; with "keep proportions" one side follows the other.
+  // editable; with "keep proportions" one side follows the other. 3.0.5,
+  // author: one preset per proportion (÷2 and ×2 give the other sizes), and
+  // a small preview of the sheet, as in Photoshop.
   const NEW_PRESETS: { w: number; h: number; name: string }[] = [
     { w: 1024, h: 1024, name: 'square' },
-    { w: 2048, h: 2048, name: 'square' },
-    { w: 512, h: 512, name: 'icon' },
     { w: 1920, h: 1080, name: 'fullHd' },
-    { w: 1280, h: 720, name: 'hd' },
-    { w: 2560, h: 1440, name: 'qhd' },
-    { w: 3840, h: 2160, name: 'uhd' },
     { w: 1080, h: 1920, name: 'story' },
-    { w: 1080, h: 1350, name: 'portrait' },
     { w: 1600, h: 1200, name: 'classic' },
+    { w: 1080, h: 1350, name: 'portrait' },
     { w: 2480, h: 3508, name: 'a4' },
     { w: 1500, h: 500, name: 'banner' },
   ]
+  /** The preview's sheet, fitted into its well (px). */
+  const NEW_PREVIEW = { w: 132, h: 100 }
+  const newSheet = $derived.by(() => {
+    const w = Math.max(1, dlgWidth || 1)
+    const h = Math.max(1, dlgHeight || 1)
+    const k = Math.min(NEW_PREVIEW.w / w, NEW_PREVIEW.h / h)
+    return { w: Math.max(2, Math.round(w * k)), h: Math.max(2, Math.round(h * k)) }
+  })
   let newKeep = $state(false)
   /** Width over height that "keep proportions" holds. */
   let newRatio = $state(16 / 9)
@@ -5199,6 +5204,27 @@
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
+          <div class="new-top">
+            <div class="new-preview" aria-hidden="true">
+              <div
+                class="new-sheet"
+                class:clear={dlgBackground === 'transparent'}
+                style:width={`${newSheet.w}px`}
+                style:height={`${newSheet.h}px`}
+                style:background-color={dlgBackground === 'secondary' ? hex(secondary) : undefined}
+              ></div>
+            </div>
+            <div class="new-fields">
+              <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" value={dlgWidth} oninput={(e) => setDlgWidth(Number(e.currentTarget.value))} /></label>
+              <label class="row"><span class="label">{t('editor.height')}</span><input class="field" type="number" min="1" max="30000" value={dlgHeight} oninput={(e) => setDlgHeight(Number(e.currentTarget.value))} /></label>
+              {@render check(t('editor.keepRatio'), newKeep, setNewKeep)}
+            </div>
+          </div>
+          <div class="new-scale">
+            <span class="label muted small">{dlgWidth > 0 && dlgHeight > 0 ? ratioText(Math.round(dlgWidth), Math.round(dlgHeight)) : ''}</span>
+            <button class="btn small" title={t('editor.halveTip')} onclick={() => scaleNew(0.5)}>÷2</button>
+            <button class="btn small" title={t('editor.doubleTip')} onclick={() => scaleNew(2)}>×2</button>
+          </div>
           <div class="presets" role="group" aria-label={t('editor.presets')}>
             {#each NEW_PRESETS as p (`${p.w}x${p.h}`)}
               <button class="btn preset" aria-pressed={dlgWidth === p.w && dlgHeight === p.h} onclick={() => pickNewPreset(p)}>
@@ -5207,16 +5233,6 @@
               </button>
             {/each}
           </div>
-          <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" value={dlgWidth} oninput={(e) => setDlgWidth(Number(e.currentTarget.value))} /></label>
-          <label class="row"><span class="label">{t('editor.height')}</span><input class="field" type="number" min="1" max="30000" value={dlgHeight} oninput={(e) => setDlgHeight(Number(e.currentTarget.value))} /></label>
-          <div class="row">
-            <span class="label muted small">{dlgWidth > 0 && dlgHeight > 0 ? ratioText(Math.round(dlgWidth), Math.round(dlgHeight)) : ''}</span>
-            <div class="scale">
-              <button class="btn small" title={t('editor.halveTip')} onclick={() => scaleNew(0.5)}>÷2</button>
-              <button class="btn small" title={t('editor.doubleTip')} onclick={() => scaleNew(2)}>×2</button>
-            </div>
-          </div>
-          {@render check(t('editor.keepRatio'), newKeep, setNewKeep)}
           <div class="row">
             <span class="label">{t('editor.backgroundFill')}</span>
             <Dropdown value={dlgBackground} label={t('editor.backgroundFill')} options={[
@@ -6058,7 +6074,61 @@
   }
 
   .new-dialog {
-    width: min(500px, calc(100% - 2 * var(--beam)));
+    width: min(540px, calc(100% - 2 * var(--beam)));
+  }
+
+  /* The sheet's preview top left, its numbers to the right (3.0.5). */
+  .new-top {
+    display: flex;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  .new-preview {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 148px;
+    height: 116px;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
+  }
+
+  .new-sheet {
+    background-color: var(--editor-checker-light);
+    box-shadow: 0 0 0 1px var(--steel-0), 2px 2px 0 rgb(0 0 0 / 0.4);
+    transition:
+      width var(--dur-fast) var(--ease-out),
+      height var(--dur-fast) var(--ease-out);
+  }
+
+  .new-sheet.clear {
+    background:
+      conic-gradient(var(--editor-checker-dark) 25%, var(--editor-checker-light) 0 50%, var(--editor-checker-dark) 0 75%, var(--editor-checker-light) 0)
+      0 0 / 8px 8px;
+  }
+
+  .new-fields {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .new-fields .row {
+    grid-template-columns: 84px 1fr;
+  }
+
+  .new-scale {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .new-scale .label {
+    min-width: 48px;
   }
 
   /* 340 px looked squeezed; the author asked for 60% more (2026-11-05). */
@@ -6118,7 +6188,7 @@
 
   .presets {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 6px;
     margin-bottom: 4px;
   }
@@ -6128,7 +6198,7 @@
     align-items: flex-start;
     gap: 1px;
     height: auto;
-    padding: 5px 8px;
+    padding: 5px 14px;
   }
 
   .preset .dims {
@@ -6143,11 +6213,6 @@
 
   .preset[aria-pressed='true'] {
     box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
-  }
-
-  .scale {
-    display: flex;
-    gap: 6px;
   }
 
   .actions {
