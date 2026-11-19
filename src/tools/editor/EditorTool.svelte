@@ -10,7 +10,8 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+  import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+  import { confirm } from '../../lib/stores/confirm.svelte'
 
   import ColorField from '../../lib/components/ColorField.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
@@ -1209,7 +1210,7 @@
 
   async function confirmDiscard(): Promise<boolean> {
     if (!doc?.dirty) return true
-    return ask(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') })
+    return confirm(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') })
   }
 
   async function newDocument(): Promise<void> {
@@ -1473,7 +1474,7 @@
       const args = { staged, source: doc.source, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
       let outcome = await ipc.saveResult(args)
       if (outcome.kind === 'exists') {
-        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        const yes = await confirm(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
         if (!yes) return
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }

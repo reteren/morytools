@@ -5,7 +5,7 @@
   change is one undo step (core/ops.ts).
 -->
 <script lang="ts">
-  import { ask } from '@tauri-apps/plugin-dialog'
+  import { confirm } from '../../lib/stores/confirm.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import Icon from '../../lib/components/Icon.svelte'
   import type { History } from '../../lib/history'
@@ -289,7 +289,7 @@
       const args = { staged, source: null, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
       let result = await ipc.saveResult(args)
       if (result.kind === 'exists') {
-        const overwrite = await ask(t('result.exists', { path: result.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        const overwrite = await confirm(t('result.exists', { path: result.path }), { kind: 'warning', okLabel: t('action.overwrite') })
         if (!overwrite) return
         result = await ipc.saveResult({ ...args, overwrite: true })
       }

@@ -33,6 +33,7 @@
   import WindowEdges from './lib/components/WindowEdges.svelte'
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
+  import ConfirmDialog from './lib/components/ConfirmDialog.svelte'
   import ToolPage from './routes/ToolPage.svelte'
 
   let dragging = $state(false)
@@ -245,6 +246,7 @@
     </div>
   {/if}
 
+  <ConfirmDialog />
   <Tooltip />
   <ScrollSparks />
   <WindowEdges />

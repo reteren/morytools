@@ -11,7 +11,8 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { ask, open, save } from '@tauri-apps/plugin-dialog'
+  import { open, save } from '@tauri-apps/plugin-dialog'
+  import { confirm } from '../../lib/stores/confirm.svelte'
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import Dropdown from '../../lib/components/Dropdown.svelte'
@@ -282,7 +283,7 @@
     try {
       let outcome = await ipc.saveResult(args)
       if (outcome.kind === 'exists') {
-        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        const yes = await confirm(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
         if (!yes) return null
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
@@ -301,7 +302,7 @@
     try {
       let outcome = await ipc.saveIcoBundle(args)
       if (outcome.kind === 'exists') {
-        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        const yes = await confirm(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
         if (!yes) return null
         outcome = await ipc.saveIcoBundle({ ...args, overwrite: true })
       }

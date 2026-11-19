@@ -58,6 +58,7 @@
   "action.copy": "Copy",
   "action.dragFile": "Drag file",
   "action.cancel": "Cancel",
+  "action.ok": "OK",
   "action.overwrite": "Overwrite",
   "action.showInFolder": "Show in folder",
   "toast.openFolder": "Open in folder",

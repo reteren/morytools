@@ -15,7 +15,8 @@
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { ask, save } from '@tauri-apps/plugin-dialog'
+  import { save } from '@tauri-apps/plugin-dialog'
+  import { confirm } from '../../lib/stores/confirm.svelte'
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import AnimationTimeline from '../../lib/components/AnimationTimeline.svelte'
@@ -739,7 +740,7 @@
       let outcome = await ipc.saveResult(args)
       if (!isCurrentResult(item, result)) return null
       if (outcome.kind === 'exists') {
-        const yes = await ask(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
+        const yes = await confirm(t('result.exists', { path: outcome.path }), { kind: 'warning', okLabel: t('action.overwrite') })
         if (!yes || !isCurrentResult(item, result)) return null
         outcome = await ipc.saveResult({ ...args, overwrite: true })
       }
