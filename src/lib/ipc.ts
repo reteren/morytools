@@ -13,6 +13,7 @@ import {
   EVENTS,
   type BatchPlan,
   type QuickSnapshot,
+  type McpClientStatus,
   type Win11MenuStatus,
   type OcrLanguage,
   type PdfComparison,
@@ -108,6 +109,9 @@ export const quickCancel = () => invoke<void>('quick_cancel')
 /** The Windows 11 short-menu package; switching it asks for administrator rights. */
 export const win11MenuStatus = () => invoke<Win11MenuStatus>('win11_menu_status')
 export const setWin11Menu = (on: boolean) => invoke<Win11MenuStatus>('set_win11_menu', { on })
+export const mcpCommand = () => invoke<string>('mcp_command')
+export const mcpClients = () => invoke<McpClientStatus[]>('mcp_clients')
+export const mcpConfigure = (id: string, on: boolean) => invoke<McpClientStatus[]>('mcp_configure', { id, on })
 
 /** How a batch runs here: each file's lane and the lane sizes (Phase 12). */
 export const batchPlan = (tool: ToolId, files: { path: string; target: string | null }[]) =>

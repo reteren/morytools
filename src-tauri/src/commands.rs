@@ -1587,3 +1587,43 @@ pub fn begin_drag(app: AppHandle, state: State<'_, AppState>, path: String) -> R
     }
     crate::shell::begin_drag(&app, &path)
 }
+
+// ---- MCP: the built-in server and the agents that start it (D-074) -------
+
+/// `morytools.exe mcp`, what an agent starts; the path is this very exe.
+fn mcp_exe() -> Result<std::path::PathBuf, MoryError> {
+    std::env::current_exe().map_err(MoryError::from)
+}
+
+fn mcp_env() -> Result<mory_mcp::clients::Env, MoryError> {
+    mory_mcp::clients::Env::from_system().ok_or_else(|| MoryError::Other("USERPROFILE is not set".into()))
+}
+
+fn mcp_client(id: &str) -> Result<&'static mory_mcp::clients::Client, MoryError> {
+    mory_mcp::clients::Client::by_id(id)
+        .ok_or_else(|| MoryError::InvalidParams(format!("unknown agent: {id}")))
+}
+
+/// The command line an agent runs, for "copy" and for clients not listed.
+#[tauri::command]
+pub fn mcp_command() -> Result<String, MoryError> {
+    Ok(format!("\"{}\" {}", mcp_exe()?.display(), mory_mcp::MCP_ARG))
+}
+
+#[tauri::command]
+pub fn mcp_clients() -> Result<Vec<mory_mcp::clients::ClientStatus>, MoryError> {
+    Ok(mory_mcp::clients::statuses(&mcp_env()?, &mcp_exe()?))
+}
+
+/// Writes the server into one agent's config (`on`) or takes it out.
+#[tauri::command]
+pub fn mcp_configure(id: String, on: bool) -> Result<Vec<mory_mcp::clients::ClientStatus>, MoryError> {
+    let (env, exe, client) = (mcp_env()?, mcp_exe()?, mcp_client(&id)?);
+    let done = if on {
+        mory_mcp::clients::configure(client, &env, &exe).map(|_| ())
+    } else {
+        mory_mcp::clients::remove(client, &env)
+    };
+    done.map_err(|e| MoryError::Other(e.to_string()))?;
+    Ok(mory_mcp::clients::statuses(&env, &exe))
+}

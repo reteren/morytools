@@ -34,6 +34,7 @@
 | `crates/mory-sidecar` | Внешние программы: запуск, построчный разбор вывода в прогресс, убийство процесса при отмене, поиск exe в пакетах | core |
 | `crates/mory-shell` | Меню Проводника как данные + запись в реестр (только Windows) | core, winreg |
 | `crates/mory-cli` | `morytools-cli tools / crop / menu-preview` | core, tools, shell |
+| `crates/mory-mcp` | `morytools.exe mcp`: MCP-сервер по stdio и Configure агентов (D-074) | core, tools, sidecar |
 | `src-tauri` | Окно, команды, staging, single instance, обработка `--register-shell` | всё выше + tauri |
 
 Правило: **пиксели обрабатываются только в `mory-tools`.** `src-tauri` — тонкая прослойка, которая принимает пути, запускает задачу и возвращает путь к результату.

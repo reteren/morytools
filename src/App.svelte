@@ -47,6 +47,10 @@
     if (req.tool) {
       const files = req.files.length ? await ipc.probeFiles(req.files) : []
       openTool(req.tool, files)
+    } else if (req.action === 'home') {
+      // Explorer's "Open in morytools" (3.0.6): Home with these files waiting, the tool is picked there.
+      app.pending = req.files.length ? await ipc.probeFiles(req.files) : []
+      navigate({ name: 'home' })
     } else {
       await deliverPaths(req.files)
     }

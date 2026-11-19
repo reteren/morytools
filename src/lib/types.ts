@@ -83,6 +83,16 @@ export interface Win11MenuStatus {
   installed: boolean
 }
 
+/** `mory_mcp::clients::ClientStatus`: an AI agent the built-in MCP server can be written into (D-074). */
+export interface McpClientStatus {
+  id: string
+  name: string
+  configPath: string
+  installed: boolean
+  configured: boolean
+  current: boolean
+}
+
 /** `quick_window::QuickSnapshot`: an Explorer quick action, for its progress window. */
 export interface QuickSnapshot {
   title: string

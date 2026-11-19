@@ -7,6 +7,7 @@ members = [
     "crates/mory-shell",
     "crates/mory-shell-ext",
     "crates/mory-cli",
+    "crates/mory-mcp",
     "src-tauri",
 ]
 
@@ -23,6 +24,7 @@ mory-core = { path = "crates/mory-core" }
 mory-tools = { path = "crates/mory-tools" }
 mory-sidecar = { path = "crates/mory-sidecar" }
 mory-shell = { path = "crates/mory-shell" }
+mory-mcp = { path = "crates/mory-mcp" }
 
 # Versions match the ones Rebuffer already builds with, so the lockfile resolves
 # to code that is known to compile on the same machine.
@@ -39,11 +41,12 @@ tempfile = "3.27.0"
 [profile.dev.package."*"]
 opt-level = 2
 
+# panic "unwind" (D-074): the built-in MCP server catches a tool's panic and
+# answers it as an error instead of dying under the agent.
 # opt-level 3, not Rebuffer's "s": this app is CPU-bound pixel work, where speed
 # matters more than a few hundred KB of binary. See docs/DECISIONS.md D-012.
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true

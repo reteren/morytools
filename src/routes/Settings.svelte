@@ -12,7 +12,7 @@
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
-  import type { ConflictPolicy, ToolId, Win11MenuStatus } from '../lib/types'
+  import type { ConflictPolicy, McpClientStatus, ToolId, Win11MenuStatus } from '../lib/types'
 
   const DESIGNS = ['foundry', 'simple'] as const
 
@@ -23,10 +23,43 @@
   let win11 = $state<Win11MenuStatus | null>(null)
   let win11Busy = $state(false)
   let win11Error = $state<string | null>(null)
+  /** AI agents the built-in MCP server can be written into (D-074). */
+  let mcpClients = $state<McpClientStatus[]>([])
+  let mcpCommand = $state('')
+  let mcpBusy = $state<string | null>(null)
+  let mcpError = $state<string | null>(null)
+  let mcpCopied = $state(false)
   onMount(async () => {
     defaultFolder = await ipc.defaultOutputFolder()
     win11 = await ipc.win11MenuStatus().catch(() => null)
+    mcpClients = await ipc.mcpClients().catch(() => [])
+    mcpCommand = await ipc.mcpCommand().catch(() => '')
   })
+
+  /** Writes the server into one agent's config, or takes it out. */
+  async function configureMcp(id: string, on: boolean): Promise<void> {
+    mcpBusy = id
+    mcpError = null
+    try {
+      mcpClients = await ipc.mcpConfigure(id, on)
+    } catch (e) {
+      mcpError = errorText(ipc.asMoryError(e))
+    } finally {
+      mcpBusy = null
+    }
+  }
+
+  function mcpState(c: McpClientStatus): string {
+    if (c.current) return t('settings.mcp.ready')
+    if (c.configured) return t('settings.mcp.other')
+    return c.installed ? t('settings.mcp.off') : t('settings.mcp.notFound')
+  }
+
+  async function copyMcpCommand(): Promise<void> {
+    await navigator.clipboard.writeText(mcpCommand)
+    mcpCopied = true
+    setTimeout(() => (mcpCopied = false), 1500)
+  }
 
   /** Asks Windows for administrator rights (UAC) and (un)registers the package. */
   async function toggleWin11(on: boolean): Promise<void> {
@@ -275,6 +308,34 @@
       </fieldset>
 
       <fieldset>
+        <legend>{t('settings.mcp')}</legend>
+        <p class="muted small">{t('settings.mcp.note')}</p>
+        <div class="mcp-list">
+          {#each mcpClients as c (c.id)}
+            <div class="mcp-row" title={c.configPath}>
+              <span class="mcp-name">{c.name}</span>
+              <span class="mcp-state small" class:muted={!c.current}>{mcpState(c)}</span>
+              {#if c.configured}
+                <button class="btn small" disabled={mcpBusy !== null} onclick={() => void configureMcp(c.id, false)}>{t('settings.mcp.remove')}</button>
+              {:else}
+                <span></span>
+              {/if}
+              <button class="btn small" disabled={mcpBusy !== null || c.current} onclick={() => void configureMcp(c.id, true)}>
+                {c.configured && !c.current ? t('settings.mcp.update') : t('settings.mcp.configure')}
+              </button>
+            </div>
+          {/each}
+        </div>
+        {#if mcpError}<p class="error-text small">{mcpError}</p>{/if}
+        <p class="muted small">{t('settings.mcp.restart')}</p>
+        <p class="muted small">{t('settings.mcp.other.agents')}</p>
+        <div class="mcp-command">
+          <input class="field" readonly value={mcpCommand} aria-label={t('settings.mcp.command')} />
+          <button class="btn small" onclick={() => void copyMcpCommand()}>{mcpCopied ? t('settings.mcp.copied') : t('action.copy')}</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
         <legend>{t('settings.updates')}</legend>
         <label class="check">
           <input type="checkbox" bind:checked={s.updates.checkOnStart} onchange={saveSettingsSoon} />
@@ -293,6 +354,28 @@
 </div>
 
 <style>
+  .mcp-list {
+    display: grid;
+    gap: 4px;
+  }
+
+  .mcp-row {
+    display: grid;
+    grid-template-columns: minmax(96px, auto) 1fr auto auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mcp-name {
+    font-weight: 700;
+  }
+
+  .mcp-command {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+
   .page {
     display: grid;
     grid-template-rows: auto auto 1fr;

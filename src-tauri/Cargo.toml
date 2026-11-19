@@ -19,6 +19,7 @@ mory-core.workspace = true
 mory-tools.workspace = true
 mory-shell.workspace = true
 mory-sidecar.workspace = true
+mory-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

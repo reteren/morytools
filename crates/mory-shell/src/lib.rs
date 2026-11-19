@@ -9,7 +9,9 @@
 //! with the Windows 11 package; D-052, D-055):
 //!
 //! ```text
-//! photo.png ▸ morytools ▸ Compress
+//! photo.png ▸ morytools ▸ Open in morytools             (Home, pick a tool yourself)
+//!                         ───
+//!                         Compress
 //!                         Crop & Stretch                 (opens the app)
 //!                         Convert to ▸ every target, a line between groups · Other…
 //!                         Upscale ▸ x2 · x4 · Open in morytools…
@@ -82,6 +84,14 @@ impl MenuItem {
 fn open(tool: ToolId) -> LaunchRequest {
     LaunchRequest { tool: Some(tool), ..Default::default() }
 }
+
+/// The window on Home with the files: the user picks the tool.
+fn home() -> LaunchRequest {
+    LaunchRequest { action: Some(HOME_ACTION.to_string()), ..Default::default() }
+}
+
+/// `--action home` without `--tool`: show Home with the files waiting there.
+pub const HOME_ACTION: &str = "home";
 
 fn quick(tool: ToolId, action: Option<&str>) -> LaunchRequest {
     LaunchRequest { tool: Some(tool), action: action.map(str::to_string), quick: true, ..Default::default() }
@@ -209,6 +219,14 @@ pub fn build_menu(
         };
         items.push(item);
     }
+    // The "morytools" entry itself cannot be clicked: an entry with a submenu
+    // only opens it, in the classic menu and in Windows 11's alike. So the
+    // first entry inside does what clicking it would (3.0.6, author): the
+    // window on Home with the files, to pick the tool there.
+    if let Some(first) = items.first_mut() {
+        first.separator_before = true;
+        items.insert(0, MenuItem::leaf(0, "home", "Open in morytools", home()));
+    }
     items
 }
 
@@ -248,8 +266,23 @@ mod tests {
     #[test]
     fn disabled_tools_are_hidden() {
         let items = build_menu(MediaKind::Image, &[ToolId::CropStretch], &any, &image_targets());
-        assert_eq!(items.len(), 1);
-        assert!(items[0].key.ends_with("_crop-stretch"));
+        assert_eq!(items.len(), 2);
+        assert!(items[1].key.ends_with("_crop-stretch"));
+    }
+
+    #[test]
+    fn first_entry_opens_home_with_a_line_below() {
+        let items = build_menu(MediaKind::Image, &all(), &any, &image_targets());
+        assert_eq!(items[0].key, "00_home");
+        let launch = items[0].launch.as_ref().unwrap();
+        assert_eq!((launch.tool, launch.action.as_deref(), launch.quick), (None, Some(HOME_ACTION), false));
+        assert!(!items[0].separator_before && items[1].separator_before);
+        assert_eq!(
+            command_line(r"C:\m\morytools.exe", launch),
+            r#""C:\m\morytools.exe" --action home -- "%1""#
+        );
+        // Nothing to offer, no entry of its own either.
+        assert!(build_menu(MediaKind::Image, &[], &any, &image_targets()).is_empty());
     }
 
     #[test]
