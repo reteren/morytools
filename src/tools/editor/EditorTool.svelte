@@ -64,7 +64,8 @@
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
-  import { apply as applyAffine, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, transformedBounds, type Handle, type TransformState } from './core/transform'
+  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, squareToQuad, transformedBounds, type Handle, type TransformState } from './core/transform'
+  import { drawWarped, warpCanvas } from './core/distort'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
@@ -907,6 +908,10 @@
             c.drawImage(x.clip, 0, 0)
             c.globalCompositeOperation = 'source-over'
           }
+          if (x.state.quad) {
+            drawWarped(c, x.source, x.state.box, x.state.quad)
+            return { canvas: s, x: 0, y: 0 }
+          }
           const m = x.state.m
           c.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
           c.imageSmoothingQuality = 'high'
@@ -957,13 +962,21 @@
     // matrix, so it stays round the pixels (it is the selection after Enter anyway).
     if (xform?.clip && lines.length > 0) {
       const m = xform.state.m
+      const b = xform.state.box
+      const H = xform.state.quad ? squareToQuad(xform.state.quad) : null
       lines = lines.map((l) => {
         const c = new Float32Array(l.length)
         for (let i = 0; i < l.length; i += 2) {
           const x = l[i]!
           const y = l[i + 1]!
-          c[i] = m.a * x + m.c * y + m.e
-          c[i + 1] = m.b * x + m.d * y + m.f
+          if (H) {
+            const q = project(H, (x - b.x) / (b.width || 1), (y - b.y) / (b.height || 1))
+            c[i] = q.x
+            c[i + 1] = q.y
+          } else {
+            c[i] = m.a * x + m.c * y + m.e
+            c[i + 1] = m.b * x + m.d * y + m.f
+          }
         }
         return c
       })
@@ -1120,9 +1133,12 @@
     // drawn in the same frame as the pixels, so the two move together.
     if (g?.kind === 'move' && cursor) drawMoveCursor(ctx, sx(cursor.x), sy(cursor.y))
     if (rotateCursor && cursor && xform) {
-      const b = xform.state.box
-      const c = applyAffine(xform.state.m, { x: b.x + b.width / 2, y: b.y + b.height / 2 })
+      const c = xformCenter(xform.state)
       drawRotateCursor(ctx, sx(cursor.x), sy(cursor.y), Math.atan2(cursor.y - c.y, cursor.x - c.x))
+    }
+    if (g?.kind === 'xform' && g.dragged && xform && cursor) {
+      const label = xformDegrees(g.start, xform.state, g.handle)
+      if (label) drawLabel(ctx, label, sx(cursor.x) + 18, sy(cursor.y) + 22)
     }
     ctx.restore()
   }
@@ -1628,6 +1644,67 @@
     return { canvas: c, rect }
   }
 
+  /** The middle of a free-transform box as it stands now. */
+  function xformCenter(state: TransformState): { x: number; y: number } {
+    if (state.quad) {
+      const q = state.quad
+      return { x: (q[0].x + q[1].x + q[2].x + q[3].x) / 4, y: (q[0].y + q[1].y + q[2].y + q[3].y) / 4 }
+    }
+    const b = state.box
+    return applyAffine(state.m, { x: b.x + b.width / 2, y: b.y + b.height / 2 })
+  }
+
+  /**
+   * What the pointer shows while a box is worked (author, 3.0.7: "the degree
+   * changes, and the degree of the change is written next to it"): a
+   * distorted corner's angle and how far it moved from where the drag began;
+   * a distorted side, how far it tilted; a turn, how far it turned.
+   */
+  function xformDegrees(start: TransformState, now: TransformState, handle: Handle): string | null {
+    const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}°`
+    const before = corners(start)
+    const after = corners(now)
+    if (handle === 'rotate') {
+      const a0 = Math.atan2(before[1].y - before[0].y, before[1].x - before[0].x)
+      const a1 = Math.atan2(after[1].y - after[0].y, after[1].x - after[0].x)
+      let d = ((a1 - a0) * 180) / Math.PI
+      d = ((d + 540) % 360) - 180
+      return signed(d)
+    }
+    if (!now.quad) return null
+    const corner = cornerIndex(handle)
+    if (corner >= 0) {
+      const angle = cornerAngle(after, corner)
+      return `${angle.toFixed(1)}°  ${signed(angle - cornerAngle(before, corner))}`
+    }
+    const side = ['n', 'e', 's', 'w'].indexOf(handle)
+    if (side < 0) return null
+    const tilt = (q: typeof after) => Math.atan2(q[(side + 1) % 4]!.y - q[side]!.y, q[(side + 1) % 4]!.x - q[side]!.x)
+    let d = ((tilt(after) - tilt(before)) * 180) / Math.PI
+    d = ((d + 540) % 360) - 180
+    return signed(d)
+  }
+
+  /** A small dark plate with white text, for readouts next to the pointer. */
+  function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
+    ctx.save()
+    ctx.font = '11px Tahoma, sans-serif'
+    const w = Math.ceil(ctx.measureText(text).width) + 10
+    // Near the right or bottom edge it goes to the other side of the pointer.
+    const right = ctx.canvas.clientWidth || ctx.canvas.width
+    const bottom = ctx.canvas.clientHeight || ctx.canvas.height
+    if (x + w > right - 4) x -= w + 36
+    if (y + 18 > bottom - 4) y -= 18 + 44
+    ctx.fillStyle = 'rgba(20, 18, 16, 0.85)'
+    ctx.fillRect(Math.round(x), Math.round(y), w, 18)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)'
+    ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, w - 1, 17)
+    ctx.fillStyle = '#fff'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, Math.round(x) + 5, Math.round(y) + 9.5)
+    ctx.restore()
+  }
+
   /**
    * The pixels a free transform holds, as they look now, cropped to the canvas:
    * drawn the way commitTransformNow draws them into the layer.
@@ -1641,6 +1718,10 @@
     const y1 = Math.min(doc.height, b.y + b.height)
     if (x1 <= x0 || y1 <= y0) return null
     const rect = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+    if (x.state.quad) {
+      const warped = warpCanvas(x.source, x.state.box, x.state.quad, rect)
+      return warped ? { canvas: warped, rect } : null
+    }
     const c = newCanvas(rect.width, rect.height)
     const g = ctx2d(c)
     const m = x.state.m
@@ -3472,10 +3553,10 @@
         if (!g.dragged && Math.hypot((p.x - g.from.x) * view.zoom, (p.y - g.from.y) * view.zoom) < 3) break
         g.dragged = true
         if (xform) {
-          const mods = { shift: e.shiftKey, alt: e.altKey }
+          const mods = { shift: e.shiftKey, alt: e.altKey, ctrl: (e.ctrlKey || e.metaKey) && !xform.gradient }
           let state = dragTransform(g.start, g.handle, g.from, p, mods)
           snapGuides = null
-          if (!e.ctrlKey && snapOn && !xform.gradient) state = snapTransform(g, p, state, mods)
+          if (!e.ctrlKey && snapOn && !xform.gradient && !state.quad) state = snapTransform(g, p, state, mods)
           xform = { ...xform, state }
           if (xform.gradient && xform.gradientBase) {
             const c = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
@@ -3752,12 +3833,21 @@
     const m = x.state.m
     const b = transformedBounds(x.state)
     let selection: Mask | null = doc.selection
+    const quad = x.state.quad ?? null
+    const box = x.state.box
     if (x.clip) {
       // The selection goes through the same transform.
       const c = newCanvas(doc.width, doc.height)
       const g = ctx2d(c)
-      g.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
-      g.drawImage(x.clip, 0, 0)
+      if (quad) {
+        const piece = newCanvas(Math.max(1, box.width), Math.max(1, box.height))
+        ctx2d(piece).drawImage(x.clip, -box.x, -box.y)
+        const warped = warpCanvas(piece, box, quad, { x: 0, y: 0, width: doc.width, height: doc.height })
+        if (warped) g.drawImage(warped, 0, 0)
+      } else {
+        g.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
+        g.drawImage(x.clip, 0, 0)
+      }
       const d = g.getImageData(0, 0, doc.width, doc.height).data
       const data = new Uint8ClampedArray(doc.width * doc.height)
       for (let i = 0; i < data.length; i++) data[i] = d[i * 4 + 3]!
@@ -3776,11 +3866,17 @@
         n.ctx.clearRect(0, 0, n.width, n.height)
       }
       n.cover(b)
-      n.ctx.save()
-      n.ctx.setTransform(m.a, m.b, m.c, m.d, m.e - n.x, m.f - n.y)
-      n.ctx.imageSmoothingQuality = 'high'
-      n.ctx.drawImage(x.source, x.state.box.x, x.state.box.y)
-      n.ctx.restore()
+      if (quad) {
+        // The exact perspective, pixel by pixel.
+        const warped = warpCanvas(x.source, box, quad, b)
+        if (warped) n.ctx.drawImage(warped, b.x - n.x, b.y - n.y)
+      } else {
+        n.ctx.save()
+        n.ctx.setTransform(m.a, m.b, m.c, m.d, m.e - n.x, m.f - n.y)
+        n.ctx.imageSmoothingQuality = 'high'
+        n.ctx.drawImage(x.source, x.state.box.x, x.state.box.y)
+        n.ctx.restore()
+      }
       const siblings = doc!.siblings(l)
       const i = siblings.indexOf(l)
       if (i >= 0) siblings.splice(i, 1, n)

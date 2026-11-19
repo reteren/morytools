@@ -1277,7 +1277,7 @@
   "editor.tool.clone": "Clone stamp (Alt+click: source)",
   "editor.tool.dodge": "Dodge / burn / sponge",
   "editor.menu.transform": "Free transform",
-  "editor.transformHint": "Drag the corners to scale (Shift: free), outside the box to rotate (Shift: 15°), Alt: from the center · Enter applies, Esc cancels",
+  "editor.transformHint": "Drag the corners to scale (Shift: free), outside the box to rotate (Shift: 15°), Alt: from the center, Ctrl: distort a corner or a side · Enter applies, Esc cancels",
   "editor.cloneNoSource": "Alt+click where to copy from first",
   "editor.cloneHint": "Alt+click sets the source",
   "editor.nothingToTransform": "The layer is empty: nothing to transform",
