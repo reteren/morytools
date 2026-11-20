@@ -23,7 +23,7 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackGate from '../../lib/components/PackGate.svelte'
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -601,7 +601,9 @@
 
   <!-- preview -->
   <main class="preview well">
-    {#if !current}
+    {#if ready === false}
+      <PackGate bundles={['cutout']} reason={t('nobg.needsPacks')} onChange={() => void loadPacks()} />
+    {:else if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else}
       <CompareCanvas
@@ -621,10 +623,7 @@
   <!-- settings -->
   <aside class="panel plate rusted beam-l">
     {#if ready === false}
-      <p class="small">{t('nobg.needsPacks')}</p>
-      {#each PACKS as id (id)}
-        <PackCard {id} onChange={() => void loadPacks()} />
-      {/each}
+      <!-- the plate in the middle asks for the pack -->
     {:else if ready && current}
       {#if current.mask}
         <p class="small muted">

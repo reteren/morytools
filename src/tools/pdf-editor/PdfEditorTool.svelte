@@ -30,7 +30,8 @@
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import SawSpinner from '../../lib/components/SawSpinner.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackGate from '../../lib/components/PackGate.svelte'
+  import PackBundle from '../../lib/components/PackBundle.svelte'
   import { formatBytes } from '../../lib/format'
   import { History } from '../../lib/history'
   import { errorText, systemLocales, t } from '../../lib/i18n/index.svelte'
@@ -1191,10 +1192,7 @@
       <div class="drop-veil" aria-hidden="true"><span>{t('pdf.drop.new')}</span></div>
     {/if}
     {#if !hasMupdf}
-      <div class="card plate">
-        <p class="small">{t('pdf.needsMupdf')}</p>
-        <PackCard id="mupdf" onChange={() => void packsChanged()} />
-      </div>
+      <PackGate bundles={['pdf']} reason={t('pdf.needsMupdf')} onChange={() => void packsChanged()} />
     {:else if !doc}
       <div class="empty"><EmptyIntake /></div>
     {:else if doc.locked}
@@ -1311,7 +1309,7 @@
           {@render button(t('pdf.repair.run'), () => void repair())}
         {:else if action === 'pdfA'}
           {#if installed && !installed.has('ghostscript')}
-            <PackCard id="ghostscript" onChange={() => void loadPacks()} />
+            <PackBundle id="pdf" onChange={() => void loadPacks()} />
           {/if}
           {@render button(t('pdf.pdfA.run'), () => void run((input) => ({ op: 'pdfA', input })), !!installed && !installed.has('ghostscript'))}
         {:else if action === 'ocr'}
@@ -1332,9 +1330,7 @@
           <details>
             <summary class="small">{t('pdf.ocr.moreLanguages')}</summary>
             <div class="packs">
-              {#each languages.filter((l) => !l.installed) as l (l.code)}
-                <PackCard id={`ocr-${l.code}`} onChange={() => void loadPacks()} />
-              {/each}
+              <PackBundle id="ocr" open onChange={() => void loadPacks()} />
             </div>
           </details>
           <p class="small muted">{t('pdf.ocr.tip')}</p>

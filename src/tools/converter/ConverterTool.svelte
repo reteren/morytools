@@ -24,7 +24,8 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackBundle from '../../lib/components/PackBundle.svelte'
+  import { bundleOf } from '../../lib/stores/packs.svelte'
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -562,8 +563,8 @@
 
       {#if blocked}
         <p class="small">{t('convert.needsPacks')}</p>
-        {#each missing as id (id)}
-          <PackCard {id} onChange={() => void loadPacks()} />
+        {#each [...new Set(missing.map(bundleOf))] as id (id)}
+          <PackBundle {id} onChange={() => void loadPacks()} />
         {/each}
       {/if}
       {#if target === 'svg' && current.info.kind !== 'vector' && !chosen?.packs.length}

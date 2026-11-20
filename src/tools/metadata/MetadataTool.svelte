@@ -19,7 +19,7 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackBundle from '../../lib/components/PackBundle.svelte'
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -465,7 +465,7 @@
   <aside class="panel plate rusted beam-l">
     {#if ffmpegMissing}
       <p class="small">{t('metadata.needsPack')}</p>
-      <PackCard id="ffmpeg" onChange={reloadAll} />
+      <PackBundle id="video" onChange={reloadAll} />
     {/if}
     {#if current}
       <fieldset class="modes">

@@ -7,9 +7,9 @@
   import { onMount } from 'svelte'
 
   import { LANGUAGE_NAMES, errorText, t } from '../lib/i18n/index.svelte'
-  import PackCard from '../lib/components/PackCard.svelte'
+  import PackBundle from '../lib/components/PackBundle.svelte'
   import { formatBytes } from '../lib/format'
-  import { cancelAllPacks, downloadPacks, packs, refreshPacks } from '../lib/stores/packs.svelte'
+  import { BUNDLES, cancelAllPacks, downloadPacks, missingOf, packs, refreshPacks } from '../lib/stores/packs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
@@ -18,19 +18,7 @@
 
   const DESIGNS = ['foundry', 'simple'] as const
 
-  /** Settings → Packs in three groups; each can be fetched with one click. */
-  const PACK_GROUPS = {
-    media: ['ffmpeg', 'realesrgan', 'onnxruntime', 'birefnet'],
-    documents: ['libreoffice', 'calibre', 'inkscape', 'ghostscript', 'uniconvertor', 'pandoc', 'mupdf'],
-  } as const
-  const ocrPacks = $derived(packs.infos.filter((p) => p.id.startsWith('ocr-')).map((p) => p.id))
-
-  /** The packs of `ids` still to fetch and how much that downloads. */
-  function missing(ids: readonly string[]): { ids: string[]; bytes: number } {
-    const out = packs.infos.filter((p) => ids.includes(p.id) && !p.installed && p.downloadSize)
-    return { ids: out.map((p) => p.id), bytes: out.reduce((n, p) => n + (p.downloadSize ?? 0), 0) }
-  }
-  const allMissing = $derived(missing(packs.infos.map((p) => p.id)))
+  const allMissing = $derived(missingOf(packs.infos.map((p) => p.id)))
   const busy = $derived(!!packs.active || packs.queue.length > 0)
 
   const CONFLICTS: ConflictPolicy[] = ['add-number', 'overwrite', 'ask']
@@ -218,7 +206,9 @@
         <p class="muted small">{t('settings.packs.note')}</p>
         <div class="packs-all inline">
           <span class="grow small">
-            {#if allMissing.ids.length === 0}
+            {#if !packs.loaded}
+              {t('pack.checking')}
+            {:else if allMissing.ids.length === 0}
               {t('settings.packs.allInstalled')}
             {:else}
               {t('settings.packs.missing', { count: allMissing.ids.length, size: formatBytes(allMissing.bytes) })}
@@ -233,48 +223,26 @@
           {/if}
         </div>
 
-        {#snippet group(title: string, ids: readonly string[])}
-          {@const left = missing(ids)}
-          <div class="packs-group inline">
-            <span class="label grow">{title}</span>
-            {#if left.ids.length > 1}
-              <button class="btn" onclick={() => void downloadPacks(left.ids)}>
-                {t('settings.packs.downloadGroup', { size: formatBytes(left.bytes) })}
-              </button>
-            {/if}
-          </div>
-        {/snippet}
-
-        {@render group(t('settings.packs.media'), PACK_GROUPS.media)}
-        <PackCard id="ffmpeg" />
-        <PackCard id="realesrgan" />
-        <span class="label">{t('settings.upscale.models')}</span>
-        <div class="inline">
-          <input class="field grow" readonly value={s.performance.upscaleModels ?? t('settings.upscale.none')} />
-          <button class="btn" onclick={browseModels}>{t('settings.output.browse')}</button>
-          {#if s.performance.upscaleModels}
-            <button
-              class="btn ghost"
-              onclick={() => {
-                if (!s) return
-                s.performance.upscaleModels = null
-                saveSettingsSoon()
-              }}>{t('settings.upscale.clear')}</button
-            >
+        {#each BUNDLES as id (id)}
+          <PackBundle {id} />
+          {#if id === 'upscale'}
+            <span class="label">{t('settings.upscale.models')}</span>
+            <div class="inline">
+              <input class="field grow" readonly value={s.performance.upscaleModels ?? t('settings.upscale.none')} />
+              <button class="btn" onclick={browseModels}>{t('settings.output.browse')}</button>
+              {#if s.performance.upscaleModels}
+                <button
+                  class="btn ghost"
+                  onclick={() => {
+                    if (!s) return
+                    s.performance.upscaleModels = null
+                    saveSettingsSoon()
+                  }}>{t('settings.upscale.clear')}</button
+                >
+              {/if}
+            </div>
+            <p class="muted small">{t('settings.upscale.modelsNote')}</p>
           {/if}
-        </div>
-        <p class="muted small">{t('settings.upscale.modelsNote')}</p>
-        <PackCard id="onnxruntime" />
-        <PackCard id="birefnet" />
-
-        {@render group(t('settings.packs.documents'), PACK_GROUPS.documents)}
-        {#each PACK_GROUPS.documents as id (id)}
-          <PackCard {id} />
-        {/each}
-
-        {@render group(t('settings.packs.ocr'), ocrPacks)}
-        {#each ocrPacks as id (id)}
-          <PackCard {id} compact />
         {/each}
       </fieldset>
 
@@ -614,13 +582,8 @@
     min-width: 0;
   }
 
-  .packs-all,
-  .packs-group {
+  .packs-all {
     align-items: center;
-  }
-
-  .packs-group {
-    margin-top: 8px;
   }
 
   .stack {

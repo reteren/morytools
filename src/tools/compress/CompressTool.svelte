@@ -22,7 +22,7 @@
   import CompareSlider from '../../lib/components/CompareSlider.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackBundle from '../../lib/components/PackBundle.svelte'
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -708,7 +708,7 @@
           <legend>{t('compress.av.title')}</legend>
           {#if ffmpegReady === false}
             <p class="small">{t('compress.av.needsPack')}</p>
-            <PackCard id="ffmpeg" onChange={() => void probeAll()} />
+            <PackBundle id="video" onChange={() => void probeAll()} />
           {:else}
             {#if isAv(current) && current.media}
               <p class="small muted">{mediaLine(current.media)}</p>

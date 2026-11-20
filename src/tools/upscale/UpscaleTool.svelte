@@ -19,7 +19,7 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackGate from '../../lib/components/PackGate.svelte'
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -380,7 +380,9 @@
 
   <!-- preview -->
   <main class="preview well">
-    {#if !current}
+    {#if packReady === false}
+      <PackGate bundles={['upscale']} reason={t('upscale.needsPack')} onChange={() => void loadModels()} />
+    {:else if !current}
       <div class="empty"><EmptyIntake /></div>
     {:else}
       <CompareCanvas
@@ -395,8 +397,7 @@
   <!-- settings -->
   <aside class="panel plate rusted beam-l">
     {#if packReady === false}
-      <p class="small">{t('upscale.needsPack')}</p>
-      <PackCard id="realesrgan" onChange={() => void loadModels()} />
+      <!-- the plate in the middle asks for the pack -->
     {:else if current}
       {#if models.length === 0}
         <p class="error-text small">{t('upscale.noModels')}</p>

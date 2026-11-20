@@ -56,7 +56,9 @@
     <span class="led" class:on={!!info?.installed} aria-hidden="true"></span>
     <strong class="stamp">{name}</strong>
     <span class="muted small">
-      {#if info?.installed}
+      {#if !packs.loaded}
+        {t('pack.checking')}
+      {:else if info?.installed}
         {t('pack.installed', { version: info.installed.version, size: formatBytes(info.installed.size) })}
       {:else if queued}
         {t('pack.queued')}
@@ -72,7 +74,9 @@
     {/if}
   {/if}
 
-  {#if active}
+  {#if !packs.loaded}
+    <!-- nothing to press until we know what is installed -->
+  {:else if active}
     <JobProgress
       fileName={name}
       fraction={active.progress}

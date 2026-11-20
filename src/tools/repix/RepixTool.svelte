@@ -22,7 +22,7 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import JobProgress from '../../lib/components/JobProgress.svelte'
-  import PackCard from '../../lib/components/PackCard.svelte'
+  import PackBundle from '../../lib/components/PackBundle.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -814,9 +814,7 @@
     {#if removeBg}
       {#if needsPacks}
         <p class="small">{t('repix.needsPacks')}</p>
-        {#each PACKS as id (id)}
-          <PackCard {id} onChange={() => void loadPacks()} />
-        {/each}
+        <PackBundle id="cutout" onChange={() => void loadPacks()} />
       {:else}
         <label title={t('repix.thresholdTip')}>
           <span class="label">{t('repix.threshold', { value: threshold.toFixed(2) })}</span>
