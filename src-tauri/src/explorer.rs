@@ -8,6 +8,17 @@ use mory_core::settings::ShellSettings;
 /// Registers the menu for this exe, or removes it when it is switched off.
 /// Each extension lists only tools that can process it today.
 pub fn apply_explorer_menu(shell: &ShellSettings) -> io::Result<()> {
+    let result = write_menu(shell);
+    // PSD and PSB icons change with it: Explorer redraws them now, not at the next sign-in.
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    result
+}
+
+fn write_menu(shell: &ShellSettings) -> io::Result<()> {
     if !shell.context_menu {
         return mory_shell::registry::unregister();
     }

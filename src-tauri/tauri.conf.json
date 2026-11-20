@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "morytools",
-  "version": "3.0.7",
+  "version": "3.0.8",
   "identifier": "com.reteren.morytools",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -45,6 +45,9 @@
     "copyright": "GPL-3.0-or-later",
     "shortDescription": "Local image and media toolkit",
     "longDescription": "Compress, resize, crop, convert, upscale and remove backgrounds locally. Nothing is uploaded.",
+    "resources": {
+      "icons/psd.ico": "icons/psd.ico"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

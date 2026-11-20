@@ -62,6 +62,14 @@ pub const HANDLER_DLL: &str = "morytools_shell.dll";
 /// `ECF_SEPARATORBEFORE`, as static verbs and the DLL read it.
 pub const SEPARATOR_BEFORE: u32 = 0x20;
 
+/// The file type PSD and PSB files get (3.0.8, author: "an icon for psd and
+/// psb in the look of our program; I will replace the icon later").
+pub const PSD_PROGID: &str = "morytools.psd";
+/// Extensions that get it.
+pub const PSD_EXTENSIONS: [&str; 2] = [".psd", ".psb"];
+/// Where the installer puts its icon, next to the exe.
+pub const PSD_ICON: &str = r"icons\psd.ico";
+
 fn clsid_path() -> String {
     format!(r"Software\Classes\CLSID\{MENU_HANDLER_CLSID}")
 }
@@ -75,7 +83,8 @@ mod imp {
     use winreg::RegKey;
 
     use super::{
-        clsid_path, data_path, handler_path, verb_path, DATA_PATH, MENU_HANDLER_CLSID, SEPARATOR_BEFORE,
+        clsid_path, data_path, handler_path, verb_path, DATA_PATH, MENU_HANDLER_CLSID, PSD_EXTENSIONS,
+        PSD_ICON, PSD_PROGID, SEPARATOR_BEFORE,
     };
     use crate::{build_menu, command_line, ConvertTarget, MenuItem, MENU_KINDS};
 
@@ -131,6 +140,7 @@ mod imp {
         unregister()?;
         let win11 = win11_package_registered();
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        register_file_types(&hkcu, exe)?;
         let icon = format!("\"{exe}\",0");
         if let Some(dll) = dll {
             register_class(&hkcu, dll)?;
@@ -176,6 +186,51 @@ mod imp {
         Ok(())
     }
 
+    /// PSD and PSB as a file type of this app: its own icon (`icons\psd.ico`
+    /// beside the exe, the app's icon when it is missing), opened in the
+    /// Editor, listed under "Open with". It becomes the extension's default
+    /// only when nothing else is set for this user; a choice made in Windows
+    /// ("Open with › Always") still wins, as Windows keeps it apart.
+    fn register_file_types(hkcu: &RegKey, exe: &str) -> io::Result<()> {
+        let icon = std::path::Path::new(exe).with_file_name("").join(PSD_ICON);
+        let icon = if icon.is_file() { format!("{},0", icon.display()) } else { format!("\"{exe}\",0") };
+        let (class, _) = hkcu.create_subkey(format!(r"Software\Classes\{PSD_PROGID}"))?;
+        class.set_value("", &"Photoshop document")?;
+        let (default_icon, _) = class.create_subkey("DefaultIcon")?;
+        default_icon.set_value("", &icon)?;
+        let (command, _) = class.create_subkey(r"shell\open\command")?;
+        command.set_value("", &format!("\"{exe}\" --tool editor -- \"%1\""))?;
+        for ext in PSD_EXTENSIONS {
+            let (key, _) = hkcu.create_subkey(format!(r"Software\Classes\{ext}"))?;
+            let current: String = key.get_value("").unwrap_or_default();
+            if current.is_empty() || current == PSD_PROGID {
+                key.set_value("", &PSD_PROGID)?;
+            }
+            let (open_with, _) = key.create_subkey("OpenWithProgids")?;
+            open_with.set_value(PSD_PROGID, &"")?;
+        }
+        Ok(())
+    }
+
+    fn unregister_file_types(hkcu: &RegKey) -> io::Result<()> {
+        for ext in PSD_EXTENSIONS {
+            if let Ok(key) =
+                hkcu.open_subkey_with_flags(format!(r"Software\Classes\{ext}"), winreg::enums::KEY_ALL_ACCESS)
+            {
+                let current: String = key.get_value("").unwrap_or_default();
+                if current == PSD_PROGID {
+                    let _ = key.delete_value("");
+                }
+                if let Ok(open_with) =
+                    key.open_subkey_with_flags("OpenWithProgids", winreg::enums::KEY_ALL_ACCESS)
+                {
+                    let _ = open_with.delete_value(PSD_PROGID);
+                }
+            }
+        }
+        delete(hkcu, &format!(r"Software\Classes\{PSD_PROGID}"))
+    }
+
     /// Is the Windows 11 menu package (`reteren.morytools.ExplorerMenu`,
     /// src-tauri/src/win11_menu.rs) registered for this user? Read from the
     /// package repository in the registry: instant, unlike `Get-AppxPackage`.
@@ -203,6 +258,7 @@ mod imp {
         }
         delete(&hkcu, DATA_PATH)?;
         delete(&hkcu, &clsid_path())?;
+        unregister_file_types(&hkcu)?;
         let _ = delete(&RegKey::predef(HKEY_LOCAL_MACHINE), &clsid_path());
         Ok(())
     }
