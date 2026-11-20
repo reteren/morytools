@@ -140,7 +140,7 @@ export interface Settings {
   updates: { checkOnStart: boolean }
   /** `gradientFolder` null: Documents\morytools\Gradients. */
   /** Snapping while dragging: to edges and to centre lines (D-071). */
-  editor: { gradientFolder: string | null; snapEdges: boolean; snapCenters: boolean }
+  editor: { gradientFolder: string | null; snapEdges: boolean; snapCenters: boolean; psdUntagged: 'srgb' | 'adobeRgb' }
   hotkeys: Record<string, string>
 }
 
@@ -862,12 +862,24 @@ export interface ProjectLayer {
   mask?: string | null
 }
 
+/** `mory_tools::editor::psd_color::ColorSpace`: a document's space when it is not sRGB. */
+export interface ColorSpace {
+  name: string
+  icc: number[]
+  /** Per channel, 256 entries: the value as the sRGB coding of the same light. */
+  tables: number[][]
+  /** Linear document RGB to linear sRGB, row major. */
+  matrix: number[]
+}
+
 export interface ProjectManifest {
   version: number
   width: number
   height: number
   /** Bottom layer first. */
   layers: ProjectLayer[]
+  /** Not sRGB: the view and raster exports go through it. */
+  color?: ColorSpace | null
 }
 
 export interface OpenedProject {

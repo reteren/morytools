@@ -283,11 +283,14 @@ pub struct EditorSettings {
     /// Dragged things also stick to the vertical and horizontal centre lines
     /// of the canvas and of other layers.
     pub snap_centers: bool,
+    /// The colour space of PSD files without a profile: "srgb" or "adobeRgb"
+    /// (Photoshop shows them in its working RGB, often Adobe RGB).
+    pub psd_untagged: String,
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
-        Self { gradient_folder: None, snap_edges: true, snap_centers: true }
+        Self { gradient_folder: None, snap_edges: true, snap_centers: true, psd_untagged: "srgb".into() }
     }
 }
 

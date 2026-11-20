@@ -66,6 +66,7 @@
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
   import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, squareToQuad, transformedBounds, type Handle, type TransformState } from './core/transform'
   import { drawWarped, warpCanvas } from './core/distort'
+  import { toSrgb } from './core/colorspace'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
@@ -1214,6 +1215,7 @@
 
   function setDoc(d: EditorDoc): void {
     doc = d
+    layeredPath = null
     history = new History(HISTORY_LIMIT)
     steps++
     clipFor = null
@@ -1370,6 +1372,7 @@
       const opened = await ipc.editorOpenProject(path)
       const m = opened.manifest
       const d = new EditorDoc(stem(path.split(/[\\/]/).pop() ?? 'project'), m.width, m.height, null)
+      d.color = m.color ?? null
       d.layers = await loadLayers(m, opened.layers)
       d.active = d.layers.length - 1
       setDoc(d)
@@ -1396,6 +1399,7 @@
       const name = stem(path.split(/[\\/]/).pop() ?? 'psd')
       if (!doc) {
         const d = new EditorDoc(name, r.manifest.width, r.manifest.height, path)
+        d.color = r.manifest.color ?? null
         d.layers = layers
         d.active = layers.length - 1
         setDoc(d)
@@ -1429,6 +1433,8 @@
   }
 
   let projectPath: string | null = null
+  /** Where Save with layers last wrote (PSD, PSB or a project); asked again for a new document. */
+  let layeredPath: string | null = null
 
   // ---- saving ------------------------------------------------------------------
 
@@ -1494,7 +1500,7 @@
     if (!doc || busy) return
     busy = t('editor.saving')
     try {
-      const staged = await stageCanvas(await completePicture(), doc.name)
+      const staged = await stageCanvas(toSrgb(await completePicture(), doc.color), doc.name)
       const args = { staged, source: doc.source, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
       let outcome = await ipc.saveResult(args)
       if (outcome.kind === 'exists') {
@@ -1528,7 +1534,7 @@
     if (ext === 'psd' || ext === 'psb') return savePsd(dest)
     busy = t('editor.saving')
     try {
-      const staged = await stageCanvas(await completePicture(), doc.name)
+      const staged = await stageCanvas(toSrgb(await completePicture(), doc.color), doc.name)
       let file = staged
       const format = (ext === 'jpeg' ? 'jpg' : ext === 'tif' ? 'tiff' : ext) as (typeof SAVE_FORMATS)[number]
       if (!SAVE_FORMATS.includes(format)) throw new Error(t('editor.badFormat', { ext }))
@@ -1577,7 +1583,7 @@
       return result
     }
     layers.push(...(await stageTree(d.layers)))
-    return { manifest: { version: 2, width: d.width, height: d.height, layers }, files, masks }
+    return { manifest: { version: 2, width: d.width, height: d.height, layers, color: d.color }, files, masks }
   }
 
   /** A layered PSD or PSB: groups, gradient maps, adjustments, fills and masks as Photoshop's own (Rust maps them). */
@@ -1602,6 +1608,31 @@
       if (jobId === id) jobId = null
       busy = null
     }
+  }
+
+  /**
+   * Save with layers (author, 3.0.8: "exporting as layers goes to PSD or
+   * PSB"): Photoshop's formats first, the editor's own project last for what
+   * PSD cannot hold (filter layers). Once saved, Ctrl+Alt+S writes there again.
+   */
+  async function saveLayers(): Promise<void> {
+    if (!doc || busy) return
+    const known = layeredPath && /\.(psd|psb|mtproj)$/i.test(layeredPath) ? layeredPath : null
+    const fromPsd = doc.source && /\.ps[db]$/i.test(doc.source) ? doc.source : null
+    const path =
+      known ??
+      (await saveDialog({
+        defaultPath: fromPsd ?? `${doc.name}.psd`,
+        filters: [
+          { name: 'PSD', extensions: ['psd'] },
+          { name: 'PSB', extensions: ['psb'] },
+          { name: t('editor.project'), extensions: [PROJECT_EXT] },
+        ],
+      }))
+    if (!path) return
+    layeredPath = path
+    if (path.toLowerCase().endsWith('.' + PROJECT_EXT)) return saveProject(path)
+    return savePsd(path)
   }
 
   async function saveProject(dest?: string): Promise<void> {
@@ -1739,7 +1770,7 @@
     // Mid free transform Ctrl+C takes the piece where it is now, not where it
     // was before Ctrl+T, and the transform stays open (author, 2026-11-11).
     const piece = !merged && xform && xform.layer === l ? transformedPiece(xform) : null
-    const src = merged ? { canvas: await completePicture(), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
+    const src = merged ? { canvas: toSrgb(await completePicture(), doc.color), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
     if (!src) return
     const cut = piece ?? cutOut(src)
     if (!cut) return
@@ -4573,7 +4604,7 @@
       if (k === 'z' && e.shiftKey) redo()
       else if (k === 'z') undo()
       else if (k === 'y') redo()
-      else if (k === 's' && e.altKey) void saveProject()
+      else if (k === 's' && e.altKey) void saveLayers()
       else if (k === 's' && e.shiftKey) void saveAs()
       else if (k === 's') void save()
       else if (k === 'o') void openFile()
@@ -4715,7 +4746,7 @@
         { label: t('editor.menu.open'), key: 'Ctrl+O', run: () => void openFile() },
         { label: t('editor.menu.save'), key: 'Ctrl+S', run: () => void save(), disabled: !doc },
         { label: t('editor.menu.saveAs'), key: 'Ctrl+Shift+S', run: () => void saveAs(), disabled: !doc },
-        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void saveProject(), disabled: !doc },
+        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void saveLayers(), disabled: !doc },
       ],
     },
     {

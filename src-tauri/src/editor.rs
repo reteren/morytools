@@ -266,8 +266,9 @@ pub async fn editor_open_psd(
     path: String,
 ) -> Result<OpenedPsd, MoryError> {
     let output = state.staging.new_file("editor-psd", "");
+    let untagged = editor::psd_color::Untagged::parse(&state.settings().editor.psd_untagged);
     run_job(&app, &state, &job_id, move |ctx| {
-        let (manifest, layers, notes) = editor::psd::open_psd(Path::new(&path), &output, ctx)?;
+        let (manifest, layers, notes) = editor::psd::open_psd_in(Path::new(&path), &output, untagged, ctx)?;
         Ok(OpenedPsd {
             manifest,
             layers: layers.into_iter().map(|p| p.to_string_lossy().into_owned()).collect(),

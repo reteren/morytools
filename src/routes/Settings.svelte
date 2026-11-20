@@ -258,6 +258,14 @@
           {t('settings.editor.snapCenters')}
         </label>
         <p class="muted small">{t('settings.editor.snapNote')}</p>
+        <label class="stack">
+          <span class="label">{t('settings.editor.psdUntagged')}</span>
+          <select class="field" bind:value={s.editor.psdUntagged} onchange={saveSettingsSoon}>
+            <option value="srgb">sRGB</option>
+            <option value="adobeRgb">Adobe RGB (1998)</option>
+          </select>
+        </label>
+        <p class="muted small">{t('settings.editor.psdUntaggedNote')}</p>
       </fieldset>
 
       <fieldset>

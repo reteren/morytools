@@ -784,6 +784,233 @@ pub(crate) fn bake(
     Ok((result, origin, baked))
 }
 
+/// One effect as a layer of its own, beside the layer it belongs to.
+pub(crate) struct Part {
+    pub name: &'static str,
+    pub blend: &'static str,
+    pub opacity: f32,
+    pub image: RgbaImage,
+    pub at: (i32, i32),
+}
+
+/// Whether the effects have to stay apart from the layer to look right: the
+/// layer blends in a mode, or an effect has a mode of its own. Baked into a
+/// layer in Soft light, a Screen glow would turn Soft light too (3.0.8,
+/// author: "ours is paler than Photoshop's").
+pub(crate) fn needs_parts(root: &Descriptor, layer_blend: &str) -> bool {
+    let effects = effects_of(root);
+    !effects.is_empty()
+        && (layer_blend != "normal" || effects.iter().any(|f| blend_of(f.d.enumerated("Md  ")) != "normal"))
+}
+
+fn label(kind: &str) -> &'static str {
+    match kind {
+        "DrSh" => "Drop Shadow",
+        "OrGl" => "Outer Glow",
+        "IrGl" => "Inner Glow",
+        "IrSh" => "Inner Shadow",
+        "SoFi" => "Color Overlay",
+        "GrFl" => "Gradient Overlay",
+        _ => "Stroke",
+    }
+}
+
+/// The layer's effects as separate layers, each with its own blend mode and
+/// opacity: those that go under the layer (shadow, outer glow) and those over
+/// it (overlays, inner glow and shadow, stroke), bottom first.
+pub(crate) fn parts(
+    image: &RgbaImage,
+    at: (i32, i32),
+    root: &Descriptor,
+    doc: (u32, u32),
+    global_angle: f32,
+    ctx: &JobContext,
+) -> MoryResult<(Vec<Part>, Vec<Part>, Baked)> {
+    let mut baked = Baked::default();
+    let scale = (root.number("Scl ").unwrap_or(100.0) / 100.0) as f32;
+    let effects = effects_of(root);
+    let mut margin = 0.0f32;
+    for fx in &effects {
+        match fx.kind {
+            "DrSh" | "OrGl" => {
+                margin = margin.max(px(fx.d, "Dstn", scale) + px(fx.d, "blur", scale) * 1.2 + 2.0)
+            }
+            "FrFX" => margin = margin.max(px(fx.d, "Sz  ", scale) + 2.0),
+            _ => {}
+        }
+    }
+    let m = margin.ceil().min(doc.0.max(doc.1) as f32) as i32;
+    let (w, h) = ((image.width() as i32 + 2 * m) as usize, (image.height() as i32 + 2 * m) as usize);
+    if (w as u64) * (h as u64) > super::MAX_PIXELS {
+        return Err(invalid("layer effects reach too far"));
+    }
+    let origin = (at.0 - m, at.1 - m);
+    let mut alpha = vec![0.0f32; w * h];
+    for (x, y, p) in image.enumerate_pixels() {
+        alpha[(y as usize + m as usize) * w + x as usize + m as usize] = f32::from(p[3]) / 255.0;
+    }
+    let (lw, lh) = (image.width() as f32, image.height() as f32);
+    // A part: straight colour per pixel and its alpha, cropped to what it covers.
+    let part = |kind: &str, d: &Descriptor, pixel: &dyn Fn(usize) -> ([f32; 3], f32)| -> Option<Part> {
+        let mut out = RgbaImage::new(w as u32, h as u32);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for (i, p) in out.pixels_mut().enumerate() {
+            let (c, a) = pixel(i);
+            if a <= 0.002 {
+                continue;
+            }
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            *p = Rgba([
+                (c[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (c[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (c[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a * 255.0).round().clamp(0.0, 255.0) as u8,
+            ]);
+        }
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let image = image::imageops::crop_imm(&out, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
+            .to_image();
+        Some(Part {
+            name: label(kind),
+            blend: blend_of(d.enumerated("Md  ")),
+            opacity: opacity(d),
+            image,
+            at: (origin.0 + x0 as i32, origin.1 + y0 as i32),
+        })
+    };
+    let (mut below, mut above) = (Vec::new(), Vec::new());
+    for kind in ["DrSh", "OrGl"] {
+        for fx in effects.iter().filter(|f| f.kind == kind) {
+            ctx.check()?;
+            let d = fx.d;
+            let size = px(d, "blur", scale);
+            let spread = (d.number("Ckmt").unwrap_or(0.0) / 100.0) as f32;
+            let mut shade = soft(&alpha, w, h, size, spread);
+            if kind == "DrSh" {
+                let (dx, dy) = offset(d, scale, global_angle);
+                shade = shifted(&shade, w, h, dx, dy, 0.0);
+            }
+            // Outside the shape only, as Photoshop knocks the layer out of its own shadow.
+            let c = color(d);
+            if let Some(p) = part(kind, d, &|i| (c, shade[i] * (1.0 - alpha[i]))) {
+                below.push(p);
+            }
+            baked.applied += 1;
+        }
+    }
+    for kind in ["GrFl", "SoFi", "IrGl", "IrSh", "FrFX"] {
+        for fx in effects.iter().filter(|f| f.kind == kind) {
+            ctx.check()?;
+            let d = fx.d;
+            let made = match kind {
+                "SoFi" => {
+                    let c = color(d);
+                    part(kind, d, &|i| (c, alpha[i]))
+                }
+                "GrFl" => {
+                    let Some(g) = d.object("Grad").and_then(gradient_of) else {
+                        baked.unsupported += 1;
+                        continue;
+                    };
+                    let lut = Lut::new(&g.gradient);
+                    let style = Style::from_ps(d.enumerated("Type"));
+                    let angle = -(d.number("Angl").unwrap_or(90.0) as f32);
+                    let gscale = d.number("Scl ").unwrap_or(100.0) as f32;
+                    let reverse = d.flag("Rvrs").unwrap_or(false);
+                    let (bw, bh, bx, by) = if d.flag("Algn").unwrap_or(true) {
+                        (lw, lh, m as f32, m as f32)
+                    } else {
+                        (doc.0 as f32, doc.1 as f32, -origin.0 as f32, -origin.1 as f32)
+                    };
+                    let off = d.object("Ofst");
+                    let ox = off.and_then(|o| o.number("Hrzn")).unwrap_or(0.0) as f32 / 100.0 * bw;
+                    let oy = off.and_then(|o| o.number("Vrtc")).unwrap_or(0.0) as f32 / 100.0 * bh;
+                    let (cx, cy) = (bx + (bw - 1.0) / 2.0 + ox, by + (bh - 1.0) / 2.0 + oy);
+                    part(kind, d, &|i| {
+                        if alpha[i] <= 0.0 {
+                            return ([0.0; 3], 0.0);
+                        }
+                        let t = gradient_t(
+                            style,
+                            angle,
+                            gscale,
+                            reverse,
+                            bw,
+                            bh,
+                            (i % w) as f32 - cx,
+                            (i / w) as f32 - cy,
+                        );
+                        let c = lut.at(t);
+                        ([c[0], c[1], c[2]], alpha[i] * c[3])
+                    })
+                }
+                "IrSh" | "IrGl" => {
+                    let size = px(d, "blur", scale);
+                    let choke = (d.number("Ckmt").unwrap_or(0.0) / 100.0) as f32;
+                    let outside: Vec<f32> = alpha.iter().map(|a| 1.0 - a).collect();
+                    let amount = if kind == "IrSh" {
+                        let (dx, dy) = offset(d, scale, global_angle);
+                        soft(&shifted(&outside, w, h, dx, dy, 1.0), w, h, size, choke)
+                    } else {
+                        let edge = soft(&outside, w, h, size, choke);
+                        if d.enumerated("glwS") == Some("SrcC") {
+                            edge.iter().map(|v| 1.0 - v).collect()
+                        } else {
+                            edge
+                        }
+                    };
+                    let c = color(d);
+                    part(kind, d, &|i| (c, (amount[i] * alpha[i]).clamp(0.0, 1.0)))
+                }
+                _ => {
+                    let size = px(d, "Sz  ", scale);
+                    let inside: Vec<bool> = alpha.iter().map(|&a| a >= 0.5).collect();
+                    let outside: Vec<bool> = inside.iter().map(|i| !i).collect();
+                    let (d_out, d_in) = (distance(&inside, w, h), distance(&outside, w, h));
+                    let c = match d.enumerated("PntT") {
+                        Some("GrFl") => d
+                            .object("Grad")
+                            .and_then(gradient_of)
+                            .and_then(|g| {
+                                g.gradient.color_stops.first().map(|s| s.color.map(|v| f32::from(v) / 255.0))
+                            })
+                            .unwrap_or([0.0; 3]),
+                        _ => color(d),
+                    };
+                    let style = d.enumerated("Styl").map(str::to_string);
+                    part(kind, d, &|i| {
+                        let a = alpha[i];
+                        let s = match style.as_deref() {
+                            Some("InsF") => (size + 1.0 - d_in[i]).clamp(0.0, 1.0) * a,
+                            Some("CtrF") => {
+                                if a >= 0.5 {
+                                    (size / 2.0 + 1.0 - d_in[i]).clamp(0.0, 1.0)
+                                } else {
+                                    (size / 2.0 + 1.0 - d_out[i]).clamp(0.0, 1.0)
+                                }
+                            }
+                            _ => (size + 1.0 - d_out[i]).clamp(0.0, 1.0) * (1.0 - a),
+                        };
+                        (c, s)
+                    })
+                }
+            };
+            if let Some(p) = made {
+                above.push(p);
+            }
+            baked.applied += 1;
+        }
+    }
+    baked.unsupported += effects
+        .iter()
+        .filter(|f| matches!(f.kind, "ebbl" | "ChFX" | "patternFill" | "BvlE" | "Satin"))
+        .count() as u32;
+    Ok((below, above, baked))
+}
+
 /// Where a shadow falls: away from the light, `Dstn` pixels.
 fn offset(d: &Descriptor, scale: f32, global_angle: f32) -> (i32, i32) {
     let angle =

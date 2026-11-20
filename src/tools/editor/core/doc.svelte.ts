@@ -6,6 +6,7 @@
 // (x, y, canvas size), so moving a layer off the canvas keeps its pixels, as
 // in Photoshop. Index 0 of `layers` is the bottom layer.
 
+import type { ColorSpace } from '../../../lib/types'
 import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
 import type { GradientValue } from './gradient'
@@ -247,6 +248,8 @@ export class EditorDoc {
   name: string
   /** The file the document was opened from (Save names the result after it). */
   source: string | null
+  /** Its colour space when not sRGB (a PSD in Adobe RGB …): shown and exported through it. */
+  color: ColorSpace | null = null
 
   constructor(name: string, width: number, height: number, source: string | null = null) {
     this.name = name

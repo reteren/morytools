@@ -22,7 +22,7 @@ use super::{
     grd::Gradient,
     invalid, load_png,
     project::{ProjectLayer, ProjectManifest},
-    psd_fx, MAX_PIXELS,
+    psd_color, psd_fx, MAX_PIXELS,
 };
 use crate::imageio::img_err;
 
@@ -964,8 +964,8 @@ fn composite_pixels(
     Ok(out)
 }
 
-/// Photoshop's global light angle (image resource 1037), for effects that use it.
-fn global_angle(resources: &[u8]) -> Option<f32> {
+/// One image resource by id.
+fn resource(resources: &[u8], want: u16) -> Option<&[u8]> {
     let mut r = Reader::new(resources);
     while r.rest().len() >= 12 {
         if r.take(4).ok()? != b"8BIM" {
@@ -979,11 +979,17 @@ fn global_angle(resources: &[u8]) -> Option<f32> {
         if size % 2 == 1 {
             r.take(1).ok()?;
         }
-        if id == 1037 && data.len() >= 4 {
-            return Some(i32::from_be_bytes(data[..4].try_into().ok()?) as f32);
+        if id == want {
+            return Some(data);
         }
     }
     None
+}
+
+/// Photoshop's global light angle (image resource 1037), for effects that use it.
+fn global_angle(resources: &[u8]) -> Option<f32> {
+    let data = resource(resources, 1037)?;
+    Some(i32::from_be_bytes(data.get(..4)?.try_into().ok()?) as f32)
 }
 
 /// The layer records of a layer info structure (count, records, channel data).
@@ -1109,8 +1115,14 @@ impl Build<'_> {
         Ok((baked, origin.0, origin.1, 1.0))
     }
 
-    /// One record as a node, or None for what the editor cannot show.
-    fn node(&mut self, rec: Record<'_>, ctx: &JobContext) -> MoryResult<Option<Node>> {
+    /// One record as a node with its effects: baked into it, or (when they
+    /// must blend on their own) as layers under and over it, bottom first.
+    #[allow(clippy::type_complexity)]
+    fn layer(
+        &mut self,
+        rec: Record<'_>,
+        ctx: &JobContext,
+    ) -> MoryResult<Option<(Node, Vec<Node>, Vec<Node>)>> {
         if rec.unknown_blend {
             self.notes.skipped += 1;
         }
@@ -1140,21 +1152,21 @@ impl Build<'_> {
                     "params": { "angle": 0, "scale": 100, "reverse": reversed },
                 });
                 layer.opacity *= rec.fill;
-                return Ok(Some(Node {
-                    layer,
-                    content: Content::Empty,
-                    mask: document_mask(&rec, self.h, ctx)?,
-                }));
+                return Ok(Some((
+                    Node { layer, content: Content::Empty, mask: document_mask(&rec, self.h, ctx)? },
+                    Vec::new(),
+                    Vec::new(),
+                )));
             }
             Special::Modifier(kind, params) => {
                 layer.kind = "modifier".into();
                 layer.params = serde_json::json!({ "filterKind": kind, "filterParams": params });
                 layer.opacity *= rec.fill;
-                return Ok(Some(Node {
-                    layer,
-                    content: Content::Empty,
-                    mask: document_mask(&rec, self.h, ctx)?,
-                }));
+                return Ok(Some((
+                    Node { layer, content: Content::Empty, mask: document_mask(&rec, self.h, ctx)? },
+                    Vec::new(),
+                    Vec::new(),
+                )));
             }
             Special::GradientFill { gradient, style, angle, scale, reverse, offset }
                 if rec.effects.is_none() =>
@@ -1175,11 +1187,11 @@ impl Build<'_> {
                 });
                 layer.opacity *= rec.fill;
                 (layer.x, layer.y) = (0, 0);
-                return Ok(Some(Node {
-                    layer,
-                    content: Content::Empty,
-                    mask: document_mask(&rec, self.h, ctx)?,
-                }));
+                return Ok(Some((
+                    Node { layer, content: Content::Empty, mask: document_mask(&rec, self.h, ctx)? },
+                    Vec::new(),
+                    Vec::new(),
+                )));
             }
             Special::Solid(c) if rec.effects.is_none() => {
                 layer.kind = "fill".into();
@@ -1188,11 +1200,11 @@ impl Build<'_> {
                 (layer.x, layer.y) = (0, 0);
                 let image = full(*c);
                 self.count(&image)?;
-                return Ok(Some(Node {
-                    layer,
-                    content: Content::Pixels(image),
-                    mask: document_mask(&rec, self.h, ctx)?,
-                }));
+                return Ok(Some((
+                    Node { layer, content: Content::Pixels(image), mask: document_mask(&rec, self.h, ctx)? },
+                    Vec::new(),
+                    Vec::new(),
+                )));
             }
             _ => {}
         }
@@ -1221,12 +1233,38 @@ impl Build<'_> {
             self.notes.skipped += 1;
             return Ok(None);
         };
+        let split = rec.effects.as_ref().is_some_and(|fx| psd_fx::needs_parts(fx, &rec.layer.blend));
+        if split {
+            let fx = rec.effects.as_ref().expect("effects");
+            let (below, above, done) = psd_fx::parts(&image, (x, y), fx, doc, self.angle, ctx)?;
+            self.notes.effects_baked += done.applied;
+            if done.unsupported > 0 {
+                self.unsupported("Bevel / Satin / Pattern Overlay");
+            }
+            let mut make = |p: psd_fx::Part| -> MoryResult<Node> {
+                self.count(&p.image)?;
+                let mut l = rec.layer.clone();
+                l.name = format!("{} · {}", rec.layer.name.trim(), p.name);
+                l.blend = p.blend.into();
+                l.opacity = rec.layer.opacity * p.opacity;
+                l.kind = "raster".into();
+                (l.x, l.y) = p.at;
+                Ok(Node { layer: l, content: Content::Pixels(p.image), mask: None })
+            };
+            let below = below.into_iter().map(&mut make).collect::<MoryResult<Vec<_>>>()?;
+            let above = above.into_iter().map(&mut make).collect::<MoryResult<Vec<_>>>()?;
+            self.count(&image)?;
+            layer.kind = "raster".into();
+            layer.opacity *= rec.fill;
+            (layer.x, layer.y) = (x, y);
+            return Ok(Some((Node { layer, content: Content::Pixels(image), mask: None }, below, above)));
+        }
         let (image, x, y, fill) = self.bake(&rec, image, (x, y), ctx)?;
         self.count(&image)?;
         layer.kind = "raster".into();
         layer.opacity *= fill;
         (layer.x, layer.y) = (x, y);
-        Ok(Some(Node { layer, content: Content::Pixels(image), mask: None }))
+        Ok(Some((Node { layer, content: Content::Pixels(image), mask: None }, Vec::new(), Vec::new())))
     }
 }
 
@@ -1328,7 +1366,7 @@ fn build(records: Vec<Record<'_>>, b: &mut Build<'_>, ctx: &JobContext) -> MoryR
                 b.unsupported("Adjustment clipped to a layer");
                 continue;
             }
-            let Some(mut node) = b.node(rec, ctx)? else { continue };
+            let Some((mut node, below, above)) = b.layer(rec, ctx)? else { continue };
             let level = stack.last_mut().expect("level");
             if let (Content::Pixels(image), Content::Pixels(base_image)) =
                 (&mut node.content, &level.nodes[bi].content)
@@ -1337,17 +1375,22 @@ fn build(records: Vec<Record<'_>>, b: &mut Build<'_>, ctx: &JobContext) -> MoryR
             }
             // A hidden base hides what is clipped to it.
             node.layer.visible &= base_visible;
+            level.nodes.extend(below);
             level.nodes.push(node);
+            level.nodes.extend(above);
             continue;
         }
-        let Some(node) = b.node(rec, ctx)? else {
+        let Some((node, below, above)) = b.layer(rec, ctx)? else {
             stack.last_mut().expect("level").base = None;
             continue;
         };
         let level = stack.last_mut().expect("level");
         let is_pixels = matches!(node.content, Content::Pixels(_));
+        level.nodes.extend(below);
         level.nodes.push(node);
-        level.base = is_pixels.then(|| level.nodes.len() - 1);
+        let base = level.nodes.len() - 1;
+        level.nodes.extend(above);
+        level.base = is_pixels.then_some(base);
     }
     // Unclosed groups (a broken file): their layers join the root.
     while stack.len() > 1 {
@@ -1366,6 +1409,8 @@ struct Parsed<'a> {
     merged_alpha: bool,
     /// The merged picture's channel data.
     image: &'a [u8],
+    /// The embedded ICC profile (image resource 1039).
+    icc: Option<&'a [u8]>,
 }
 
 fn read_file(path: &Path) -> MoryResult<Vec<u8>> {
@@ -1388,6 +1433,7 @@ fn parse<'a>(bytes: &'a [u8], ctx: &JobContext) -> MoryResult<Parsed<'a>> {
     let palette = r.section()?;
     let resources = r.section()?;
     let angle = global_angle(resources.data).unwrap_or(120.0);
+    let icc = resource(resources.data, 1039);
     let mut layer_mask = r.long_section()?;
     let mut records = Vec::new();
     let mut merged_alpha = false;
@@ -1418,14 +1464,19 @@ fn parse<'a>(bytes: &'a [u8], ctx: &JobContext) -> MoryResult<Parsed<'a>> {
             }
         }
     }
-    Ok(Parsed { h, palette: palette.data, angle, records, merged_alpha, image: r.rest() })
+    Ok(Parsed { h, palette: palette.data, angle, records, merged_alpha, image: r.rest(), icc })
 }
 
 /// The picture Photoshop stored as the whole document (its own composite).
 pub fn merged_image(path: &Path, ctx: &JobContext) -> MoryResult<RgbaImage> {
     let bytes = read_file(path)?;
     let p = parse(&bytes, ctx)?;
-    composite_pixels(p.h, p.palette, p.image, p.merged_alpha, ctx)
+    let mut image = composite_pixels(p.h, p.palette, p.image, p.merged_alpha, ctx)?;
+    // In sRGB, as other programs expect a picture to be.
+    if let Some(space) = psd_color::color_space(p.icc, psd_color::Untagged::Srgb).filter(|_| p.h.mode == 3) {
+        psd_color::image_to_srgb(&mut image, &space);
+    }
+    Ok(image)
 }
 
 pub fn open_psd(
@@ -1433,11 +1484,25 @@ pub fn open_psd(
     out_dir: &Path,
     ctx: &JobContext,
 ) -> MoryResult<(ProjectManifest, Vec<PathBuf>, PsdNotes)> {
+    open_psd_in(path, out_dir, psd_color::Untagged::Srgb, ctx)
+}
+
+/// `open_psd`, with the space untagged documents are taken to be in
+/// (Photoshop shows them in its working RGB).
+pub fn open_psd_in(
+    path: &Path,
+    out_dir: &Path,
+    untagged: psd_color::Untagged,
+    ctx: &JobContext,
+) -> MoryResult<(ProjectManifest, Vec<PathBuf>, PsdNotes)> {
     ctx.check()?;
     let bytes = read_file(path)?;
-    let Parsed { h, palette, angle, records, merged_alpha, image } = parse(&bytes, ctx)?;
+    let Parsed { h, palette, angle, records, merged_alpha, image, icc } = parse(&bytes, ctx)?;
+    // Only RGB numbers are in a profile's space; Gray, CMYK and Lab are turned into sRGB on reading.
+    let space = if h.mode == 3 { psd_color::color_space(icc, untagged) } else { None };
     let mut notes = PsdNotes::default();
-    let mut manifest = ProjectManifest { version: 2, width: h.width, height: h.height, layers: Vec::new() };
+    let mut manifest =
+        ProjectManifest { version: 2, width: h.width, height: h.height, layers: Vec::new(), color: None };
     let mut paths = Vec::new();
     fs::create_dir_all(out_dir)?;
     let result = (|| {
@@ -1483,6 +1548,7 @@ pub fn open_psd(
         }
         return Err(error);
     }
+    manifest.color = space;
     ctx.progress(1.0);
     Ok((manifest, paths, notes))
 }
@@ -2265,6 +2331,17 @@ pub fn save_psd_with_merged(
         if resources.len() % 2 != 0 {
             resources.push(0);
         }
+        // The document's own profile (sRGB when it has none): Photoshop shows the
+        // file as the editor did, whatever its working space is.
+        let icc = manifest.color.as_ref().map_or_else(psd_color::srgb_profile, |c| c.icc.clone());
+        resources.extend_from_slice(b"8BIM");
+        put16(&mut resources, 1039)?;
+        resources.extend_from_slice(&[0, 0]);
+        put32(&mut resources, icc.len() as u32)?;
+        resources.extend_from_slice(&icc);
+        if resources.len() % 2 != 0 {
+            resources.push(0);
+        }
         put32(&mut out, resources.len() as u32)?;
         out.write_all(&resources)?;
         let mask_at = out.stream_position()?;
@@ -2384,6 +2461,7 @@ mod tests {
         bottom.save(&pb).unwrap();
         top.save(&pt).unwrap();
         let manifest = ProjectManifest {
+            color: None,
             version: 1,
             width: 8,
             height: 6,
@@ -2440,6 +2518,7 @@ mod tests {
             files.push(f);
         }
         let manifest = ProjectManifest {
+            color: None,
             version: 1,
             width: 2,
             height: 2,
@@ -2629,8 +2708,13 @@ mod tests {
         let mut solid = layer("Solid", "normal", 1.0, 0, 0, true);
         solid.kind = "fill".into();
         solid.params = serde_json::json!({ "fillColor": "#0000ff" });
-        let manifest =
-            ProjectManifest { version: 2, width: w, height: h, layers: vec![solid, group, inv, blur] };
+        let manifest = ProjectManifest {
+            version: 2,
+            width: w,
+            height: h,
+            layers: vec![solid, group, inv, blur],
+            color: None,
+        };
         // Tree order: Solid, Group, Pixels, Map, Invert, Blur.
         let files = vec![fill, group_png, raster, empty.clone(), empty.clone(), empty];
         let masks = vec![Some(mask), None, None, None, None, None];
@@ -2671,7 +2755,8 @@ mod tests {
         let out = std::env::var("MORY_PSD_OUT")
             .map(PathBuf::from)
             .unwrap_or_else(|_| tempfile::tempdir().unwrap().keep());
-        let (m, files, notes) = open_psd(Path::new(&path), &out, &ctx()).unwrap();
+        let space = psd_color::Untagged::parse(&std::env::var("MORY_PSD_SPACE").unwrap_or_default());
+        let (m, files, notes) = open_psd_in(Path::new(&path), &out, space, &ctx()).unwrap();
         fn show(layers: &[ProjectLayer], depth: usize) {
             for l in layers.iter().rev() {
                 let params = l.params.to_string();
@@ -2694,6 +2779,22 @@ mod tests {
         show(&m.layers, 0);
         println!("{notes:?}, {} files in {}", files.len(), out.display());
         merged_image(Path::new(&path), &ctx()).unwrap().save(out.join("photoshop.png")).unwrap();
+        // Our own flattening of the top-level pixel layers, to set beside Photoshop's.
+        let mut ours = RgbaImage::new(m.width, m.height);
+        let mut i = 0;
+        for l in &m.layers {
+            let image = load_png(&files[i]).unwrap();
+            i += 1 + usize::from(l.mask.is_some());
+            if matches!(l.kind.as_str(), "raster" | "fill") {
+                let mut image = image;
+                if l.mask.is_some() {
+                    let mask: Vec<u8> = load_png(&files[i - 1]).unwrap().pixels().map(|p| p[3]).collect();
+                    mask_alpha(&mut image, (l.x, l.y), &mask, (m.width, m.height));
+                }
+                composite(&mut ours, &image, l, &ctx()).unwrap();
+            }
+        }
+        ours.save(out.join("ours.png")).unwrap();
         // Back out again, as PSD and PSB: files and masks in tree order.
         fn split(
             layers: &[ProjectLayer],

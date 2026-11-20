@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod grd;
 pub mod project;
 pub mod psd;
+pub mod psd_color;
 mod psd_fx;
 
 use std::io::{BufReader, Cursor};

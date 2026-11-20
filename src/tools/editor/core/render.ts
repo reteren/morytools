@@ -3,6 +3,7 @@
 // never the checkerboard), then the overlays the tools add.
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
+import { viewFilter } from './colorspace'
 import { composite, CompositeCache, release, type EffectRunner } from './composite'
 
 export interface View {
@@ -90,7 +91,10 @@ export class Renderer {
     }
     g.imageSmoothingEnabled = view.zoom < 2
     g.imageSmoothingQuality = 'high'
+    // A document in its own space (Adobe RGB …) is shown in sRGB, as Photoshop shows it.
+    if (doc.color) g.filter = viewFilter(doc.color)
     g.drawImage(comp, x, y, dw, dh)
+    g.filter = 'none'
     // A provisional picture (a stroke in progress) is made for this frame only.
     if (this.cache.store.holds(comp)) this.shown = comp
     else {

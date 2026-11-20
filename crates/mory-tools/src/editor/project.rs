@@ -25,6 +25,10 @@ pub struct ProjectManifest {
     pub width: u32,
     pub height: u32,
     pub layers: Vec<ProjectLayer>,
+    /// The document's colour space when it is not sRGB (a PSD with a
+    /// profile, or untagged in Adobe RGB): the view shows it through this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<super::psd_color::ColorSpace>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -339,6 +343,7 @@ mod tests {
 
     fn manifest() -> ProjectManifest {
         ProjectManifest {
+            color: None,
             version: 1,
             width: 3,
             height: 2,
@@ -410,6 +415,7 @@ mod tests {
             })
             .collect();
         let manifest = ProjectManifest {
+            color: None,
             version: 2,
             width: 2,
             height: 2,
