@@ -1,128 +1,100 @@
 <!--
-  One pack (docs/ARCHITECTURE.md, "Пакеты"): status, Download (when the
-  network is allowed), Install from file…, Remove, with progress and cancel.
+  One pack (docs/ARCHITECTURE.md, "Пакеты"): status, Download (asks to
+  allow the network when it is off), Install from file…, Remove, with progress
+  and cancel. The work runs in stores/packs.svelte.ts, so it outlives the card.
   Used in Settings → Packs and by tools that need the pack (Upscale).
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
   import { open } from '@tauri-apps/plugin-dialog'
 
-  import { errorText, t } from '../i18n/index.svelte'
-  import * as ipc from '../ipc'
+  import { t } from '../i18n/index.svelte'
   import { formatBytes } from '../format'
-  import { app, toast } from '../stores/app.svelte'
-  import type { PackInfo } from '../types'
+  import {
+    cancelPack,
+    downloadPacks,
+    installPackFromFile,
+    packInfo,
+    packs,
+    refreshPacks,
+    removePack,
+  } from '../stores/packs.svelte'
   import JobProgress from './JobProgress.svelte'
 
-  let { id, onChange }: { id: string; onChange?: (installed: boolean) => void } = $props()
+  let {
+    id,
+    compact = false,
+    onChange,
+  }: { id: string; compact?: boolean; onChange?: (installed: boolean) => void } = $props()
 
-  let info = $state<PackInfo | null>(null)
-  let jobId = $state<string | null>(null)
-  let progress = $state(0)
-  let cancelling = $state(false)
-
+  const info = $derived(packInfo(id) ?? null)
+  const active = $derived(packs.active?.id === id ? packs.active : null)
+  const queued = $derived(packs.queue.includes(id))
   const name = $derived(t(`pack.${id}.name`))
-  const network = $derived(app.settings?.privacy.allowNetwork ?? false)
-
-  async function refresh(): Promise<void> {
-    try {
-      info = (await ipc.listPacks()).find((p) => p.id === id) ?? null
-    } catch (e) {
-      toast(errorText(ipc.asMoryError(e)))
-    }
-  }
 
   onMount(() => {
-    void refresh()
-    const un = ipc.onJobProgress((p) => {
-      if (p.jobId === jobId) progress = p.fraction
-    })
-    return () => {
-      if (jobId) void ipc.cancelJob(jobId)
-      un.then((f) => f())
-    }
+    if (packs.infos.length === 0) void refreshPacks()
   })
 
-  async function run(task: (job: string) => Promise<unknown>): Promise<void> {
-    if (jobId) return
-    const job = ipc.newJobId(`pack-${id}`)
-    jobId = job
-    progress = 0
-    cancelling = false
-    try {
-      await task(job)
-      toast(t('pack.done', { name }))
-    } catch (e) {
-      const err = ipc.asMoryError(e)
-      if (err.code !== 'cancelled') toast(errorText(err))
-    } finally {
-      jobId = null
-      await refresh()
-      onChange?.(!!info?.installed)
-    }
-  }
-
-  function download(): void {
-    void run((job) => ipc.installPack(job, id))
-  }
+  // Tell the tool when this pack comes or goes.
+  let seen: boolean | null = null
+  $effect(() => {
+    void packs.changed
+    const installed = !!info?.installed
+    if (seen !== null && seen !== installed) onChange?.(installed)
+    seen = installed
+  })
 
   async function fromFile(): Promise<void> {
-    const path = await open({ filters: [{ name: t('pack.fileFilter'), extensions: ['zip', 'whl', 'onnx'] }] })
-    if (typeof path === 'string') void run((job) => ipc.installPackFile(job, path))
-  }
-
-  async function remove(): Promise<void> {
-    try {
-      await ipc.removePack(id)
-      toast(t('pack.removed', { name }))
-    } catch (e) {
-      toast(errorText(ipc.asMoryError(e)))
-    }
-    await refresh()
-    onChange?.(false)
-  }
-
-  function cancel(): void {
-    if (!jobId) return
-    cancelling = true
-    void ipc.cancelJob(jobId)
+    const path = await open({ filters: [{ name: t('pack.fileFilter'), extensions: ['zip', 'whl', 'onnx', 'msi', 'conda', 'traineddata'] }] })
+    if (typeof path === 'string') void installPackFromFile(id, path)
   }
 </script>
 
-<div class="pack plate">
+<div class="pack plate" class:compact>
   <div class="head">
     <span class="led" class:on={!!info?.installed} aria-hidden="true"></span>
     <strong class="stamp">{name}</strong>
     <span class="muted small">
       {#if info?.installed}
         {t('pack.installed', { version: info.installed.version, size: formatBytes(info.installed.size) })}
+      {:else if queued}
+        {t('pack.queued')}
       {:else}
         {t('pack.notInstalled')}
       {/if}
     </span>
   </div>
-  <p class="muted small">{t(`pack.${id}.desc`)}</p>
-  {#if info?.installed && info.installed.licenses.length > 0}
-    <p class="muted small">{t('pack.licenses', { files: info.installed.licenses.join(', ') })}</p>
+  {#if !compact}
+    <p class="muted small">{t(`pack.${id}.desc`)}</p>
+    {#if info?.installed && info.installed.licenses.length > 0}
+      <p class="muted small">{t('pack.licenses', { files: info.installed.licenses.join(', ') })}</p>
+    {/if}
   {/if}
 
-  {#if jobId}
-    <JobProgress fileName={name} fraction={progress} {cancelling} onCancel={cancel} />
+  {#if active}
+    <JobProgress
+      fileName={name}
+      fraction={active.progress}
+      cancelling={active.cancelling}
+      onCancel={() => cancelPack(id)}
+    />
   {:else}
     <div class="actions">
-      {#if !info?.installed && info?.downloadSize}
-        <button class="btn primary" disabled={!network} onclick={download}>
+      {#if queued}
+        <button class="btn" onclick={() => cancelPack(id)}>{t('pack.unqueue')}</button>
+      {:else if !info?.installed && info?.downloadSize}
+        <button class="btn primary" onclick={() => void downloadPacks([id])}>
           {t('pack.download', { size: formatBytes(info.downloadSize) })}
         </button>
       {/if}
-      <button class="btn" onclick={fromFile}>{t('pack.fromFile')}</button>
+      {#if !compact || !info?.installed}
+        <button class="btn" disabled={!!packs.active} onclick={fromFile}>{t('pack.fromFile')}</button>
+      {/if}
       {#if info?.installed}
-        <button class="btn" onclick={remove}>{t('pack.remove')}</button>
+        <button class="btn" onclick={() => void removePack(id)}>{t('pack.remove')}</button>
       {/if}
     </div>
-    {#if !info?.installed && !network}
-      <p class="muted small">{t('pack.networkOff')}</p>
-    {/if}
   {/if}
 </div>
 
@@ -162,6 +134,18 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .compact {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 18px;
+  }
+
+  .compact .head {
+    flex: 1 1 260px;
   }
 
   .small {
