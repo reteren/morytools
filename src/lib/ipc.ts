@@ -124,6 +124,17 @@ export function onJobProgress(cb: (p: JobProgress) => void): Promise<UnlistenFn>
 export const cropStretch = (jobId: string, input: string, params: CropStretchParams) =>
   invoke<StagedResult>('crop_stretch', { jobId, input, params })
 
+export interface LoopCandidate {
+  startMs: number
+  endMs: number
+  /** 100: the seam is at most half an ordinary step between frames. */
+  quality: number
+}
+
+/** Stretches of a video that can repeat without a visible jump, best first. */
+export const findVideoLoops = (jobId: string, input: string) =>
+  invoke<LoopCandidate[]>('find_video_loops', { jobId, input })
+
 /** Frame timing for the timeline; null for still images. */
 export const compressImage = (jobId: string, input: string, params: CompressParams) =>
   invoke<StagedResult>('compress_image', { jobId, input, params })

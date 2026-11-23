@@ -289,6 +289,24 @@ pub async fn crop_stretch(
     })
 }
 
+/// Crop & Stretch: the stretches of a video that can repeat without a jump.
+#[tauri::command]
+pub async fn find_video_loops(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+) -> Result<Vec<av::loops::LoopCandidate>, MoryError> {
+    let input = PathBuf::from(input);
+    let scratch = state.staging.new_file("loop-scan", "gray");
+    run_job(&app, &state, &job_id, move |ctx| {
+        let packs = packs();
+        let (ffmpeg, ffprobe) = (packs.ffmpeg()?, packs.ffprobe()?);
+        av::loops::find(&ffmpeg, &ffprobe, &input, &scratch, ctx)
+    })
+    .await
+}
+
 /// Crop & Stretch one file: images in process, video through the FFmpeg pack.
 pub(crate) fn crop_stretch_file(
     input: &Path,

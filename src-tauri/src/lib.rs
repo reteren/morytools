@@ -132,6 +132,7 @@ pub fn run() {
             commands::mcp_clients,
             commands::mcp_configure,
             commands::crop_stretch,
+            commands::find_video_loops,
             commands::compress_image,
             commands::compress_defaults,
             commands::texture_rip,

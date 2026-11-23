@@ -145,6 +145,8 @@
     cancelling: boolean
     jobId: string | null
     progress: number
+    /** Find loop: its results; null until it has run. */
+    loops: ipc.LoopCandidate[] | null
   }
 
   let items = $state<Item[]>([])
@@ -291,6 +293,7 @@
       cancelling: false,
       jobId: null,
       progress: 0,
+      loops: null,
     })
     return items[items.length - 1]!
   }
@@ -706,6 +709,37 @@
     }
   }
 
+  /** Find loop: a job like Apply, its result is a list to pick a timeline range from. */
+  async function findLoops(item: Item): Promise<void> {
+    if (busy) return
+    item.busy = true
+    item.cancelling = false
+    item.error = null
+    item.progress = 0
+    const jobId = ipc.newJobId('crop-stretch')
+    item.jobId = jobId
+    try {
+      const loops = await ipc.findVideoLoops(jobId, item.info.path)
+      if (cancelledJobIds.has(jobId)) return
+      item.loops = loops
+      if (loops.length === 0) toast(t('crop.loop.none'))
+      else useLoop(item, loops[0]!)
+    } catch (e) {
+      item.error = cancelledJobIds.has(jobId) ? { code: 'cancelled', message: 'cancelled' } : ipc.asMoryError(e)
+    } finally {
+      cancelledJobIds.delete(jobId)
+      item.busy = false
+      item.cancelling = false
+      item.jobId = null
+    }
+  }
+
+  function useLoop(item: Item, loop: ipc.LoopCandidate): void {
+    setVideoTime(item, { startMs: loop.startMs, endMs: loop.endMs, speed: item.speed, pieces: [] })
+  }
+
+  const loopTime = (ms: number) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(2).padStart(5, '0')}`
+
   function cancelJob(): void {
     for (const item of items) {
       if (!item.busy || !item.jobId || item.cancelling) continue
@@ -1107,6 +1141,27 @@
       </label>
 
       <button class="btn" title={t('crop.selectAllTip')} disabled={busy} onclick={() => selectAll(current)}>{t('crop.selectAll')}</button>
+      {#if current.media?.video}
+        <button class="btn" title={t('crop.loop.findTip')} disabled={busy} onclick={() => findLoops(current)}>{t('crop.loop.find')}</button>
+        {#if current.loops?.length}
+          <div class="loops well" role="group" aria-label={t('crop.loop.results')}>
+            {#each current.loops as loop (`${loop.startMs}-${loop.endMs}`)}
+              <button
+                class="loop"
+                class:on={current.startMs === loop.startMs && current.endMs === loop.endMs}
+                aria-pressed={current.startMs === loop.startMs && current.endMs === loop.endMs}
+                title={t('crop.loop.useTip')}
+                disabled={busy}
+                onclick={() => useLoop(current, loop)}
+              >
+                <span>{loopTime(loop.startMs)} – {loopTime(loop.endMs)}</span>
+                <span class="len">{((loop.endMs - loop.startMs) / 1000).toFixed(1)} s</span>
+                <span class="len">{loop.quality}%</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      {/if}
       <dl class="keys small">
         {#each KEYS.filter((k) => !k.media || current.media) as k (k.id)}
           <dt><kbd>{t(`crop.keys.${k.id}.key`)}</kbd></dt>
@@ -1363,6 +1418,46 @@
 
   .row .field {
     width: 100%;
+  }
+
+  .loops {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px;
+    background: var(--well-0);
+    box-shadow: var(--sunken);
+  }
+
+  .loop {
+    display: grid;
+    grid-template-columns: 1fr auto 36px;
+    gap: 8px;
+    align-items: center;
+    height: 26px;
+    padding: 0 6px;
+    border: 0;
+    color: var(--text-2);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    white-space: nowrap;
+    background: none;
+    cursor: pointer;
+  }
+
+  .loop:hover:not(:disabled) {
+    background: var(--steel-2);
+  }
+
+  .loop.on {
+    color: var(--text-1);
+    background: var(--steel-3);
+    box-shadow: inset 2px 0 0 var(--hazard);
+  }
+
+  .loop .len {
+    text-align: right;
   }
 
   /* Keys: the key stamped on the left, what it does on the right. */
