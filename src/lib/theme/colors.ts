@@ -22,13 +22,13 @@ export interface ThemeColors {
 
 export const COLOR_KEYS = ['base', 'accent', 'text', 'board', 'work'] as const satisfies readonly (keyof ThemeColors)[]
 
-/** The Hive preset: graphite and amber. */
+/** The Photoshop preset, the default: measured from Photoshop 2025's dark UI. */
 export const DEFAULT_THEME_COLORS: Readonly<ThemeColors> = {
-  base: '#232323',
-  accent: '#e8b030',
-  text: '#d6d6d6',
-  board: '#161616',
-  work: '#1b1b1b',
+  base: '#535353',
+  accent: '#1473e6',
+  text: '#f0f0f0',
+  board: '#282828',
+  work: '#282828',
 }
 
 export function normalizeHex(value: unknown): string | null {
@@ -53,9 +53,18 @@ export function isLight(hex: string): boolean {
 /** Every colour token of the Simple design, from the five picked colours. */
 export function deriveThemeTokens(c: Readonly<ThemeColors>): Record<string, string> {
   const light = isLight(c.base)
-  // Raised things go towards the text colour: lighter on a dark theme,
-  // darker on a light one.
+  // One tonal ladder around the panel colour, with Photoshop's proportions:
+  // on its #535353 / #282828 / #f0f0f0 these steps land exactly on its
+  // #6b6b6b selection, #454545 fields and #383838 lines. Raised things go
+  // towards the text; recessed ones towards the window, keeping the theme's
+  // hue instead of mixing in black.
   const lift = (amount: number) => mixHex(c.base, c.text, amount)
+  const depth = light
+    ? mixHex(c.base, c.text, 0.22)
+    : contrastRatio(c.base, c.board) >= 1.6
+      ? c.board
+      : mixHex(c.base, '#000000', 0.52)
+  const recess = (amount: number) => mixHex(c.base, depth, amount)
   const text = rgb(c.text)
   const accent = rgb(c.accent)
   return {
@@ -65,21 +74,25 @@ export function deriveThemeTokens(c: Readonly<ThemeColors>): Record<string, stri
     '--surface-1': c.base,
     '--surface-2': lift(0.05),
     '--surface-3': lift(0.08),
-    '--surface-4': lift(0.12),
+    '--surface-4': lift(0.153),
+    '--selected': lift(0.153),
+    '--inset': light ? c.work : recess(0.33),
+    '--thumb': mixHex(c.text, c.base, 0.12),
+    '--lamp': mixHex(c.accent, c.base, 0.5),
     '--swatch-empty': lift(0.2),
     '--window-wash': 'none',
     '--overlay-1': `rgba(${text}, ${light ? 0.06 : 0.07})`,
     '--scrim-1': 'rgba(8, 10, 15, 0.55)',
     '--scrim-2': light ? 'rgba(255, 255, 255, 0.78)' : 'rgba(10, 13, 18, 0.6)',
-    '--border-1': mixHex(c.base, '#000000', light ? 0.14 : 0.55),
-    '--border-2': mixHex(c.base, '#000000', light ? 0.22 : 0.7),
+    '--border-1': recess(0.63),
+    '--border-2': recess(0.85),
     '--border-3': lift(0.3),
-    '--window-border': mixHex(c.base, '#000000', light ? 0.14 : 0.55),
+    '--window-border': recess(0.63),
     '--border-media-1': 'rgba(255, 255, 255, 0.14)',
     '--border-media-2': 'rgba(255, 255, 255, 0.18)',
     '--text-1': c.text,
     '--text-2': mixHex(c.text, c.base, 0.32),
-    '--text-3': mixHex(c.text, c.base, 0.55),
+    '--text-3': mixHex(c.text, c.base, 0.51),
     '--text-bright': '#ffffff',
     '--accent': c.accent,
     '--accent-rgb': accent,
@@ -121,7 +134,10 @@ export function blendColor(foreground: string, background: string, alpha: number
   return mixHex(background, foreground, alpha)
 }
 
+/** White whenever it is readable: on a mid blue it looks right even where
+ *  black measures a hair higher. */
 function contrastText(hex: string): string {
+  if (contrastRatio(hex, '#ffffff') >= 4.5) return '#ffffff'
   return contrastRatio(hex, '#000000') >= contrastRatio(hex, '#ffffff') ? '#000000' : '#ffffff'
 }
 

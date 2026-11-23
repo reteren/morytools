@@ -32,8 +32,8 @@
   --rust-2: var(--surface-4);
   --rust-3: var(--surface-4);
 
-  --well-0: var(--work);
-  --well-1: var(--work);
+  --well-0: var(--inset);
+  --well-1: var(--inset);
   --well-2: var(--surface-3);
   --well-3: var(--surface-4);
 
@@ -109,16 +109,16 @@
   /* The window shells' aliases (tokens.css derives them from steel). */
   --bg: var(--bg-0);
   --panel: var(--surface-1);
-  --input-bg: var(--work);
+  --input-bg: var(--inset);
   --hover: var(--overlay-1);
 
   --pdf-paper-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
 
   /* ---- shape, type, motion ---------------------------------------------- */
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 12px;
+  --r-xs: 2px;
+  --r-sm: 3px;
+  --r-md: 4px;
+  --r-lg: 6px;
   --card-radius: var(--r-md);
 
   /* Foundry's fonts and sizes stay: Segoe UI was tried and its metrics moved
@@ -202,9 +202,17 @@
 }
 
 :where(:root[data-design='simple']) .well {
-  background: var(--work);
+  background: var(--inset);
   box-shadow: inset 0 0 0 1px var(--border-1);
   color: var(--text-1);
+}
+
+/* Where the picture sits is the one dark area, like Photoshop's pasteboard;
+   every other well is a shallow step below its panel. */
+:where(:root[data-design='simple']) .well:where(.viewport, .stage, .preview) {
+  --well-0: var(--work);
+  --well-1: var(--work);
+  background: var(--work);
 }
 
 /* Girders are gaps between panels now: the window shows through. */
@@ -289,9 +297,9 @@
 :where(:root[data-design='simple']) .led-key:active:not(:disabled),
 :where(:root[data-design='simple']) .led-key[aria-pressed='true'],
 :where(:root[data-design='simple']) .led-key[aria-pressed='true']:hover {
-  background: var(--accent);
-  box-shadow: none;
-  color: var(--on-accent);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--border-2);
+  color: var(--text-1);
 }
 
 :where(:root[data-design='simple']) .led-key:focus-visible {
@@ -341,8 +349,8 @@
 :where(:root[data-design='simple']) .btn:not(.primary, .ghost)[aria-pressed='true'] {
   color: var(--text-1);
   padding-top: 0;
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--border-2);
   filter: none;
 }
 
@@ -387,7 +395,7 @@
 
 :where(:root[data-design='simple']) .btn.ghost:active:not(:disabled),
 :where(:root[data-design='simple']) .btn.ghost[aria-pressed='true'] {
-  background: var(--accent-soft);
+  background: var(--selected);
   box-shadow: none;
 }
 
@@ -395,7 +403,7 @@
 
 :where(:root[data-design='simple']) .field {
   border-radius: var(--r-sm);
-  background-color: var(--work);
+  background-color: var(--inset);
   box-shadow: inset 0 0 0 1px var(--border-1);
   color: var(--text-1);
 }
@@ -412,7 +420,7 @@
 :where(:root[data-design='simple']) .field:-webkit-autofill,
 :where(:root[data-design='simple']) .field:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--text-1);
-  box-shadow: inset 0 0 0 1px var(--border-1), inset 0 0 0 100px var(--work);
+  box-shadow: inset 0 0 0 1px var(--border-1), inset 0 0 0 100px var(--inset);
 }
 
 /* The drop key: a chevron drawn with two gradients, in the text colour. */
@@ -420,7 +428,7 @@
   background:
     linear-gradient(45deg, transparent 50%, var(--text-2) 50%) right 13px center / 5px 5px no-repeat,
     linear-gradient(135deg, var(--text-2) 50%, transparent 50%) right 8px center / 5px 5px no-repeat,
-    var(--work);
+    var(--inset);
 }
 
 :where(:root[data-design='simple']) select.field option {
@@ -458,15 +466,15 @@
 }
 
 :where(:root[data-design='simple']) input[type='range']::-webkit-slider-runnable-track {
-  border-radius: 3px;
-  background: var(--surface-4);
+  border-radius: 1px;
+  background: var(--border-1);
   box-shadow: none;
 }
 
 :where(:root[data-design='simple']) input[type='range']::-webkit-slider-thumb {
-  border-radius: 5px;
-  background: var(--accent);
-  box-shadow: none;
+  border-radius: var(--r-xs);
+  background: var(--thumb);
+  box-shadow: 0 0 0 1px var(--border-2);
 }
 
 :where(:root[data-design='simple']) .plate .label {
@@ -487,7 +495,7 @@
 }
 
 :where(:root[data-design='simple']) .led.on {
-  background: var(--accent);
+  background: var(--lamp);
   box-shadow: none;
   animation: none;
 }

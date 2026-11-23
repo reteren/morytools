@@ -1,7 +1,7 @@
 /**
  * Theme presets for the Simple design (D-072). Adapted from hive
- * (github.com/reteren/hive, app/src/theme/presets.ts, same author): the Hive
- * preset, Rebuffer's eleven themes brought down to five colours, and the
+ * (github.com/reteren/hive, app/src/theme/presets.ts, same author): the
+ * Photoshop preset, Rebuffer's eleven themes brought down to five colours, and the
  * user's own themes (save, rename, duplicate, delete).
  *
  * The rule that keeps it simple: `theme` names the preset the colours came
@@ -66,11 +66,14 @@ function fromRebuffer(s: RebufferThemeSource): ThemePreset {
 }
 
 export const BUILTIN_PRESETS: readonly ThemePreset[] = [
-  { id: 'hive', name: 'Hive', colors: { ...DEFAULT_THEME_COLORS } },
+  { id: 'photoshop', name: 'Photoshop', colors: { ...DEFAULT_THEME_COLORS } },
   ...REBUFFER.map(fromRebuffer),
 ]
 
-export const DEFAULT_PRESET = 'hive'
+export const DEFAULT_PRESET = 'photoshop'
+
+/** Presets that no longer exist; a settings file naming one gets the default. */
+const REMOVED_PRESETS = new Set(['hive'])
 
 const BUILTIN_IDS = new Set(BUILTIN_PRESETS.map((p) => p.id))
 const MAX_USER_THEMES = 100
@@ -84,7 +87,8 @@ export function isBuiltin(id: string): boolean {
  *  preset's colours taken from the preset. */
 export function normalizeThemeState(input: { theme?: unknown; colors?: unknown; userThemes?: unknown }): ThemeState {
   const userThemes = normalizeUserThemes(input.userThemes)
-  const id = typeof input.theme === 'string' ? input.theme : ''
+  const named = typeof input.theme === 'string' ? input.theme : ''
+  const id = REMOVED_PRESETS.has(named) ? DEFAULT_PRESET : named
   const preset = BUILTIN_PRESETS.find((p) => p.id === id) ?? userThemes.find((p) => p.id === id)
   return {
     theme: preset?.id ?? '',

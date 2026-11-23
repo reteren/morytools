@@ -120,14 +120,14 @@ pub struct ThemeColors {
 }
 
 impl Default for ThemeColors {
-    /// The Hive preset.
+    /// The Photoshop preset.
     fn default() -> Self {
         Self {
-            base: "#232323".into(),
-            accent: "#e8b030".into(),
-            text: "#d6d6d6".into(),
-            board: "#161616".into(),
-            work: "#1b1b1b".into(),
+            base: "#535353".into(),
+            accent: "#1473e6".into(),
+            text: "#f0f0f0".into(),
+            board: "#282828".into(),
+            work: "#282828".into(),
         }
     }
 }
@@ -168,7 +168,7 @@ impl Default for AppearanceSettings {
     }
 }
 
-pub const DEFAULT_THEME: &str = "hive";
+pub const DEFAULT_THEME: &str = "photoshop";
 
 /// A design written by a newer version must not throw the whole file away.
 fn design_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Design, D::Error> {
