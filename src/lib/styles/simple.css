@@ -9,7 +9,9 @@
    :where(), so each override weighs exactly what the global.css rule it
    replaces weighs: a component's own scoped style still beats it. Nothing here may change a
    size, a padding or a position: the author's rule is "no button moves, only
-   the skin changes". A new Foundry token gets its Simple value here.
+   the skin changes". The one exception is the girders (D-081): the window
+   frame is gone and the gaps between zones are 1 px seams. A new Foundry
+   token gets its Simple value here.
 
    The theme's colour tokens (--surface-*, --text-*, --accent, --work, …) are
    derived from five picked colours (src/lib/theme/colors.ts) and set inline
@@ -215,10 +217,17 @@
   background: var(--work);
 }
 
-/* Girders are gaps between panels now: the window shows through. */
-:where(:root[data-design='simple']) .beam-h,
+/* Girders are Photoshop's seams now (D-081): one dark 1 px line where two
+   zones meet, with no gap. --beam itself stays 10 px: dialogs and the
+   gradient editor measure with it. */
+:where(:root[data-design='simple']) .beam-h {
+  height: 1px;
+  background: var(--s-border-1);
+}
+
 :where(:root[data-design='simple']) .beam-v {
-  background: transparent;
+  width: 1px;
+  background: var(--s-border-1);
 }
 
 :where(:root[data-design='simple']) .beam-h::after,
@@ -231,7 +240,30 @@
 :where(:root[data-design='simple']) .beam-t,
 :where(:root[data-design='simple']) .beam-b {
   border-image: none;
-  border-color: transparent;
+  border-color: var(--s-border-1);
+}
+
+:where(:root[data-design='simple']) .beam-l {
+  border-inline-start-width: 1px;
+}
+
+:where(:root[data-design='simple']) .beam-r {
+  border-inline-end-width: 1px;
+}
+
+:where(:root[data-design='simple']) .beam-t {
+  border-top-width: 1px;
+}
+
+:where(:root[data-design='simple']) .beam-b {
+  border-bottom-width: 1px;
+}
+
+/* A zone already has its seam: a ring on top of it would make the line 2 px. */
+:where(:root[data-design='simple']) .plate:where(.beam-l, .beam-r, .beam-t, .beam-b),
+:where(:root[data-design='simple']) .plate.rusted:where(.beam-l, .beam-r, .beam-t, .beam-b),
+:where(:root[data-design='simple']) .well:where(.viewport, .stage, .preview, .beam-l, .beam-r, .beam-t, .beam-b) {
+  box-shadow: none;
 }
 
 :where(:root[data-design='simple']) .plate fieldset,

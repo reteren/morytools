@@ -395,13 +395,9 @@
     }
   }
 
-  /* ---- Simple design (D-072): the frame keeps its width, loses its iron - */
+  /* ---- Simple design (D-072, D-081): no frame, panels reach the window edge */
   :global(:root[data-design='simple']) .beam-v.frame,
   :global(:root[data-design='simple']) .beam-h.frame {
-    background: transparent;
-  }
-
-  :global(:root[data-design='simple']) .beam-h.frame::after {
     display: none;
   }
 

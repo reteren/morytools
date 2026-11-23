@@ -200,7 +200,8 @@
 
   /* ---- Simple design (D-072): a flat bar, same boxes ------------------- */
   :global(:root[data-design='simple']) .titlebar {
-    background: transparent;
+    background: var(--surface-1);
+    box-shadow: inset 0 -1px 0 var(--border-1);
   }
 
   :global(:root[data-design='simple']) .rv {
