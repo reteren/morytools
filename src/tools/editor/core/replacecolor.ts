@@ -19,7 +19,7 @@ for (let i = 0; i <= STEPS; i++) {
   TO_SRGB[i] = Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055))
 }
 
-function labOf(r: number, g: number, b: number, out: Float32Array, o: number): void {
+export function labOf(r: number, g: number, b: number, out: Float32Array, o: number): void {
   const lr = TO_LINEAR[r]!,
     lg = TO_LINEAR[g]!,
     lb = TO_LINEAR[b]!
@@ -34,7 +34,7 @@ function labOf(r: number, g: number, b: number, out: Float32Array, o: number): v
 const byte = (lin: number): number => TO_SRGB[Math.round((lin <= 0 ? 0 : lin >= 1 ? 1 : lin) * STEPS)]!
 
 /** OKLab back to sRGB bytes into `d` at `p` (out-of-gamut colours clipped per channel). */
-function rgbOf(L: number, A: number, B: number, d: Uint8ClampedArray, p: number): void {
+export function rgbOf(L: number, A: number, B: number, d: Uint8ClampedArray, p: number): void {
   const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
   const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
   const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3

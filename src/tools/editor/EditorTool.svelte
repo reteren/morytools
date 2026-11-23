@@ -53,6 +53,7 @@
   import * as ops from './core/ops'
   import { deleteColor } from './core/deletecolor'
   import { ColorReplacer } from './core/replacecolor'
+  import { EXACT_COLORS, Recolorer, type RecolorGroup, type RecolorTarget } from './core/recolor'
   import { MagneticLasso } from './core/magnetic'
   import { QuickAnalysis, QuickSelect } from './core/quickselect'
   import { AUTO_ENHANCE, refineMask, SOFT_EDGE } from './core/refine'
@@ -72,6 +73,7 @@
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
   import GradientEditor from './GradientEditor.svelte'
+  import RecolorGroups from './RecolorGroups.svelte'
 
   type Tool =
     | 'move'
@@ -112,7 +114,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'semiAlpha' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -395,7 +397,8 @@
       const maxY = Math.max(0, scrim.clientHeight - node.offsetHeight)
       dialogPosition = {
         kind,
-        x: Math.max(0, Math.min(maxX, current?.x ?? maxX / 2)),
+        // Recolor opens at the right edge, so the picture it changes stays in view.
+        x: Math.max(0, Math.min(maxX, current?.x ?? (kind === 'recolor' ? maxX : maxX / 2))),
         y: Math.max(0, Math.min(maxY, current?.y ?? maxY / 2)),
       }
     }
@@ -2024,6 +2027,112 @@
       l.ctx.restore()
     })
     closeReplaceColor()
+    stepDone()
+  }
+
+  // Image > Recolor: the layer's colour groups each get a colour or a gradient
+  // (core/recolor.ts). Live on the layer like Replace color.
+  let recolorer = $state.raw<Recolorer | null>(null)
+  let recGroups = $state.raw<RecolorGroup[]>([])
+  let recTargets = $state.raw<(RecolorTarget | null)[]>([])
+  let recCount = $state(2)
+  let recShades = $state(100)
+  let recKeep = $state(true)
+  let recSelected = $state(0)
+  let recFocus = $state<number | null>(null)
+  let recLayer: Layer | null = null
+  let recFrame = 0
+
+  const recOptions = () => ({ targets: recTargets, shades: recShades / 100, keepPalette: recKeep })
+
+  function startRecolor(): void {
+    menu = null
+    const l = paintable()
+    if (!doc || !l) return
+    const engine = new Recolorer(l.ctx.getImageData(0, 0, l.width, l.height), l.x, l.y, doc.selection)
+    if (engine.colors === 0) return toast(t('editor.recolor.empty'))
+    recolorer = engine
+    recLayer = l
+    recCount = engine.suggested
+    recGroups = engine.groups(recCount)
+    recTargets = recGroups.map(() => null)
+    recSelected = 0
+    recFocus = null
+    recKeep = engine.exact
+    dialog = 'recolor'
+  }
+
+  /** A new number of groups; a group that keeps its main colour keeps its target. */
+  function setRecolorCount(count: number): void {
+    if (!recolorer) return
+    const was = new Map(recGroups.map((g, i) => [g.id, recTargets[i] ?? null]))
+    const selectedId = recGroups[recSelected]?.id
+    recCount = count
+    recGroups = recolorer.groups(count)
+    recTargets = recGroups.map((g) => was.get(g.id) ?? null)
+    recSelected = Math.max(0, recGroups.findIndex((g) => g.id === selectedId))
+    recFocus = null
+  }
+
+  function setRecolorTarget(group: number, target: RecolorTarget | null): void {
+    recTargets = recTargets.map((v, i) => (i === group ? target : v))
+  }
+
+  function pickRecolorGroup(p: { x: number; y: number }): void {
+    const l = recLayer
+    if (!l || !recolorer) return
+    const group = recolorer.groupAt(Math.floor(p.x - l.x), Math.floor(p.y - l.y))
+    if (group >= 0) recSelected = group
+  }
+
+  function recoloredCanvas(focus: number | null): HTMLCanvasElement | null {
+    if (!recolorer) return null
+    const image = recolorer.render({ ...recOptions(), focus })
+    const c = newCanvas(image.width, image.height)
+    ctx2d(c).putImageData(image, 0, 0)
+    return c
+  }
+
+  $effect(() => {
+    if (dialog !== 'recolor') return
+    const focus = recFocus
+    void [recTargets, recGroups, recShades, recKeep]
+    cancelAnimationFrame(recFrame)
+    recFrame = requestAnimationFrame(() => {
+      const l = recLayer
+      const c = dialog === 'recolor' ? recoloredCanvas(focus) : null
+      if (!l || !c) return
+      filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'recolor', exact: true }
+      requestRender()
+    })
+  })
+
+  function closeRecolor(): void {
+    cancelAnimationFrame(recFrame)
+    recolorer = null
+    recLayer = null
+    recGroups = []
+    recTargets = []
+    recFocus = null
+    filterPreview = null
+    if (dialog === 'recolor') dialog = null
+    requestRender()
+  }
+
+  function applyRecolor(): void {
+    const l = recLayer
+    cancelAnimationFrame(recFrame)
+    // Rendered anew: the preview may be fading all groups but the hovered one.
+    const result = recoloredCanvas(null)
+    if (!doc || !l || !result || !recTargets.some(Boolean)) return closeRecolor()
+    history.label = t('editor.recolor.step')
+    ops.pixelEdit(doc, history, l, () => {
+      l.ctx.save()
+      l.ctx.globalCompositeOperation = 'copy'
+      l.ctx.drawImage(result, 0, 0)
+      l.ctx.restore()
+    })
+    closeRecolor()
     stepDone()
   }
 
@@ -4563,6 +4672,7 @@
       else if (dialog === 'filter') closeFilter()
       else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
       else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
+      else if (dialog === 'recolor') closeRecolor()
       else if (dialog === 'semiAlpha') closeSemiTransparent()
       else if (dialog) dialog = null
       else if (menu) menu = null
@@ -4777,6 +4887,7 @@
         { label: t('editor.menu.flipV'), run: () => layerEdit((l) => flipLayer(l, false)), disabled: !doc },
         { sep: true, label: t('editor.menu.deleteColor'), run: startDeleteColor, disabled: !doc },
         { label: t('editor.menu.replaceColor'), run: startReplaceColor, disabled: !doc },
+        { label: t('editor.menu.recolor'), run: startRecolor, disabled: !doc },
         { label: t('editor.menu.removeSemiTransparent') + '…', run: startSemiTransparent, disabled: !doc },
         // Adjustments live under Image, as in Photoshop; Rust does them like the filters.
         ...FILTERS.filter((f) => f.group === 'adjust').map((f, i) => ({
@@ -5285,8 +5396,8 @@
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
-      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
+      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor'}
       role="presentation"
       onpointerdown={(e) =>
         e.target === e.currentTarget &&
@@ -5296,23 +5407,25 @@
             ? pickDeleteColor(toDoc(e))
             : dialog === 'replaceColor'
               ? pickReplaceColor(toDoc(e))
-              : dialog === 'semiAlpha'
-                ? closeSemiTransparent()
-                : (dialog = null))}
+              : dialog === 'recolor'
+                ? pickRecolorGroup(toDoc(e))
+                : dialog === 'semiAlpha'
+                  ? closeSemiTransparent()
+                  : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
-        class:replace-dialog={dialog === 'replaceColor'}
+        class:replace-dialog={dialog === 'replaceColor' || dialog === 'recolor'}
         class:new-dialog={dialog === 'new'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
         use:rustFieldIf={dialog === 'gradient' ? GRADIENT_RUST : null}
         style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
-        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' ? 'calc(100% - var(--beam))' : '50%'}
+        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' || dialog === 'recolor' ? 'calc(100% - var(--beam))' : '50%'}
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
-        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
+        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
@@ -5430,6 +5543,22 @@
           </div>
           <ColorField bind:color={repTo} squareHeight={110} />
           <div class="actions"><button class="btn" onclick={closeReplaceColor}>{t('action.cancel')}</button><button class="btn primary" onclick={applyReplaceColor}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'recolor' && recolorer}
+          {@const engine = recolorer}
+          <h3 class="stamp">{t('editor.menu.recolor')}</h3>
+          <div class="knobs">
+            {@render range(t('editor.recolor.groups'), recCount, 1, engine.maxGroups, 1, setRecolorCount)}
+          </div>
+          <RecolorGroups groups={recGroups} targets={recTargets} selected={recSelected} rampAfter={(g) => engine.rampAfter(g, recOptions())} onTarget={setRecolorTarget} onSelect={(g) => (recSelected = g)} onFocus={(g) => (recFocus = g)} />
+          <div class="knobs">
+            {@render range(t('editor.replaceColor.shades'), recShades, 0, 100, 1, (v) => (recShades = v))}
+          </div>
+          {#if engine.exact}
+            {@render check(t('editor.recolor.keepPalette'), recKeep, (v) => (recKeep = v))}
+          {:else}
+            <p class="muted small">{t('editor.recolor.manyColors', { count: EXACT_COLORS })}</p>
+          {/if}
+          <div class="actions"><button class="btn" onclick={closeRecolor}>{t('action.cancel')}</button><button class="btn primary" disabled={!recTargets.some(Boolean)} onclick={applyRecolor}>{t('editor.apply')}</button></div>
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
