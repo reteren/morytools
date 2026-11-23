@@ -139,6 +139,9 @@
     <div class="body plate rusted rust-over" style={rustStyle(seedOf('settings'), 2)}>
       <div class="scroll">
       <div class="cabinet">
+      <!-- Fixed columns (D-082): the Theme group appears at the bottom of its
+           own column, under everything else there, so nothing moves. -->
+      <div class="column first">
       <fieldset>
         <legend>{t('settings.output')}</legend>
         <div class="radio">
@@ -245,6 +248,39 @@
           {/if}
         {/each}
       </fieldset>
+      </div>
+
+      <div class="column look">
+      <fieldset>
+        <legend>{t('settings.language')}</legend>
+        <select class="field" bind:value={s.general.language} onchange={saveSettingsSoon}>
+          <option value="system">{t('settings.language.system')}</option>
+          {#each Object.entries(LANGUAGE_NAMES) as [code, name] (code)}
+            <option value={code}>{name}</option>
+          {/each}
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>{t('settings.editor')}</legend>
+        <label class="check">
+          <input type="checkbox" bind:checked={s.editor.snapEdges} onchange={saveSettingsSoon} />
+          {t('settings.editor.snapEdges')}
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={s.editor.snapCenters} onchange={saveSettingsSoon} />
+          {t('settings.editor.snapCenters')}
+        </label>
+        <p class="muted small">{t('settings.editor.snapNote')}</p>
+        <label class="stack">
+          <span class="label">{t('settings.editor.psdUntagged')}</span>
+          <select class="field" bind:value={s.editor.psdUntagged} onchange={saveSettingsSoon}>
+            <option value="srgb">sRGB</option>
+            <option value="adobeRgb">Adobe RGB (1998)</option>
+          </select>
+        </label>
+        <p class="muted small">{t('settings.editor.psdUntaggedNote')}</p>
+      </fieldset>
 
       <fieldset>
         <legend>{t('settings.appearance')}</legend>
@@ -272,38 +308,9 @@
           <ThemeEditor appearance={s.appearance} onchange={saveSettingsSoon} />
         </fieldset>
       {/if}
+      </div>
 
-      <fieldset>
-        <legend>{t('settings.editor')}</legend>
-        <label class="check">
-          <input type="checkbox" bind:checked={s.editor.snapEdges} onchange={saveSettingsSoon} />
-          {t('settings.editor.snapEdges')}
-        </label>
-        <label class="check">
-          <input type="checkbox" bind:checked={s.editor.snapCenters} onchange={saveSettingsSoon} />
-          {t('settings.editor.snapCenters')}
-        </label>
-        <p class="muted small">{t('settings.editor.snapNote')}</p>
-        <label class="stack">
-          <span class="label">{t('settings.editor.psdUntagged')}</span>
-          <select class="field" bind:value={s.editor.psdUntagged} onchange={saveSettingsSoon}>
-            <option value="srgb">sRGB</option>
-            <option value="adobeRgb">Adobe RGB (1998)</option>
-          </select>
-        </label>
-        <p class="muted small">{t('settings.editor.psdUntaggedNote')}</p>
-      </fieldset>
-
-      <fieldset>
-        <legend>{t('settings.language')}</legend>
-        <select class="field" bind:value={s.general.language} onchange={saveSettingsSoon}>
-          <option value="system">{t('settings.language.system')}</option>
-          {#each Object.entries(LANGUAGE_NAMES) as [code, name] (code)}
-            <option value={code}>{name}</option>
-          {/each}
-        </select>
-      </fieldset>
-
+      <div class="column rest">
       <fieldset>
         <legend>{t('settings.explorer')}</legend>
         <label class="check">
@@ -381,6 +388,7 @@
         <legend>{t('settings.about')}</legend>
         <p class="muted">{t('settings.about.version', { version: __APP_VERSION__ })}</p>
       </fieldset>
+      </div>
       </div>
       </div>
     </div>
@@ -473,16 +481,68 @@
     box-shadow: none;
   }
 
-  /* A cabinet of bolted plates; columns so the tall Packs group does not
-     leave holes next to it. On a wide window it takes three or four
-     columns and stays centred (3.0.0, author: "style the settings better
-     on a big screen": two narrow columns left two thirds of it empty). */
+  /* The scrollbar's gutter is always reserved, so a group that makes the
+     page scroll does not narrow the columns. */
+  .body > .scroll {
+    container-type: inline-size;
+    scrollbar-gutter: stable;
+  }
+
+  /* A cabinet of bolted plates in fixed columns (D-082). CSS columns
+     rebalanced the whole page whenever a group appeared or grew; here each
+     group stays in its column. Three columns on a wide window, centred
+     (3.0.0, author: "style the settings better on a big screen"). */
   .cabinet {
-    columns: 4 400px;
-    column-gap: 28px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0 28px;
+    align-items: start;
     max-width: 1760px;
     margin: 0 auto;
     padding: 32px 40px 48px;
+  }
+
+  .column {
+    min-width: 0;
+  }
+
+  /* One column: Look goes last, so its Theme group has nothing below it. */
+  .column.look {
+    order: 1;
+  }
+
+  @container (min-width: 908px) {
+    .cabinet {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto 1fr;
+    }
+
+    .column.first {
+      grid-area: 1 / 1;
+    }
+
+    .column.rest {
+      grid-area: 2 / 1;
+    }
+
+    .column.look {
+      grid-area: 1 / 2 / span 2;
+    }
+  }
+
+  @container (min-width: 1336px) {
+    .cabinet {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: auto;
+    }
+
+    .column.look {
+      grid-area: 1 / 2;
+    }
+
+    .column.rest {
+      grid-area: 1 / 3;
+    }
   }
 
   /* Every group is its own plate bolted onto the sheet: a rivet in each
@@ -495,7 +555,6 @@
     gap: 10px;
     margin: 0 0 28px;
     padding: 46px 20px 20px;
-    break-inside: avoid;
     background:
       var(--tx-rivet) left 5px top 5px / var(--rivet) var(--rivet) no-repeat,
       var(--tx-rivet) right 5px top 5px / var(--rivet) var(--rivet) no-repeat,
@@ -607,6 +666,12 @@
     margin: 0;
   }
   /* ---- Simple design (D-072) ---------------------------------------------- */
+  /* Simple has no window frame or 10 px girder (D-081). The sheet makes up
+     for them, so switching the design does not move a single group (D-082). */
+  :global(:root[data-design='simple']) .body > .scroll {
+    padding: 9px 32px 0;
+  }
+
   :global(:root[data-design='simple']) .cabinet fieldset {
     background: var(--surface-2);
     border-radius: var(--r-md);
