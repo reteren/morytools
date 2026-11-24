@@ -378,10 +378,15 @@ void main() {
 
   // Color Grading: shadows, midtones, highlights.
   {
+    // Each zone has its own mask (not the rest of the other two), so Midtones
+    // keeps working however far Blending spreads Shadows and Highlights.
+    // Balance moves the pivot; Blending widens all three around it.
     float l = clamp(luma(c), 0.0, 1.0);
-    float sh = 1.0 - smoothstep(0.0, max(0.5 + gradeBalance + gradeBlend, 0.01), l);
-    float hi = smoothstep(min(0.5 + gradeBalance - gradeBlend, 0.99), 1.0, l);
-    vec3 masks = vec3(sh, max(1.0 - sh - hi, 0.0), hi);
+    float p = clamp(0.5 + gradeBalance, 0.05, 0.95);
+    float sh = 1.0 - smoothstep(0.0, p * (1.0 + gradeBlend), l);
+    float hi = smoothstep(1.0 - (1.0 - p) * (1.0 + gradeBlend), 1.0, l);
+    float mid = 1.0 - smoothstep(0.0, max(p, 1.0 - p) * (0.5 + gradeBlend), abs(l - p));
+    vec3 masks = vec3(sh, mid, hi);
     for (int i = 0; i < 3; i++) {
       c += masks[i] * tints[i].rgb;
       if (tints[i].a != 0.0) c *= exp2(masks[i] * tints[i].a * 0.6);
