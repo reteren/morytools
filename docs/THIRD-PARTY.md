@@ -133,6 +133,7 @@ SOFTWARE.
 - тоновые кривые осветлителя/затемнителя и насыщенность губки из `crates/algo/src/retouch.rs` → `src/tools/editor/core/retouch.ts`;
 - магнитное лассо из `crates/algo/src/magnetic.rs` → `src/tools/editor/core/magnetic.ts`;
 - быстрое выделение (модель минимального разреза) из `crates/algo/src/segment/quick.rs` было в 2.5.3; с 2.5.4 `src/tools/editor/core/quickselect.ts` — своя модель (D-066), кода PhotoCraft в нём нет.
+- порядок стадий Camera Raw, баланс белого, Contrast, Vibrance, полосы Color Mixer, виньетка, зерно и силы Clarity, Texture, Dehaze из `crates/gpu/src/camera_raw.wgsl` и `storytold/craft-libs` (`crates/develop/src/camera_raw`, MIT OR Apache-2.0) → `src/tools/editor/core/cameraraw.ts`.
 Остальные фильтры, проект `.mtproj`, кисть, слои и рендер написаны самостоятельно.
 Для этих фрагментов выбран MIT; исходное уведомление сохранено ниже.
 

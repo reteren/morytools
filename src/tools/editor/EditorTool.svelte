@@ -74,6 +74,8 @@
   import LayersPanel from './LayersPanel.svelte'
   import GradientEditor from './GradientEditor.svelte'
   import RecolorGroups from './RecolorGroups.svelte'
+  import CameraRawPanel from './CameraRawPanel.svelte'
+  import { rawDefaults, RawDeveloper, rawEffective, rawHistogram, rawIsIdentity, type RawSectionId, type RawValues } from './core/cameraraw'
 
   type Tool =
     | 'move'
@@ -114,7 +116,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'cameraRaw' | 'semiAlpha' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -398,7 +400,7 @@
       dialogPosition = {
         kind,
         // Recolor opens at the right edge, so the picture it changes stays in view.
-        x: Math.max(0, Math.min(maxX, current?.x ?? (kind === 'recolor' ? maxX : maxX / 2))),
+        x: Math.max(0, Math.min(maxX, current?.x ?? (kind === 'recolor' || kind === 'cameraRaw' ? maxX : maxX / 2))),
         y: Math.max(0, Math.min(maxY, current?.y ?? maxY / 2)),
       }
     }
@@ -2133,6 +2135,133 @@
       l.ctx.restore()
     })
     closeRecolor()
+    stepDone()
+  }
+
+  // Filter > Camera Raw (core/cameraraw.ts): live on the layer, on the GPU.
+  let rawEngine = $state.raw<RawDeveloper | null>(null)
+  let rawValues = $state.raw<RawValues>({})
+  let rawOff = $state.raw<ReadonlySet<RawSectionId>>(new Set())
+  let rawHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
+  let rawPicking = $state(false)
+  let rawBefore = $state(false)
+  let rawLayer: Layer | null = null
+  let rawOut: HTMLCanvasElement | null = null
+  let rawFrame = 0
+  let rawHistAt = 0
+  let rawHistTimer = 0
+  const rawScratch = typeof document === 'undefined' ? null : document.createElement('canvas')
+  const rawChanged = $derived(!rawIsIdentity(rawEffective(rawValues, rawOff)))
+
+  function startCameraRaw(): void {
+    menu = null
+    const l = paintable()
+    if (!doc || !l) return
+    const engine = RawDeveloper.create(l.canvas)
+    if (!engine) return toast(t('editor.raw.noGpu'))
+    rawEngine = engine
+    rawLayer = l
+    rawValues = rawDefaults()
+    rawOff = new Set()
+    rawPicking = false
+    rawBefore = false
+    rawOut = newCanvas(l.width, l.height)
+    rawHist = rawScratch ? rawHistogram(l.canvas, rawScratch) : null
+    dialog = 'cameraRaw'
+  }
+
+  function setRaw(key: string, value: number): void {
+    rawValues = { ...rawValues, [key]: value }
+  }
+
+  function toggleRawSection(id: RawSectionId): void {
+    const next = new Set(rawOff)
+    if (!next.delete(id)) next.add(id)
+    rawOff = next
+  }
+
+  function setRawWhite(mode: 'asShot' | 'auto'): void {
+    if (!rawEngine) return
+    rawValues = { ...rawValues, ...(mode === 'auto' ? rawEngine.autoWhite() : { temperature: 0, tint: 0 }) }
+  }
+
+  function pickRawWhite(p: { x: number; y: number }): void {
+    const l = rawLayer
+    if (!l || !rawEngine || !rawPicking) return
+    const c = rawEngine.colorAt(p.x - l.x, p.y - l.y)
+    rawPicking = false
+    if (c) rawValues = { ...rawValues, ...RawDeveloper.neutralize(c[0], c[1], c[2]) }
+  }
+
+  /** The developed layer, kept to the selection. Null when it failed. */
+  function rawResult(): HTMLCanvasElement | null {
+    const l = rawLayer
+    if (!l || !rawEngine || !rawOut) return null
+    if (!rawEngine.render(rawEffective(rawValues, rawOff), rawOut)) return null
+    return selectionClip() ? withinSelection(l.canvas, rawOut, l.x, l.y) : rawOut
+  }
+
+  function updateRawHistogram(c: HTMLCanvasElement): void {
+    if (!rawScratch) return
+    clearTimeout(rawHistTimer)
+    const wait = Math.max(0, 120 - (performance.now() - rawHistAt))
+    rawHistTimer = window.setTimeout(() => {
+      if (dialog !== 'cameraRaw') return
+      rawHistAt = performance.now()
+      rawHist = rawHistogram(c, rawScratch)
+    }, wait)
+  }
+
+  $effect(() => {
+    if (dialog !== 'cameraRaw') return
+    const before = rawBefore
+    const changed = rawChanged
+    void [rawValues, rawOff]
+    cancelAnimationFrame(rawFrame)
+    rawFrame = requestAnimationFrame(() => {
+      const l = rawLayer
+      if (dialog !== 'cameraRaw' || !l) return
+      if (before || !changed) {
+        filterPreview = null
+        if (!before) updateRawHistogram(l.canvas)
+      } else {
+        const c = rawResult()
+        if (!c) return toast(t('editor.raw.noGpu'))
+        filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'cameraRaw', exact: true }
+        updateRawHistogram(c)
+      }
+      requestRender()
+    })
+  })
+
+  function closeCameraRaw(): void {
+    cancelAnimationFrame(rawFrame)
+    clearTimeout(rawHistTimer)
+    rawEngine?.dispose()
+    rawEngine = null
+    rawLayer = null
+    rawOut = null
+    rawHist = null
+    rawPicking = false
+    rawBefore = false
+    filterPreview = null
+    if (dialog === 'cameraRaw') dialog = null
+    requestRender()
+  }
+
+  function applyCameraRaw(): void {
+    const l = rawLayer
+    cancelAnimationFrame(rawFrame)
+    const result = rawChanged ? rawResult() : null
+    if (!doc || !l || !result) return closeCameraRaw()
+    history.label = t('editor.raw.title')
+    ops.pixelEdit(doc, history, l, () => {
+      l.ctx.save()
+      l.ctx.globalCompositeOperation = 'copy'
+      l.ctx.drawImage(result, 0, 0)
+      l.ctx.restore()
+    })
+    closeCameraRaw()
     stepDone()
   }
 
@@ -4673,6 +4802,7 @@
       else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
       else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
       else if (dialog === 'recolor') closeRecolor()
+      else if (dialog === 'cameraRaw') { if (rawPicking) rawPicking = false; else closeCameraRaw() }
       else if (dialog === 'semiAlpha') closeSemiTransparent()
       else if (dialog) dialog = null
       else if (menu) menu = null
@@ -4922,12 +5052,15 @@
     },
     {
       id: 'filter',
-      items: FILTERS.filter((f) => f.group !== 'adjust').map((f, i, all) => ({
-        label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
-        run: () => openFilter(f),
-        disabled: !doc,
-        sep: i > 0 && all[i - 1]!.group !== f.group,
-      })),
+      items: [
+        { label: t('editor.menu.cameraRaw'), run: startCameraRaw, disabled: !doc },
+        ...FILTERS.filter((f) => f.group !== 'adjust').map((f, i, all) => ({
+          label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
+          run: () => openFilter(f),
+          disabled: !doc,
+          sep: i === 0 || all[i - 1]!.group !== f.group,
+        })),
+      ],
     },
     {
       id: 'view',
@@ -5396,8 +5529,8 @@
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
-      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
+      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || (dialog === 'cameraRaw' && rawPicking)}
       role="presentation"
       onpointerdown={(e) =>
         e.target === e.currentTarget &&
@@ -5409,23 +5542,26 @@
               ? pickReplaceColor(toDoc(e))
               : dialog === 'recolor'
                 ? pickRecolorGroup(toDoc(e))
-                : dialog === 'semiAlpha'
-                  ? closeSemiTransparent()
-                  : (dialog = null))}
+                : dialog === 'cameraRaw'
+                  ? pickRawWhite(toDoc(e))
+                  : dialog === 'semiAlpha'
+                    ? closeSemiTransparent()
+                    : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
         class:replace-dialog={dialog === 'replaceColor' || dialog === 'recolor'}
         class:new-dialog={dialog === 'new'}
+        class:raw-dialog={dialog === 'cameraRaw'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
         use:rustFieldIf={dialog === 'gradient' ? GRADIENT_RUST : null}
         style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
-        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' || dialog === 'recolor' ? 'calc(100% - var(--beam))' : '50%'}
+        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' ? 'calc(100% - var(--beam))' : '50%'}
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
-        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
+        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
@@ -5559,6 +5695,24 @@
             <p class="muted small">{t('editor.recolor.manyColors', { count: EXACT_COLORS })}</p>
           {/if}
           <div class="actions"><button class="btn" onclick={closeRecolor}>{t('action.cancel')}</button><button class="btn primary" disabled={!recTargets.some(Boolean)} onclick={applyRecolor}>{t('editor.apply')}</button></div>
+        {:else if dialog === 'cameraRaw' && rawEngine}
+          <CameraRawPanel
+            values={rawValues}
+            off={rawOff}
+            histogram={rawHist}
+            picking={rawPicking}
+            before={rawBefore}
+            canApply={rawChanged}
+            onSet={setRaw}
+            onToggle={toggleRawSection}
+            onAuto={() => rawEngine && (rawValues = { ...rawValues, ...rawEngine.autoTone() })}
+            onWhite={setRawWhite}
+            onPick={() => (rawPicking = !rawPicking)}
+            onBefore={(hold) => (rawBefore = hold)}
+            onReset={() => { rawValues = rawDefaults(); rawOff = new Set() }}
+            onCancel={closeCameraRaw}
+            onApply={applyCameraRaw}
+          />
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
@@ -6310,6 +6464,13 @@
 
   /* Replace color: at the right edge (see its default position), so the
      picture it changes stays in view. */
+  .raw-dialog {
+    width: min(340px, calc(100% - 2 * var(--beam)));
+    height: calc(100% - 2 * var(--beam));
+    display: flex;
+    flex-direction: column;
+  }
+
   .replace-dialog {
     width: min(440px, calc(100% - 2 * var(--beam)));
   }
