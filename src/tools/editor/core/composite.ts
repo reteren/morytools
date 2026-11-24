@@ -494,7 +494,7 @@ export function composite(layers: Layer[], width: number, height: number, option
       // Filters run on the GPU right here, synchronously (core/gpufilters.ts):
       // no stale result is ever shown in place of the current one.
       const out = canvas(width, height)
-      if (filterInto(out, acc, filter)) {
+      if (filterInto(out, acc, filter, inputProv ? undefined : inputSig)) {
         if (!inputProv) cache.store.set(`e${layer.id}:${key}`, out)
         return { acc: over(out, inputProv), prov: inputProv }
       }

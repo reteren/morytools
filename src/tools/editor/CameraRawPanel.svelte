@@ -16,6 +16,7 @@
     before: boolean
     canApply: boolean
     onSet: (key: string, value: number) => void
+    onSettle: () => void
     onToggle: (section: RawSectionId) => void
     onAuto: () => void
     onWhite: (mode: 'asShot' | 'auto') => void
@@ -26,7 +27,7 @@
     onApply: () => void
   }
 
-  let { values, off, histogram, picking, before, canApply, onSet, onToggle, onAuto, onWhite, onPick, onBefore, onReset, onCancel, onApply }: Props = $props()
+  let { values, off, histogram, picking, before, canApply, onSet, onSettle, onToggle, onAuto, onWhite, onPick, onBefore, onReset, onCancel, onApply }: Props = $props()
 
   let closed = $state<Record<string, boolean>>({ curve: true, mixer: true, grading: true, detail: true })
   let mixerTab = $state<'hue' | 'sat' | 'lum'>('hue')
@@ -44,7 +45,10 @@
 
   function typed(k: RawKnob, text: string): void {
     const v = Number(text)
-    if (Number.isFinite(v)) onSet(k.key, Math.min(k.max, Math.max(k.min, v)))
+    if (Number.isFinite(v)) {
+      onSet(k.key, Math.min(k.max, Math.max(k.min, v)))
+      onSettle()
+    }
   }
 
   $effect(() => {
@@ -95,7 +99,11 @@
       value={values[k.key]}
       title={t('editor.raw.resetKnob')}
       oninput={(e) => onSet(k.key, Number(e.currentTarget.value))}
-      ondblclick={() => onSet(k.key, k.value)}
+      onchange={onSettle}
+      ondblclick={() => {
+        onSet(k.key, k.value)
+        onSettle()
+      }}
     />
   </label>
 {/snippet}
@@ -195,8 +203,8 @@
   .raw {
     display: flex;
     flex-direction: column;
+    flex: 1;
     gap: 8px;
-    height: 100%;
     min-height: 0;
   }
 

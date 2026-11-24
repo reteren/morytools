@@ -22,6 +22,7 @@
     onChange,
     beforeChange = () => {},
     onCreateFilter = () => {},
+    onCreateCameraRaw = () => {},
     onCreateFill = () => {},
     onEditLayer = () => {},
     onCreateGradient = () => {},
@@ -33,6 +34,7 @@
     /** Places what is still in progress on the canvas (a free transform) before the stack changes. */
     beforeChange?: () => void
     onCreateFilter?: (kind: 'modifier' | 'effect', def: FilterDef) => void
+    onCreateCameraRaw?: () => void
     onCreateFill?: () => void
     onEditLayer?: (layer: Layer) => void
     onCreateGradient?: (kind: 'gradient' | 'gradientMap') => void
@@ -464,7 +466,7 @@
       {#if createMenu === 'modifier'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each FILTERS.filter((f) => f.group === 'adjust') as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('modifier', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
     <div class="action-menu"><button class="led-key wide" title={t('editor.newEffectTip')} aria-label={t('editor.newEffectTip')} onclick={() => (createMenu = createMenu === 'effect' ? null : 'effect')}><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></button>
-      {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">{#each EFFECT_LAYER_FILTERS as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
+      {#if createMenu === 'effect'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu"><li><button class="item" role="menuitem" onclick={() => { createMenu = null; onCreateCameraRaw() }}>{t('editor.raw.title')}</button></li>{#each EFFECT_LAYER_FILTERS as def}<li><button class="item" role="menuitem" onclick={() => chooseFilter('effect', def)}>{t(`editor.filter.${def.kind}`)}</button></li>{/each}</ul></div>{/if}
     </div>
     <div class="action-menu"><button class="led-key wide" title={t('editor.newContentTip')} aria-label={t('editor.newContentTip')} onclick={() => (createMenu = createMenu === 'content' ? null : 'content')}><Icon d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14" size={18} /></button>
       {#if createMenu === 'content'}<div class="kind-menu iron-frame"><ul class="well kind-list" role="menu">

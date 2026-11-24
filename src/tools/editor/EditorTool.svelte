@@ -75,7 +75,7 @@
   import GradientEditor from './GradientEditor.svelte'
   import RecolorGroups from './RecolorGroups.svelte'
   import CameraRawPanel from './CameraRawPanel.svelte'
-  import { rawDefaults, RawDeveloper, rawEffective, rawHistogram, rawIsIdentity, type RawSectionId, type RawValues } from './core/cameraraw'
+  import { RAW_ALL_OFF, RAW_OFF_KEY, rawAvailable, rawDefaults, RawDeveloper, rawEditing, rawEffective, rawHistogramCopy, rawHistogramRead, rawIsIdentity, rawOffMask, rawOffSet, rawRelease, setRawListener, type RawSectionId, type RawValues } from './core/cameraraw'
 
   type Tool =
     | 'move'
@@ -116,7 +116,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'cameraRaw' | 'semiAlpha' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -370,6 +370,9 @@
   let jobId = $state<string | null>(null)
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
+  /** Filter > Camera Raw is open on this effect layer: its panel takes the right column. */
+  let rawEdit = $state.raw<{ doc: EditorDoc; layer: Layer; created: boolean; original: Record<string, number | boolean> } | null>(null)
+  let rawPicking = $state(false)
   /** Image > Delete color waits for a click on the picture. */
   let deletePicking = $state(false)
   let replacePicking = $state(false)
@@ -400,7 +403,7 @@
       dialogPosition = {
         kind,
         // Recolor opens at the right edge, so the picture it changes stays in view.
-        x: Math.max(0, Math.min(maxX, current?.x ?? (kind === 'recolor' || kind === 'cameraRaw' ? maxX : maxX / 2))),
+        x: Math.max(0, Math.min(maxX, current?.x ?? (kind === 'recolor' ? maxX : maxX / 2))),
         y: Math.max(0, Math.min(maxY, current?.y ?? maxY / 2)),
       }
     }
@@ -646,14 +649,14 @@
    */
   let pointerAt = $state<{ left: number; top: number } | null>(null)
   const ring = $derived.by(() => {
-    if (!pointerAt || !doc || space || xform || picking) return null
+    if (!pointerAt || !doc || space || xform || picking || rawEdit) return null
     if (!(tool === 'brush' || tool === 'pencil' || tool === 'eraser' || tool === 'quickSelect' || isRetouch || isLiquify)) return null
     const d = cursorSize * view.zoom
     return d >= 6 ? { ...pointerAt, d } : null
   })
   /** The pointer is a color picker: the tool itself, or Alt with a painting tool. */
   const picking = $derived(
-    !!doc && !space && !xform && !textEdit && (deletePicking || replacePicking || tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
+    !!doc && !rawEdit && !space && !xform && !textEdit && (deletePicking || replacePicking || tool === 'eyedropper' || (alt && (tool === 'brush' || tool === 'pencil' || tool === 'bucket'))),
   )
   /** The swatch beside the picker: the color under the pointer and where to draw it. */
   const pickAt = $derived.by(() => {
@@ -2138,131 +2141,212 @@
     stepDone()
   }
 
-  // Filter > Camera Raw (core/cameraraw.ts): live on the layer, on the GPU.
-  let rawEngine = $state.raw<RawDeveloper | null>(null)
+  // Filter > Camera Raw (core/cameraraw.ts): an effect layer. While it is edited
+  // the panel replaces Color and Layers, and the view stays free: drag to pan,
+  // the wheel, Alt+wheel, Space and the View menu all work.
   let rawValues = $state.raw<RawValues>({})
   let rawOff = $state.raw<ReadonlySet<RawSectionId>>(new Set())
   let rawHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
-  let rawPicking = $state(false)
   let rawBefore = $state(false)
-  let rawLayer: Layer | null = null
-  let rawOut: HTMLCanvasElement | null = null
-  let rawFrame = 0
-  let rawHistAt = 0
   let rawHistTimer = 0
+  let rawNonce = 0
+  let rawUndo: { values: RawValues; off: ReadonlySet<RawSectionId> }[] = []
+  let rawRedo: { values: RawValues; off: ReadonlySet<RawSectionId> }[] = []
+  let rawSettled: { values: RawValues; off: ReadonlySet<RawSectionId> } = { values: {}, off: new Set() }
   const rawScratch = typeof document === 'undefined' ? null : document.createElement('canvas')
   const rawChanged = $derived(!rawIsIdentity(rawEffective(rawValues, rawOff)))
 
-  function startCameraRaw(): void {
+  const rawParams = (): Record<string, number> => ({ ...rawValues, [RAW_OFF_KEY]: rawOffMask(rawOff) })
+
+  /** The sliders reach the layer; the compositor does the rest. */
+  function showRaw(): void {
+    const e = rawEdit
+    if (!e) return
+    e.layer.filterParams = { ...rawParams(), ...(rawBefore ? { [RAW_OFF_KEY]: RAW_ALL_OFF } : {}), nonce: rawNonce }
+    e.layer.touch()
+    requestRender()
+  }
+
+  function rawOutput(c: HTMLCanvasElement): void {
+    const scratch = rawScratch
+    if (!scratch) return
+    rawHistogramCopy(c, scratch)
+    if (rawHistTimer) return
+    rawHistTimer = window.setTimeout(() => {
+      rawHistTimer = 0
+      if (rawEdit) rawHist = rawHistogramRead(scratch)
+    }, 120)
+  }
+
+  function startCameraRaw(existing?: Layer): void {
     menu = null
-    const l = paintable()
-    if (!doc || !l) return
-    const engine = RawDeveloper.create(l.canvas)
-    if (!engine) return toast(t('editor.raw.noGpu'))
-    rawEngine = engine
-    rawLayer = l
-    rawValues = rawDefaults()
-    rawOff = new Set()
+    commitPending()
+    if (!doc || busy || rawEdit) return
+    if (!rawAvailable()) return toast(t('editor.raw.noGpu'))
+    let layer = existing
+    if (!layer) {
+      layer = new Layer(t('editor.raw.title'), doc.width, doc.height)
+      layer.kind = 'effect'
+      layer.filterKind = 'cameraRaw'
+      layer.filterParams = rawDefaults()
+      // Only the selection is developed: it becomes the layer's mask.
+      const clip = selectionClip()
+      if (clip) {
+        layer.mask = newCanvas(doc.width, doc.height)
+        ctx2d(layer.mask).drawImage(clip, 0, 0)
+      }
+      placeDraft(layer)
+    }
+    const saved = { ...layer.filterParams }
+    const values = rawDefaults()
+    for (const k of Object.keys(values)) if (typeof saved[k] === 'number') values[k] = saved[k] as number
+    rawValues = values
+    rawOff = rawOffSet(typeof saved[RAW_OFF_KEY] === 'number' ? (saved[RAW_OFF_KEY] as number) : 0)
+    rawSettled = { values: rawValues, off: rawOff }
+    rawUndo = []
+    rawRedo = []
     rawPicking = false
     rawBefore = false
-    rawOut = newCanvas(l.width, l.height)
-    rawHist = rawScratch ? rawHistogram(l.canvas, rawScratch) : null
-    dialog = 'cameraRaw'
+    rawHist = null
+    rawNonce = Date.now()
+    setRawListener(rawOutput)
+    rawEdit = { doc, layer, created: !existing, original: saved }
+    showRaw()
   }
 
   function setRaw(key: string, value: number): void {
     rawValues = { ...rawValues, [key]: value }
+    showRaw()
+  }
+
+  function settleRaw(): void {
+    if (rawSettled.values === rawValues && rawSettled.off === rawOff) return
+    if (JSON.stringify(rawSettled.values) === JSON.stringify(rawValues) && rawOffMask(rawSettled.off) === rawOffMask(rawOff)) return
+    rawUndo.push(rawSettled)
+    rawRedo = []
+    rawSettled = { values: rawValues, off: rawOff }
+  }
+
+  function setRawMany(values: RawValues): void {
+    rawValues = { ...rawValues, ...values }
+    settleRaw()
+    showRaw()
+  }
+
+  function stepRaw(back: boolean): void {
+    settleRaw()
+    const from = back ? rawUndo : rawRedo
+    const to = back ? rawRedo : rawUndo
+    const state = from.pop()
+    if (!state) return
+    to.push(rawSettled)
+    rawValues = state.values
+    rawOff = state.off
+    rawSettled = state
+    showRaw()
   }
 
   function toggleRawSection(id: RawSectionId): void {
     const next = new Set(rawOff)
     if (!next.delete(id)) next.add(id)
     rawOff = next
+    settleRaw()
+    showRaw()
   }
 
   function setRawWhite(mode: 'asShot' | 'auto'): void {
-    if (!rawEngine) return
-    rawValues = { ...rawValues, ...(mode === 'auto' ? rawEngine.autoWhite() : { temperature: 0, tint: 0 }) }
+    const engine = rawEditing()
+    if (mode === 'asShot') setRawMany({ temperature: 0, tint: 0 })
+    else if (engine) setRawMany(engine.autoWhite())
   }
 
   function pickRawWhite(p: { x: number; y: number }): void {
-    const l = rawLayer
-    if (!l || !rawEngine || !rawPicking) return
-    const c = rawEngine.colorAt(p.x - l.x, p.y - l.y)
+    const engine = rawEditing()
     rawPicking = false
-    if (c) rawValues = { ...rawValues, ...RawDeveloper.neutralize(c[0], c[1], c[2]) }
+    const c = engine?.colorAt(p.x, p.y)
+    if (c) setRawMany(RawDeveloper.neutralize(c[0], c[1], c[2]))
   }
 
-  /** The developed layer, kept to the selection. Null when it failed. */
-  function rawResult(): HTMLCanvasElement | null {
-    const l = rawLayer
-    if (!l || !rawEngine || !rawOut) return null
-    if (!rawEngine.render(rawEffective(rawValues, rawOff), rawOut)) return null
-    return selectionClip() ? withinSelection(l.canvas, rawOut, l.x, l.y) : rawOut
-  }
-
-  function updateRawHistogram(c: HTMLCanvasElement): void {
-    if (!rawScratch) return
+  function endRaw(): void {
     clearTimeout(rawHistTimer)
-    const wait = Math.max(0, 120 - (performance.now() - rawHistAt))
-    rawHistTimer = window.setTimeout(() => {
-      if (dialog !== 'cameraRaw') return
-      rawHistAt = performance.now()
-      rawHist = rawHistogram(c, rawScratch)
-    }, wait)
-  }
-
-  $effect(() => {
-    if (dialog !== 'cameraRaw') return
-    const before = rawBefore
-    const changed = rawChanged
-    void [rawValues, rawOff]
-    cancelAnimationFrame(rawFrame)
-    rawFrame = requestAnimationFrame(() => {
-      const l = rawLayer
-      if (dialog !== 'cameraRaw' || !l) return
-      if (before || !changed) {
-        filterPreview = null
-        if (!before) updateRawHistogram(l.canvas)
-      } else {
-        const c = rawResult()
-        if (!c) return toast(t('editor.raw.noGpu'))
-        filterPreview = { layer: l, canvas: c, x: l.x, y: l.y, key: 'cameraRaw', exact: true }
-        updateRawHistogram(c)
-      }
-      requestRender()
-    })
-  })
-
-  function closeCameraRaw(): void {
-    cancelAnimationFrame(rawFrame)
-    clearTimeout(rawHistTimer)
-    rawEngine?.dispose()
-    rawEngine = null
-    rawLayer = null
-    rawOut = null
-    rawHist = null
+    rawHistTimer = 0
+    setRawListener(null)
+    rawRelease()
+    rawEdit = null
     rawPicking = false
     rawBefore = false
-    filterPreview = null
-    if (dialog === 'cameraRaw') dialog = null
+    rawHist = null
     requestRender()
   }
 
-  function applyCameraRaw(): void {
-    const l = rawLayer
-    cancelAnimationFrame(rawFrame)
-    const result = rawChanged ? rawResult() : null
-    if (!doc || !l || !result) return closeCameraRaw()
-    history.label = t('editor.raw.title')
-    ops.pixelEdit(doc, history, l, () => {
-      l.ctx.save()
-      l.ctx.globalCompositeOperation = 'copy'
-      l.ctx.drawImage(result, 0, 0)
-      l.ctx.restore()
-    })
-    closeCameraRaw()
+  function cancelRaw(): void {
+    const e = rawEdit
+    if (!e) return
+    if (e.created) {
+      ops.removeLayerById(e.doc, new History(), e.layer.id)
+      e.doc.changed()
+    } else {
+      e.layer.filterParams = { ...e.original }
+      e.layer.touch()
+    }
+    endRaw()
     stepDone()
+  }
+
+  function applyRaw(): void {
+    const e = rawEdit
+    if (!e) return
+    if (e.created && !rawChanged) return cancelRaw()
+    const after = rawParams()
+    e.layer.filterParams = { ...after }
+    e.layer.touch()
+    if (e.created) commitDraft(e.layer, t('editor.raw.title'))
+    else {
+      const { layer, original: before, doc: d } = e
+      history.label = t('editor.raw.title')
+      history.execute({
+        do: () => { layer.filterParams = { ...after }; layer.touch(); d.changed() },
+        undo: () => { layer.filterParams = { ...before }; layer.touch(); d.changed() },
+      })
+    }
+    endRaw()
+    stepDone()
+  }
+
+  // Another picture opened meanwhile (a dropped file): the edit is dropped.
+  $effect(() => {
+    if (rawEdit && doc !== rawEdit.doc) cancelRaw()
+  })
+
+  // Leaving the Editor gives the GPU its memory back.
+  $effect(() => () => {
+    setRawListener(null)
+    rawRelease()
+  })
+
+  /** The keys while the panel is open: the view and its own steps, nothing that edits the picture. */
+  function rawKey(e: KeyboardEvent, k: string, ctrl: boolean): void {
+    if (e.key === 'Escape') {
+      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu')) return e.preventDefault()
+      e.preventDefault()
+      e.stopPropagation()
+      if (rawPicking) rawPicking = false
+      else cancelRaw()
+    } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault()
+      applyRaw()
+    } else if (e.code === 'Space') {
+      if (!e.repeat) space = true
+      e.preventDefault()
+    } else if (ctrl) {
+      e.preventDefault()
+      if (k === 'z') stepRaw(!e.shiftKey)
+      else if (k === 'y') stepRaw(false)
+      else if (k === '0') fit()
+      else if (k === '1') actualSize()
+      else if (k === '=' || k === '+') zoomAt(1.25)
+      else if (k === '-') zoomAt(0.8)
+    }
   }
 
   function clearPixels(): void {
@@ -2773,6 +2857,7 @@
   function editLayer(layer: Layer): void {
     if (layer.kind === 'fill') return openFill(layer)
     if ((layer.kind === 'gradient' || layer.kind === 'gradientMap') && layer.gradientValue) return openGradient(layer)
+    if (layer.filterKind === 'cameraRaw') return startCameraRaw(layer)
     if ((layer.kind === 'modifier' || layer.kind === 'effect') && layer.filterKind) {
       const def = FILTERS.find((f) => f.kind === layer.filterKind)
       if (def) openLayerFilter(layer, def)
@@ -3437,11 +3522,15 @@
     moveSnap = null
     rectSnap = null
     snapGuides = null
-    if (e.button === 1 || space || tool === 'hand') {
+    if (rawEdit && rawPicking && e.button === 0 && !space) {
+      pickRawWhite(p)
+      return
+    }
+    if (e.button === 1 || space || tool === 'hand' || (rawEdit && e.button === 0)) {
       gesture = { kind: 'pan', id, x: e.clientX, y: e.clientY, panX: view.panX, panY: view.panY }
       return
     }
-    if (e.button !== 0) return
+    if (e.button !== 0 || rawEdit) return
     if (deletePicking) {
       pickDeleteColor(p)
       return
@@ -4519,6 +4608,7 @@
   }
 
   function onDblClick(e: MouseEvent): void {
+    if (rawEdit) return
     if (xform) commitTransform()
     else if (cropRect) applyCrop()
     else if (tool === 'polygon') closePolygon()
@@ -4772,6 +4862,7 @@
     }
     const k = shortcutKey(e)
     const ctrl = e.ctrlKey || e.metaKey
+    if (rawEdit) return rawKey(e, k, ctrl)
     if (cropRect && (e.key === 'Enter' || (e.key === 'Escape' && (cropStretch || !isWhole(cropRect)))) && !isEditable(e.target)) {
       if (e.key === 'Enter') applyCrop()
       else resetCrop()
@@ -4802,7 +4893,6 @@
       else if (dialog === 'deleteColor' || deletePicking) closeDeleteColor()
       else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
       else if (dialog === 'recolor') closeRecolor()
-      else if (dialog === 'cameraRaw') { if (rawPicking) rawPicking = false; else closeCameraRaw() }
       else if (dialog === 'semiAlpha') closeSemiTransparent()
       else if (dialog) dialog = null
       else if (menu) menu = null
@@ -5053,7 +5143,7 @@
     {
       id: 'filter',
       items: [
-        { label: t('editor.menu.cameraRaw'), run: startCameraRaw, disabled: !doc },
+        { label: t('editor.menu.cameraRaw'), run: () => startCameraRaw(), disabled: !doc },
         ...FILTERS.filter((f) => f.group !== 'adjust').map((f, i, all) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
           run: () => openFilter(f),
@@ -5150,7 +5240,7 @@
     <nav class="menubar">
       {#each menus as m (m.id)}
         <div class="menu-root">
-          <button class="led-key wide menu-btn" aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
+          <button class="led-key wide menu-btn" disabled={!!rawEdit && m.id !== 'view'} aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
             {t(`editor.menu.${m.id}`)}
           </button>
           {#if menu === m.id}
@@ -5171,7 +5261,7 @@
         </div>
       {/each}
     </nav>
-    <div class="options">
+    <div class="options" inert={!!rawEdit} class:waiting={!!rawEdit}>
       {#if tool === 'crop'}
         <span class="muted hint">{t('editor.cropHint')}</span>
         {#if cropRect}
@@ -5288,6 +5378,8 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
+    class:waiting={!!rawEdit}
+    inert={!!rawEdit}
     bind:clientHeight={toolsH}
     style:--key-space={keySpace}
     use:rustField={{ seed: 5301, targets: '.tool-btn, .swatches, .foot', edges: [0.9, 0.9, 0.9, 0.9], edgeReach: 10, reach: 14, halo: 1.2, soft: 1, stains: 1, floor: 0.22, drips: 0.14, blend: true }}
@@ -5366,7 +5458,7 @@
       class:zoom-out={tool === 'zoom' && alt}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
-      style:cursor={picking ? PICK_CURSOR : rotateCursor ? 'none' : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
+      style:cursor={rawEdit ? (rawPicking ? PICK_CURSOR : gesture?.kind === 'pan' ? 'grabbing' : 'grab') : picking ? PICK_CURSOR : rotateCursor ? 'none' : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}
@@ -5464,7 +5556,7 @@
       <!-- History: a rusty tab as tall as the history at the right edge of the
            canvas; a click slides the history out and the tab rides along on
            its left edge (2.6.8, 2.7.3, author). -->
-    <section class="history-dock" class:open={historyOpen} aria-label={t('editor.history.title')}>
+    <section class="history-dock" style:display={rawEdit ? 'none' : null} class:open={historyOpen} aria-label={t('editor.history.title')}>
       <button
         class="history-strip"
         title={historyOpen ? t('editor.history.fold') : t('editor.history.title')}
@@ -5514,6 +5606,26 @@
     bind:clientHeight={sideH}
     use:rustField={{ seed: 5503, targets: '.color, .layer-actions', edges: [0.5, 0.8, 1, 0.6], edgeReach: 9, reach: 10, halo: 0.9, soft: 0.8, stains: 1, floor: 0.12, drips: 0.1, blend: true, smooth: 2 }}
   >
+    {#if rawEdit}
+      <CameraRawPanel
+        values={rawValues}
+        off={rawOff}
+        histogram={rawHist}
+        picking={rawPicking}
+        before={rawBefore}
+        canApply={!rawEdit.created || rawChanged}
+        onSet={setRaw}
+        onSettle={settleRaw}
+        onToggle={toggleRawSection}
+        onAuto={() => { const engine = rawEditing(); if (engine) setRawMany(engine.autoTone()) }}
+        onWhite={setRawWhite}
+        onPick={() => (rawPicking = !rawPicking)}
+        onBefore={(hold) => { rawBefore = hold; showRaw() }}
+        onReset={() => { rawOff = new Set(); rawValues = rawDefaults(); settleRaw(); showRaw() }}
+        onCancel={cancelRaw}
+        onApply={applyRaw}
+      />
+    {:else}
     <div class="color" bind:clientHeight={colorH}>
       {#if editing === 'primary'}
         <ColorField bind:color={primary} squareHeight={squareH} />
@@ -5521,16 +5633,17 @@
         <ColorField bind:color={secondary} squareHeight={squareH} />
       {/if}
     </div>
-    {#if doc}
-            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} />
+    {/if}
+    {#if doc && !rawEdit}
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} />
     {/if}
   </aside>
 
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
-      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || (dialog === 'cameraRaw' && rawPicking)}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
+      class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor'}
       role="presentation"
       onpointerdown={(e) =>
         e.target === e.currentTarget &&
@@ -5542,26 +5655,23 @@
               ? pickReplaceColor(toDoc(e))
               : dialog === 'recolor'
                 ? pickRecolorGroup(toDoc(e))
-                : dialog === 'cameraRaw'
-                  ? pickRawWhite(toDoc(e))
-                  : dialog === 'semiAlpha'
-                    ? closeSemiTransparent()
-                    : (dialog = null))}
+                : dialog === 'semiAlpha'
+                  ? closeSemiTransparent()
+                  : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
         class:replace-dialog={dialog === 'replaceColor' || dialog === 'recolor'}
         class:new-dialog={dialog === 'new'}
-        class:raw-dialog={dialog === 'cameraRaw'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
         use:rustFieldIf={dialog === 'gradient' ? GRADIENT_RUST : null}
         style={rustStyle(seedOf(`editor-dialog-${dialog}`), 2)}
-        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' ? 'calc(100% - var(--beam))' : '50%'}
+        style:left={dialogPosition?.kind === dialog ? `${dialogPosition.x}px` : dialog === 'replaceColor' || dialog === 'recolor' ? 'calc(100% - var(--beam))' : '50%'}
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
-        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'cameraRaw' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
+        style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
       >
         {#if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
@@ -5695,24 +5805,6 @@
             <p class="muted small">{t('editor.recolor.manyColors', { count: EXACT_COLORS })}</p>
           {/if}
           <div class="actions"><button class="btn" onclick={closeRecolor}>{t('action.cancel')}</button><button class="btn primary" disabled={!recTargets.some(Boolean)} onclick={applyRecolor}>{t('editor.apply')}</button></div>
-        {:else if dialog === 'cameraRaw' && rawEngine}
-          <CameraRawPanel
-            values={rawValues}
-            off={rawOff}
-            histogram={rawHist}
-            picking={rawPicking}
-            before={rawBefore}
-            canApply={rawChanged}
-            onSet={setRaw}
-            onToggle={toggleRawSection}
-            onAuto={() => rawEngine && (rawValues = { ...rawValues, ...rawEngine.autoTone() })}
-            onWhite={setRawWhite}
-            onPick={() => (rawPicking = !rawPicking)}
-            onBefore={(hold) => (rawBefore = hold)}
-            onReset={() => { rawValues = rawDefaults(); rawOff = new Set() }}
-            onCancel={closeCameraRaw}
-            onApply={applyCameraRaw}
-          />
         {:else if dialog === 'fill'}
           <h3 class="stamp">{t('editor.newFill')}</h3>
           <ColorField bind:color={fillColorValue} />
@@ -5731,8 +5823,8 @@
   .editor {
     position: relative;
     display: grid;
-    grid-template-columns: 58px 1fr 280px;
-    grid-template-rows: auto 1fr;
+    grid-template-columns: 58px minmax(0, 1fr) 280px;
+    grid-template-rows: auto minmax(0, 1fr);
     height: 100%;
     min-height: 0;
   }
@@ -6279,6 +6371,10 @@
   /* History (2.6.8, 2.7.3, author): a rusty tab as tall as the panel at the
      right edge of the canvas, an arrow in its middle; the panel slides out to
      the left with the tab on its edge, and back in. */
+  .waiting {
+    opacity: 0.45;
+  }
+
   .history-dock {
     position: absolute;
     top: 8px;
@@ -6464,13 +6560,6 @@
 
   /* Replace color: at the right edge (see its default position), so the
      picture it changes stays in view. */
-  .raw-dialog {
-    width: min(340px, calc(100% - 2 * var(--beam)));
-    height: calc(100% - 2 * var(--beam));
-    display: flex;
-    flex-direction: column;
-  }
-
   .replace-dialog {
     width: min(440px, calc(100% - 2 * var(--beam)));
   }

@@ -103,6 +103,18 @@ export function rawEffective(values: RawValues, off: ReadonlySet<RawSectionId>):
   return out
 }
 
+/** Switched-off sections as a number, so they are saved with the layer's values. */
+export const RAW_OFF_KEY = 'offSections'
+export const RAW_ALL_OFF = (1 << RAW_SECTIONS.length) - 1
+
+export function rawOffMask(off: ReadonlySet<RawSectionId>): number {
+  return RAW_SECTIONS.reduce((mask, s, i) => (off.has(s.id) ? mask | (1 << i) : mask), 0)
+}
+
+export function rawOffSet(mask: number): Set<RawSectionId> {
+  return new Set(RAW_SECTIONS.filter((_, i) => mask & (1 << i)).map((s) => s.id))
+}
+
 /** Whether these values change the picture at all (a sub-knob alone does not). */
 export function rawIsIdentity(v: RawValues): boolean {
   return ALL_KNOBS.every((k) => {
@@ -530,6 +542,8 @@ export class RawDeveloper {
     for (const m of this.maps.values()) this.free(m)
     this.maps.clear()
     gl.deleteTexture(this.source)
+    if (this.black) gl.deleteTexture(this.black)
+    this.black = null
   }
 
   private target(w: number, h: number): Target {
@@ -855,6 +869,66 @@ export class RawDeveloper {
   }
 }
 
+// ---- as an effect layer ----------------------------------------------------
+
+interface Slot {
+  key: string
+  dev: RawDeveloper
+}
+
+// Two pictures stay ready: the layer being edited (its slider steps reuse the
+// blurs of the same input) and any other Camera Raw layer in the stack.
+const slots: { edit: Slot | null; other: Slot | null } = { edit: null, other: null }
+let outputListener: ((c: HTMLCanvasElement) => void) | null = null
+
+/** Called with each result of the layer being edited (for its histogram). */
+export function setRawListener(listener: ((c: HTMLCanvasElement) => void) | null): void {
+  outputListener = listener
+}
+
+export const rawAvailable = (): boolean => context() !== null
+
+/** The developer of the layer being edited: its input is the picture below. */
+export const rawEditing = (): RawDeveloper | null => slots.edit?.dev ?? null
+
+/** Drops what the edited layer kept on the GPU. */
+export function rawRelease(): void {
+  slots.edit?.dev.dispose()
+  slots.edit = null
+}
+
+function copyInto(out: HTMLCanvasElement, src: HTMLCanvasElement): void {
+  const g = out.getContext('2d')!
+  g.save()
+  g.globalCompositeOperation = 'copy'
+  g.drawImage(src, 0, 0)
+  g.restore()
+}
+
+/**
+ * The effect layer's pass. `key` names the input while it stays the same.
+ * Without the GPU the picture passes through unchanged. `nonce` marks the
+ * layer whose panel is open.
+ */
+export function rawDevelopInto(out: HTMLCanvasElement, src: HTMLCanvasElement, params: Record<string, unknown>, key?: string): boolean {
+  const values: RawValues = rawDefaults()
+  for (const k of Object.keys(values)) if (typeof params[k] === 'number') values[k] = params[k] as number
+  const v = rawEffective(values, rawOffSet(typeof params[RAW_OFF_KEY] === 'number' ? (params[RAW_OFF_KEY] as number) : 0))
+  const editing = typeof params.nonce === 'number'
+  const name = editing ? 'edit' : 'other'
+  const id = key ? `${key}:${src.width}x${src.height}` : ''
+  let slot = slots[name]
+  if (!slot || !id || slot.key !== id) {
+    slot?.dev.dispose()
+    const dev = RawDeveloper.create(src)
+    slot = dev ? { key: id, dev } : null
+    slots[name] = slot
+  }
+  if (!slot || rawIsIdentity(v) || !slot.dev.render(v, out)) copyInto(out, src)
+  if (editing) outputListener?.(out)
+  return true
+}
+
 const clampRound = (v: number, limit = 100): number => Math.round(Math.max(-limit, Math.min(limit, v)))
 
 function hueRgb(h: number): [number, number, number] {
@@ -865,13 +939,21 @@ function hueRgb(h: number): [number, number, number] {
   return [f(5), f(3), f(1)]
 }
 
-/** Red, green and blue histograms of a canvas, from a small copy. */
-export function rawHistogram(src: HTMLCanvasElement, scratch: HTMLCanvasElement): [Uint32Array, Uint32Array, Uint32Array] {
+/** Keeps a small copy of a result, to be read a moment later. */
+export function rawHistogramCopy(src: HTMLCanvasElement, scratch: HTMLCanvasElement): void {
   const k = Math.min(1, 200 / Math.max(src.width, src.height))
-  scratch.width = Math.max(1, Math.round(src.width * k))
-  scratch.height = Math.max(1, Math.round(src.height * k))
+  const w = Math.max(1, Math.round(src.width * k))
+  const h = Math.max(1, Math.round(src.height * k))
+  if (scratch.width !== w) scratch.width = w
+  if (scratch.height !== h) scratch.height = h
   const g = scratch.getContext('2d', { willReadFrequently: true })!
-  g.drawImage(src, 0, 0, scratch.width, scratch.height)
+  g.globalCompositeOperation = 'copy'
+  g.drawImage(src, 0, 0, w, h)
+}
+
+/** Red, green and blue histograms of that copy. */
+export function rawHistogramRead(scratch: HTMLCanvasElement): [Uint32Array, Uint32Array, Uint32Array] {
+  const g = scratch.getContext('2d', { willReadFrequently: true })!
   const d = g.getImageData(0, 0, scratch.width, scratch.height).data
   const out: [Uint32Array, Uint32Array, Uint32Array] = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
   for (let i = 0; i < d.length; i += 4) {
