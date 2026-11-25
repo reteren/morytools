@@ -15,6 +15,8 @@
 //!   ghostscript\   pack.json  bin\gswin64c.exe  bin\gsdll64.dll  Init\  Font\ …
 //!   uniconvertor\  pack.json  uniconvertor.exe  python27.dll  libs\  dlls\ …
 //!   pandoc\        pack.json  bin\pandoc.exe
+//!   yt-dlp\       pack.json  bin\yt-dlp.exe  (replaced by its updates, ytdlp.rs)
+//!   deno\         pack.json  bin\deno.exe
 //!   ocr-eng\       pack.json  tessdata\eng.traineddata   (one pack per OCR language)
 //!   ...
 //! ```
@@ -47,6 +49,10 @@ pub const GHOSTSCRIPT: &str = "ghostscript";
 pub const UNICONVERTOR: &str = "uniconvertor";
 /// DocBook: pandoc (Converter 10f).
 pub const PANDOC: &str = "pandoc";
+/// Downloads from YouTube and TikTok (Downloader).
+pub const YTDLP: &str = "yt-dlp";
+/// The JavaScript runtime yt-dlp needs for YouTube (Downloader).
+pub const DENO: &str = "deno";
 /// OCR languages for the Tesseract inside MuPDF (PDF Editor), one pack each:
 /// `ocr-<code>` with `tessdata\<code>.traineddata`. Display order.
 pub const OCR_LANGUAGES: &[&str] =
@@ -153,6 +159,14 @@ impl Packs {
         } else {
             Err(MoryError::PackMissing(UNICONVERTOR.to_string()))
         }
+    }
+
+    pub fn ytdlp(&self) -> MoryResult<PathBuf> {
+        self.exe(YTDLP, "yt-dlp")
+    }
+
+    pub fn deno(&self) -> MoryResult<PathBuf> {
+        self.exe(DENO, "deno")
     }
 
     pub fn pandoc(&self) -> MoryResult<PathBuf> {

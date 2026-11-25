@@ -159,7 +159,7 @@ export async function removePack(id: string): Promise<void> {
 // OCR as one install and so on"). The packs themselves stay separate
 // upstream files with their own checksums; a bundle only queues them.
 
-export type BundleId = 'video' | 'upscale' | 'cutout' | 'office' | 'ebooks' | 'vector' | 'pdf' | 'ocr'
+export type BundleId = 'video' | 'upscale' | 'cutout' | 'office' | 'ebooks' | 'vector' | 'pdf' | 'ocr' | 'download'
 
 const BUNDLE_PACKS: Record<Exclude<BundleId, 'ocr'>, string[]> = {
   video: ['ffmpeg'],
@@ -170,9 +170,11 @@ const BUNDLE_PACKS: Record<Exclude<BundleId, 'ocr'>, string[]> = {
   // Before `pdf`: a converter that needs Ghostscript is turning vector files.
   vector: ['inkscape', 'ghostscript', 'uniconvertor'],
   pdf: ['mupdf', 'ghostscript'],
+  // FFmpeg comes with `video`: in both, removing one would take it from the other.
+  download: ['yt-dlp', 'deno'],
 }
 
-export const BUNDLES: BundleId[] = ['video', 'upscale', 'cutout', 'pdf', 'ocr', 'office', 'ebooks', 'vector']
+export const BUNDLES: BundleId[] = ['video', 'upscale', 'cutout', 'pdf', 'ocr', 'office', 'ebooks', 'vector', 'download']
 
 export function bundlePacks(id: BundleId): string[] {
   if (id === 'ocr') return packs.infos.filter((p) => p.id.startsWith('ocr-')).map((p) => p.id)

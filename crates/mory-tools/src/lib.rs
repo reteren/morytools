@@ -15,6 +15,7 @@ pub mod color_picker;
 pub mod compress;
 pub mod converter;
 pub mod crop_stretch;
+pub mod downloader;
 pub mod editor;
 pub mod font_maker;
 pub mod ico_generator;
@@ -51,6 +52,7 @@ pub fn registry() -> Vec<ToolInfo> {
         entry(Repix, ToolStatus::Preview, 9),
         entry(Editor, ToolStatus::Preview, 14),
         entry(FontMaker, ToolStatus::Preview, 15),
+        entry(Downloader, ToolStatus::Preview, 16),
     ]
 }
 

@@ -146,7 +146,13 @@
       if (el) enter(el)
     }
     const onFocusOut = (e: FocusEvent) => {
-      if (owner && owner.contains(e.target as Node) && !owner.contains(e.relatedTarget as Node)) leave()
+      if (!owner || !owner.contains(e.target as Node) || owner.contains(e.relatedTarget as Node)) return
+      // A focused button removed by a re-render fires focusout in the middle
+      // of Svelte's update, where changing state throws: leave just after it.
+      const left = owner
+      queueMicrotask(() => {
+        if (owner === left) leave()
+      })
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.ctrlKey || e.altKey || e.metaKey) hide()

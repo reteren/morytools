@@ -43,6 +43,16 @@ impl AppState {
         self.jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     }
 
+    /// Cancels everything that runs and waits for it, at most `limit`.
+    pub fn stop_jobs(&self, limit: std::time::Duration) {
+        let running = || self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        running().values().for_each(CancelToken::cancel);
+        let start = std::time::Instant::now();
+        while !running().is_empty() && start.elapsed() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    }
+
     pub fn cancel_job(&self, id: &str) {
         if let Some(t) = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
             t.cancel();

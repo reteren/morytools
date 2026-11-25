@@ -25,10 +25,11 @@ pub enum ToolId {
     TextStyler,
     Repix,
     FontMaker,
+    Downloader,
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 15] = [
+    pub const ALL: [ToolId; 16] = [
         ToolId::Compress,
         ToolId::CropStretch,
         ToolId::Converter,
@@ -44,6 +45,7 @@ impl ToolId {
         ToolId::TextStyler,
         ToolId::Repix,
         ToolId::FontMaker,
+        ToolId::Downloader,
     ];
 
     /// The kebab-case id, as used in file names (`{tool}` in the name
@@ -65,6 +67,7 @@ impl ToolId {
             ToolId::TextStyler => "text-styler",
             ToolId::Repix => "repix",
             ToolId::FontMaker => "font-maker",
+            ToolId::Downloader => "downloader",
         }
     }
 
@@ -97,12 +100,14 @@ impl ToolId {
             ToolId::Repix => &[Image],
             // Drawn in the tool, no files.
             ToolId::FontMaker => &[],
+            // Pasted links, no files.
+            ToolId::Downloader => &[],
         }
     }
 
     /// Whether the tool may appear in the Explorer right-click menu at all.
     pub fn in_explorer(self) -> bool {
-        !matches!(self, ToolId::Editor | ToolId::TextStyler | ToolId::FontMaker)
+        !matches!(self, ToolId::Editor | ToolId::TextStyler | ToolId::FontMaker | ToolId::Downloader)
     }
 
     /// Short suffix for output names: `photo_compressed.png` reads better than
@@ -124,6 +129,7 @@ impl ToolId {
             ToolId::TextStyler => "styled",
             ToolId::Repix => "pixel",
             ToolId::FontMaker => "font",
+            ToolId::Downloader => "downloaded",
         }
     }
 }

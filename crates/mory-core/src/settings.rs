@@ -44,6 +44,7 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub updates: UpdateSettings,
     pub editor: EditorSettings,
+    pub downloader: DownloaderSettings,
     /// Action id → accelerator, e.g. `"save": "Ctrl+S"`. Missing entries use
     /// the defaults from docs/UX.md; only user overrides are stored.
     pub hotkeys: BTreeMap<String, String>,
@@ -61,6 +62,7 @@ impl Default for Settings {
             shell: ShellSettings::default(),
             updates: UpdateSettings::default(),
             editor: EditorSettings::default(),
+            downloader: DownloaderSettings::default(),
             hotkeys: BTreeMap::new(),
         }
     }
@@ -291,6 +293,45 @@ pub struct EditorSettings {
 impl Default for EditorSettings {
     fn default() -> Self {
         Self { gradient_folder: None, snap_edges: true, snap_centers: true, psd_untagged: "srgb".into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DownloaderSettings {
+    /// Keep yt-dlp up to date on its own (sites break old versions).
+    pub auto_update: bool,
+    /// Take yt-dlp's nightly builds instead of its releases.
+    pub nightly: bool,
+    /// Save each finished download into the folder without asking.
+    pub save_when_done: bool,
+    /// Where downloads are saved. `None` = the output folder.
+    pub folder: Option<PathBuf>,
+    /// The last choice, for the next link: "video" or "audio".
+    pub mode: String,
+    /// Largest video size, its smaller side in pixels. `None` = the best.
+    pub height: Option<u32>,
+    /// "mp3" or "m4a".
+    pub audio_format: String,
+    /// MP3 bit rate, kbps.
+    pub bitrate: u32,
+    /// Title, artist and cover inside the audio file.
+    pub tags: bool,
+}
+
+impl Default for DownloaderSettings {
+    fn default() -> Self {
+        Self {
+            auto_update: true,
+            nightly: false,
+            save_when_done: true,
+            folder: None,
+            mode: "video".into(),
+            height: Some(1080),
+            audio_format: "mp3".into(),
+            bitrate: 192,
+            tags: true,
+        }
     }
 }
 

@@ -12,5 +12,6 @@ pub mod install;
 pub mod packs;
 pub mod progress;
 pub mod runner;
+pub mod ytdlp;
 
 pub use runner::{run, RunOutput, Stream};

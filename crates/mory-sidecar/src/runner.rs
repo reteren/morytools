@@ -98,6 +98,9 @@ pub fn run_env(
                         if let Some(f) = on_line(stream, &line) {
                             ctx.progress(f);
                         }
+                        if stream == Stream::Stderr {
+                            output.stderr_tail.push(line);
+                        }
                     }
                     break status;
                 }
@@ -107,6 +110,15 @@ pub fn run_env(
     };
     for r in readers {
         let _ = r.join();
+    }
+    // A long line can still have been on its way when the process ended.
+    for (stream, line) in rx.try_iter() {
+        if let Some(f) = on_line(stream, &line) {
+            ctx.progress(f);
+        }
+        if stream == Stream::Stderr {
+            output.stderr_tail.push(line);
+        }
     }
 
     if status.success() {

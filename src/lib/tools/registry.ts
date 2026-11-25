@@ -74,6 +74,11 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: [],
     icon: 'M4 20L10 4h1l6 16M6.5 14h8M17 4c1.5 2 2.5 4 3 7',
   },
+  // Pasted links, no files.
+  downloader: {
+    accepts: [],
+    icon: 'M12 3v12M7 10l5 5 5-5M4 16v5h16v-5',
+  },
 }
 
 /** Grid order: the iloveimg-style essentials first, then the rest. */
@@ -93,6 +98,7 @@ export const TOOL_ORDER: ToolId[] = [
   'font-maker',
   'pdf-editor',
   'editor',
+  'downloader',
 ]
 
 export function accepts(tool: ToolId, kind: MediaKind): boolean {

@@ -55,6 +55,30 @@ pub enum MoryError {
     #[error("wrong or missing password")]
     WrongPassword,
 
+    /// Settings → Privacy → Allow network is off.
+    #[error("network is off in Settings → Privacy")]
+    NetworkOff,
+
+    /// Downloader: not a link to one YouTube or TikTok video.
+    #[error("not a video link: {0}")]
+    DownloadLink(String),
+
+    /// Downloader: the video is private, removed or blocked here.
+    #[error("{0}")]
+    DownloadUnavailable(String),
+
+    /// Downloader: the site wants an account or a "not a bot" check.
+    #[error("{0}")]
+    DownloadLogin(String),
+
+    /// Downloader: no connection to the site.
+    #[error("{0}")]
+    DownloadOffline(String),
+
+    /// Downloader: yt-dlp failed in any other way.
+    #[error("{0}")]
+    Download(String),
+
     #[error("{0}")]
     Other(String),
 }
@@ -77,6 +101,12 @@ impl MoryError {
             MoryError::CodecMissing(_) => "codecMissing",
             MoryError::NotImplemented(_) => "notImplemented",
             MoryError::WrongPassword => "wrongPassword",
+            MoryError::NetworkOff => "networkOff",
+            MoryError::DownloadLink(_) => "downloadLink",
+            MoryError::DownloadUnavailable(_) => "downloadUnavailable",
+            MoryError::DownloadLogin(_) => "downloadLogin",
+            MoryError::DownloadOffline(_) => "downloadOffline",
+            MoryError::Download(_) => "download",
             MoryError::Other(_) => "other",
         }
     }

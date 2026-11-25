@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::packs::{
-    Packs, BIREFNET, CALIBRE, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, PANDOC,
-    REALESRGAN, UNICONVERTOR,
+    Packs, BIREFNET, CALIBRE, DENO, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, PANDOC,
+    REALESRGAN, UNICONVERTOR, YTDLP,
 };
 
 pub const MANIFEST: &str = "pack.json";
@@ -188,6 +188,18 @@ fn onnxruntime_map(entry: &str) -> Option<String> {
     }
 }
 
+/// Deno's release zip holds only the program.
+fn deno_map(entry: &str) -> Option<String> {
+    (entry == "deno.exe").then(|| "bin/deno.exe".into())
+}
+
+const YTDLP_LICENSES: &[(&str, &str)] = &[
+    ("LICENSE-yt-dlp.txt", include_str!("../licenses/yt-dlp-Unlicense.txt")),
+    ("THIRD-PARTY-yt-dlp.txt", include_str!("../licenses/yt-dlp-third-party.txt")),
+];
+
+const DENO_LICENSE: &[(&str, &str)] = &[("LICENSE-deno.txt", include_str!("../licenses/deno-MIT.txt"))];
+
 const TESSDATA_LICENSE: &[(&str, &str)] =
     &[("LICENSE-tessdata.txt", include_str!("../licenses/tessdata-Apache-2.0.txt"))];
 
@@ -314,6 +326,25 @@ pub const SOURCES: &[Source] = &[
         layout: Layout::Zip(ffmpeg_map),
         licenses: &[],
     },
+    // The first yt-dlp; ytdlp.rs then keeps it up to date (D-087).
+    Source {
+        id: YTDLP,
+        version: "2026.11.23",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+        sha256: "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+        size: 23_627_865,
+        layout: Layout::File("bin/yt-dlp.exe"),
+        licenses: YTDLP_LICENSES,
+    },
+    Source {
+        id: DENO,
+        version: "2.9.8",
+        url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+        sha256: "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+        size: 42_917_472,
+        layout: Layout::Zip(deno_map),
+        licenses: DENO_LICENSE,
+    },
     // The Document Foundation's archive keeps every release at a fixed URL;
     // the "stable" folder moves on. 26.2 is the mature branch (D-037).
     Source {
@@ -428,7 +459,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn pack_err(message: impl Into<String>) -> MoryError {
+pub(crate) fn pack_err(message: impl Into<String>) -> MoryError {
     MoryError::Other(message.into())
 }
 
@@ -841,8 +872,20 @@ fn install_single(
 /// Downloads a known source to `dest` (verifying size and SHA-256 as it
 /// goes), reporting progress 0.0–`share`.
 pub fn download(source: &Source, dest: &Path, ctx: &JobContext, share: f32) -> MoryResult<()> {
+    fetch(source.url, source.sha256, source.size, dest, ctx, share)
+}
+
+/// Downloads `url` into `dest` and checks it; `size` is only for the progress.
+pub(crate) fn fetch(
+    url: &str,
+    sha256: &str,
+    size: u64,
+    dest: &Path,
+    ctx: &JobContext,
+    share: f32,
+) -> MoryResult<()> {
     let net = |e: ureq::Error| MoryError::Other(format!("download failed: {e}"));
-    let response = ureq::get(source.url).call().map_err(net)?;
+    let response = ureq::get(url).call().map_err(net)?;
     let mut reader = response.into_body().into_reader();
     let mut out = File::create(dest)?;
     let mut hasher = Sha256::new();
@@ -858,10 +901,10 @@ pub fn download(source: &Source, dest: &Path, ctx: &JobContext, share: f32) -> M
             hasher.update(&buf[..n]);
             out.write_all(&buf[..n])?;
             done += n as u64;
-            ctx.progress(share * (done as f32 / source.size as f32).min(1.0));
+            ctx.progress(share * (done as f32 / size.max(1) as f32).min(1.0));
         }
         out.flush()?;
-        if hex(&hasher.finalize()) != source.sha256 {
+        if hex(&hasher.finalize()) != sha256 {
             return Err(pack_err("the download does not match its checksum"));
         }
         Ok(())

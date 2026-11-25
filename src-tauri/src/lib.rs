@@ -4,6 +4,7 @@
 
 mod clipboard;
 mod commands;
+mod downloader;
 mod editor;
 mod explorer;
 mod font_maker;
@@ -32,6 +33,8 @@ pub mod events {
     pub const JOB_PROGRESS: &str = "job://progress";
     /// A `LaunchRequest` from a second launch (Explorer menu, Open with, ...).
     pub const LAUNCH_REQUEST: &str = "launch://request";
+    /// `{ jobId, stage, fraction, speed, eta }` while Downloader fetches.
+    pub const DOWNLOAD_PROGRESS: &str = "download://progress";
 }
 
 /// `%APPDATA%\morytools`: settings, logs.
@@ -96,6 +99,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             editor::editor_fonts,
             editor::editor_font_file,
+            downloader::downloader_status,
+            downloader::downloader_update,
+            downloader::downloader_probe,
+            downloader::downloader_fetch,
             font_maker::font_build,
             font_maker::font_install,
             font_maker::font_project_save,
@@ -188,7 +195,11 @@ pub fn run() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
-            handle.state::<AppState>().staging.cleanup();
+            let state = handle.state::<AppState>();
+            // External programs must not outlive the window (a download of
+            // gigabytes, say); they also hold files of the staging folder.
+            state.stop_jobs(std::time::Duration::from_secs(2));
+            state.staging.cleanup();
         }
     });
 }

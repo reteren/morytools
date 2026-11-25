@@ -21,6 +21,7 @@ export type ToolId =
   | 'text-styler'
   | 'repix'
   | 'font-maker'
+  | 'downloader'
 
 export type ToolStatus = 'ready' | 'preview' | 'planned'
 
@@ -141,6 +142,18 @@ export interface Settings {
   /** `gradientFolder` null: Documents\morytools\Gradients. */
   /** Snapping while dragging: to edges and to centre lines (D-071). */
   editor: { gradientFolder: string | null; snapEdges: boolean; snapCenters: boolean; psdUntagged: 'srgb' | 'adobeRgb' }
+  downloader: {
+    autoUpdate: boolean
+    nightly: boolean
+    saveWhenDone: boolean
+    /** null: the output folder. */
+    folder: string | null
+    mode: 'video' | 'audio'
+    height: number | null
+    audioFormat: 'mp3' | 'm4a'
+    bitrate: number
+    tags: boolean
+  }
   hotkeys: Record<string, string>
 }
 
@@ -601,6 +614,7 @@ export interface JobProgress {
 export const EVENTS = {
   jobProgress: 'job://progress',
   launchRequest: 'launch://request',
+  downloadProgress: 'download://progress',
 } as const
 
 // ---- Text Styler (crates/mory-tools/src/text_styler.rs) ----
@@ -959,4 +973,54 @@ export interface FontProject {
   spacing: FontSpacing
   /** One character → its drawing. */
   glyphs: Record<string, FontGlyph>
+}
+
+// ---- Downloader (crates/mory-tools/src/downloader.rs, src-tauri/src/downloader.rs) ----
+
+export interface DownloadParams {
+  mode: 'video' | 'audio'
+  /** Largest size, the smaller side in pixels; null is the best there is. */
+  height: number | null
+  audioFormat: 'mp3' | 'm4a'
+  /** MP3 bit rate, kbps. */
+  bitrate: number
+  tags: boolean
+}
+
+export interface DownloadQuality {
+  height: number
+  fps: number
+  bytes: number | null
+  /** H.264, which every player opens. */
+  h264: boolean
+}
+
+/** What a link points at. */
+export interface LinkInfo {
+  url: string
+  title: string
+  uploader: string | null
+  durationMs: number | null
+  /** Best first. */
+  qualities: DownloadQuality[]
+  audioBytes: number | null
+  /** A file, when the site gave a cover. */
+  cover: string | null
+}
+
+export interface DownloadProgress {
+  jobId: string
+  stage: 'download' | 'process'
+  fraction: number | null
+  /** Bytes per second. */
+  speed: number | null
+  /** Seconds. */
+  eta: number | null
+}
+
+export interface DownloadEngine {
+  version: string | null
+  /** Seconds since 1970. */
+  lastCheck: number | null
+  updated: boolean
 }

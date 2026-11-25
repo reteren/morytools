@@ -1066,7 +1066,7 @@ pub async fn metadata_export(path: String, dest: String) -> Result<(), MoryError
 // packs
 // ---------------------------------------------------------------------------
 
-fn packs() -> Packs {
+pub(crate) fn packs() -> Packs {
     Packs::new(crate::packs_dir())
 }
 
@@ -1111,7 +1111,7 @@ pub async fn install_pack(
     id: String,
 ) -> Result<Manifest, MoryError> {
     if !state.settings().privacy.allow_network {
-        return Err(MoryError::Other("network is off in Settings → Privacy".into()));
+        return Err(MoryError::NetworkOff);
     }
     let source =
         install::source(&id).ok_or_else(|| MoryError::InvalidParams(format!("unknown pack {id}")))?;
@@ -1451,7 +1451,13 @@ pub async fn save_result(
     let target = OutputTarget { source: source.as_deref(), tool, width, height };
     match output_path(&app, &state, &settings, &staged, &target, policy)? {
         Resolved::Write(dest) => {
-            fs::copy(&staged, &dest)?;
+            // A download can be gigabytes: on the same disk a second name for
+            // the file is instant and takes no space (D-087).
+            let linked =
+                tool == ToolId::Downloader && !dest.exists() && fs::hard_link(&staged, &dest).is_ok();
+            if !linked {
+                fs::copy(&staged, &dest)?;
+            }
             Ok(SaveOutcome::Saved { path: dest.to_string_lossy().into_owned() })
         }
         Resolved::NeedsAnswer(dest) => Ok(SaveOutcome::Exists { path: dest.to_string_lossy().into_owned() }),
@@ -1483,11 +1489,14 @@ pub(crate) fn output_path(
         }
         _ => settings.output.folder.clone().unwrap_or_else(|| default_folder(app)),
     };
+    // Downloads have their own folder, and keep their title as the name.
+    let downloaded = target.tool == ToolId::Downloader;
+    let dir = settings.downloader.folder.clone().filter(|_| downloaded).unwrap_or(dir);
     fs::create_dir_all(&dir)?;
     let stem = target.source.map(stem_of).unwrap_or_else(|| Staging::original_stem(staged));
     let today = naming::today();
     let name = naming::render_template(
-        &settings.output.name_template,
+        if downloaded { "{name}" } else { &settings.output.name_template },
         &NameParts {
             stem: &stem,
             tool_suffix: target.tool.file_suffix(),

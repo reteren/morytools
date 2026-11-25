@@ -98,7 +98,7 @@
   })
 
   // Tools that can appear in the Explorer menu today: implemented ones.
-  const menuTools = $derived(app.tools.filter((tool) => tool.status !== 'planned' && tool.id !== 'editor' && tool.id !== 'text-styler' && tool.id !== 'font-maker').map((tool) => tool.id))
+  const menuTools = $derived(app.tools.filter((tool) => tool.status !== 'planned' && tool.id !== 'editor' && tool.id !== 'text-styler' && tool.id !== 'font-maker' && tool.id !== 'downloader').map((tool) => tool.id))
 
   function toggleMenuTool(id: ToolId, on: boolean): void {
     if (!s) return

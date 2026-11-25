@@ -11,8 +11,9 @@
   let {
     bundles,
     reason,
+    note,
     onChange,
-  }: { bundles: BundleId[]; reason?: string; onChange?: (installed: boolean) => void } = $props()
+  }: { bundles: BundleId[]; reason?: string; note?: string; onChange?: (installed: boolean) => void } = $props()
 </script>
 
 <div class="gate plate rusted">
@@ -21,7 +22,7 @@
   {#each bundles as id (id)}
     <PackBundle {id} {onChange} />
   {/each}
-  <p class="muted small">{t('gate.note')}</p>
+  <p class="muted small">{note ?? t('gate.note')}</p>
 </div>
 
 <style>

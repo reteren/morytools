@@ -70,6 +70,10 @@ import {
   type FontTextPng,
   type ToolId,
   type ToolInfo,
+  type DownloadEngine,
+  type DownloadParams,
+  type DownloadProgress,
+  type LinkInfo,
 } from './types'
 
 export type { UnlistenFn }
@@ -364,3 +368,20 @@ export const fontProjectSave = (path: string | null, project: FontProject) =>
 export const fontProjectLoad = (path: string | null) => invoke<FontProject | null>('font_project_load', { path })
 /** A font file (TTF, OTF, TTC, WOFF) as a new project with the glyphs of `chars`. */
 export const fontImport = (path: string, chars: string[]) => invoke<FontProject>('font_import', { path, chars })
+
+// ---- Downloader ---------------------------------------------------------------
+
+export const downloaderStatus = () => invoke<DownloadEngine>('downloader_status')
+
+/** Updates yt-dlp; without `force` only when that is on and the last check is old. */
+export const downloaderUpdate = (jobId: string, force: boolean) =>
+  invoke<DownloadEngine>('downloader_update', { jobId, force })
+
+export const downloaderProbe = (jobId: string, url: string) => invoke<LinkInfo>('downloader_probe', { jobId, url })
+
+export const downloaderFetch = (jobId: string, url: string, title: string, params: DownloadParams) =>
+  invoke<StagedResult>('downloader_fetch', { jobId, url, title, params })
+
+export function onDownloadProgress(cb: (p: DownloadProgress) => void): Promise<UnlistenFn> {
+  return listen<DownloadProgress>(EVENTS.downloadProgress, (e) => cb(e.payload))
+}
