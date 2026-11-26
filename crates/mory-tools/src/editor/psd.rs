@@ -1656,7 +1656,7 @@ fn dodge(b: f32, s: f32) -> f32 {
 }
 
 /// Dissolve's dots, as src/tools/editor/core/blend.ts places them: [0, 1).
-fn dissolve_noise(x: u32, y: u32) -> f32 {
+pub(crate) fn dissolve_noise(x: u32, y: u32) -> f32 {
     let mut n = 0x6469_7373 ^ x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b);
     n ^= n >> 16;
     n = n.wrapping_mul(0x7feb_352d);

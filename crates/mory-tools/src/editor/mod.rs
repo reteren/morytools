@@ -8,6 +8,7 @@ pub mod project;
 pub mod psd;
 pub mod psd_color;
 mod psd_fx;
+pub mod style;
 
 use std::io::{BufReader, Cursor};
 use std::path::Path;
