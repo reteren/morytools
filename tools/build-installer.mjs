@@ -22,11 +22,14 @@ const target = join(root, 'target', 'dist')
 const version = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8')).version
 const wrapOnly = process.argv.includes('--wrap-only')
 
+// One command line through the shell (npx is a .cmd on Windows); none of the
+// arguments here holds a space.
 function run(cmd, args, env = {}) {
-  console.log(`\n> ${cmd} ${args.join(' ')}`)
-  const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit', shell: true, env: { ...process.env, CARGO_TARGET_DIR: target, ...env } })
+  const line = [cmd, ...args].join(' ')
+  console.log(`\n> ${line}`)
+  const r = spawnSync(line, { cwd: root, stdio: 'inherit', shell: true, env: { ...process.env, CARGO_TARGET_DIR: target, ...env } })
   if (r.status !== 0) {
-    console.error(`failed: ${cmd} ${args.join(' ')} (${r.status})`)
+    console.error(`failed: ${line} (${r.status})`)
     process.exit(r.status ?? 1)
   }
 }
