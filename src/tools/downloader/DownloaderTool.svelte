@@ -1,6 +1,7 @@
 <!--
-  Downloader (docs/tools/downloader.md, D-087): videos and sound from YouTube
-  and TikTok links through the yt-dlp pack, which keeps itself up to date.
+  Downloader (docs/tools/downloader.md, D-087, D-089): videos and sound from
+  YouTube, TikTok, Instagram and Facebook links through the yt-dlp pack, which
+  keeps itself up to date.
 
     links (left) · link field and preview (center) · quality, engine (right)
 
@@ -51,7 +52,7 @@
 
   const AT_ONCE = 2
   const BITRATES = [128, 192, 256, 320]
-  const LINKS = /(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com|tiktok\.com)\/[^\s<>"']+/gi
+  const LINKS = /(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com|tiktok\.com|instagram\.com|facebook\.com|fb\.watch)\/[^\s<>"']+/gi
 
   let items = $state<Item[]>([])
   let selected = $state(0)

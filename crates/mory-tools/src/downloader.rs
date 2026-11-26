@@ -1,5 +1,6 @@
-//! Downloader (docs/tools/downloader.md, D-087): a YouTube or TikTok link to a
-//! video file of the chosen size, or to its sound, through the yt-dlp pack.
+//! Downloader (docs/tools/downloader.md, D-087, D-089): a YouTube, TikTok,
+//! Instagram or Facebook link to a video file of the chosen size, or to its
+//! sound, through the yt-dlp pack.
 //!
 //! This module knows what to ask yt-dlp and how to read its answers. Which
 //! program versions run and where the result ends up is the app's business.
@@ -101,10 +102,19 @@ pub struct Progress {
     pub eta: Option<f64>,
 }
 
-const HOSTS: &[&str] = &["youtube.com", "youtu.be", "youtube-nocookie.com", "tiktok.com"];
+const HOSTS: &[&str] = &[
+    "youtube.com",
+    "youtu.be",
+    "youtube-nocookie.com",
+    "tiktok.com",
+    "instagram.com",
+    "facebook.com",
+    "fb.watch",
+];
 
-/// The link as yt-dlp gets it, or `DownloadLink`: only YouTube and TikTok,
-/// only http(s). The network is open for these sites and nothing else (D-087).
+/// The link as yt-dlp gets it, or `DownloadLink`: only YouTube, TikTok,
+/// Instagram and Facebook, only http(s). The network is open for these sites
+/// and nothing else (D-087, D-089).
 pub fn clean_url(text: &str) -> MoryResult<String> {
     let bad = || MoryError::DownloadLink(text.chars().take(200).collect());
     let text = text.trim();
@@ -131,6 +141,10 @@ fn common(engine: &Engine) -> Vec<String> {
     vec![
         "--ignore-config".into(),
         "--no-playlist".into(),
+        // An Instagram post with several videos is a list of them even with
+        // --no-playlist: only its first video is read and downloaded (D-089).
+        "--playlist-items".into(),
+        "1".into(),
         "--no-plugin-dirs".into(),
         "--encoding".into(),
         "utf-8".into(),
@@ -173,6 +187,9 @@ fn classify(output: &str) -> MoryError {
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
     if has(&["sign in", "log in", "login", "--cookies", "confirm your age"]) {
         MoryError::DownloadLogin(text)
+    } else if has(&["unable to obtain file audio codec"]) {
+        // Sound only on a silent video (Instagram and Facebook have them).
+        MoryError::DownloadNoSound(text)
     } else if has(&["unsupported url", "is not a valid url", "no video could be found"]) {
         MoryError::DownloadLink(text)
     } else if has(&["requested format"]) {
@@ -204,7 +221,7 @@ fn classify(output: &str) -> MoryError {
 pub fn probe(engine: &Engine, url: &str, ctx: &JobContext) -> MoryResult<Probe> {
     let url = clean_url(url)?;
     let mut args = common(engine);
-    args.extend(["--flat-playlist", "--playlist-items", "1", "-J", "--"].map(String::from));
+    args.extend(["--flat-playlist", "-J", "--"].map(String::from));
     args.push(url.clone());
     let mut json = String::new();
     call(engine, &args, ctx, |stream, line| {
@@ -218,10 +235,23 @@ pub fn probe(engine: &Engine, url: &str, ctx: &JobContext) -> MoryResult<Probe> 
     read_info(&info, url)
 }
 
-fn read_info(info: &Value, url: String) -> MoryResult<Probe> {
-    if info["_type"].as_str().is_some_and(|t| t != "video") {
-        return Err(MoryError::DownloadLink("a playlist or a channel, not one video".into()));
+fn read_info(post: &Value, url: String) -> MoryResult<Probe> {
+    let not_one = || MoryError::DownloadLink("a playlist or a channel, not one video".into());
+    // An Instagram post with several pictures and videos lists its own videos,
+    // each with its formats; a playlist or a channel lists links to other
+    // pages (no formats under --flat-playlist), and those stay refused.
+    let info = match post["_type"].as_str() {
+        Some("playlist") => match post["entries"].as_array().and_then(|e| e.first()) {
+            Some(first) if first["formats"].is_array() => first,
+            _ => return Err(not_one()),
+        },
+        Some(t) if t != "video" => return Err(not_one()),
+        _ => post,
+    };
+    fn of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+        v[key].as_str().filter(|t| !t.trim().is_empty())
     }
+    let text = |key: &str| of(info, key).or(of(post, key));
     match info["live_status"].as_str() {
         Some("is_live") => {
             return Err(MoryError::DownloadUnavailable("a live stream that is still running".into()))
@@ -235,14 +265,40 @@ fn read_info(info: &Value, url: String) -> MoryResult<Probe> {
     // The sound the video is joined with is stereo AAC, so size it by that.
     let audio_bytes = audio.max_by_key(|f| (f["ext"] == "m4a", rate(f))).and_then(bytes);
     Ok(Probe {
-        title: info["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("video").to_string(),
-        uploader: info["uploader"].as_str().or(info["channel"].as_str()).map(str::to_string),
+        title: text("title").map_or("video", clean_title).to_string(),
+        uploader: text("uploader").or(text("channel")).map(str::to_string),
         duration_ms: info["duration"].as_f64().filter(|d| *d > 0.0).map(|d| (d * 1000.0) as u64),
-        thumbnail: info["thumbnail"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string),
+        thumbnail: text("thumbnail").filter(|u| u.starts_with("https://")).map(str::to_string),
         qualities: qualities(formats, audio_bytes),
         audio_bytes,
         url,
     })
+}
+
+/// Facebook puts the counters before the words: "9.9K views · 339 reactions |
+/// When your…". They are not the video's name and would end up in the file's.
+fn clean_title(title: &str) -> &str {
+    const COUNTED: &[&str] = &[
+        "view",
+        "views",
+        "reaction",
+        "reactions",
+        "comment",
+        "comments",
+        "share",
+        "shares",
+        "play",
+        "plays",
+    ];
+    let counter = |part: &str| {
+        let mut words = part.split_whitespace();
+        let number = words.next().is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+        number && words.next().is_some_and(|w| COUNTED.contains(&w)) && words.next().is_none()
+    };
+    match title.split_once(" | ") {
+        Some((head, rest)) if !rest.trim().is_empty() && head.split(" · ").all(counter) => rest.trim(),
+        _ => title,
+    }
 }
 
 fn has_codec(f: &Value, key: &str) -> bool {
@@ -511,13 +567,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn takes_youtube_and_tiktok_links_only() {
+    fn takes_the_four_sites_only() {
         for (given, want) in [
             ("https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
             (" youtu.be/aqz-KE-bpKQ ", "https://youtu.be/aqz-KE-bpKQ"),
             ("http://m.youtube.com/shorts/x", "https://m.youtube.com/shorts/x"),
             ("https://vm.tiktok.com/ZM/", "https://vm.tiktok.com/ZM/"),
             ("HTTPS://WWW.TikTok.com/@a/video/1", "https://WWW.TikTok.com/@a/video/1"),
+            ("https://www.instagram.com/reel/Chunk8-jurw/", "https://www.instagram.com/reel/Chunk8-jurw/"),
+            ("instagram.com/p/BQ0eAlwhDrw/?igsh=x", "https://instagram.com/p/BQ0eAlwhDrw/?igsh=x"),
+            ("https://m.facebook.com/watch/?v=6475", "https://m.facebook.com/watch/?v=6475"),
+            ("https://www.facebook.com/reel/1195", "https://www.facebook.com/reel/1195"),
+            ("https://fb.watch/5bUVv4z0Vo/", "https://fb.watch/5bUVv4z0Vo/"),
         ] {
             assert_eq!(clean_url(given).unwrap(), want);
         }
@@ -533,6 +594,9 @@ mod tests {
             "https://evil.com\\.youtube.com/",
             "https://youtube.com:8080/",
             "https://youtube.com/ a",
+            "https://instagram.com.evil.com/p/x",
+            "https://notfacebook.com/watch/?v=1",
+            "https://facebook.com@evil.com/",
         ] {
             assert!(matches!(clean_url(bad), Err(MoryError::DownloadLink(_))), "{bad}");
         }
@@ -575,6 +639,31 @@ mod tests {
             json!({"width": 576, "height": 1024, "vcodec": "h264", "acodec": "aac", "format_note": "watermarked"}),
         ];
         assert_eq!(qualities(&f, None), vec![Quality { height: 1080, fps: 0, bytes: Some(5), h264: false }]);
+    }
+
+    #[test]
+    fn a_post_with_several_videos_gives_its_first() {
+        let post = json!({
+            "_type": "playlist", "title": "Post by instagram", "uploader": "Instagram",
+            "entries": [{"title": "", "duration": 4.0, "thumbnail": "https://x/1.jpg",
+                "formats": [{"width": 720, "height": 1280, "vcodec": "avc1.64", "acodec": "none", "filesize": 9}]}]
+        });
+        let p = read_info(&post, "u".into()).unwrap();
+        assert_eq!((p.title.as_str(), p.uploader.as_deref()), ("Post by instagram", Some("Instagram")));
+        assert_eq!((p.duration_ms, p.qualities.len()), (Some(4000), 1));
+        assert_eq!(p.thumbnail.as_deref(), Some("https://x/1.jpg"));
+        let channel =
+            json!({"_type": "playlist", "entries": [{"_type": "url", "url": "https://youtu.be/x"}]});
+        assert!(matches!(read_info(&channel, "u".into()), Err(MoryError::DownloadLink(_))));
+    }
+
+    #[test]
+    fn facebook_counters_leave_the_title() {
+        assert_eq!(clean_title("9.9K views · 339 reactions | When your trying"), "When your trying");
+        assert_eq!(clean_title("12 comments | Hi"), "Hi");
+        for kept in ["2 Fast | 2 Furious", "AC | DC", "views | x", "9.9K views · 339 reactions | "] {
+            assert_eq!(clean_title(kept), kept);
+        }
     }
 
     #[test]
@@ -676,9 +765,47 @@ mod tests {
             "downloadOffline"
         );
         assert_eq!(of("unable to download video data: HTTP Error 403: Forbidden"), "download");
+        let instagram = "[Instagram] Bk: Instagram sent an empty media response. Check if this post is \
+            accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser";
+        assert_eq!(of(instagram), "downloadLogin");
+        let silent = "Postprocessing: WARNING: unable to obtain file audio codec with ffprobe";
+        assert_eq!(classify(&format!("exit code: 1: {silent}")).code(), "downloadNoSound");
         match classify("exit code: 1: ERROR: [youtube] aaa: Video gone | trailing") {
             MoryError::Download(t) => assert_eq!(t, "Video gone"),
             e => panic!("{e:?}"),
+        }
+    }
+
+    /// Reads and downloads real links with the installed packs:
+    /// `MORY_TEST_URLS="<link> <link>" cargo test -p mory-tools real_links -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_links() {
+        let packs = mory_sidecar::packs::Packs::new(
+            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("morytools").join("packs"),
+        );
+        let ffmpeg = packs.ffmpeg().expect("ffmpeg pack");
+        let engine = Engine {
+            ytdlp: packs.ytdlp().expect("yt-dlp pack"),
+            deno: packs.deno().expect("deno pack"),
+            ffmpeg_dir: ffmpeg.parent().unwrap().to_path_buf(),
+        };
+        let ctx = JobContext::detached();
+        let urls = std::env::var("MORY_TEST_URLS").expect("MORY_TEST_URLS");
+        for (n, url) in urls.split_whitespace().enumerate() {
+            let p = probe(&engine, url, &ctx).unwrap_or_else(|e| panic!("{url}: {e}"));
+            println!("{url}\n  {:?} by {:?}, {:?} ms, {:?}", p.title, p.uploader, p.duration_ms, p.qualities);
+            for mode in [Mode::Video, Mode::Audio] {
+                let dir = std::env::temp_dir().join(format!("morytools-dl-test-{n}-{mode:?}"));
+                let _ = std::fs::remove_dir_all(&dir);
+                let params = DownloadParams { height: None, ..params(mode) };
+                match run(&engine, url, &dir, &params, &ctx, |_| {}) {
+                    Ok(file) => {
+                        println!("  {mode:?}: {} ({} bytes)", file.display(), file.metadata().unwrap().len())
+                    }
+                    Err(e) => println!("  {mode:?}: {} {e}", e.code()),
+                }
+            }
         }
     }
 

@@ -59,7 +59,7 @@ pub enum MoryError {
     #[error("network is off in Settings → Privacy")]
     NetworkOff,
 
-    /// Downloader: not a link to one YouTube or TikTok video.
+    /// Downloader: not a link to one YouTube, TikTok, Instagram or Facebook video.
     #[error("not a video link: {0}")]
     DownloadLink(String),
 
@@ -70,6 +70,10 @@ pub enum MoryError {
     /// Downloader: the site wants an account or a "not a bot" check.
     #[error("{0}")]
     DownloadLogin(String),
+
+    /// Downloader: Sound only for a video that has no sound at all.
+    #[error("{0}")]
+    DownloadNoSound(String),
 
     /// Downloader: no connection to the site.
     #[error("{0}")]
@@ -105,6 +109,7 @@ impl MoryError {
             MoryError::DownloadLink(_) => "downloadLink",
             MoryError::DownloadUnavailable(_) => "downloadUnavailable",
             MoryError::DownloadLogin(_) => "downloadLogin",
+            MoryError::DownloadNoSound(_) => "downloadNoSound",
             MoryError::DownloadOffline(_) => "downloadOffline",
             MoryError::Download(_) => "download",
             MoryError::Other(_) => "other",

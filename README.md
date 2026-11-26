@@ -19,7 +19,7 @@ A local, all-in-one image and media toolkit for Windows: think iloveimg on your 
 | **PDF Editor** | Merge, split, organize, sign, protect, OCR | 11 |
 | **Editor** | A small Photoshop | 14 |
 | **Font Maker** | Draw letters, get a font | 15 |
-| **Downloader** | Videos and sound from YouTube and TikTok links, through a yt-dlp that keeps itself up to date | 16 |
+| **Downloader** | Videos and sound from YouTube, TikTok, Instagram and Facebook links, through a yt-dlp that keeps itself up to date | 16 |
 
 Each tool has a spec in [`docs/tools/`](docs/tools).
 

@@ -49,7 +49,7 @@ pub const GHOSTSCRIPT: &str = "ghostscript";
 pub const UNICONVERTOR: &str = "uniconvertor";
 /// DocBook: pandoc (Converter 10f).
 pub const PANDOC: &str = "pandoc";
-/// Downloads from YouTube and TikTok (Downloader).
+/// Downloads from YouTube, TikTok, Instagram and Facebook (Downloader).
 pub const YTDLP: &str = "yt-dlp";
 /// The JavaScript runtime yt-dlp needs for YouTube (Downloader).
 pub const DENO: &str = "deno";
