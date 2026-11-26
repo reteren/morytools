@@ -76,7 +76,7 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
         }
         if !matches!(
             layer.kind.as_str(),
-            "" | "raster" | "group" | "fill" | "gradient" | "gradientMap" | "modifier" | "effect"
+            "" | "raster" | "group" | "fill" | "gradient" | "gradientMap" | "modifier" | "effect" | "smart"
         ) {
             return Err(invalid("unknown project layer kind"));
         }
@@ -467,6 +467,36 @@ mod tests {
         assert_eq!(opened.layers[0].children[0].children[0].name, "Leaf");
         assert_eq!(opened.layers[0].children[0].params["fillColor"], "#112233");
         assert_eq!(opened.layers[0].children[0].children[0].blend, "multiply");
+    }
+
+    #[test]
+    fn smart_object_keeps_its_contents_as_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..2)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.png"));
+                image::RgbaImage::from_pixel(2, 2, image::Rgba([i as u8, 20, 30, 255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let quad = serde_json::json!([{"x":0,"y":0},{"x":4,"y":0},{"x":4,"y":4},{"x":0,"y":4}]);
+        let mut manifest = manifest();
+        manifest.version = 2;
+        manifest.layers[0].kind = "smart".into();
+        manifest.layers[0].params = serde_json::json!({"smartId": 7, "width": 2, "height": 2, "quad": quad});
+        let mut inner = manifest.layers[0].clone();
+        inner.name = "Inside".into();
+        inner.kind = "raster".into();
+        inner.params = serde_json::Value::Null;
+        manifest.layers[0].children = vec![inner];
+        let archive = dir.path().join("smart.mtproj");
+        save(&archive, &manifest, &files).unwrap();
+        let (opened, paths) = open(&archive, &dir.path().join("out")).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(opened.layers[0].kind, "smart");
+        assert_eq!(opened.layers[0].params["smartId"], 7);
+        assert_eq!(opened.layers[0].params["quad"], quad);
+        assert_eq!(opened.layers[0].children[0].name, "Inside");
     }
 
     #[test]

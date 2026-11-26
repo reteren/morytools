@@ -10,6 +10,7 @@ import type { ColorSpace } from '../../../lib/types'
 import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
 import type { GradientValue } from './gradient'
+import type { SmartPlacement } from './smart'
 
 /** Modes the 2D canvas draws itself (its globalCompositeOperation names). */
 export type NativeBlend =
@@ -58,7 +59,7 @@ export const BLEND_GROUPS: Blend[][] = [
 
 export const BLENDS: Blend[] = BLEND_GROUPS.flat()
 
-export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect'
+export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect' | 'smart'
 
 export function newCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas')
@@ -96,6 +97,8 @@ export class Layer {
    * transformed and faded like a picture.
    */
   baked = $state(false)
+  /** A smart object's contents and where they land (core/smart.ts); null for every other kind. */
+  smart = $state.raw<SmartPlacement | null>(null)
   x = $state(0)
   y = $state(0)
   /** Bumped on every pixel change: thumbnails and the view redraw on it. */
@@ -198,6 +201,8 @@ export class Layer {
     l.filterParams = { ...this.filterParams }
     l.gradientValue = this.gradientValue ? $state.snapshot(this.gradientValue) : null
     l.baked = this.baked
+    // Copies share the contents, as Ctrl+J does in Photoshop.
+    l.smart = this.smart
     l.children = this.children.map((child) => child.clone(child.name))
     if (this.mask) {
       l.mask = newCanvas(this.mask.width, this.mask.height)

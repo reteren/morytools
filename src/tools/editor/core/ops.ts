@@ -4,8 +4,10 @@
 
 import type { History } from '../../../lib/history'
 import { drawBlended } from './blend'
+import { compositeComplete, type EffectRunner } from './composite'
 import { ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
 import type { Mask } from './mask'
+import { boxQuad, docQuadOf, instances, layersBounds, makeContents, mapSmart, placedLayer, relocated, remapQuad, type SmartContents } from './smart'
 
 interface DocState {
   width: number
@@ -523,6 +525,7 @@ export function resizeImage(doc: EditorDoc, history: History, width: number, hei
   const sx = width / doc.width
   const sy = height / doc.height
   transformAll(doc, history, width, height, (l) => {
+    if (l.smart) return mapSmart(l, { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 })
     const c = newCanvas(Math.max(1, Math.round(l.width * sx)), Math.max(1, Math.round(l.height * sy)))
     const g = ctx2d(c)
     g.imageSmoothingEnabled = smooth
@@ -534,7 +537,14 @@ export function resizeImage(doc: EditorDoc, history: History, width: number, hei
 
 /** Canvas size / crop: the document grows or shrinks around `anchor`; layers keep their pixels. */
 export function resizeCanvas(doc: EditorDoc, history: History, width: number, height: number, offsetX: number, offsetY: number): void {
-  transformAll(doc, history, width, height, (l) => rebuilt(l, l.canvas, l.x + offsetX, l.y + offsetY))
+  transformAll(doc, history, width, height, (l) => {
+    if (!l.smart) return rebuilt(l, l.canvas, l.x + offsetX, l.y + offsetY)
+    // The placement is relative to the layer: moving the layer moves it.
+    const n = l.clone(l.name)
+    n.x += offsetX
+    n.y += offsetY
+    return n
+  })
 }
 
 /**
@@ -569,4 +579,89 @@ export function bakeFilter(doc: EditorDoc, history: History, layer: Layer): void
       doc.changed()
     },
   })
+}
+
+// ---- smart objects (core/smart.ts) ---------------------------------------------
+
+/** Swaps `from` for `to` where `from` sits in the tree; the active and picked ids follow. */
+export function swapLayer(doc: EditorDoc, from: Layer, to: Layer): void {
+  const siblings = doc.siblings(from)
+  const i = siblings.indexOf(from)
+  if (i < 0) return
+  siblings.splice(i, 1, to)
+  if (doc.activeId === from.id) doc.activeId = to.id
+  doc.picked = doc.picked.map((id) => (id === from.id ? to.id : id))
+}
+
+/**
+ * Layer › Convert to Smart Object: the picked layers (a picked group brings
+ * its children) become the contents of one smart object, in the place of the
+ * top one, on a canvas just as big as what they cover. One layer hands its
+ * opacity, blend and visibility to the object and goes in at full strength,
+ * as in Photoshop; several keep theirs inside.
+ */
+export async function convertToSmart(doc: EditorDoc, history: History, runner: EffectRunner, label: string): Promise<Layer | null> {
+  const picked = doc.pickedLayers()
+  const chosen = new Set(picked)
+  const under = (l: Layer): boolean => {
+    for (let p = doc.parentOf(l); p; p = doc.parentOf(p)) if (chosen.has(p)) return true
+    return false
+  }
+  const roots = picked.filter((l) => !under(l))
+  const top = roots.at(-1)
+  if (!top) return null
+  const b = layersBounds(roots, doc.width, doc.height)
+  if (!b) return null
+  const size = { width: b.width, height: b.height }
+  const inner = roots.map((l) => relocated(l, -b.x, -b.y, doc, size))
+  const props = new Layer(top.name, 1, 1)
+  if (inner.length === 1 && inner[0]!.kind !== 'group') {
+    const only = inner[0]!
+    props.visible = only.visible
+    props.opacity = only.opacity
+    props.blend = only.blend
+    only.visible = true
+    only.opacity = 1
+    only.blend = 'normal'
+  }
+  const picture = await compositeComplete(inner, b.width, b.height, runner)
+  const n = placedLayer(props, makeContents(inner, b.width, b.height, picture), boxQuad(b.width, b.height, b.x, b.y))
+  // Named here: a key pressed while the contents rendered names steps too.
+  history.label = label
+  docEdit(doc, history, () => {
+    swapLayer(doc, top, n)
+    for (const l of roots) {
+      if (l === top) continue
+      const siblings = doc.siblings(l)
+      const i = siblings.indexOf(l)
+      if (i >= 0) siblings.splice(i, 1)
+    }
+    doc.activeId = n.id
+    doc.picked = [n.id]
+  })
+  return n
+}
+
+/** Layer › Rasterize: the smart object becomes a plain picture of what it shows. */
+export function rasterizeSmart(doc: EditorDoc, history: History, layer: Layer): void {
+  if (layer.kind !== 'smart') return
+  const n = new Layer(layer.name, layer.width, layer.height, layer.x, layer.y)
+  n.ctx.drawImage(layer.canvas, 0, 0)
+  n.visible = layer.visible
+  n.opacity = layer.opacity
+  n.blend = layer.blend
+  n.locked = layer.locked
+  docEdit(doc, history, () => swapLayer(doc, layer, n))
+}
+
+/**
+ * Edited contents back in the document: every smart object showing their id
+ * is drawn again from them, keeping its placement (a canvas that grew or
+ * shrank inside extends from its top left corner).
+ */
+export function replaceContents(doc: EditorDoc, history: History, contents: SmartContents): void {
+  const old = instances(doc.layers, contents.id)
+  if (old.length === 0) return
+  const next = old.map((l) => placedLayer(l, contents, remapQuad(docQuadOf(l), l.smart!.contents, contents)))
+  docEdit(doc, history, () => old.forEach((l, i) => swapLayer(doc, l, next[i]!)))
 }

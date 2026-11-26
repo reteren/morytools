@@ -27,6 +27,8 @@
     onEditLayer = () => {},
     onCreateGradient = () => {},
     onMerge = undefined,
+    onConvertSmart = () => {},
+    onRasterize = () => {},
   }: {
     doc: EditorDoc
     history: History
@@ -39,6 +41,10 @@
     onEditLayer?: (layer: Layer) => void
     onCreateGradient?: (kind: 'gradient' | 'gradientMap') => void
     onMerge?: () => void
+    /** Layer › Convert to Smart Object, on the picked layers. */
+    onConvertSmart?: () => void
+    /** Layer › Rasterize, on the active smart object. */
+    onRasterize?: () => void
   } = $props()
 
   const THUMB = 36
@@ -432,6 +438,12 @@
           <span class="kind-thumb" aria-hidden="true"><Icon d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z" size={18} /></span>
         {:else if layer.kind === 'gradient' || layer.kind === 'gradientMap'}
           <span class="kind-thumb gradient" style:background={gradientThumb(layer.gradientValue)} aria-hidden="true"></span>
+        {:else if layer.kind === 'smart'}
+          <!-- A double-click on the picture opens the contents, as in Photoshop. -->
+          <span class="smart-thumb" role="presentation" title={t('editor.smart.badge')} ondblclick={(e) => { e.stopPropagation(); onEditLayer(layer) }}>
+            <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
+            <span class="smart-badge" aria-hidden="true"><Icon d="M4 4h10v10H4zM10 10h10v10H10z" size={10} /></span>
+          </span>
         {:else}
           <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
         {/if}
@@ -484,7 +496,12 @@
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
-        {#if active && active.kind !== 'raster' && active.kind !== 'group' && !active.baked}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
+        {#if active && active.kind !== 'raster' && active.kind !== 'group' && active.kind !== 'smart' && !active.baked}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
+        <button role="menuitem" onclick={() => { menu = null; onConvertSmart() }}>{t('editor.smart.convert')}</button>
+        {#if active?.kind === 'smart'}
+          <button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.smart.edit')}</button>
+          <button role="menuitem" onclick={() => { menu = null; onRasterize() }}>{t('editor.smart.rasterize')}</button>
+        {/if}
         {#if live(active)}<button role="menuitem" onclick={() => menuAction(t('editor.context.bake'), () => ops.bakeFilter(doc, history, active!))}>{t('editor.context.bake')}</button>{/if}
         <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
@@ -576,6 +593,27 @@
 
   .eye.off {
     color: var(--text-3);
+  }
+
+  .smart-thumb {
+    position: relative;
+    flex: none;
+    display: flex;
+  }
+
+  /* Photoshop's mark of a smart object: a small sign in the thumbnail's corner. */
+  .smart-badge {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--steel-0);
+    background: var(--steel-3);
+    color: var(--ink-plate);
+    pointer-events: none;
   }
 
   .thumb {

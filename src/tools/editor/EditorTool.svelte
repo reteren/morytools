@@ -65,10 +65,11 @@
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
-  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, squareToQuad, transformedBounds, type Handle, type TransformState } from './core/transform'
+  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, squareToQuad, transformedBounds, type Handle, type Quad, type TransformState } from './core/transform'
   import { drawWarped, warpCanvas } from './core/distort'
   import { toSrgb } from './core/colorspace'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
+  import { boxQuad, docQuadOf, isParallelogram, makeContents, placedLayer, quadAffine, type SmartContents } from './core/smart'
   import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
@@ -269,6 +270,17 @@
     clip: HTMLCanvasElement | null
     state: TransformState
   } | null>(null)
+  /**
+   * Smart object contents opened for editing (author, 2026-11-26), outermost
+   * first: the document, History and view each Done goes back to.
+   */
+  interface Level {
+    doc: EditorDoc
+    history: History
+    view: View
+    contents: SmartContents
+  }
+  let levels = $state.raw<Level[]>([])
   /** Steps inside one free transform: Ctrl+Z / Ctrl+Y walk them before it is applied. */
   let xformUndo: TransformState[] = []
   let xformRedo: TransformState[] = []
@@ -857,6 +869,10 @@
       toast(t('editor.layerHidden'))
       return null
     }
+    if (l.kind === 'smart') {
+      toast(t('editor.smart.paint'))
+      return null
+    }
     // A baked filter is a picture of where it acts; fills and gradients are
     // objects the eraser can cut; a live filter has to be baked first (author).
     if (l.kind !== 'raster' && !l.baked && !((l.kind === 'fill' || l.kind === 'gradient') && tool === 'eraser')) {
@@ -1222,20 +1238,114 @@
   // ---- documents ---------------------------------------------------------------
 
   function setDoc(d: EditorDoc): void {
-    doc = d
     layeredPath = null
-    history = new History(HISTORY_LIMIT)
+    levels = []
+    showDoc(d, new History(HISTORY_LIMIT), null)
+  }
+
+  /** Puts `d` with its History on screen; the view given, or fitted. */
+  function showDoc(d: EditorDoc, h: History, at: View | null): void {
+    doc = d
+    history = h
     steps++
     clipFor = null
     outlineFor = null
     polygon = null
     textEdit = null
     lastPaint = null
-    requestAnimationFrame(fit)
+    if (at) {
+      view = { ...at }
+      requestRender()
+    } else requestAnimationFrame(fit)
+  }
+
+  // ---- smart objects (core/smart.ts) -------------------------------------------
+
+  /** Layer › Convert to Smart Object: the picked layers become one. */
+  async function convertSmart(): Promise<void> {
+    if (!doc || busy) return
+    commitPending()
+    const d = doc
+    busy = t('editor.smart.convert')
+    try {
+      if (await ops.convertToSmart(d, history, runEffect, t('editor.smart.convert'))) stepDone()
+      else toast(t('editor.nothingToTransform'))
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      busy = null
+    }
+  }
+
+  /** Edit Contents: the smart object's layers on a canvas of their own, with a History of their own. */
+  function enterContents(layer: Layer): void {
+    if (!doc || busy || !layer.smart) return
+    commitPending()
+    const c = layer.smart.contents
+    const inner = new EditorDoc(layer.name, c.width, c.height, null)
+    inner.color = doc.color
+    inner.layers = c.layers.map((l) => l.clone(l.name))
+    inner.active = inner.layers.length - 1
+    levels = [...levels, { doc, history, view: { ...view }, contents: c }]
+    showDoc(inner, new History(HISTORY_LIMIT), null)
+  }
+
+  /**
+   * Done: back to the document the contents came from. If they were changed,
+   * every smart object showing them is drawn again, as one step there.
+   * False when it could not (busy, or the contents failed to render).
+   */
+  async function leaveContents(): Promise<boolean> {
+    const top = levels.at(-1)
+    if (!top || !doc || busy) return false
+    commitPending()
+    const inner = doc
+    let contents: SmartContents | null = null
+    if (inner.dirty) {
+      busy = t('editor.smart.updating')
+      try {
+        const picture = await compositeComplete(inner.layers, inner.width, inner.height, runEffect)
+        contents = makeContents([...inner.layers], inner.width, inner.height, picture, top.contents.id)
+      } catch (e) {
+        toast(errorText(ipc.asMoryError(e)))
+        return false
+      } finally {
+        busy = null
+      }
+    }
+    levels = levels.slice(0, -1)
+    showDoc(top.doc, top.history, top.view)
+    if (contents) {
+      history.label = t('editor.smart.editContents')
+      ops.replaceContents(top.doc, history, contents)
+      stepDone()
+    }
+    return true
+  }
+
+  /** Done until `depth` levels are left open (a click on a name in the path). */
+  async function leaveTo(depth: number): Promise<boolean> {
+    while (levels.length > depth) if (!(await leaveContents())) return false
+    return true
+  }
+
+  /** Runs `fn` on the outermost document: open contents are brought back first (Save, Open). */
+  async function outermost(fn: () => Promise<void> | void): Promise<void> {
+    if (await leaveTo(0)) await fn()
+  }
+
+  /** Layer › Rasterize: the smart object becomes a plain picture. */
+  function rasterize(): void {
+    const l = doc?.layer
+    if (!doc || !l || l.kind !== 'smart') return
+    commitPending()
+    history.label = t('editor.smart.rasterize')
+    ops.rasterizeSmart(doc, history, l)
+    stepDone()
   }
 
   async function confirmDiscard(): Promise<boolean> {
-    if (!doc?.dirty) return true
+    if (!doc?.dirty && !levels.some((l) => l.doc.dirty)) return true
     return confirm(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') })
   }
 
@@ -1324,6 +1434,7 @@
     })
     if (typeof picked !== 'string') return
     doc = null
+    levels = []
     const [info] = await ipc.probeFiles([picked])
     if (picked.toLowerCase().endsWith('.' + PROJECT_EXT)) await openProject(picked)
     else if (/\.ps[db]$/i.test(picked)) await openPsd(picked)
@@ -1333,6 +1444,9 @@
   /** Layers from a manifest and its PNGs (a project or a PSD), bottom first. */
   async function loadLayers(m: ProjectManifest, files: string[]): Promise<Layer[]> {
     let fileIndex = 0
+    // Smart object contents by the id the project gave them: copies share one
+    // (only the first copy carries the layers); each gets a fresh id here.
+    const contentsById = new Map<number, SmartContents>()
     async function loadTree(nodes: ProjectLayer[]): Promise<Layer[]> {
       const layers: Layer[] = []
       for (const meta of nodes) {
@@ -1366,7 +1480,21 @@
         l.gradientValue = value as unknown as GradientValue
       }
       l.baked = params.baked === true && (l.kind === 'modifier' || l.kind === 'effect' || l.kind === 'gradientMap')
-      l.children = await loadTree(meta.children ?? [])
+      const children = await loadTree(meta.children ?? [])
+      if (l.kind === 'smart') {
+        const id = Number(params.smartId)
+        const w = Math.round(Number(params.width))
+        const h = Math.round(Number(params.height))
+        let contents = contentsById.get(id)
+        if (!contents && children.length > 0 && w > 0 && h > 0) {
+          contents = makeContents(children, w, h, await compositeComplete(children, w, h, runEffect))
+          contentsById.set(id, contents)
+        }
+        const q = params.quad
+        const quad = Array.isArray(q) && q.length === 4 && q.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)) ? (q.map((p) => ({ x: Number(p.x), y: Number(p.y) })) as Quad) : null
+        if (contents) l.smart = { contents, quad: quad ?? boxQuad(l.width, l.height) }
+        else l.kind = 'raster'
+      } else l.children = children
       layers.push(l)
       }
       return layers
@@ -1560,17 +1688,25 @@
     }
   }
 
-  /** Every layer as a PNG in staging plus the manifest: what a project and a PSD are written from. */
-  async function stageLayers(d: EditorDoc): Promise<{ manifest: ProjectManifest; files: string[]; masks: Array<string | null> }> {
+  /**
+   * Every layer as a PNG in staging plus the manifest: what a project and a
+   * PSD are written from. A project keeps a smart object's contents as its
+   * children (once per contents, on the first copy); a PSD gets its picture.
+   */
+  async function stageLayers(d: EditorDoc, psd = false): Promise<{ manifest: ProjectManifest; files: string[]; masks: Array<string | null> }> {
     const files: string[] = []
     const masks: Array<string | null> = []
     const layers: ProjectLayer[] = []
+    const written = new Set<number>()
     async function stageTree(nodes: Layer[]): Promise<ProjectLayer[]> {
       const result: ProjectLayer[] = []
       for (const l of nodes) {
       files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
       masks.push(l.mask ? await stageCanvas(l.mask, `mask-${l.id}`) : null)
-      const children = await stageTree(l.children)
+      const smart = psd ? null : l.smart
+      const first = smart !== null && !written.has(smart.contents.id)
+      if (smart) written.add(smart.contents.id)
+      const children = smart ? (first ? await stageTree(smart.contents.layers) : []) : await stageTree(l.children)
       result.push({
         name: l.name,
         visible: l.visible,
@@ -1580,8 +1716,9 @@
         y: l.y,
         locked: l.locked,
         file: '',
-        kind: l.kind,
+        kind: l.kind === 'smart' && !smart ? 'raster' : l.kind,
         params: {
+          ...(smart ? { smartId: smart.contents.id, width: smart.contents.width, height: smart.contents.height, quad: smart.quad } : {}),
           ...(l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...($state.snapshot(l.gradientValue) ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: $state.snapshot(l.filterParams) } : {}),
           ...(l.baked ? { baked: true } : {}),
         },
@@ -1601,7 +1738,7 @@
     const id = ipc.newJobId('editor')
     jobId = id
     try {
-      const staged = await stageLayers(doc)
+      const staged = await stageLayers(doc, true)
       const merged = await stageCanvas(await completePicture(), `${doc.name}-merged`)
       const empty = staged.files.length === 0
       const manifest = empty ? { ...staged.manifest, layers: [{ name: doc.name, visible: true, opacity: 1, blend: 'normal' as Blend, x: 0, y: 0, locked: false, file: '', kind: 'raster', params: {}, children: [] }] } : staged.manifest
@@ -2774,6 +2911,10 @@
   function openFilter(def: FilterDef): void {
     menu = null
     if (!doc?.layer || busy) return
+    if (doc.layer.kind === 'smart') {
+      toast(t('editor.smart.paint'))
+      return
+    }
     filterDef = def
     filterValues = startValues(def)
     if (def.kind === 'addNoise') filterValues.seed = Math.floor(Math.random() * 0xffffffff)
@@ -2855,6 +2996,7 @@
   }
 
   function editLayer(layer: Layer): void {
+    if (layer.kind === 'smart') return enterContents(layer)
     if (layer.kind === 'fill') return openFill(layer)
     if ((layer.kind === 'gradient' || layer.kind === 'gradientMap') && layer.gradientValue) return openGradient(layer)
     if (layer.filterKind === 'cameraRaw') return startCameraRaw(layer)
@@ -3321,7 +3463,7 @@
     const d = doc
     // The other picked layers get the same filter (the preview showed the active one).
     const results = new Map<Layer, { canvas: HTMLCanvasElement; x: number; y: number }>([[l, result]])
-    const others = d.pickedLayers().filter((x) => x !== l && !x.locked && x.visible)
+    const others = d.pickedLayers().filter((x) => x !== l && !x.locked && x.visible && x.kind !== 'smart')
     if (others.length > 0) {
       busy = t(`editor.filter.${def.kind}`)
       try {
@@ -3775,7 +3917,8 @@
           return
         }
         let float: HTMLCanvasElement | null = null
-        const clip = selectionClip()
+        // A smart object moves whole: its pixels are not cut out of it.
+        const clip = l.kind === 'smart' ? null : selectionClip()
         if (clip) {
           float = newCanvas(doc.width, doc.height)
           const g = ctx2d(float)
@@ -4113,6 +4256,22 @@
       requestRender()
       return
     }
+    if (active?.kind === 'smart' && active.smart) {
+      if (active.locked) {
+        toast(t('editor.layerLocked'))
+        return
+      }
+      // The whole object, drawn from its contents (no pixels are lost, as in Photoshop).
+      const c = active.smart.contents
+      const q = docQuadOf(active)
+      const box = { x: 0, y: 0, width: c.width, height: c.height }
+      const m = quadAffine(q, c.width, c.height)
+      xform = { layer: active, source: c.picture, clip: null, gradient: false, gradientBase: null, state: isParallelogram(q) ? { box, m } : { box, m, quad: q } }
+      xformUndo = []
+      xformRedo = []
+      requestRender()
+      return
+    }
     const l = paintable()
     if (!l) return
     polygon = null
@@ -4185,6 +4344,12 @@
       layer.gradientValue = $state.snapshot(x.gradientBase)
       layer.touch()
       ops.docEdit(doc, history, () => { layer.gradientValue = value; layer.touch() })
+      stepDone()
+      return
+    }
+    if (x.layer.smart) {
+      const n = placedLayer(x.layer, x.layer.smart.contents, corners(x.state))
+      ops.docEdit(doc, history, () => ops.swapLayer(doc!, x.layer, n))
       stepDone()
       return
     }
@@ -4934,9 +5099,9 @@
       if (k === 'z' && e.shiftKey) redo()
       else if (k === 'z') undo()
       else if (k === 'y') redo()
-      else if (k === 's' && e.altKey) void saveLayers()
-      else if (k === 's' && e.shiftKey) void saveAs()
-      else if (k === 's') void save()
+      else if (k === 's' && e.altKey) void outermost(saveLayers)
+      else if (k === 's' && e.shiftKey) void outermost(saveAs)
+      else if (k === 's') void outermost(save)
       else if (k === 'o') void openFile()
       else if (k === 'n' && e.shiftKey) newLayer()
       else if (k === 'n') dialog = 'new'
@@ -5074,9 +5239,9 @@
       items: [
         { label: t('editor.menu.new'), key: 'Ctrl+N', run: () => (dialog = 'new') },
         { label: t('editor.menu.open'), key: 'Ctrl+O', run: () => void openFile() },
-        { label: t('editor.menu.save'), key: 'Ctrl+S', run: () => void save(), disabled: !doc },
-        { label: t('editor.menu.saveAs'), key: 'Ctrl+Shift+S', run: () => void saveAs(), disabled: !doc },
-        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void saveLayers(), disabled: !doc },
+        { label: t('editor.menu.save'), key: 'Ctrl+S', run: () => void outermost(save), disabled: !doc },
+        { label: t('editor.menu.saveAs'), key: 'Ctrl+Shift+S', run: () => void outermost(saveAs), disabled: !doc },
+        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void outermost(saveLayers), disabled: !doc },
       ],
     },
     {
@@ -5127,6 +5292,9 @@
         { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || !doc.layer || doc.siblings(doc.layer).indexOf(doc.layer) === 0 },
         { label: t('editor.menu.mergeVisible'), key: 'Ctrl+Shift+E', run: () => doc && (ops.mergeVisible(doc, history), stepDone()), disabled: !doc },
         { label: t('editor.menu.flatten'), run: () => doc && (ops.flatten(doc, history, t('editor.background'), null), stepDone()), disabled: !doc },
+        { sep: true, label: t('editor.smart.convert'), run: () => void convertSmart(), disabled: !doc },
+        { label: t('editor.smart.edit'), run: () => doc?.layer && enterContents(doc.layer), disabled: doc?.layer?.kind !== 'smart' },
+        { label: t('editor.smart.rasterize'), run: rasterize, disabled: doc?.layer?.kind !== 'smart' },
       ],
     },
     {
@@ -5447,6 +5615,16 @@
         <button class="btn primary" onclick={() => (dialog = 'new')}>{t('editor.menu.new')}</button>
       </div>
     {/if}
+    {#if doc && levels.length > 0}
+      <!-- Inside a smart object: where from, and Done (Photoshop's tab of the .psb). -->
+      <nav class="contents-path plate" aria-label={t('editor.smart.path')}>
+        {#each levels as level, i (i)}
+          <button class="crumb" disabled={!!busy} onclick={() => void leaveTo(i)}>{level.doc.name}</button>
+        {/each}
+        <span class="crumb here">{doc.name}</span>
+        <button class="btn primary done" disabled={!!busy} onclick={() => void leaveContents()}>{t('editor.smart.done')}</button>
+      </nav>
+    {/if}
     <canvas
       bind:this={screen}
       class="screen"
@@ -5635,7 +5813,7 @@
     </div>
     {/if}
     {#if doc && !rawEdit}
-            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} />
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} onConvertSmart={() => void convertSmart()} onRasterize={rasterize} />
     {/if}
   </aside>
 
@@ -6145,6 +6323,54 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+  }
+
+  .contents-path {
+    position: absolute;
+    top: 8px;
+    left: 14px;
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 300px);
+    padding: 4px 4px 4px 10px;
+    border: 2px solid var(--steel-0);
+    box-shadow: var(--shadow-3);
+  }
+
+  .crumb {
+    overflow: hidden;
+    max-width: 180px;
+    padding: 2px 4px;
+    border: 0;
+    background: none;
+    color: var(--ink-plate);
+    opacity: 0.72;
+    font: inherit;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .crumb:hover:not(:disabled) {
+    opacity: 1;
+  }
+
+  /* The way back reads as a path: a chevron after every name but the last. */
+  .crumb:not(.here)::after {
+    content: '\203A';
+    margin-left: 8px;
+  }
+
+  .crumb.here {
+    opacity: 1;
+    font-weight: 700;
+    cursor: default;
+  }
+
+  .contents-path .done {
+    margin-left: 8px;
   }
 
   /* The strips take 14 px (the ::-webkit-scrollbar size) on the right and at the bottom. */

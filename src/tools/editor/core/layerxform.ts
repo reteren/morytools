@@ -9,6 +9,14 @@
 
 import { ctx2d, Layer, newCanvas } from './doc.svelte'
 import type { Rect } from './mask'
+import { docQuadOf, mapSmart, quadBounds } from './smart'
+import type { Affine } from './transform'
+
+/** A smart object turned by `t` about the middle of what it shows: drawn again from its contents. */
+function smartAbout(l: Layer, t: (cx: number, cy: number) => Affine): Layer {
+  const r = quadBounds(docQuadOf(l))
+  return mapSmart(l, t(r.x + r.width / 2, r.y + r.height / 2))
+}
 
 /** Tight box of the non-transparent pixels of a layer, document coordinates; null when it is empty. */
 export function contentBounds(l: Layer): Rect | null {
@@ -53,6 +61,11 @@ function trimmed(l: Layer): { canvas: HTMLCanvasElement; rect: Rect } | null {
 
 /** Quarter turns clockwise about the centre of the layer's content. */
 export function rotateLayer(l: Layer, quarterTurns: 1 | 2 | 3): Layer | null {
+  if (l.smart) {
+    const cos = [1, 0, -1, 0][quarterTurns]!
+    const sin = [0, 1, 0, -1][quarterTurns]!
+    return smartAbout(l, (cx, cy) => ({ a: cos, b: sin, c: -sin, d: cos, e: cx - cos * cx + sin * cy, f: cy - sin * cx - cos * cy }))
+  }
   const t = trimmed(l)
   if (!t) return null
   const { canvas: src, rect } = t
@@ -69,6 +82,7 @@ export function rotateLayer(l: Layer, quarterTurns: 1 | 2 | 3): Layer | null {
 
 /** Mirror of the layer's content in place. */
 export function flipLayer(l: Layer, horizontal: boolean): Layer | null {
+  if (l.smart) return smartAbout(l, (cx, cy) => (horizontal ? { a: -1, b: 0, c: 0, d: 1, e: 2 * cx, f: 0 } : { a: 1, b: 0, c: 0, d: -1, e: 0, f: 2 * cy }))
   const t = trimmed(l)
   if (!t) return null
   const { canvas: src, rect } = t
@@ -87,6 +101,7 @@ export function flipLayer(l: Layer, horizontal: boolean): Layer | null {
 
 /** The layer's content scaled by (sx, sy) about `origin` (document coordinates). */
 export function scaleLayer(l: Layer, sx: number, sy: number, origin: { x: number; y: number }, smooth: boolean): Layer | null {
+  if (l.smart) return mapSmart(l, { a: sx, b: 0, c: 0, d: sy, e: origin.x - sx * origin.x, f: origin.y - sy * origin.y })
   const t = trimmed(l)
   if (!t) return null
   const { canvas: src, rect } = t
