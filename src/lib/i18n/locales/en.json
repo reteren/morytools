@@ -1647,7 +1647,7 @@
   "downloader.upTo": "up to {height}p",
   "downloader.size": "{height}p{fps}",
   "downloader.about": "≈ {size}",
-  "downloader.notH264": "This size is not H.264 (YouTube above 1080p, TikTok above 540p): the Windows player and some editors need an extra codec for it. A smaller size opens everywhere.",
+  "downloader.notH264": "This size is not H.264 (YouTube above 1080p, TikTok above 540p): the Windows player and some editors need an extra codec for it.",
   "downloader.format": "Format",
   "downloader.mp3": "MP3",
   "downloader.m4a": "M4A",
@@ -1679,5 +1679,15 @@
   "downloader.check": "Check now",
   "downloader.checking": "Checking…",
   "downloader.updated": "yt-dlp updated to {version}",
-  "downloader.latest": "yt-dlp {version} is the latest"
+  "downloader.latest": "yt-dlp {version} is the latest",
+  "downloader.h264": "Convert to H.264",
+  "downloader.h264Tip": "After the download the picture is encoded again as H.264 at a quality close to the source (the graphics card when it can). The sound is kept as it is",
+  "downloader.h264Note": "The file opens everywhere. Converting takes a moment after the download: seconds for a TikTok, minutes for a long 4K video.",
+  "player.play": "Play (Space)",
+  "player.pause": "Pause (Space)",
+  "player.seek": "Position",
+  "player.mute": "Mute",
+  "player.unmute": "Sound on",
+  "player.volume": "Volume",
+  "player.fullscreen": "Full screen (F, double-click)"
 }

@@ -153,6 +153,7 @@ export interface Settings {
     audioFormat: 'mp3' | 'm4a'
     bitrate: number
     tags: boolean
+    h264: boolean
   }
   hotkeys: Record<string, string>
 }
@@ -985,6 +986,8 @@ export interface DownloadParams {
   /** MP3 bit rate, kbps. */
   bitrate: number
   tags: boolean
+  /** A picture that is not H.264 becomes H.264. */
+  h264: boolean
 }
 
 export interface DownloadQuality {

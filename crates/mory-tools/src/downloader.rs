@@ -45,6 +45,10 @@ pub struct DownloadParams {
     pub bitrate: u32,
     /// Title, artist and cover inside the audio file.
     pub tags: bool,
+    /// A picture that is not H.264 (VP9, AV1, H.265) is turned into H.264,
+    /// which every player and editor opens.
+    #[serde(default)]
+    pub h264: bool,
 }
 
 /// One size a video comes in.
@@ -318,7 +322,9 @@ fn download_args(engine: &Engine, url: &str, dir: &Path, p: &DownloadParams) -> 
             add(&["-f", "bv*+ba/b", "-S", &sort, "--merge-output-format", "mp4", "--remux-video", "mp4"]);
         }
         Mode::Audio => {
-            add(&["-f", "ba/b", "-x"]);
+            // TikTok lists the whole song of a video as format "audio" (a minute
+            // for a 16 s clip): the sound of the video itself is what is meant.
+            add(&["-f", "ba[format_id!=audio]/b", "-x"]);
             match p.audio_format {
                 AudioFormat::Mp3 => {
                     let rate = format!("{}K", p.bitrate);
@@ -410,8 +416,86 @@ pub fn run(
         progress.fraction
     })?;
     // Only what it wrote into our own folder counts as the result.
-    file.filter(|f| f.starts_with(dir) && f.is_file())
-        .ok_or_else(|| MoryError::Download("yt-dlp finished without a file".into()))
+    let file = file
+        .filter(|f| f.starts_with(dir) && f.is_file())
+        .ok_or_else(|| MoryError::Download("yt-dlp finished without a file".into()))?;
+    if params.mode == Mode::Video && params.h264 {
+        return to_h264(engine, &file, ctx, &mut on_progress);
+    }
+    Ok(file)
+}
+
+fn tool_exe(dir: &Path, name: &str) -> PathBuf {
+    dir.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() })
+}
+
+/// FFmpeg's arguments for the picture as H.264, the sound copied.
+fn h264_args(input: &Path, output: &Path, gpu: bool, cap_kbps: u64) -> Vec<String> {
+    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-i"].map(String::from).to_vec();
+    args.push(input.display().to_string());
+    args.extend(["-map", "0:v:0", "-map", "0:a?"].map(String::from));
+    let codec: &[&str] = if gpu {
+        &["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]
+    } else {
+        &["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
+    };
+    args.extend(codec.iter().map(|s| s.to_string()));
+    // Quality first, but never far above the source: more bits than that only
+    // make the file bigger (a TikTok came out 10× its size without this).
+    args.extend(["-maxrate".into(), format!("{cap_kbps}k"), "-bufsize".into(), format!("{}k", cap_kbps * 2)]);
+    let rest =
+        ["-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats"];
+    args.extend(rest.map(String::from));
+    args.push(output.display().to_string());
+    args
+}
+
+/// The bit rate H.264 may reach: 2.5× the source's picture (H.264 needs about
+/// twice H.265, VP9 or AV1 for the same look), within sane limits.
+fn h264_cap(info: &crate::av::probe::MediaInfo) -> u64 {
+    let seconds = info.duration_ms.max(1) as f64 / 1000.0;
+    let source = info
+        .video
+        .as_ref()
+        .and_then(|v| v.bit_rate)
+        .or(info.bit_rate)
+        .unwrap_or((info.bytes as f64 * 8.0 / seconds) as u64);
+    ((source as f64 * 2.5 / 1000.0) as u64).clamp(1_500, 80_000)
+}
+
+/// The download as H.264 when its picture is something else (D-087): the
+/// same frames at a quality close to the source, NVENC first, the CPU when
+/// NVENC does not open. Frames are not invented and the sound is not touched.
+fn to_h264(
+    engine: &Engine,
+    file: &Path,
+    ctx: &JobContext,
+    on_progress: &mut impl FnMut(Progress),
+) -> MoryResult<PathBuf> {
+    let info = crate::av::probe::probe(&tool_exe(&engine.ffmpeg_dir, "ffprobe"), file, ctx)?;
+    if info.video.as_ref().is_none_or(|v| v.codec == "h264") {
+        return Ok(file.to_path_buf());
+    }
+    let ffmpeg = tool_exe(&engine.ffmpeg_dir, "ffmpeg");
+    let output = file.with_extension("h264.mp4");
+    let duration_us = info.duration_ms * 1000;
+    let cap_kbps = h264_cap(&info);
+    let report = std::cell::RefCell::new(on_progress);
+    crate::av::compress::encode(crate::av::compress::VideoCodec::H264, false, ctx, |gpu| {
+        runner::run(&ffmpeg, &h264_args(file, &output, gpu, cap_kbps), ctx, |_, line| {
+            let fraction = mory_sidecar::progress::parse_ffmpeg_progress(line, duration_us)?;
+            (report.borrow_mut())(Progress {
+                stage: Stage::Process,
+                fraction: Some(fraction),
+                speed: None,
+                eta: None,
+            });
+            None
+        })
+        .map(|_| ())
+    })?;
+    std::fs::remove_file(file)?;
+    Ok(output)
 }
 
 /// A name for the result: the title without what breaks file names, and not
@@ -506,7 +590,14 @@ mod tests {
     }
 
     fn params(mode: Mode) -> DownloadParams {
-        DownloadParams { mode, height: Some(720), audio_format: AudioFormat::Mp3, bitrate: 320, tags: true }
+        DownloadParams {
+            mode,
+            height: Some(720),
+            audio_format: AudioFormat::Mp3,
+            bitrate: 320,
+            tags: true,
+            h264: true,
+        }
     }
 
     #[test]
@@ -527,6 +618,24 @@ mod tests {
         let plain = DownloadParams { tags: false, audio_format: AudioFormat::M4a, ..params(Mode::Audio) };
         let args = download_args(&engine(), "u", Path::new("d"), &plain);
         assert!(!args.iter().any(|a| a.starts_with("--embed") || a == "--audio-quality"));
+    }
+
+    #[test]
+    fn h264_keeps_the_sound_and_falls_back_to_the_cpu() {
+        let gpu = h264_args(Path::new("in.mp4"), Path::new("out.mp4"), true, 3600);
+        let cpu = h264_args(Path::new("in.mp4"), Path::new("out.mp4"), false, 3600);
+        let has =
+            |args: &[String], pair: [&str; 2]| args.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]);
+        assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&cpu, ["-c:v", "libx264"]));
+        assert!(has(&cpu, ["-c:a", "copy"]) && has(&cpu, ["-pix_fmt", "yuv420p"]));
+        assert!(has(&gpu, ["-maxrate", "3600k"]) && has(&cpu, ["-bufsize", "7200k"]));
+        assert_eq!(cpu.last().map(String::as_str), Some("out.mp4"));
+    }
+
+    #[test]
+    fn tiktok_sound_is_the_video_sound() {
+        let args = download_args(&engine(), "u", Path::new("d"), &params(Mode::Audio));
+        assert!(args.iter().any(|a| a == "ba[format_id!=audio]/b"));
     }
 
     #[test]

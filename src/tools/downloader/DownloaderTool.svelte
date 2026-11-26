@@ -12,6 +12,7 @@
   import { revealItemInDir } from '@tauri-apps/plugin-opener'
 
   import JobProgress from '../../lib/components/JobProgress.svelte'
+  import MediaPlayer from '../../lib/components/MediaPlayer.svelte'
   import PackGate from '../../lib/components/PackGate.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import { formatBytes, formatDuration } from '../../lib/format'
@@ -69,6 +70,12 @@
   const locked = $derived(current?.state === 'busy' || current?.state === 'waiting')
   const todo = $derived(items.filter((i) => i.info && (i.state === 'ready' || i.state === 'error')))
   const chosen = $derived(current?.info && choice ? effective(current.info.qualities, choice.height) : null)
+  /** What the key will fetch: "1080p60" or "MP3 320 kbps" (3.2.0, author: a remembered Sound only surprised). */
+  const whatLabel = $derived.by(() => {
+    if (!choice || !current?.info) return ''
+    if (choice.mode === 'audio') return choice.audioFormat === 'm4a' ? t('downloader.m4a') : `${t('downloader.mp3')} ${t('downloader.kbps', { n: choice.bitrate })}`
+    return chosen ? qualityName(chosen) : ''
+  })
 
   // ---- links --------------------------------------------------------------------
 
@@ -84,12 +91,12 @@
         toast(t('downloader.already'))
         continue
       }
-      const { mode, height, audioFormat, bitrate, tags } = prefs
+      const { mode, height, audioFormat, bitrate, tags, h264 } = prefs
       items.push({
         key: nextKey++,
         url,
         info: null,
-        params: { mode, height, audioFormat, bitrate, tags },
+        params: { mode, height, audioFormat, bitrate, tags, h264 },
         state: 'looking',
         progress: null,
         result: null,
@@ -555,13 +562,14 @@
         {:else}
           <div class="show">
             {#if current.result && !isAudioFile(current.result.path)}
-              <!-- svelte-ignore a11y_media_has_caption -->
-              <video src={ipc.fileUrl(current.result.path)} poster={current.info?.cover ? ipc.fileUrl(current.info.cover) : undefined} controls preload="metadata"></video>
-            {:else if current.info?.cover}
-              <img class="cover" src={ipc.fileUrl(current.info.cover)} alt="" />
-            {/if}
-            {#if current.result && isAudioFile(current.result.path)}
-              <audio src={ipc.fileUrl(current.result.path)} controls preload="metadata"></audio>
+              <MediaPlayer src={ipc.fileUrl(current.result.path)} poster={current.info?.cover ? ipc.fileUrl(current.info.cover) : null} />
+            {:else}
+              {#if current.info?.cover}
+                <img class="cover" src={ipc.fileUrl(current.info.cover)} alt="" />
+              {/if}
+              {#if current.result}
+                <MediaPlayer src={ipc.fileUrl(current.result.path)} video={false} />
+              {/if}
             {/if}
           </div>
           <div class="caption">
@@ -618,7 +626,11 @@
           </select>
         </label>
         {#if chosen && !chosen.h264}
-          <p class="muted small">{t('downloader.notH264')}</p>
+          <label class="check" title={t('downloader.h264Tip')}>
+            <input type="checkbox" checked={choice.h264} disabled={locked} onchange={(e) => set({ h264: e.currentTarget.checked })} />
+            {t('downloader.h264')}
+          </label>
+          <p class="muted small">{choice.h264 ? t('downloader.h264Note') : t('downloader.notH264')}</p>
         {/if}
       {:else}
         <div class="opt">
@@ -649,7 +661,7 @@
       {/if}
 
       <button class="btn primary" title={t('downloader.runTip')} disabled={!current?.info || locked} onclick={() => current && enqueue([current])}>
-        {current?.state === 'done' ? t('downloader.again') : t('downloader.run')}
+        {current?.state === 'done' ? t('downloader.again') : t('downloader.run')}{whatLabel ? ` · ${whatLabel}` : ''}
       </button>
       {#if items.length > 1}
         <button class="btn" disabled={todo.length === 0} onclick={() => enqueue(todo)}>{t('downloader.runAll')}</button>
@@ -833,7 +845,6 @@
     min-height: 0;
   }
 
-  .show video,
   .cover {
     max-width: 100%;
     min-height: 0;
@@ -841,11 +852,6 @@
     object-fit: contain;
     background: var(--well-0);
     box-shadow: var(--sunken);
-  }
-
-  .show audio {
-    flex: none;
-    width: min(480px, 100%);
   }
 
   .caption {

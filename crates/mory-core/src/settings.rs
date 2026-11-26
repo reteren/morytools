@@ -317,6 +317,8 @@ pub struct DownloaderSettings {
     pub bitrate: u32,
     /// Title, artist and cover inside the audio file.
     pub tags: bool,
+    /// Turn a picture that is not H.264 into H.264.
+    pub h264: bool,
 }
 
 impl Default for DownloaderSettings {
@@ -331,6 +333,7 @@ impl Default for DownloaderSettings {
             audio_format: "mp3".into(),
             bitrate: 192,
             tags: true,
+            h264: true,
         }
     }
 }
