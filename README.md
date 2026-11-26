@@ -79,10 +79,10 @@ cargo run -p mory-cli -- menu-preview image --all
 ### Build the installer
 
 ```
-npx tauri build --config src-tauri/tauri.release.conf.json
+node tools/build-installer.mjs
 ```
 
-Output: `target/release/bundle/nsis/`. The release config also builds the Windows 11 Explorer menu (an IExplorerCommand DLL and an unsigned package; needs the Windows SDK's `makeappx.exe`). The build is unsigned, so SmartScreen warns on first run.
+Output: `target/dist/release/bundle/setup/morytools_<version>_x64-setup.exe`, the installer window in the app's own style (`crates/mory-setup`, page in `setup/`). It carries the NSIS setup that `npx tauri build --config src-tauri/tauri.release.conf.json` makes (`target/dist/release/bundle/nsis/`) and runs it silently; that NSIS setup still works on its own (`/S`, `/P`, `/NS`). The release config also builds the Windows 11 Explorer menu (an IExplorerCommand DLL and an unsigned package; needs the Windows SDK's `makeappx.exe`). The build is unsigned, so SmartScreen warns on first run.
 
 ## Docs
 

@@ -12,11 +12,15 @@
     fraction,
     cancelling,
     onCancel,
+    label,
   }: {
     fileName: string
     fraction: number
     cancelling: boolean
-    onCancel: () => void
+    /** Without it there is no Cancel key (the installer: an install is not stopped halfway). */
+    onCancel?: () => void
+    /** The line above the slot, instead of "Processing <file>". */
+    label?: string
   } = $props()
 
   const known = $derived(Number.isFinite(fraction))
@@ -27,7 +31,7 @@
 <div class="job-progress">
   <div class="head">
     <span class="led hot on" aria-hidden="true"></span>
-    <span class="name">{t('progress.file', { name: fileName })}</span>
+    <span class="name">{label ?? t('progress.file', { name: fileName })}</span>
     <span class="percent">{t('progress.percent', { percent })}</span>
   </div>
   <div class="cut">
@@ -46,9 +50,11 @@
         </div>
       {/if}
     </div>
-    <button class="btn" disabled={cancelling} onclick={onCancel}>
-      {cancelling ? t('progress.cancelling') : t('action.cancel')}
-    </button>
+    {#if onCancel}
+      <button class="btn" disabled={cancelling} onclick={onCancel}>
+        {cancelling ? t('progress.cancelling') : t('action.cancel')}
+      </button>
+    {/if}
   </div>
 </div>
 

@@ -8,11 +8,12 @@ members = [
     "crates/mory-shell-ext",
     "crates/mory-cli",
     "crates/mory-mcp",
+    "crates/mory-setup",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "3.2.4"
+version = "3.2.5"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
