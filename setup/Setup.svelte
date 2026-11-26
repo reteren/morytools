@@ -2,10 +2,9 @@
   The installer window (D-091): the app's own frame round one rusted plate.
   The title girder with its lamps on top (as TitleBar.svelte), the tube
   frame round the rest (as App.svelte); on the plate the icon in a socket,
-  the name stamped into the steel, a readout with the version, and a strip of
-  hazard tape bolted across. Below it the folder and Install; while the NSIS
-  installer works silently, the saw cuts the slot (JobProgress); when it is
-  done, INSTALLED is stamped in.
+  the name stamped into the steel and a readout with the version. Below them
+  the folder and Install; while the NSIS installer works silently, the saw
+  cuts the slot (JobProgress); when it is done, INSTALLED is stamped in.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -127,8 +126,6 @@
           </p>
         </div>
       </section>
-
-      <div class="tape" aria-hidden="true"></div>
 
       <section class="body">
         {#if !info}
@@ -352,6 +349,7 @@
     display: flex;
     align-items: center;
     gap: 18px;
+    margin-bottom: 26px;
   }
 
   /* The icon sits in a socket cut into the plate. */
@@ -402,37 +400,6 @@
   .readout .ver {
     color: var(--hazard);
     animation: readout 240ms steps(8, end);
-  }
-
-  /* Hazard tape bolted across the whole plate, rust edge to rust edge. */
-  .tape {
-    position: relative;
-    flex: none;
-    height: 14px;
-    margin: 20px -34px 18px;
-    background: var(--tx-hazard) 0 0 / 16px 16px var(--hazard);
-    box-shadow:
-      0 1px 0 var(--steel-0),
-      0 -1px 0 var(--steel-0),
-      0 2px 3px color-mix(in srgb, var(--steel-0) 60%, transparent);
-  }
-
-  .tape::before,
-  .tape::after {
-    content: '';
-    position: absolute;
-    top: 3px;
-    width: var(--rivet);
-    height: var(--rivet);
-    background: var(--tx-rivet) 0 0 / 100% 100%;
-  }
-
-  .tape::before {
-    left: 14px;
-  }
-
-  .tape::after {
-    right: 14px;
   }
 
   .body {
