@@ -49,6 +49,7 @@
     PdfMark,
     PdfOp,
     PdfPage,
+    Rgb,
   } from '../../lib/types'
   import CompareView from './CompareView.svelte'
   import PageGrid from './PageGrid.svelte'
@@ -176,14 +177,19 @@
   let selectedMark = $state<number | null>(null)
   let crop = $state<[number, number, number, number] | null>(null)
   let cropScope = $state<'page' | 'all' | 'selected'>('all')
-  let style = $state({ color: [20, 20, 20] as [number, number, number], size: 16, lineWidth: 2, fill: false, fillColor: [255, 230, 120] as [number, number, number], opacity: 1, font: 'sans' as PdfFont })
+  /**
+   * One set for all the page tools, Sign included (author, 3.2.4: a colour or
+   * size changed for one tool is changed for every tool). Changing a chosen
+   * object changes it here too, so the next one is drawn the same.
+   */
+  let style = $state({ color: [20, 20, 20] as Rgb, size: 16, lineWidth: 2, fill: false, fillColor: [255, 230, 120] as Rgb, opacity: 1, font: 'sans' as PdfFont })
+  type StylePatch = Partial<{ color: Rgb; size: number; font: PdfFont; lineWidth: number; fill: boolean; fillColor: Rgb }>
 
   // Sign.
   let signKind = $state<'draw' | 'type' | 'image'>('draw')
   let signStrokes = $state<[number, number][][]>([])
   let signName = $state('')
   let signImage = $state<{ path: string; aspect: number } | null>(null)
-  let signColor = $state<[number, number, number]>([20, 40, 140])
   let placing = $state<'signature' | 'date' | 'initials' | null>(null)
   let initials = $state('')
 
@@ -752,7 +758,7 @@
     // Lines and drawings are left as drawn (Select picks them later); the
     // rest stays chosen, to move or edit right away.
     selectedMark = m.kind === 'line' || m.kind === 'ink' ? null : d.marks.length - 1
-    if (m.kind === 'text') {
+    if (m.kind === 'text' && pageTool === 'text') {
       pageTool = 'select'
       // After the click's mousedown, which focuses the canvas.
       setTimeout(() => {
@@ -778,6 +784,34 @@
     changeMark(i, { ...$state.snapshot(d.marks[i]!), ...patch } as PdfMark, key && `${key}:${i}`)
   }
 
+  /** The panel's fields for a chosen object, from the object (what it lacks, from the tools). */
+  function styleOf(m: PdfMark): Required<StylePatch> {
+    return {
+      color: 'color' in m ? m.color : 'stroke' in m && m.stroke ? m.stroke : style.color,
+      size: m.kind === 'text' ? m.size : style.size,
+      font: m.kind === 'text' ? m.font : style.font,
+      lineWidth: 'lineWidth' in m ? m.lineWidth : style.lineWidth,
+      fill: 'fill' in m ? !!m.fill : style.fill,
+      fillColor: 'fill' in m && m.fill ? m.fill : style.fillColor,
+    }
+  }
+
+  /** A field changed for the chosen object: the object and the tools both take it. */
+  function restyleMark(p: StylePatch): void {
+    const m = mark
+    if (!m) return
+    Object.assign(style, p)
+    const patch: Record<string, unknown> = {}
+    const shape = m.kind === 'rect' || m.kind === 'ellipse'
+    if (p.color) patch[shape ? 'stroke' : 'color'] = p.color
+    if (p.size !== undefined && m.kind === 'text') patch.size = p.size
+    if (p.font && m.kind === 'text') patch.font = p.font
+    if (p.lineWidth !== undefined && 'lineWidth' in m) patch.lineWidth = p.lineWidth
+    if (shape && p.fill !== undefined) patch.fill = p.fill ? $state.snapshot(style.fillColor) : null
+    if (shape && p.fillColor && m.fill) patch.fill = p.fillColor
+    if (Object.keys(patch).length > 0) editMark(patch as Partial<PdfMark>)
+  }
+
   /** Another drawing tool leaves the chosen object; Select keeps it. */
   function setPageTool(tool: PageTool): void {
     if (tool !== 'select') selectedMark = null
@@ -799,7 +833,7 @@
 
   /** What a click on the page places in Sign. */
   function placeOnPage(x: number, y: number): PdfMark | null {
-    const color = $state.snapshot(signColor) as [number, number, number]
+    const color = $state.snapshot(style.color) as Rgb
     if (placing === 'date' || placing === 'initials') {
       const text = placing === 'date' ? today() : initials.trim()
       if (!text) return null
@@ -1118,6 +1152,24 @@
   <ColorButton value={rgbToHex(value)} {label} disabled={busy} onChange={(hex) => apply(hexToRgb(hex))} />
 {/snippet}
 
+{#snippet styleFields(kind: PdfMark['kind'], v: Required<StylePatch>, apply: (p: StylePatch) => void)}
+  {#if kind !== 'image'}
+    {@render color(t('pdf.color'), v.color, (c) => apply({ color: c }))}
+  {/if}
+  {#if kind === 'text'}
+    <div class="row">
+      {@render number(t('pdf.size'), v.size, 4, 400, (n) => apply({ size: n }))}
+      <Dropdown label={t('pdf.font')} value={v.font} disabled={busy} options={fonts} onChange={(f) => apply({ font: f })} />
+    </div>
+  {:else if kind !== 'image'}
+    {@render number(t('pdf.lineWidth'), v.lineWidth, 0.25, 50, (n) => apply({ lineWidth: n }))}
+  {/if}
+  {#if kind === 'rect' || kind === 'ellipse'}
+    <label class="check small"><input type="checkbox" checked={v.fill} disabled={busy} onchange={(e) => apply({ fill: e.currentTarget.checked })} /> {t('pdf.edit.fill')}</label>
+    {#if v.fill}{@render color(t('pdf.edit.fillColor'), v.fillColor, (c) => apply({ fillColor: c }))}{/if}
+  {/if}
+{/snippet}
+
 {#snippet button(label: string, onclick: () => void, disabled = false)}
   <button class="btn primary run" disabled={busy || disabled} {onclick}>{label}</button>
 {/snippet}
@@ -1388,13 +1440,13 @@
               onChange={(v) => { signKind = v; placing = 'signature' }}
             />
             {#if signKind === 'draw'}
-              <SignaturePad bind:strokes={signStrokes} color={rgbToHex(signColor)} />
+              <SignaturePad bind:strokes={signStrokes} color={rgbToHex(style.color)} />
             {:else if signKind === 'type'}
               <input class="field signature" type="text" bind:value={signName} placeholder={t('pdf.sign.namePlaceholder')} disabled={busy} />
             {:else}
               <button class="btn" disabled={busy} onclick={async () => (signImage = await pickImage())}>{signImage ? signImage.path.split(/[\\/]/).pop() : t('pdf.chooseImage')}</button>
             {/if}
-            {@render color(t('pdf.color'), signColor, (c) => (signColor = c))}
+            {@render color(t('pdf.color'), style.color, (c) => (style.color = c))}
             <button class="btn" aria-pressed={placing === 'signature' || placing === null} disabled={busy} onclick={() => (placing = 'signature')}>{t('pdf.sign.place')}</button>
             <div class="row">
               <button class="btn" aria-pressed={placing === 'date'} disabled={busy} onclick={() => (placing = 'date')}>{t('pdf.sign.date')}</button>
@@ -1402,35 +1454,23 @@
             </div>
             {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
             <p class="small muted">{t('pdf.sign.tip')}</p>
-          {:else}
-            {#if mark}
-              {#if mark.kind === 'text'}
-                <label class="field-row">
-                  <span class="small">{t('pdf.edit.text')}</span>
-                  <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value }, 'text')}></textarea>
-                </label>
-                <div class="row">
-                  {@render number(t('pdf.size'), mark.size, 4, 400, (v) => editMark({ size: v }))}
-                  <Dropdown label={t('pdf.font')} value={mark.font} disabled={busy} options={fonts} onChange={(v) => editMark({ font: v })} />
-                </div>
-              {/if}
-              {#if 'color' in mark}{@render color(t('pdf.color'), mark.color, (c) => editMark({ color: c }))}{/if}
-              {#if 'stroke' in mark && mark.stroke}{@render color(t('pdf.color'), mark.stroke, (c) => editMark({ stroke: c }))}{/if}
+          {:else if mark}
+            {#if mark.kind === 'text'}
               <label class="field-row">
-                <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(mark.opacity * 100)}%</span></span>
-                <input type="range" min="5" max="100" value={Math.round(mark.opacity * 100)} disabled={busy} onchange={(e) => editMark({ opacity: e.currentTarget.valueAsNumber / 100 })} />
+                <span class="small">{t('pdf.edit.text')}</span>
+                <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value }, 'text')}></textarea>
               </label>
-              <button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>
-            {:else}
-              {@render color(t('pdf.color'), style.color, (c) => (style.color = c))}
-              <div class="row">
-                {@render number(t('pdf.size'), style.size, 4, 400, (v) => (style.size = v))}
-                {@render number(t('pdf.lineWidth'), style.lineWidth, 0.25, 50, (v) => (style.lineWidth = v))}
-              </div>
-              <Dropdown label={t('pdf.font')} value={style.font} disabled={busy} options={fonts} onChange={(v) => (style.font = v)} />
-              <label class="check small"><input type="checkbox" bind:checked={style.fill} disabled={busy} /> {t('pdf.edit.fill')}</label>
-              {#if style.fill}{@render color(t('pdf.edit.fillColor'), style.fillColor, (c) => (style.fillColor = c))}{/if}
             {/if}
+            {@render styleFields(mark.kind, styleOf(mark), restyleMark)}
+            <label class="field-row">
+              <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(mark.opacity * 100)}%</span></span>
+              <input type="range" min="5" max="100" value={Math.round(mark.opacity * 100)} disabled={busy} onchange={(e) => editMark({ opacity: e.currentTarget.valueAsNumber / 100 })} />
+            </label>
+            <button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>
+          {:else if pageTool === 'select'}
+            <p class="small">{t('pdf.edit.selectTip')}</p>
+          {:else}
+            {@render styleFields(pageTool === 'text' ? 'text' : pageTool === 'rect' ? 'rect' : pageTool === 'ellipse' ? 'ellipse' : pageTool === 'line' ? 'line' : 'ink', style, (p) => Object.assign(style, p))}
           {/if}
           <p class="small muted">{t('pdf.edit.count', { n: doc.marks.length })}</p>
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
