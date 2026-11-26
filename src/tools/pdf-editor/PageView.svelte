@@ -18,6 +18,7 @@
     crop = $bindable(),
     selectedMark = $bindable(),
     newMark,
+    lineWidth,
     place,
     onAddMark,
     onChangeMark,
@@ -35,6 +36,8 @@
     selectedMark: number | null
     /** A shape with the panel's style, spanning the dragged box. */
     newMark: (kind: 'text' | 'rect' | 'ellipse' | 'line' | 'ink', a: [number, number], b: [number, number]) => PdfMark
+    /** The tools' line width: the ring round the pointer of Draw and Line. */
+    lineWidth: number
     /** What a click places (picture, signature), centred on the point. */
     place: ((x: number, y: number) => PdfMark | null) | null
     onAddMark: (mark: PdfMark) => void
@@ -127,6 +130,7 @@
     }
     if (e.pointerId !== gesture.pointerId) return
     const p = point(e)
+    pointer = p
     if (gesture.kind === 'box') gesture.b = p
     else if (gesture.kind === 'ink') gesture.points.push(p)
     else {
@@ -137,14 +141,24 @@
 
   /** The move cursor wherever a press would move something. */
   let movable = $state(false)
+  /** The pointer over the page (page points), for the brush ring. */
+  let pointer = $state<[number, number] | null>(null)
   function hover(e: PointerEvent): void {
     if (!canvas || !(e.target instanceof Element) || !e.target.closest('.overlay')) {
       movable = false
+      pointer = null
       return
     }
     const p = point(e)
+    pointer = p
     movable = inSelected(p) || (tool === 'select' && under(p).length > 0)
   }
+
+  /**
+   * Draw and Line show the line they would draw round the pointer, its real
+   * width (author, 3.2.4, as Photoshop shows its brush), where a press draws.
+   */
+  const brush = $derived((tool === 'ink' || tool === 'line') && pointer !== null && !movable && gesture?.kind !== 'move')
 
   function end(e: PointerEvent): void {
     if (!gesture || e.pointerId !== gesture.pointerId) return
@@ -193,13 +207,43 @@
     return `rotate(${m.rotation} ${b.x + b.width / 2} ${b.y + b.height / 2})`
   }
 
-  const preview = $derived.by(() => {
+  /** What is being drawn, as it will come out: its width, colours and fill (author, 3.2.4), not a thin outline. */
+  const preview = $derived.by((): PdfMark | null => {
     if (!gesture) return null
-    if (gesture.kind === 'ink') return { ink: gesture.points.map((p) => p.join(',')).join(' ') }
-    if (gesture.kind === 'box' && tool !== 'text') return { box: boxOf(gesture.a, gesture.b), a: gesture.a, b: gesture.b }
+    if (gesture.kind === 'ink') {
+      const m = newMark('ink', gesture.points[0]!, gesture.points[0]!)
+      return m.kind === 'ink' ? { ...m, strokes: [gesture.points] } : null
+    }
+    if (gesture.kind === 'box' && (tool === 'rect' || tool === 'ellipse' || tool === 'line')) return newMark(tool, gesture.a, gesture.b)
     return null
   })
+  const cropping = $derived(gesture?.kind === 'box' && tool === 'crop' ? boxOf(gesture.a, gesture.b) : null)
 </script>
+
+{#snippet drawn(m: PdfMark)}
+  {#if m.kind === 'text'}
+    <text
+      x={m.x}
+      y={m.y}
+      font-size={m.size}
+      font-family={fontFamily(m.font)}
+      fill={css(m.color)}
+      text-anchor={m.anchor === 'center' ? 'middle' : m.anchor === 'right' ? 'end' : 'start'}
+      xml:space="preserve">{m.text}</text>
+  {:else if m.kind === 'image'}
+    <image href={ipc.fileUrl(m.path)} x={m.x} y={m.y} width={m.width} height={m.height} preserveAspectRatio="none" />
+  {:else if m.kind === 'rect'}
+    <rect x={m.x} y={m.y} width={m.width} height={m.height} fill={m.fill ? css(m.fill) : 'none'} stroke={m.stroke ? css(m.stroke) : 'none'} stroke-width={m.lineWidth} />
+  {:else if m.kind === 'ellipse'}
+    <ellipse cx={m.x + m.width / 2} cy={m.y + m.height / 2} rx={m.width / 2} ry={m.height / 2} fill={m.fill ? css(m.fill) : 'none'} stroke={m.stroke ? css(m.stroke) : 'none'} stroke-width={m.lineWidth} />
+  {:else if m.kind === 'line'}
+    <line x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} stroke={css(m.color)} stroke-width={m.lineWidth} stroke-linecap="round" />
+  {:else if m.kind === 'ink'}
+    {#each m.strokes as s, k (k)}
+      <polyline points={s.map((p) => p.join(',')).join(' ')} fill="none" stroke={css(m.color)} stroke-width={m.lineWidth} stroke-linecap="round" stroke-linejoin="round" />
+    {/each}
+  {/if}
+{/snippet}
 
 <!-- Moves and the release are followed on the window: pointer capture alone
      can be lost mid-gesture, and a drawing must still end where it was let go. -->
@@ -209,11 +253,14 @@
   <svg
     class="overlay"
     class:select={tool === 'select'}
+    class:text={tool === 'text'}
+    class:brushing={brush}
     class:movable={movable || gesture?.kind === 'move'}
     viewBox="0 0 {page.width} {page.height}"
     style:--line="{1.5 / scale}px"
     role="presentation"
     onpointerdown={down}
+    onpointerleave={() => (pointer = null)}
   >
     {#if crop && tool === 'crop'}
       {@const [l, t, r, b] = crop}
@@ -233,28 +280,7 @@
         opacity={m.opacity}
         transform={turn(m)}
       >
-        {#if m.kind === 'text'}
-          <text
-            x={m.x}
-            y={m.y}
-            font-size={m.size}
-            font-family={fontFamily(m.font)}
-            fill={css(m.color)}
-            text-anchor={m.anchor === 'center' ? 'middle' : m.anchor === 'right' ? 'end' : 'start'}
-            xml:space="preserve">{m.text}</text>
-        {:else if m.kind === 'image'}
-          <image href={ipc.fileUrl(m.path)} x={m.x} y={m.y} width={m.width} height={m.height} preserveAspectRatio="none" />
-        {:else if m.kind === 'rect'}
-          <rect x={m.x} y={m.y} width={m.width} height={m.height} fill={m.fill ? css(m.fill) : 'none'} stroke={m.stroke ? css(m.stroke) : 'none'} stroke-width={m.lineWidth} />
-        {:else if m.kind === 'ellipse'}
-          <ellipse cx={m.x + m.width / 2} cy={m.y + m.height / 2} rx={m.width / 2} ry={m.height / 2} fill={m.fill ? css(m.fill) : 'none'} stroke={m.stroke ? css(m.stroke) : 'none'} stroke-width={m.lineWidth} />
-        {:else if m.kind === 'line'}
-          <line x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} stroke={css(m.color)} stroke-width={m.lineWidth} stroke-linecap="round" />
-        {:else if m.kind === 'ink'}
-          {#each m.strokes as s, k (k)}
-            <polyline points={s.map((p) => p.join(',')).join(' ')} fill="none" stroke={css(m.color)} stroke-width={m.lineWidth} stroke-linecap="round" stroke-linejoin="round" />
-          {/each}
-        {/if}
+        {@render drawn(m)}
         {#if selectedMark === i}
           {@const b = bounds(m)}
           <rect class="outline" x={b.x - FRAME} y={b.y - FRAME} width={b.width + FRAME * 2} height={b.height + FRAME * 2} />
@@ -262,17 +288,24 @@
       </g>
     {/each}
 
-    {#if preview?.box}
-      {#if tool === 'ellipse'}
-        <ellipse class="ghost" cx={preview.box.x + preview.box.width / 2} cy={preview.box.y + preview.box.height / 2} rx={preview.box.width / 2} ry={preview.box.height / 2} />
-      {:else if tool === 'line'}
-        <line class="ghost" x1={preview.a[0]} y1={preview.a[1]} x2={preview.b[0]} y2={preview.b[1]} />
-      {:else}
-        <rect class="ghost" x={preview.box.x} y={preview.box.y} width={preview.box.width} height={preview.box.height} />
-      {/if}
+    {#if preview}
+      <g class="mark" opacity={preview.opacity}>{@render drawn(preview)}</g>
     {/if}
-    {#if preview?.ink}
-      <polyline class="ghost" points={preview.ink} />
+    {#if cropping}
+      <rect class="ghost" x={cropping.x} y={cropping.y} width={cropping.width} height={cropping.height} />
+    {/if}
+    {#if brush && pointer}
+      {@const r = Math.max(lineWidth / 2, 0.5 / scale)}
+      <g class="brush">
+        <circle class="dark" cx={pointer[0]} cy={pointer[1]} {r} />
+        <circle class="light" cx={pointer[0]} cy={pointer[1]} {r} />
+        {#if r * scale < 6}
+          <!-- Too small a ring to aim with: a cross marks the point. -->
+          {@const arm = 5 / scale}
+          <path class="dark" d="M{pointer[0] - arm} {pointer[1]}H{pointer[0] + arm}M{pointer[0]} {pointer[1] - arm}V{pointer[1] + arm}" />
+          <path class="light" d="M{pointer[0] - arm} {pointer[1]}H{pointer[0] + arm}M{pointer[0]} {pointer[1] - arm}V{pointer[1] + arm}" />
+        {/if}
+      </g>
     {/if}
   </svg>
 </ImageCanvas>
@@ -289,6 +322,30 @@
 
   .overlay.select {
     cursor: default;
+  }
+
+  .overlay.text {
+    cursor: text;
+  }
+
+  /* The ring is the pointer. */
+  .overlay.brushing {
+    cursor: none;
+  }
+
+  .brush {
+    pointer-events: none;
+    fill: none;
+  }
+
+  .brush .dark {
+    stroke: var(--pdf-cursor-dark);
+    stroke-width: calc(var(--line) * 2);
+  }
+
+  .brush .light {
+    stroke: var(--pdf-cursor-light);
+    stroke-width: calc(var(--line) * 0.7);
   }
 
   /* Picking is done by distance in the script, not by what is under the pointer. */
@@ -311,10 +368,6 @@
     fill: var(--accent-soft);
     stroke: var(--accent);
     stroke-width: var(--line);
-  }
-
-  polyline.ghost {
-    fill: none;
   }
 
   .crop-shade {

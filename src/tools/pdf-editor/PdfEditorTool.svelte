@@ -1268,6 +1268,7 @@
             bind:crop
             bind:selectedMark
             {newMark}
+            lineWidth={style.lineWidth}
             place={pageTool === 'place' ? placeOnPage : null}
             onAddMark={addMark}
             onChangeMark={changeMark}

@@ -159,6 +159,9 @@
   --pdf-redact: rgb(0 0 0 / 0.75);
   --pdf-removed: rgb(229 72 77 / 0.32);
   --pdf-added: rgb(48 164 108 / 0.32);
+  /* The brush ring and the turn cursor on the page, as in Photoshop: seen on any paper. */
+  --pdf-cursor-dark: rgb(0 0 0 / 0.8);
+  --pdf-cursor-light: #ffffff;
 
   /* ---- radii: machined edges are square -------------------------------- */
   --r-xs: 0;

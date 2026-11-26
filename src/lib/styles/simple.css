@@ -115,6 +115,8 @@
   --hover: var(--overlay-1);
 
   --pdf-paper-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  --pdf-cursor-dark: rgb(0 0 0 / 0.8);
+  --pdf-cursor-light: #ffffff;
 
   /* ---- shape, type, motion ---------------------------------------------- */
   --r-xs: 2px;
