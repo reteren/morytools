@@ -132,7 +132,7 @@
   {/if}
 
   <div class="controls plate">
-    <button class="btn play" class:primary={paused} title={paused ? t('player.play') : t('player.pause')} aria-label={paused ? t('player.play') : t('player.pause')} onclick={toggle}>
+    <button class="btn primary play" title={paused ? t('player.play') : t('player.pause')} aria-label={paused ? t('player.play') : t('player.pause')} onclick={toggle}>
       <Icon d={paused ? PLAY : PAUSE} size={14} />
     </button>
     <span class="clock well" aria-hidden="true">{formatDuration(time * 1000)} / {formatDuration(duration * 1000)}</span>
@@ -194,6 +194,10 @@
     cursor: pointer;
   }
 
+  /* The bar is a small plate of its own (3.2.1, author: "a light frame and
+     light rust on the panel"): a groove pressed in 3 px from the edge makes
+     the frame, the keys' shallow crust at half strength creeps in from the
+     edges, and the plate casts a shadow on the well like a key does. */
   .controls {
     display: flex;
     flex: none;
@@ -201,6 +205,35 @@
     gap: 10px;
     width: min(640px, 100%);
     padding: 7px 10px;
+    isolation: isolate;
+    box-shadow:
+      var(--raised),
+      2px 3px 0 rgb(0 0 0 / 0.32);
+  }
+
+  .controls::before,
+  .controls::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .controls::before {
+    inset: 0;
+    z-index: -1;
+    background:
+      var(--tx-key-rust-t) -61px top / 384px 16px repeat-x,
+      var(--tx-key-rust-b) -203px bottom / 384px 16px repeat-x,
+      var(--tx-key-rust-l) left -203px / 16px 384px repeat-y,
+      var(--tx-key-rust-r) right -61px / 16px 384px repeat-y;
+    opacity: 0.75;
+  }
+
+  .controls::after {
+    inset: 3px;
+    box-shadow:
+      inset 1px 1px 0 var(--steel-1),
+      inset -1px -1px 0 var(--steel-4);
   }
 
   .audio .controls {
@@ -259,5 +292,14 @@
 
   .player:fullscreen video {
     box-shadow: none;
+  }
+
+  /* Simple is flat: no groove, no cast shadow (its rust tokens are none). */
+  :global(:root[data-design='simple']) .controls {
+    box-shadow: var(--raised);
+  }
+
+  :global(:root[data-design='simple']) .controls::after {
+    display: none;
   }
 </style>
