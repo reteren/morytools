@@ -19,7 +19,7 @@
   "tool.converter.name": "Converter",
   "tool.converter.desc": "Convert images, video, audio, documents, e-books and vectors",
   "tool.upscale.name": "Upscale",
-  "tool.upscale.desc": "Enlarge images with AI, like Upscayl",
+  "tool.upscale.desc": "Enlarge images with AI",
   "tool.texture-ripper.name": "Texture Ripper",
   "tool.texture-ripper.desc": "Cut flat textures out of photos at any angle",
   "tool.remove-background.name": "Remove background",
