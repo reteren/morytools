@@ -7,7 +7,8 @@
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import * as ipc from '../../lib/ipc'
   import type { PdfMark, PdfPage } from '../../lib/types'
-  import { bounds, css, distanceTo, fontFamily, moved, toBox, type PageTool } from './pdf'
+  import { corners, distanceToBox, drag, handlePoints, type Handle, type TransformState } from '../editor/core/transform'
+  import { bounds, css, distanceTo, fontFamily, frameOf, moved, toBox, transformed, type PageTool } from './pdf'
 
   let {
     image,
@@ -45,12 +46,16 @@
   } = $props()
 
   let canvas = $state<ImageCanvas>()
+  let area = $state<HTMLDivElement>()
   let scale = $state(1)
   type Gesture =
     | { kind: 'box'; pointerId: number; a: [number, number]; b: [number, number] }
     | { kind: 'ink'; pointerId: number; points: [number, number][] }
     /** `cycle`: a click without a drag steps to the next object under the pointer. */
     | { kind: 'move'; pointerId: number; mark: number; from: [number, number]; original: PdfMark; dx: number; dy: number; cycle: boolean }
+    /** A handle or the turning zone of the chosen object's frame (as Ctrl+T in Photoshop). */
+    | { kind: 'xform'; pointerId: number; mark: number; handle: Handle; start: TransformState; from: Point; to: Point; shift: boolean; alt: boolean; original: PdfMark }
+  type Point = { x: number; y: number }
   let gesture = $state<Gesture | null>(null)
   /** Gap between a mark and its selection frame, in points. */
   const FRAME = 3
@@ -62,6 +67,72 @@
     return [Math.max(0, Math.min(page.width, p.x)), Math.max(0, Math.min(page.height, p.y))]
   }
 
+  /** Not held to the page: a frame is turned and scaled from outside it too. */
+  function rawPoint(e: PointerEvent): Point {
+    return canvas!.clientToImage(e.clientX, e.clientY)
+  }
+
+  // ---- the chosen object's frame: scale by its handles, turn just outside its corners --
+
+  /** Handle size and reach, and how far outside a corner the turning zone goes, in screen pixels. */
+  const HANDLE_PX = 4
+  const HANDLE_REACH_PX = 7
+  const TURN_PX = 24
+  const CORNERS: Handle[] = ['nw', 'ne', 'se', 'sw']
+
+  /**
+   * The handles a frame offers: text only scales evenly (corners); a side
+   * too short on screen to hold three handles loses those along it, so a
+   * thin line is still easy to grab and move.
+   */
+  function handlesOf(m: PdfMark, st: TransformState): Handle[] {
+    const [nw, ne, , sw] = corners(st)
+    const across = Math.hypot(ne.x - nw.x, ne.y - nw.y) * scale
+    const down = Math.hypot(sw.x - nw.x, sw.y - nw.y) * scale
+    const r = HANDLE_REACH_PX * 2
+    const wide = across >= r
+    const tall = down >= r
+    const out: Handle[] = wide && tall ? [...CORNERS] : []
+    if (m.kind === 'text') return out
+    // A side's middle handle needs room between the corners; a thin line keeps the pair along it.
+    if (across >= r * 2) out.push(...(tall ? (['n', 's'] as Handle[]) : (['e', 'w'] as Handle[])))
+    if (down >= r * 2) out.push(...(wide ? (['e', 'w'] as Handle[]) : (['n', 's'] as Handle[])))
+    return [...new Set(out)]
+  }
+
+  /** The chosen mark, if it is on this page. */
+  function chosen(): PdfMark | null {
+    if (selectedMark === null) return null
+    const m = marks[selectedMark]
+    return m && m.page === index ? m : null
+  }
+
+  /** What a press at `p` does to the chosen object's frame: a handle, 'rotate', 'move' inside, or nothing. */
+  function frameAt(p: Point): Handle | null {
+    const m = chosen()
+    if (!m) return null
+    const st = frameOf(m, FRAME)
+    const at = handlePoints(st, scale)
+    let best: Handle | null = null
+    let reach = HANDLE_REACH_PX / scale
+    for (const h of handlesOf(m, st)) {
+      const d = Math.hypot(p.x - at[h].x, p.y - at[h].y)
+      if (d <= reach) {
+        reach = d
+        best = h
+      }
+    }
+    if (best) return best
+    if (distanceToBox(st, p) === 0) return 'move'
+    const near = Math.min(...corners(st).map((c) => Math.hypot(p.x - c.x, p.y - c.y)))
+    return near * scale <= TURN_PX ? 'rotate' : null
+  }
+
+  /** The frame as the gesture leaves it. */
+  function dragged(g: Extract<Gesture, { kind: 'xform' }>): TransformState {
+    // Text scales evenly, whatever Shift says.
+    return drag(g.start, g.handle, g.from, g.to, { shift: g.shift && (g.handle === 'rotate' || g.original.kind !== 'text'), alt: g.alt })
+  }
   function boxOf(a: [number, number], b: [number, number]) {
     return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]) }
   }
@@ -88,6 +159,22 @@
     return !!m && m.page === index && toBox(m, p, FRAME + REACH / scale) === 0
   }
 
+  function startXform(e: PointerEvent, handle: Handle): void {
+    const original = marks[selectedMark!]!
+    ;(e.target as Element).setPointerCapture(e.pointerId)
+    const from = rawPoint(e)
+    gesture = { kind: 'xform', pointerId: e.pointerId, mark: selectedMark!, handle, start: frameOf(original), from, to: from, shift: e.shiftKey, alt: e.altKey, original }
+    turnAt = handle === 'rotate' ? from : null
+    e.stopPropagation()
+  }
+
+  /** A press beside the page: a frame near the page's edge has handles and its turning zone out there. */
+  function downAround(e: PointerEvent): void {
+    if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('.overlay')) return
+    const handle = frameAt(rawPoint(e))
+    if (handle && handle !== 'move') startXform(e, handle)
+  }
+
   function down(e: PointerEvent): void {
     // Middle button and Space-drag pan the canvas.
     if (e.button !== 0) return
@@ -99,6 +186,8 @@
       gesture = { kind: 'move', pointerId: e.pointerId, mark: i, from: p, original: marks[i]!, dx: 0, dy: 0, cycle }
       e.stopPropagation()
     }
+    const handle = frameAt(rawPoint(e))
+    if (handle && handle !== 'move') return startXform(e, handle)
     if (inSelected(p)) return grab(selectedMark!, tool === 'select')
     if (tool === 'select') {
       const hits = under(p)
@@ -131,6 +220,13 @@
     if (e.pointerId !== gesture.pointerId) return
     const p = point(e)
     pointer = p
+    if (gesture.kind === 'xform') {
+      gesture.to = rawPoint(e)
+      gesture.shift = e.shiftKey
+      gesture.alt = e.altKey
+      turnAt = gesture.to
+      return
+    }
     if (gesture.kind === 'box') gesture.b = p
     else if (gesture.kind === 'ink') gesture.points.push(p)
     else {
@@ -143,27 +239,59 @@
   let movable = $state(false)
   /** The pointer over the page (page points), for the brush ring. */
   let pointer = $state<[number, number] | null>(null)
+  /** The frame handle under the pointer: its resize or turn cursor. */
+  let overHandle = $state<Handle | null>(null)
+  /** Where the turn cursor is drawn (not held to the page). */
+  let turnAt = $state<Point | null>(null)
   function hover(e: PointerEvent): void {
-    if (!canvas || !(e.target instanceof Element) || !e.target.closest('.overlay')) {
+    const target = e.target instanceof Element ? e.target : null
+    if (!canvas || !target || !area?.contains(target)) {
       movable = false
       pointer = null
+      overHandle = null
+      turnAt = null
       return
     }
+    // The frame's handles and turning zone reach past the page; drawing does not.
+    const h = frameAt(rawPoint(e))
+    overHandle = h && h !== 'move' ? h : null
+    turnAt = overHandle === 'rotate' ? rawPoint(e) : null
+    const sheet = !!target.closest('.overlay')
     const p = point(e)
-    pointer = p
-    movable = inSelected(p) || (tool === 'select' && under(p).length > 0)
+    pointer = sheet ? p : null
+    movable = sheet && !overHandle && (inSelected(p) || (tool === 'select' && under(p).length > 0))
   }
+
+  /** The handle being dragged, or under the pointer. */
+  const activeHandle = $derived(gesture?.kind === 'xform' ? gesture.handle : gesture ? null : overHandle)
+
+  /** A resize cursor along the handle's direction as the frame is turned now. */
+  const handleCursor = $derived.by(() => {
+    if (!activeHandle || activeHandle === 'move') return null
+    if (activeHandle === 'rotate') return 'none'
+    const st = frame?.state
+    if (!st) return null
+    const at = handlePoints(st, scale)
+    const a = Math.atan2(at[activeHandle].y - at.move.y, at[activeHandle].x - at.move.x)
+    const step = (((Math.round(a / (Math.PI / 4)) % 4) + 4) % 4) as 0 | 1 | 2 | 3
+    return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][step]
+  })
 
   /**
    * Draw and Line show the line they would draw round the pointer, its real
    * width (author, 3.2.4, as Photoshop shows its brush), where a press draws.
    */
-  const brush = $derived((tool === 'ink' || tool === 'line') && pointer !== null && !movable && gesture?.kind !== 'move')
+  const brush = $derived((tool === 'ink' || tool === 'line') && pointer !== null && !movable && !activeHandle && gesture?.kind !== 'move' && gesture?.kind !== 'xform')
 
   function end(e: PointerEvent): void {
     if (!gesture || e.pointerId !== gesture.pointerId) return
     const g = gesture
     gesture = null
+    if (g.kind === 'xform') {
+      turnAt = null
+      if (Math.hypot(g.to.x - g.from.x, g.to.y - g.from.y) * scale >= 2) onChangeMark(g.mark, transformed(g.original, dragged(g).m, g.handle === 'rotate'))
+      return
+    }
     if (g.kind === 'move') {
       const still = Math.hypot(g.dx, g.dy) * scale < 2
       if (!still) {
@@ -195,10 +323,63 @@
     }
   }
 
-  /** A mark as it is shown now (moved while being dragged). */
+  /** A mark as it is shown now (moved, scaled or turned while being dragged). */
   function live(m: PdfMark, i: number): PdfMark {
-    return gesture?.kind === 'move' && gesture.mark === i ? moved(gesture.original, gesture.dx, gesture.dy) : m
+    const g = gesture
+    if (g?.kind === 'move' && g.mark === i) return moved(g.original, g.dx, g.dy)
+    if (g?.kind === 'xform' && g.mark === i) return transformed(g.original, dragged(g).m, g.handle === 'rotate')
+    return m
   }
+
+  /** The chosen object's frame and handles as drawn: turning with a turn, following a scale. */
+  const frame = $derived.by(() => {
+    const m = selectedMark === null ? undefined : marks[selectedMark]
+    if (!m || m.page !== index || selectedMark === null) return null
+    const g = gesture
+    const shown = live(m, selectedMark)
+    // Lines and drawings are upright between gestures; while one turns them the frame turns along.
+    const state: TransformState =
+      g?.kind === 'xform' && g.mark === selectedMark && (g.handle === 'rotate' || m.kind === 'line' || m.kind === 'ink')
+        ? { ...dragged(g), box: { x: g.start.box.x - FRAME, y: g.start.box.y - FRAME, width: g.start.box.width + FRAME * 2, height: g.start.box.height + FRAME * 2 } }
+        : frameOf(shown, FRAME)
+    const at = handlePoints(state, scale)
+    return {
+      state,
+      outline: corners(state).map((c) => `${c.x},${c.y}`).join(' '),
+      handles: handlesOf(shown, state).map((h) => at[h]),
+      angle: (Math.atan2(state.m.b, state.m.a) * 180) / Math.PI,
+    }
+  })
+
+  /**
+   * The turn cursor (as the Editor's, author 2026-11-11): a short arc with a
+   * head at each end, bent round the frame, pointing away from its middle.
+   */
+  const turnCursor = $derived.by(() => {
+    if (activeHandle !== 'rotate' || !turnAt || !frame) return null
+    const c = handlePoints(frame.state, scale).move
+    const angle = Math.atan2(turnAt.y - c.y, turnAt.x - c.x)
+    const u = 1 / scale
+    const r = 10 * u
+    const span = 0.8
+    const head = 3.5 * u
+    const cx = turnAt.x - Math.cos(angle) * r
+    const cy = turnAt.y - Math.sin(angle) * r
+    const end = (a: number) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r] as const
+    const [sx, sy] = end(angle - span)
+    const [ex, ey] = end(angle + span)
+    let d = `M${sx} ${sy}A${r} ${r} 0 0 1 ${ex} ${ey}`
+    for (const side of [-1, 1]) {
+      const a = angle + side * span
+      const [px, py] = end(a)
+      const tx = -Math.sin(a) * side
+      const ty = Math.cos(a) * side
+      const nx = Math.cos(a)
+      const ny = Math.sin(a)
+      d += `M${px - tx * head + nx * head} ${py - ty * head + ny * head}L${px} ${py}L${px - tx * head - nx * head} ${py - ty * head - ny * head}`
+    }
+    return d
+  })
 
   function turn(m: PdfMark): string | undefined {
     if (!('rotation' in m) || !m.rotation) return undefined
@@ -249,6 +430,7 @@
      can be lost mid-gesture, and a drawing must still end where it was let go. -->
 <svelte:window onpointermove={moveGesture} onpointerup={end} onpointercancel={end} />
 
+<div class="area" bind:this={area} style:cursor={handleCursor} onpointerdown={downAround} role="presentation">
 <ImageCanvas bind:this={canvas} bind:scale path={image} width={page.width} height={page.height} padding={24} fitKey={`${image}`}>
   <svg
     class="overlay"
@@ -256,11 +438,15 @@
     class:text={tool === 'text'}
     class:brushing={brush}
     class:movable={movable || gesture?.kind === 'move'}
+    style:cursor={handleCursor}
     viewBox="0 0 {page.width} {page.height}"
     style:--line="{1.5 / scale}px"
     role="presentation"
     onpointerdown={down}
-    onpointerleave={() => (pointer = null)}
+    onpointerleave={() => {
+      pointer = null
+      if (gesture?.kind !== 'xform') overHandle = null
+    }}
   >
     {#if crop && tool === 'crop'}
       {@const [l, t, r, b] = crop}
@@ -281,18 +467,26 @@
         transform={turn(m)}
       >
         {@render drawn(m)}
-        {#if selectedMark === i}
-          {@const b = bounds(m)}
-          <rect class="outline" x={b.x - FRAME} y={b.y - FRAME} width={b.width + FRAME * 2} height={b.height + FRAME * 2} />
-        {/if}
       </g>
     {/each}
+
+    {#if frame}
+      <g class="frame">
+        <polygon class="outline" points={frame.outline} />
+        {#each frame.handles as h, k (k)}
+          <rect class="handle" x={h.x - HANDLE_PX / scale} y={h.y - HANDLE_PX / scale} width={(HANDLE_PX * 2) / scale} height={(HANDLE_PX * 2) / scale} transform="rotate({frame.angle} {h.x} {h.y})" />
+        {/each}
+      </g>
+    {/if}
 
     {#if preview}
       <g class="mark" opacity={preview.opacity}>{@render drawn(preview)}</g>
     {/if}
     {#if cropping}
       <rect class="ghost" x={cropping.x} y={cropping.y} width={cropping.width} height={cropping.height} />
+    {/if}
+    {#if turnCursor}
+      <g class="brush"><path class="dark" d={turnCursor} /><path class="light" d={turnCursor} /></g>
     {/if}
     {#if brush && pointer}
       {@const r = Math.max(lineWidth / 2, 0.5 / scale)}
@@ -309,8 +503,14 @@
     {/if}
   </svg>
 </ImageCanvas>
+</div>
 
 <style>
+  .area {
+    position: absolute;
+    inset: 0;
+  }
+
   .overlay {
     position: absolute;
     inset: 0;
@@ -357,11 +557,21 @@
     cursor: move;
   }
 
+  .frame {
+    pointer-events: none;
+  }
+
   .outline {
     fill: none;
     stroke: var(--accent);
     stroke-width: var(--line);
     stroke-dasharray: calc(var(--line) * 3);
+  }
+
+  .handle {
+    fill: var(--pdf-cursor-light);
+    stroke: var(--accent);
+    stroke-width: var(--line);
   }
 
   .ghost {

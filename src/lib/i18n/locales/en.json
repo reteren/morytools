@@ -787,7 +787,7 @@
   "pdf.edit.fill": "Fill",
   "pdf.edit.fillColor": "Fill colour",
   "pdf.edit.deleteMark": "Delete",
-  "pdf.edit.selectTip": "Click an object on the page to change it, drag it to move",
+  "pdf.edit.selectTip": "Click an object on the page to change it. Drag it to move it, drag its frame's handles to scale it (Shift: freely, Alt: from the middle), drag just outside a corner to turn it (Shift: by 15\u00b0)",
   "pdf.edit.count": "Added: {n}",
   "pdf.sign.kind": "Signature",
   "pdf.sign.draw": "Draw",

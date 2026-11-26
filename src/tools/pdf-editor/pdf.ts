@@ -2,6 +2,7 @@
 // page plans (Organize) and marks (Edit, Sign) in visual points.
 
 import type { PdfFont, PdfMark, PdfPage, PdfPageSource, Rgb } from '../../lib/types'
+import { apply, type Affine, type TransformState } from '../editor/core/transform'
 
 /** What a left drag or click on the page view does. */
 export type PageTool = 'select' | 'text' | 'rect' | 'ellipse' | 'line' | 'ink' | 'place' | 'crop'
@@ -170,6 +171,70 @@ export function moved(m: PdfMark, dx: number, dy: number): PdfMark {
     default:
       return { ...m, x: m.x + dx, y: m.y + dy }
   }
+}
+
+/** The point a mark turns about: a text's anchor, the middle of anything else. */
+function pivotOf(m: PdfMark): [number, number] {
+  if (m.kind === 'text') return [m.x, m.y]
+  const b = bounds(m)
+  return [b.x + b.width / 2, b.y + b.height / 2]
+}
+
+/**
+ * The selection frame as a free-transform box (the Editor's Ctrl+T maths):
+ * the mark's unturned box, grown by `pad`, and its turn about its pivot.
+ * Lines and drawings have no turn of their own; theirs is always upright.
+ */
+export function frameOf(m: PdfMark, pad = 0): TransformState {
+  const b = bounds(m)
+  const box = { x: b.x - pad, y: b.y - pad, width: b.width + pad * 2, height: b.height + pad * 2 }
+  const deg = 'rotation' in m ? m.rotation : 0
+  if (!deg) return { box, m: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } }
+  const r = (deg * Math.PI) / 180
+  const cos = Math.cos(r)
+  const sin = Math.sin(r)
+  const [px, py] = pivotOf(m)
+  return { box, m: { a: cos, b: sin, c: -sin, d: cos, e: px - cos * px + sin * py, f: py - sin * px - cos * py } }
+}
+
+/** Degrees into (-180, 180]. */
+function degrees(rad: number): number {
+  let d = (rad * 180) / Math.PI
+  d = ((d % 360) + 360) % 360
+  return d > 180 ? d - 360 : d
+}
+
+/**
+ * The mark carried by `t`, which maps its unturned space onto the page (what
+ * dragging its frame gives): `turn` for the turning ring, else a move or a
+ * scale along the frame's own sides. Lines and drawings take it point by
+ * point; boxes keep their turn and take the new size; text scales evenly.
+ */
+export function transformed(m: PdfMark, t: Affine, turn: boolean): PdfMark {
+  const at = (x: number, y: number): [number, number] => {
+    const q = apply(t, { x, y })
+    return [q.x, q.y]
+  }
+  if (m.kind === 'line') {
+    const [x1, y1] = at(m.x1, m.y1)
+    const [x2, y2] = at(m.x2, m.y2)
+    return { ...m, x1, y1, x2, y2 }
+  }
+  if (m.kind === 'ink') return { ...m, strokes: m.strokes.map((s) => s.map(([x, y]) => at(x, y))) }
+  // Scale along the mark's own sides: t with its turn taken back out.
+  const r = (m.rotation * Math.PI) / 180
+  const sx = turn ? 1 : Math.abs(Math.cos(r) * t.a + Math.sin(r) * t.b)
+  const sy = turn ? 1 : Math.abs(-Math.sin(r) * t.c + Math.cos(r) * t.d)
+  const rotation = turn ? degrees(Math.atan2(t.b, t.a)) : m.rotation
+  if (m.kind === 'text') {
+    const [x, y] = at(m.x, m.y)
+    return { ...m, x, y, size: Math.max(1, m.size * sx), rotation }
+  }
+  const b = bounds(m)
+  const [cx, cy] = at(b.x + b.width / 2, b.y + b.height / 2)
+  const width = Math.max(0.5, b.width * sx)
+  const height = Math.max(0.5, b.height * sy)
+  return { ...m, x: cx - width / 2, y: cy - height / 2, width, height, rotation }
 }
 
 /** Strokes drawn in a unit box (signature pad) placed into a box on the page. */
