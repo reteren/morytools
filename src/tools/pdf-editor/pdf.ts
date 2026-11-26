@@ -4,7 +4,7 @@
 import type { PdfFont, PdfMark, PdfPage, PdfPageSource, Rgb } from '../../lib/types'
 
 /** What a left drag or click on the page view does. */
-export type PageTool = 'select' | 'text' | 'rect' | 'ellipse' | 'line' | 'ink' | 'place' | 'redact' | 'crop'
+export type PageTool = 'select' | 'text' | 'rect' | 'ellipse' | 'line' | 'ink' | 'place' | 'crop'
 
 /** One page of the plan the grid edits; `key` survives reordering. */
 export interface PlanEntry {

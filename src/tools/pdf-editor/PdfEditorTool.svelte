@@ -43,20 +43,16 @@
     FileInfo,
     MoryError,
     OcrLanguage,
-    PdfArea,
     PdfComparison,
     PdfChange,
     PdfFont,
     PdfMark,
-    PdfNumberParams,
     PdfOp,
     PdfPage,
-    PdfWatermarkParams,
   } from '../../lib/types'
   import CompareView from './CompareView.svelte'
   import PageGrid from './PageGrid.svelte'
   import PageView from './PageView.svelte'
-  import PositionPicker from './PositionPicker.svelte'
   import SignaturePad from './SignaturePad.svelte'
   import {
     entrySize,
@@ -76,18 +72,15 @@
     | 'repair'
     | 'pdfA'
     | 'ocr'
-    | 'pageNumbers'
-    | 'watermark'
     | 'crop'
     | 'edit'
     | 'sign'
-    | 'redact'
     | 'protect'
     | 'unlock'
     | 'compare'
 
   const GROUPS: { id: string; actions: Action[] }[] = [
-    { id: 'edit', actions: ['pageNumbers', 'watermark', 'crop', 'edit', 'sign', 'redact'] },
+    { id: 'edit', actions: ['crop', 'edit', 'sign'] },
     { id: 'optimize', actions: ['repair', 'pdfA', 'ocr'] },
     { id: 'security', actions: ['protect', 'unlock', 'compare'] },
   ]
@@ -112,7 +105,7 @@
   }
 
   /** Actions that work on one page, large. */
-  const PAGE_ACTIONS: Action[] = ['crop', 'edit', 'sign', 'redact']
+  const PAGE_ACTIONS: Action[] = ['crop', 'edit', 'sign']
   const THUMB_DPI = 36
   const COMPARE_DPI = 72
   const PAGE_DPI = 120
@@ -127,7 +120,6 @@
     at: number
     plan: PlanEntry[]
     marks: PdfMark[]
-    areas: PdfArea[]
   }
 
   interface Doc {
@@ -153,7 +145,6 @@
     at: number
     plan: PlanEntry[]
     marks: PdfMark[]
-    areas: PdfArea[]
     /** A protected copy: a file beside the document. */
     exported: { path: string; bytes: number } | null
     savedPath: string | null
@@ -182,7 +173,7 @@
   const histories = new Map<number, History>()
   const cancelled = new Set<string>()
 
-  // Page view (Crop, Edit, Sign, Redact).
+  // Page view (Crop, Edit, Sign).
   let pageIndex = $state(0)
   let pageTool = $state<PageTool>('select')
   let selectedMark = $state<number | null>(null)
@@ -202,9 +193,6 @@
   // Options of the other actions.
   let languages = $state<OcrLanguage[]>([])
   let chosenLanguages = $state<string[]>(['eng'])
-  let numbers = $state<PdfNumberParams>({ position: 'bottom', margin: 28, template: '{n}', size: 11, color: [0, 0, 0], font: 'sans', start: 1, range: { from: 1, to: null } })
-  let watermark = $state<PdfWatermarkParams>({ text: 'CONFIDENTIAL', image: null, size: 60, scale: 0.4, color: [200, 30, 30], font: 'sans', opacity: 0.3, rotation: 45, position: 'center', tile: false, range: { from: 1, to: null } })
-  let watermarkKind = $state<'text' | 'image'>('text')
   let protect = $state({ userPassword: '', ownerPassword: '', allowPrint: true, allowCopy: false, allowEdit: false })
   let unlockPassword = $state('')
   let compareWith = $state<number | null>(null)
@@ -224,7 +212,7 @@
   })
   const planDirty = $derived(!!doc && !!version && !planIsIdentity(doc.plan, version.path, version.pages.length))
   const modified = $derived(!!doc && (doc.at > 0 || doc.made || planDirty))
-  const pending = $derived(!!doc && (doc.marks.length > 0 || doc.areas.length > 0))
+  const pending = $derived(!!doc && doc.marks.length > 0)
   const pageCount = $derived(version?.pages.length ?? 0)
   const viewPage = $derived(version?.pages[Math.min(pageIndex, Math.max(0, pageCount - 1))])
   const viewImage = $derived(version ? pageImages[`${version.path}#${pageIndex}`] : undefined)
@@ -274,7 +262,6 @@
         at: 0,
         plan: [],
         marks: [],
-        areas: [],
         exported: null,
         savedPath: null,
         exportSavedPath: null,
@@ -310,7 +297,6 @@
       at: 0,
       plan: [],
       marks: [],
-      areas: [],
       exported: null,
       savedPath: null,
       exportSavedPath: null,
@@ -422,7 +408,7 @@
   // ---- history -------------------------------------------------------------------
 
   function snap(d: Doc): Snapshot {
-    return $state.snapshot({ at: d.at, plan: d.plan, marks: d.marks, areas: d.areas }) as Snapshot
+    return $state.snapshot({ at: d.at, plan: d.plan, marks: d.marks }) as Snapshot
   }
 
   function restore(d: Doc, s: Snapshot): void {
@@ -430,7 +416,6 @@
     d.at = copy.at
     d.plan = copy.plan
     d.marks = copy.marks
-    d.areas = copy.areas
     // A change keeps the chosen object; undo that takes it away drops it.
     if (selectedMark !== null && !d.marks[selectedMark]) selectedMark = null
     const v = d.versions[d.at]
@@ -466,7 +451,6 @@
           d.at = d.versions.length - 1
           d.plan = identityPlan(res.path, res.pages)
           d.marks = []
-          d.areas = []
         })
         pagesByPath[res.path] = res.pages
         d.savedPath = null
@@ -706,7 +690,7 @@
 
   const compareDocs = $derived(comparison ? { a: docs.find((d) => d.id === comparison!.a), b: docs.find((d) => d.id === comparison!.b) } : null)
 
-  // ---- page view: marks, areas, crop ----------------------------------------------
+  // ---- page view: marks, crop ----------------------------------------------------
 
   function newMark(kind: 'text' | 'rect' | 'ellipse' | 'line' | 'ink', a: [number, number], b: [number, number]): PdfMark {
     const base = { page: pageIndex, opacity: style.opacity }
@@ -781,16 +765,6 @@
     selectedMark = null
   }
 
-  function addArea(a: PdfArea): void {
-    const d = doc
-    if (d) commit(d, () => d.areas.push(a))
-  }
-
-  function removeArea(i: number): void {
-    const d = doc
-    if (d) commit(d, () => d.areas.splice(i, 1))
-  }
-
   function today(): string {
     // WebView2 always reports en-US; the system languages come from Rust.
     return new Date().toLocaleDateString(systemLocales())
@@ -859,7 +833,6 @@
     selectedMark = null
     placing = null
     if (a === 'edit') pageTool = 'select'
-    if (a === 'redact') pageTool = 'redact'
     if (a === 'crop') pageTool = 'crop'
     if (a === 'sign') pageTool = 'place'
     if (PAGE_ACTIONS.includes(a) && selectedIndices.length > 0) pageIndex = selectedIndices[0]!
@@ -871,10 +844,6 @@
 
   function applyMarks(): void {
     void run((input, d) => (d.marks.length ? { op: 'stamp', input, marks: $state.snapshot(d.marks) as PdfMark[] } : null))
-  }
-
-  function applyRedaction(): void {
-    void run((input, d) => (d.areas.length ? { op: 'redact', input, areas: $state.snapshot(d.areas) as PdfArea[] } : null))
   }
 
   function applyCrop(): void {
@@ -892,7 +861,7 @@
 
   async function saveDoc(d: Doc, quiet = false): Promise<string | null> {
     if (d.busy || d.locked) return null
-    if (d.marks.length > 0 || d.areas.length > 0) {
+    if (d.marks.length > 0) {
       toast(t('pdf.applyFirst'))
       return null
     }
@@ -1074,7 +1043,7 @@
       toast(t('pdf.locked'))
       return
     }
-    if (a.marks.length > 0 || a.areas.length > 0) {
+    if (a.marks.length > 0) {
       selectDoc(from)
       toast(t('pdf.applyFirst'))
       return
@@ -1110,10 +1079,6 @@
     if (Number.isFinite(v)) apply(Math.min(max, Math.max(min, v)))
   }
 
-  const TEMPLATES = ['{n}', '{n} / {total}', 'pdf.numbers.page', 'pdf.numbers.pageOf'] as const
-  function templateText(id: string): string {
-    return id.startsWith('pdf.') ? t(id, { n: '{n}', total: '{total}' }) : id
-  }
   const fonts: { value: PdfFont; label: string }[] = $derived((['sans', 'serif', 'mono', 'script'] as PdfFont[]).map((f) => ({ value: f, label: t(`pdf.font.${f}`) })))
 </script>
 
@@ -1224,15 +1189,12 @@
             index={pageIndex}
             tool={pageTool}
             marks={doc.marks}
-            areas={doc.areas}
             bind:crop
             bind:selectedMark
             {newMark}
             place={action === 'sign' ? placeOnPage : null}
             onAddMark={addMark}
             onChangeMark={changeMark}
-            onAddArea={addArea}
-            onRemoveArea={removeArea}
           />
         {:else}
           <p class="loading"><SawSpinner size={18} spill={12} throwAngle={205} /></p>
@@ -1335,74 +1297,6 @@
           </details>
           <p class="small muted">{t('pdf.ocr.tip')}</p>
           {@render button(t('pdf.ocr.run'), () => void run((input) => ({ op: 'ocr', input, languages: [...chosenLanguages] })), chosenLanguages.length === 0)}
-        {:else if action === 'pageNumbers'}
-          <div class="field-row">
-            <span class="small">{t('pdf.position')}</span>
-            <PositionPicker value={numbers.position} disabled={busy} allowed={['topLeft', 'top', 'topRight', 'bottomLeft', 'bottom', 'bottomRight']} onChange={(p) => (numbers.position = p)} />
-          </div>
-          <Dropdown
-            label={t('pdf.numbers.format')}
-            value={TEMPLATES.find((x) => templateText(x) === numbers.template) ?? 'custom'}
-            disabled={busy}
-            options={[...TEMPLATES.map((x) => ({ value: x as string, label: templateText(x).replace('{n}', '1').replace('{total}', '9') })), { value: 'custom', label: t('pdf.numbers.custom') }]}
-            onChange={(v) => { if (v !== 'custom') numbers.template = templateText(v) }}
-          />
-          <label class="field-row">
-            <span class="small">{t('pdf.numbers.template')}</span>
-            <input class="field" type="text" bind:value={numbers.template} disabled={busy} />
-          </label>
-          <div class="row">
-            {@render number(t('pdf.size'), numbers.size, 4, 200, (v) => (numbers.size = v))}
-            {@render number(t('pdf.numbers.start'), numbers.start, 0, 100000, (v) => (numbers.start = Math.round(v)))}
-            {@render number(t('pdf.fromPage'), numbers.range.from, 1, 100000, (v) => (numbers.range.from = Math.round(v)))}
-            {@render number(t('pdf.margin'), numbers.margin, 0, 300, (v) => (numbers.margin = v))}
-          </div>
-          <Dropdown label={t('pdf.font')} value={numbers.font} disabled={busy} options={fonts} onChange={(v) => (numbers.font = v)} />
-          {@render color(t('pdf.color'), numbers.color, (c) => (numbers.color = c))}
-          {@render button(t('pdf.numbers.run'), () => void run((input) => ({ op: 'pageNumbers', input, params: $state.snapshot(numbers) as PdfNumberParams })))}
-        {:else if action === 'watermark'}
-          <Dropdown
-            label={t('pdf.watermark.kind')}
-            value={watermarkKind}
-            disabled={busy}
-            options={[{ value: 'text', label: t('pdf.watermark.text') }, { value: 'image', label: t('pdf.watermark.image') }]}
-            onChange={(v) => (watermarkKind = v as 'text' | 'image')}
-          />
-          {#if watermarkKind === 'text'}
-            <label class="field-row">
-              <span class="small">{t('pdf.watermark.text')}</span>
-              <input class="field" type="text" bind:value={watermark.text} disabled={busy} />
-            </label>
-            <div class="row">
-              {@render number(t('pdf.size'), watermark.size, 4, 400, (v) => (watermark.size = v))}
-              <Dropdown label={t('pdf.font')} value={watermark.font} disabled={busy} options={fonts} onChange={(v) => (watermark.font = v)} />
-            </div>
-            {@render color(t('pdf.color'), watermark.color, (c) => (watermark.color = c))}
-          {:else}
-            <button class="btn" disabled={busy} onclick={async () => { const p = await pickImage(); if (p) watermark.image = p.path }}>{watermark.image ? watermark.image.split(/[\\/]/).pop() : t('pdf.chooseImage')}</button>
-            {@render number(t('pdf.watermark.scale'), Math.round(watermark.scale * 100), 1, 100, (v) => (watermark.scale = v / 100))}
-          {/if}
-          <label class="field-row">
-            <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(watermark.opacity * 100)}%</span></span>
-            <input type="range" min="5" max="100" value={Math.round(watermark.opacity * 100)} disabled={busy} oninput={(e) => (watermark.opacity = e.currentTarget.valueAsNumber / 100)} />
-          </label>
-          <div class="row">
-            {@render number(t('pdf.rotation'), watermark.rotation, -360, 360, (v) => (watermark.rotation = v))}
-            {@render number(t('pdf.fromPage'), watermark.range.from, 1, 100000, (v) => (watermark.range.from = Math.round(v)))}
-          </div>
-          <label class="check small"><input type="checkbox" bind:checked={watermark.tile} disabled={busy} /> {t('pdf.watermark.tile')}</label>
-          {#if !watermark.tile}
-            <div class="field-row">
-              <span class="small">{t('pdf.position')}</span>
-              <PositionPicker value={watermark.position} disabled={busy} onChange={(p) => (watermark.position = p)} />
-            </div>
-          {/if}
-          {@render button(t('pdf.watermark.run'), () => void run((input) => {
-            const params = $state.snapshot(watermark) as PdfWatermarkParams
-            if (watermarkKind === 'text') params.image = null
-            else if (!params.image) return null
-            return { op: 'watermark', input, params }
-          }), watermarkKind === 'image' && !watermark.image)}
         {:else if action === 'crop'}
           <p class="small">{crop ? t('pdf.crop.size', { w: Math.round((crop[2] - crop[0]) * (viewPage?.width ?? 0)), h: Math.round((crop[3] - crop[1]) * (viewPage?.height ?? 0)) }) : t('pdf.crop.draw')}</p>
           <Dropdown
@@ -1476,10 +1370,6 @@
           {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
           <p class="small muted">{t('pdf.sign.tip')}</p>
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
-        {:else if action === 'redact'}
-          <p class="small">{t('pdf.redact.count', { n: doc.areas.length })}</p>
-          {#if doc.areas.length > 0}<button class="btn ghost" disabled={busy} onclick={() => commit(doc, () => (doc.areas = []))}>{t('pdf.redact.clear')}</button>{/if}
-          {@render button(t('pdf.redact.run'), applyRedaction, doc.areas.length === 0)}
         {:else if action === 'protect'}
           <label class="field-row">
             <span class="small">{t('pdf.protect.user')}</span>

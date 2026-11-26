@@ -1,12 +1,12 @@
 <!--
-  One page, large, with what Edit / Sign / Redact / Crop add on top of it.
+  One page, large, with what Edit / Sign / Crop add on top of it.
   Canvas units are PDF points of the page as shown (top-left origin), the
-  same space the marks, areas and crop are sent to Rust in.
+  same space the marks and crop are sent to Rust in.
 -->
 <script lang="ts">
   import ImageCanvas from '../../lib/components/ImageCanvas.svelte'
   import * as ipc from '../../lib/ipc'
-  import type { PdfArea, PdfMark, PdfPage } from '../../lib/types'
+  import type { PdfMark, PdfPage } from '../../lib/types'
   import { bounds, css, distanceTo, fontFamily, moved, toBox, type PageTool } from './pdf'
 
   let {
@@ -15,24 +15,20 @@
     index,
     tool,
     marks,
-    areas,
     crop = $bindable(),
     selectedMark = $bindable(),
     newMark,
     place,
     onAddMark,
     onChangeMark,
-    onAddArea,
-    onRemoveArea,
   }: {
     /** The page rendered as a picture. */
     image: string
     page: PdfPage
-    /** 0-based page index the marks and areas refer to. */
+    /** 0-based page index the marks refer to. */
     index: number
     tool: PageTool
     marks: PdfMark[]
-    areas: PdfArea[]
     /** Crop frame as shares of the page: left, top, right, bottom. */
     crop: [number, number, number, number] | null
     /** Index into `marks` (all pages). */
@@ -43,8 +39,6 @@
     place: ((x: number, y: number) => PdfMark | null) | null
     onAddMark: (mark: PdfMark) => void
     onChangeMark: (i: number, mark: PdfMark) => void
-    onAddArea: (area: PdfArea) => void
-    onRemoveArea: (i: number) => void
   } = $props()
 
   let canvas = $state<ImageCanvas>()
@@ -59,7 +53,6 @@
   const FRAME = 3
 
   const onPage = $derived(marks.map((m, i) => ({ m, i })).filter(({ m }) => m.page === index))
-  const pageAreas = $derived(areas.map((a, i) => ({ a, i })).filter(({ a }) => a.page === index))
 
   function point(e: PointerEvent): [number, number] {
     const p = canvas!.clientToImage(e.clientX, e.clientY)
@@ -179,9 +172,7 @@
     }
     const box = boxOf(g.a, g.b)
     const tiny = (box.width < 3 && box.height < 3) || (box.width * scale < 4 && box.height * scale < 4)
-    if (tool === 'redact') {
-      if (!tiny) onAddArea({ page: index, ...box })
-    } else if (tool === 'crop') {
+    if (tool === 'crop') {
       if (!tiny) crop = [box.x / page.width, box.y / page.height, (box.x + box.width) / page.width, (box.y + box.height) / page.height]
     } else if (tool === 'rect' || tool === 'ellipse' || tool === 'line') {
       if (!tiny) onAddMark({ ...newMark(tool, g.a, g.b), page: index })
@@ -234,18 +225,6 @@
       <rect class="crop" x={l * page.width} y={t * page.height} width={(r - l) * page.width} height={(b - t) * page.height} />
     {/if}
 
-    {#each pageAreas as { a, i } (i)}
-      <rect
-        class="redact"
-        x={a.x}
-        y={a.y}
-        width={a.width}
-        height={a.height}
-        role="presentation"
-        ondblclick={() => onRemoveArea(i)}
-      />
-    {/each}
-
     {#each onPage as { m: original, i } (i)}
       {@const m = live(original, i)}
       <g
@@ -289,7 +268,7 @@
       {:else if tool === 'line'}
         <line class="ghost" x1={preview.a[0]} y1={preview.a[1]} x2={preview.b[0]} y2={preview.b[1]} />
       {:else}
-        <rect class="ghost" class:redact={tool === 'redact'} x={preview.box.x} y={preview.box.y} width={preview.box.width} height={preview.box.height} />
+        <rect class="ghost" x={preview.box.x} y={preview.box.y} width={preview.box.width} height={preview.box.height} />
       {/if}
     {/if}
     {#if preview?.ink}
@@ -336,13 +315,6 @@
 
   polyline.ghost {
     fill: none;
-  }
-
-  .redact,
-  .ghost.redact {
-    fill: var(--pdf-redact);
-    stroke: var(--danger);
-    stroke-width: var(--line);
   }
 
   .crop-shade {
