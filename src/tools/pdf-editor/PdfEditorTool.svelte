@@ -67,20 +67,13 @@
     type PlanEntry,
   } from './pdf'
 
-  type Action =
-    | 'organize'
-    | 'repair'
-    | 'pdfA'
-    | 'ocr'
-    | 'crop'
-    | 'edit'
-    | 'sign'
-    | 'protect'
-    | 'unlock'
-    | 'compare'
+  /** What runs on the whole document; none chosen, the page tools (or the grid) have the panel. */
+  type Action = 'repair' | 'pdfA' | 'ocr' | 'protect' | 'unlock' | 'compare'
+
+  /** The Edit group: tools on the page, never a mode of their own (author, 3.2.4). */
+  const EDIT_TOOLS: (PageTool | 'image')[] = ['select', 'text', 'rect', 'ellipse', 'line', 'ink', 'image', 'place', 'crop']
 
   const GROUPS: { id: string; actions: Action[] }[] = [
-    { id: 'edit', actions: ['crop', 'edit', 'sign'] },
     { id: 'optimize', actions: ['repair', 'pdfA', 'ocr'] },
     { id: 'security', actions: ['protect', 'unlock', 'compare'] },
   ]
@@ -104,8 +97,6 @@
     }
   }
 
-  /** Actions that work on one page, large. */
-  const PAGE_ACTIONS: Action[] = ['crop', 'edit', 'sign']
   const THUMB_DPI = 36
   const COMPARE_DPI = 72
   const PAGE_DPI = 120
@@ -158,7 +149,13 @@
 
   let docs = $state<Doc[]>([])
   let selected = $state(0)
-  let action = $state<Action>('organize')
+  let action = $state<Action | null>(null)
+  /**
+   * All pages (the grid) or one page, large. Set only by opening a page or a
+   * page tool and by All pages: an action never changes it (author, 3.2.4:
+   * OCR and Sign threw him out of the page view).
+   */
+  let view = $state<'grid' | 'page'>('grid')
   let installed = $state<Set<string> | null>(null)
   /** Page pictures per dpi and file: `${dpi}|${path}`. */
   let thumbs = $state<Record<string, string[]>>({})
@@ -173,7 +170,7 @@
   const histories = new Map<number, History>()
   const cancelled = new Set<string>()
 
-  // Page view (Crop, Edit, Sign).
+  // Page view (the Edit tools: draw, Sign, Crop).
   let pageIndex = $state(0)
   let pageTool = $state<PageTool>('select')
   let selectedMark = $state<number | null>(null)
@@ -204,11 +201,11 @@
   const busy = $derived(docs.some((d) => d.busy))
   const activeJob = $derived(docs.find((d) => d.busy))
   const hasMupdf = $derived(installed?.has('mupdf') ?? true)
-  const pageMode = $derived(PAGE_ACTIONS.includes(action))
+  const pageMode = $derived(view === 'page')
   const shownGroups = $derived(GROUPS.map((g) => ({ ...g, actions: g.actions.filter((a) => offered(a, doc)) })).filter((g) => g.actions.length > 0))
-  // An action that is no longer offered (another file chosen, the damage repaired…) falls back to Organize.
+  // An action that is no longer offered (another file chosen, the damage repaired, the text recognized) goes away; the view stays.
   $effect(() => {
-    if (!busy && !offered(action, doc)) setAction('organize')
+    if (!busy && action && !offered(action, doc)) action = null
   })
   const planDirty = $derived(!!doc && !!version && !planIsIdentity(doc.plan, version.path, version.pages.length))
   const modified = $derived(!!doc && (doc.at > 0 || doc.made || planDirty))
@@ -486,11 +483,28 @@
     return runOp(d, { op: 'assemble', pages: d.plan.map((e) => e.source) }, 'version')
   }
 
-  /** Applies the grid plan, then builds the op from the version it left. */
+  /**
+   * What is drawn on the pages, then the grid plan, become versions: before
+   * any other action, so neither is lost (Crop sits next to the drawing tools).
+   */
+  async function prepare(d: Doc): Promise<boolean> {
+    if (d.marks.length > 0) {
+      const from = d.versions[d.at]!.path
+      const plan = $state.snapshot(d.plan) as PlanEntry[]
+      const dirty = !planIsIdentity(plan, from, d.versions[d.at]!.pages.length)
+      if (!(await runOp(d, { op: 'stamp', input: from, marks: $state.snapshot(d.marks) as PdfMark[] }, 'version'))) return false
+      // The plan pointed at the pages before the marks: now at the same pages with them.
+      const to = d.versions[d.at]!.path
+      if (dirty) d.plan = plan.map((e) => (e.source.kind === 'page' && e.source.path === from ? { ...e, source: { ...e.source, path: to } } : e))
+    }
+    return applyPlan(d)
+  }
+
+  /** Applies the marks and the grid plan, then builds the op from the version they left. */
   async function run(build: (input: string, d: Doc) => PdfOp | null, as: 'version' | 'protect' = 'version'): Promise<boolean> {
     const d = doc
     if (!d || busy || d.locked) return false
-    if (!(await applyPlan(d))) return false
+    if (!(await prepare(d))) return false
     const op = build(d.versions[d.at]!.path, d)
     return op ? await runOp(d, op, as) : false
   }
@@ -622,18 +636,31 @@
     if (doc) selectedPages = new Set(doc.plan.map((e) => e.key))
   }
 
-  function openPage(i: number): void {
-    if (planDirty) {
-      void (async () => {
-        if (doc && (await applyPlan(doc))) {
-          pageIndex = i
-          action = 'edit'
-        }
-      })()
-      return
-    }
+  /**
+   * One page, large. The page view shows the document's version: a blank or
+   * inserted page in the grid must become part of it first, or it cannot be
+   * reached.
+   */
+  async function openPage(i: number): Promise<boolean> {
+    if (doc && planDirty && !(await applyPlan(doc))) return false
     pageIndex = i
-    if (!pageMode) action = 'edit'
+    view = 'page'
+    return true
+  }
+
+  function showGrid(): void {
+    view = 'grid'
+    selectedMark = null
+  }
+
+  /** A page tool: its options take the panel, and from the grid the (first selected) page opens. */
+  async function chooseTool(tool: PageTool): Promise<void> {
+    action = null
+    menu = null
+    if (tool === 'place' && !placing) placing = 'signature'
+    if (tool !== 'place') placing = null
+    setPageTool(tool)
+    if (!pageMode) await openPage(selectedIndices[0] ?? pageIndex)
   }
 
   function menuAction(kind: 'left' | 'right' | 'delete' | 'extract' | 'blank' | 'open'): void {
@@ -646,7 +673,7 @@
     else if (kind === 'delete') removePages(keys)
     else if (kind === 'extract') extractPages(keys)
     else if (kind === 'blank') insertBlank(i + 1)
-    else openPage(i)
+    else void openPage(i)
   }
 
   /** A locked file opened with its password: the unlocked copy is where it starts. */
@@ -667,7 +694,7 @@
     const a = doc
     const b = docs.find((d) => d.id === compareWith)
     if (!a || !b || busy || a.locked || b.locked) return
-    if (!(await applyPlan(a)) || !(await applyPlan(b))) return
+    if (!(await prepare(a)) || !(await prepare(b))) return
     const pa = a.versions[a.at]!.path
     const pb = b.versions[b.at]!.path
     a.busy = true
@@ -809,6 +836,8 @@
 
   /** Picture: chosen in a dialog, put in the middle of the page, chosen to move. */
   async function placeImage(): Promise<void> {
+    action = null
+    if (!pageMode && !(await openPage(selectedIndices[0] ?? pageIndex))) return
     const pic = await pickImage()
     const page = viewPage
     if (!pic || !page) return
@@ -827,23 +856,16 @@
     selectedMark = null
   }
 
-  function setAction(a: Action): void {
+  /** An action on the whole document: its options take the panel; the view stays as it is. */
+  function setAction(a: Action | null): void {
     action = a
     menu = null
-    selectedMark = null
-    placing = null
-    if (a === 'edit') pageTool = 'select'
-    if (a === 'crop') pageTool = 'crop'
-    if (a === 'sign') pageTool = 'place'
-    if (PAGE_ACTIONS.includes(a) && selectedIndices.length > 0) pageIndex = selectedIndices[0]!
-    // The page view shows the document's version: a blank or inserted page
-    // in the grid must become part of it first, or it cannot be reached.
-    if (PAGE_ACTIONS.includes(a) && doc && planDirty && !busy) void applyPlan(doc)
     if (a === 'compare' && compareWith === null) compareWith = docs.find((d) => d !== doc)?.id ?? null
   }
 
   function applyMarks(): void {
-    void run((input, d) => (d.marks.length ? { op: 'stamp', input, marks: $state.snapshot(d.marks) as PdfMark[] } : null))
+    const d = doc
+    if (d && !busy && !d.locked) void prepare(d)
   }
 
   function applyCrop(): void {
@@ -1063,6 +1085,7 @@
     if (d) histories.delete(d.id)
     if (comparison && d && (comparison.a === d.id || comparison.b === d.id)) comparison = null
     if (selected >= docs.length) selected = Math.max(0, docs.length - 1)
+    if (docs.length === 0) view = 'grid'
   }
 
   function selectDoc(i: number): void {
@@ -1176,6 +1199,7 @@
       />
     {:else if pageMode && viewPage}
       <div class="pagebar plate beam-b">
+        <button class="btn ghost" onclick={showGrid} title={t('pdf.allPagesTip')}>▦ {t('pdf.allPages')}</button>
         <button class="btn ghost" disabled={pageIndex <= 0} onclick={() => goPage(pageIndex - 1)} title="PageUp">‹</button>
         <span class="small mono">{t('pdf.pageOf', { n: pageIndex + 1, total: pageCount })}</span>
         <button class="btn ghost" disabled={pageIndex >= pageCount - 1} onclick={() => goPage(pageIndex + 1)} title="PageDown">›</button>
@@ -1192,7 +1216,7 @@
             bind:crop
             bind:selectedMark
             {newMark}
-            place={action === 'sign' ? placeOnPage : null}
+            place={pageTool === 'place' ? placeOnPage : null}
             onAddMark={addMark}
             onChangeMark={changeMark}
           />
@@ -1242,21 +1266,175 @@
       {@render button(t('pdf.unlock.run'), () => void unlockLocked(doc), !unlockPassword)}
       {#if doc.error}<p class="error-text small">{errorText(doc.error)}</p>{/if}
     {:else}
+      <div class="group">
+        <span class="small muted">{t('pdf.group.edit')}</span>
+        <div class="tools">
+          {#each EDIT_TOOLS as tool (tool)}
+            {#if tool === 'image'}
+              <button class="btn chip" disabled={busy} onclick={() => void placeImage()}>{t('pdf.tool.image')}</button>
+            {:else}
+              <button class="btn chip" aria-pressed={pageMode && pageTool === tool} disabled={busy} onclick={() => void chooseTool(tool)}>{t(`pdf.tool.${tool}`)}</button>
+            {/if}
+          {/each}
+        </div>
+      </div>
       {#each shownGroups as g (g.id)}
         <div class="group">
           <span class="small muted">{t(`pdf.group.${g.id}`)}</span>
           <div class="actions-grid">
             {#each g.actions as a (a)}
-              <button class="btn chip" aria-pressed={a === action} disabled={busy} onclick={() => setAction(a === action ? 'organize' : a)}>{t(`pdf.action.${a}`)}</button>
+              <button class="btn chip" aria-pressed={a === action} disabled={busy} onclick={() => setAction(a === action ? null : a)}>{t(`pdf.action.${a}`)}</button>
             {/each}
           </div>
         </div>
       {/each}
 
       <div class="options">
-        {#if action !== 'organize'}<p class="small muted">{t(`pdf.about.${action}`)}</p>{/if}
-
-        {#if action === 'organize'}
+        {#if action}
+          <p class="small muted">{t(`pdf.about.${action}`)}</p>
+          {#if action === 'repair'}
+            {@render button(t('pdf.repair.run'), () => void repair())}
+          {:else if action === 'pdfA'}
+            {#if installed && !installed.has('ghostscript')}
+              <PackBundle id="pdf" onChange={() => void loadPacks()} />
+            {/if}
+            {@render button(t('pdf.pdfA.run'), () => void run((input) => ({ op: 'pdfA', input })), !!installed && !installed.has('ghostscript'))}
+          {:else if action === 'ocr'}
+            <div class="langs">
+              {#each languages.filter((l) => l.installed) as l (l.code)}
+                <label class="check small">
+                  <input
+                    type="checkbox"
+                    checked={chosenLanguages.includes(l.code)}
+                    disabled={busy}
+                    onchange={(e) => (chosenLanguages = e.currentTarget.checked ? [...chosenLanguages, l.code] : chosenLanguages.filter((c) => c !== l.code))}
+                  />
+                  {t(`pdf.lang.${l.code}`)}
+                </label>
+              {/each}
+            </div>
+            {#if !languages.some((l) => l.installed)}<p class="small">{t('pdf.ocr.noLanguages')}</p>{/if}
+            <details>
+              <summary class="small">{t('pdf.ocr.moreLanguages')}</summary>
+              <div class="packs">
+                <PackBundle id="ocr" open onChange={() => void loadPacks()} />
+              </div>
+            </details>
+            <p class="small muted">{t('pdf.ocr.tip')}</p>
+            {@render button(t('pdf.ocr.run'), () => void run((input) => ({ op: 'ocr', input, languages: [...chosenLanguages] })).then((ok) => { if (ok && doc) doc.hasText = true }), chosenLanguages.length === 0)}
+          {:else if action === 'protect'}
+            <label class="field-row">
+              <span class="small">{t('pdf.protect.user')}</span>
+              <input class="field" type="password" bind:value={protect.userPassword} disabled={busy} />
+            </label>
+            <label class="field-row">
+              <span class="small">{t('pdf.protect.owner')}</span>
+              <input class="field" type="password" bind:value={protect.ownerPassword} disabled={busy} />
+            </label>
+            <label class="check small"><input type="checkbox" bind:checked={protect.allowPrint} disabled={busy} /> {t('pdf.protect.print')}</label>
+            <label class="check small"><input type="checkbox" bind:checked={protect.allowCopy} disabled={busy} /> {t('pdf.protect.copy')}</label>
+            <label class="check small"><input type="checkbox" bind:checked={protect.allowEdit} disabled={busy} /> {t('pdf.protect.edit')}</label>
+            {@render button(t('pdf.protect.run'), () => void run((input) => ({ op: 'protect', input, ...$state.snapshot(protect) }), 'protect'))}
+          {:else if action === 'unlock'}
+            <label class="field-row">
+              <span class="small">{t('pdf.password')}</span>
+              <input class="field" type="password" bind:value={unlockPassword} disabled={busy} />
+            </label>
+            {@render button(t('pdf.unlock.run'), () => void run((input) => ({ op: 'unlock', input, password: unlockPassword })).then((ok) => { if (ok && doc) doc.encrypted = false }))}
+          {:else if action === 'compare'}
+            {#if docs.length < 2}
+              <p class="small">{t('pdf.compare.needTwo')}</p>
+            {:else}
+              <Dropdown
+                label={t('pdf.compare.with')}
+                value={String(compareWith ?? '')}
+                disabled={busy}
+                options={docs.filter((d) => d !== doc).map((d) => ({ value: String(d.id), label: d.name }))}
+                onChange={(v) => (compareWith = Number(v))}
+              />
+              {@render button(t('pdf.compare.run'), () => void compare(), compareWith === null)}
+              {#if comparison && comparison.a === doc.id}
+                <p class="small">{t('pdf.compare.summary', { removed: comparison.result.removed.length, added: comparison.result.added.length })}</p>
+                <ul class="changes small well">
+                  {#each comparison.result.removed as c, k (k)}
+                    <li><button class="change removed" onclick={() => (compareFocus = { side: 'a', change: c })}>− {c.page + 1}: {c.line.text}</button></li>
+                  {/each}
+                  {#each comparison.result.added as c, k (k)}
+                    <li><button class="change added" onclick={() => (compareFocus = { side: 'b', change: c })}>+ {c.page + 1}: {c.line.text}</button></li>
+                  {/each}
+                </ul>
+              {/if}
+            {/if}
+          {/if}
+        {:else if pageMode}
+          <p class="small muted">{t(pageTool === 'crop' ? 'pdf.about.crop' : pageTool === 'place' ? 'pdf.about.sign' : 'pdf.about.edit')}</p>
+          {#if pageTool === 'crop'}
+            <p class="small">{crop ? t('pdf.crop.size', { w: Math.round((crop[2] - crop[0]) * (viewPage?.width ?? 0)), h: Math.round((crop[3] - crop[1]) * (viewPage?.height ?? 0)) }) : t('pdf.crop.draw')}</p>
+            <Dropdown
+              label={t('pdf.crop.scope')}
+              value={cropScope}
+              disabled={busy}
+              options={[{ value: 'all', label: t('pdf.crop.all') }, { value: 'page', label: t('pdf.crop.page') }, { value: 'selected', label: t('pdf.crop.selected', { n: selectedIndices.length }) }]}
+              onChange={(v) => (cropScope = v as 'page' | 'all' | 'selected')}
+            />
+            {#if crop}<button class="btn ghost" onclick={() => (crop = null)}>{t('pdf.crop.clear')}</button>{/if}
+            {@render button(t('pdf.crop.run'), applyCrop, !crop)}
+          {:else if pageTool === 'place'}
+            <Dropdown
+              label={t('pdf.sign.kind')}
+              value={signKind}
+              disabled={busy}
+              options={(['draw', 'type', 'image'] as const).map((k) => ({ value: k, label: t(`pdf.sign.${k}`) }))}
+              onChange={(v) => { signKind = v; placing = 'signature' }}
+            />
+            {#if signKind === 'draw'}
+              <SignaturePad bind:strokes={signStrokes} color={rgbToHex(signColor)} />
+            {:else if signKind === 'type'}
+              <input class="field signature" type="text" bind:value={signName} placeholder={t('pdf.sign.namePlaceholder')} disabled={busy} />
+            {:else}
+              <button class="btn" disabled={busy} onclick={async () => (signImage = await pickImage())}>{signImage ? signImage.path.split(/[\\/]/).pop() : t('pdf.chooseImage')}</button>
+            {/if}
+            {@render color(t('pdf.color'), signColor, (c) => (signColor = c))}
+            <button class="btn" aria-pressed={placing === 'signature' || placing === null} disabled={busy} onclick={() => (placing = 'signature')}>{t('pdf.sign.place')}</button>
+            <div class="row">
+              <button class="btn" aria-pressed={placing === 'date'} disabled={busy} onclick={() => (placing = 'date')}>{t('pdf.sign.date')}</button>
+              <input class="field" type="text" bind:value={initials} placeholder={t('pdf.sign.initials')} disabled={busy} onfocus={() => (placing = 'initials')} />
+            </div>
+            {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
+            <p class="small muted">{t('pdf.sign.tip')}</p>
+          {:else}
+            {#if mark}
+              {#if mark.kind === 'text'}
+                <label class="field-row">
+                  <span class="small">{t('pdf.edit.text')}</span>
+                  <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value }, 'text')}></textarea>
+                </label>
+                <div class="row">
+                  {@render number(t('pdf.size'), mark.size, 4, 400, (v) => editMark({ size: v }))}
+                  <Dropdown label={t('pdf.font')} value={mark.font} disabled={busy} options={fonts} onChange={(v) => editMark({ font: v })} />
+                </div>
+              {/if}
+              {#if 'color' in mark}{@render color(t('pdf.color'), mark.color, (c) => editMark({ color: c }))}{/if}
+              {#if 'stroke' in mark && mark.stroke}{@render color(t('pdf.color'), mark.stroke, (c) => editMark({ stroke: c }))}{/if}
+              <label class="field-row">
+                <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(mark.opacity * 100)}%</span></span>
+                <input type="range" min="5" max="100" value={Math.round(mark.opacity * 100)} disabled={busy} onchange={(e) => editMark({ opacity: e.currentTarget.valueAsNumber / 100 })} />
+              </label>
+              <button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>
+            {:else}
+              {@render color(t('pdf.color'), style.color, (c) => (style.color = c))}
+              <div class="row">
+                {@render number(t('pdf.size'), style.size, 4, 400, (v) => (style.size = v))}
+                {@render number(t('pdf.lineWidth'), style.lineWidth, 0.25, 50, (v) => (style.lineWidth = v))}
+              </div>
+              <Dropdown label={t('pdf.font')} value={style.font} disabled={busy} options={fonts} onChange={(v) => (style.font = v)} />
+              <label class="check small"><input type="checkbox" bind:checked={style.fill} disabled={busy} /> {t('pdf.edit.fill')}</label>
+              {#if style.fill}{@render color(t('pdf.edit.fillColor'), style.fillColor, (c) => (style.fillColor = c))}{/if}
+            {/if}
+          {/if}
+          <p class="small muted">{t('pdf.edit.count', { n: doc.marks.length })}</p>
+          {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
+        {:else}
           <div class="row">
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↻ {t('pdf.rotateLeft')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↺ {t('pdf.rotateRight')}</button>
@@ -1267,152 +1445,6 @@
           <button class="btn ghost" disabled={busy} onclick={selectAll} title="Ctrl+A">{t('pdf.selectAll')}</button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
           {@render button(t('pdf.apply'), () => void applyPlan(doc), !planDirty)}
-        {:else if action === 'repair'}
-          {@render button(t('pdf.repair.run'), () => void repair())}
-        {:else if action === 'pdfA'}
-          {#if installed && !installed.has('ghostscript')}
-            <PackBundle id="pdf" onChange={() => void loadPacks()} />
-          {/if}
-          {@render button(t('pdf.pdfA.run'), () => void run((input) => ({ op: 'pdfA', input })), !!installed && !installed.has('ghostscript'))}
-        {:else if action === 'ocr'}
-          <div class="langs">
-            {#each languages.filter((l) => l.installed) as l (l.code)}
-              <label class="check small">
-                <input
-                  type="checkbox"
-                  checked={chosenLanguages.includes(l.code)}
-                  disabled={busy}
-                  onchange={(e) => (chosenLanguages = e.currentTarget.checked ? [...chosenLanguages, l.code] : chosenLanguages.filter((c) => c !== l.code))}
-                />
-                {t(`pdf.lang.${l.code}`)}
-              </label>
-            {/each}
-          </div>
-          {#if !languages.some((l) => l.installed)}<p class="small">{t('pdf.ocr.noLanguages')}</p>{/if}
-          <details>
-            <summary class="small">{t('pdf.ocr.moreLanguages')}</summary>
-            <div class="packs">
-              <PackBundle id="ocr" open onChange={() => void loadPacks()} />
-            </div>
-          </details>
-          <p class="small muted">{t('pdf.ocr.tip')}</p>
-          {@render button(t('pdf.ocr.run'), () => void run((input) => ({ op: 'ocr', input, languages: [...chosenLanguages] })), chosenLanguages.length === 0)}
-        {:else if action === 'crop'}
-          <p class="small">{crop ? t('pdf.crop.size', { w: Math.round((crop[2] - crop[0]) * (viewPage?.width ?? 0)), h: Math.round((crop[3] - crop[1]) * (viewPage?.height ?? 0)) }) : t('pdf.crop.draw')}</p>
-          <Dropdown
-            label={t('pdf.crop.scope')}
-            value={cropScope}
-            disabled={busy}
-            options={[{ value: 'all', label: t('pdf.crop.all') }, { value: 'page', label: t('pdf.crop.page') }, { value: 'selected', label: t('pdf.crop.selected', { n: selectedIndices.length }) }]}
-            onChange={(v) => (cropScope = v as 'page' | 'all' | 'selected')}
-          />
-          {#if crop}<button class="btn ghost" onclick={() => (crop = null)}>{t('pdf.crop.clear')}</button>{/if}
-          {@render button(t('pdf.crop.run'), applyCrop, !crop)}
-        {:else if action === 'edit'}
-          <div class="tools">
-            {#each (['select', 'text', 'rect', 'ellipse', 'line', 'ink'] as PageTool[]) as tool (tool)}
-              <button class="btn chip" aria-pressed={pageTool === tool} disabled={busy} onclick={() => setPageTool(tool)}>{t(`pdf.tool.${tool}`)}</button>
-            {/each}
-            <button class="btn chip" disabled={busy} onclick={placeImage}>{t('pdf.tool.image')}</button>
-          </div>
-          {#if mark}
-            {#if mark.kind === 'text'}
-              <label class="field-row">
-                <span class="small">{t('pdf.edit.text')}</span>
-                <textarea id="pdf-mark-text" class="field" rows="2" value={mark.text} disabled={busy} oninput={(e) => editMark({ text: e.currentTarget.value }, 'text')}></textarea>
-              </label>
-              <div class="row">
-                {@render number(t('pdf.size'), mark.size, 4, 400, (v) => editMark({ size: v }))}
-                <Dropdown label={t('pdf.font')} value={mark.font} disabled={busy} options={fonts} onChange={(v) => editMark({ font: v })} />
-              </div>
-            {/if}
-            {#if 'color' in mark}{@render color(t('pdf.color'), mark.color, (c) => editMark({ color: c }))}{/if}
-            {#if 'stroke' in mark && mark.stroke}{@render color(t('pdf.color'), mark.stroke, (c) => editMark({ stroke: c }))}{/if}
-            <label class="field-row">
-              <span class="row-head small">{t('pdf.opacity')} <span class="mono">{Math.round(mark.opacity * 100)}%</span></span>
-              <input type="range" min="5" max="100" value={Math.round(mark.opacity * 100)} disabled={busy} onchange={(e) => editMark({ opacity: e.currentTarget.valueAsNumber / 100 })} />
-            </label>
-            <button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>
-          {:else}
-            {@render color(t('pdf.color'), style.color, (c) => (style.color = c))}
-            <div class="row">
-              {@render number(t('pdf.size'), style.size, 4, 400, (v) => (style.size = v))}
-              {@render number(t('pdf.lineWidth'), style.lineWidth, 0.25, 50, (v) => (style.lineWidth = v))}
-            </div>
-            <Dropdown label={t('pdf.font')} value={style.font} disabled={busy} options={fonts} onChange={(v) => (style.font = v)} />
-            <label class="check small"><input type="checkbox" bind:checked={style.fill} disabled={busy} /> {t('pdf.edit.fill')}</label>
-            {#if style.fill}{@render color(t('pdf.edit.fillColor'), style.fillColor, (c) => (style.fillColor = c))}{/if}
-          {/if}
-          <p class="small muted">{t('pdf.edit.count', { n: doc.marks.length })}</p>
-          {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
-        {:else if action === 'sign'}
-          <Dropdown
-            label={t('pdf.sign.kind')}
-            value={signKind}
-            disabled={busy}
-            options={(['draw', 'type', 'image'] as const).map((k) => ({ value: k, label: t(`pdf.sign.${k}`) }))}
-            onChange={(v) => { signKind = v; placing = 'signature' }}
-          />
-          {#if signKind === 'draw'}
-            <SignaturePad bind:strokes={signStrokes} color={rgbToHex(signColor)} />
-          {:else if signKind === 'type'}
-            <input class="field signature" type="text" bind:value={signName} placeholder={t('pdf.sign.namePlaceholder')} disabled={busy} />
-          {:else}
-            <button class="btn" disabled={busy} onclick={async () => (signImage = await pickImage())}>{signImage ? signImage.path.split(/[\\/]/).pop() : t('pdf.chooseImage')}</button>
-          {/if}
-          {@render color(t('pdf.color'), signColor, (c) => (signColor = c))}
-          <button class="btn" aria-pressed={placing === 'signature' || placing === null} disabled={busy} onclick={() => { placing = 'signature'; pageTool = 'place' }}>{t('pdf.sign.place')}</button>
-          <div class="row">
-            <button class="btn" aria-pressed={placing === 'date'} disabled={busy} onclick={() => { placing = 'date'; pageTool = 'place' }}>{t('pdf.sign.date')}</button>
-            <input class="field" type="text" bind:value={initials} placeholder={t('pdf.sign.initials')} disabled={busy} onfocus={() => { placing = 'initials'; pageTool = 'place' }} />
-          </div>
-          <button class="btn" aria-pressed={pageTool === 'select'} disabled={busy} onclick={() => (pageTool = pageTool === 'select' ? 'place' : 'select')}>{t('pdf.tool.select')}</button>
-          {#if mark}<button class="btn" disabled={busy} onclick={deleteMark} title="Del">{t('pdf.edit.deleteMark')}</button>{/if}
-          <p class="small muted">{t('pdf.sign.tip')}</p>
-          {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
-        {:else if action === 'protect'}
-          <label class="field-row">
-            <span class="small">{t('pdf.protect.user')}</span>
-            <input class="field" type="password" bind:value={protect.userPassword} disabled={busy} />
-          </label>
-          <label class="field-row">
-            <span class="small">{t('pdf.protect.owner')}</span>
-            <input class="field" type="password" bind:value={protect.ownerPassword} disabled={busy} />
-          </label>
-          <label class="check small"><input type="checkbox" bind:checked={protect.allowPrint} disabled={busy} /> {t('pdf.protect.print')}</label>
-          <label class="check small"><input type="checkbox" bind:checked={protect.allowCopy} disabled={busy} /> {t('pdf.protect.copy')}</label>
-          <label class="check small"><input type="checkbox" bind:checked={protect.allowEdit} disabled={busy} /> {t('pdf.protect.edit')}</label>
-          {@render button(t('pdf.protect.run'), () => void run((input) => ({ op: 'protect', input, ...$state.snapshot(protect) }), 'protect'))}
-        {:else if action === 'unlock'}
-          <label class="field-row">
-            <span class="small">{t('pdf.password')}</span>
-            <input class="field" type="password" bind:value={unlockPassword} disabled={busy} />
-          </label>
-          {@render button(t('pdf.unlock.run'), () => void run((input) => ({ op: 'unlock', input, password: unlockPassword })).then((ok) => { if (ok && doc) doc.encrypted = false }))}
-        {:else if action === 'compare'}
-          {#if docs.length < 2}
-            <p class="small">{t('pdf.compare.needTwo')}</p>
-          {:else}
-            <Dropdown
-              label={t('pdf.compare.with')}
-              value={String(compareWith ?? '')}
-              disabled={busy}
-              options={docs.filter((d) => d !== doc).map((d) => ({ value: String(d.id), label: d.name }))}
-              onChange={(v) => (compareWith = Number(v))}
-            />
-            {@render button(t('pdf.compare.run'), () => void compare(), compareWith === null)}
-            {#if comparison && comparison.a === doc.id}
-              <p class="small">{t('pdf.compare.summary', { removed: comparison.result.removed.length, added: comparison.result.added.length })}</p>
-              <ul class="changes small well">
-                {#each comparison.result.removed as c, k (k)}
-                  <li><button class="change removed" onclick={() => (compareFocus = { side: 'a', change: c })}>− {c.page + 1}: {c.line.text}</button></li>
-                {/each}
-                {#each comparison.result.added as c, k (k)}
-                  <li><button class="change added" onclick={() => (compareFocus = { side: 'b', change: c })}>+ {c.page + 1}: {c.line.text}</button></li>
-                {/each}
-              </ul>
-            {/if}
-          {/if}
         {/if}
       </div>
 

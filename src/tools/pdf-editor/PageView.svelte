@@ -215,7 +215,7 @@
     role="presentation"
     onpointerdown={down}
   >
-    {#if crop}
+    {#if crop && tool === 'crop'}
       {@const [l, t, r, b] = crop}
       <path
         class="crop-shade"
