@@ -714,7 +714,6 @@
   "settings.updates.check": "Check for updates on start",
   "settings.about": "About",
   "settings.about.version": "Version {version}",
-  "pdf.intro": "Drop PDFs or pictures here (pictures dropped together become one PDF, a page each). Reorder, rotate and join pages, add text, shapes, drawings and signatures, crop, protect, OCR and compare",
   "pdf.needsMupdf": "PDF Editor works through the MuPDF pack",
   "pdf.pages": "Pages",
   "pdf.pageCount": "Pages: {n}",

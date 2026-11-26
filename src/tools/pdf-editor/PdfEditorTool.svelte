@@ -56,7 +56,7 @@
   import PageView from './PageView.svelte'
   import SignaturePad from './SignaturePad.svelte'
   import {
-    entrySize,
+    A4,
     hexToRgb,
     identityPlan,
     newKey,
@@ -587,13 +587,12 @@
     return selectedIndices.length > 0 ? selectedIndices[selectedIndices.length - 1]! + 1 : (doc?.plan.length ?? 0)
   }
 
+  /** A blank A4 page (595 × 842 pt), whatever size the pages beside it are. */
   function insertBlank(at = insertAt()): void {
     const d = doc
     if (!d) return
-    const near = d.plan[Math.max(0, at - 1)]
-    const size = near ? entrySize(near, pagesOf) : { width: 595, height: 842 }
     commit(d, () => {
-      d.plan.splice(at, 0, { key: newKey(), source: { kind: 'blank', width: size.width, height: size.height } })
+      d.plan.splice(at, 0, { key: newKey(), source: { kind: 'blank', width: A4.width, height: A4.height } })
     })
   }
 
@@ -1309,7 +1308,7 @@
   <!-- action -->
   <aside class="panel plate rusted beam-l">
     {#if !doc}
-      <p class="small muted">{t('pdf.intro')}</p>
+      <!-- Empty until a PDF is open: the drop zone says what to do. -->
     {:else if doc.locked}
       <p class="small">{t('pdf.unlock.tip')}</p>
       <label class="field-row">

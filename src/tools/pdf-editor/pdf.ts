@@ -33,11 +33,14 @@ export function planIsIdentity(plan: PlanEntry[], path: string, count: number): 
   )
 }
 
+/** A4 portrait in points: the size of a blank page. */
+export const A4 = { width: 595, height: 842 } as const
+
 /** Size of a plan entry as shown, from the page sizes of its file. */
 export function entrySize(e: PlanEntry, pagesOf: (path: string) => PdfPage[] | undefined): { width: number; height: number } {
   if (e.source.kind === 'blank') return { width: e.source.width, height: e.source.height }
   const p = pagesOf(e.source.path)?.[e.source.index]
-  if (!p) return { width: 595, height: 842 }
+  if (!p) return { ...A4 }
   const turned = ((e.source.rotate % 180) + 180) % 180 === 90
   return turned ? { width: p.height, height: p.width } : { width: p.width, height: p.height }
 }
