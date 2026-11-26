@@ -713,14 +713,6 @@
         <p class="small">
           {t('downloader.version', { version: engine?.version ?? '' })}<br /><span class="muted">{checkedAt}</span>
         </p>
-        <label class="check" title={t('downloader.autoUpdateTip')}>
-          <input type="checkbox" bind:checked={prefs.autoUpdate} onchange={saveSettingsSoon} />
-          {t('downloader.autoUpdate')}
-        </label>
-        <label class="check" title={t('downloader.nightlyTip')}>
-          <input type="checkbox" bind:checked={prefs.nightly} onchange={saveSettingsSoon} />
-          {t('downloader.nightly')}
-        </label>
         <button class="btn" disabled={checking} onclick={() => update(true)}>{checking ? t('downloader.checking') : t('downloader.check')}</button>
       </div>
     {/if}

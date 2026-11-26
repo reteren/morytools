@@ -246,6 +246,18 @@
             </div>
             <p class="muted small">{t('settings.upscale.modelsNote')}</p>
           {/if}
+          <!-- How yt-dlp updates itself (3.2.2, author: move the two switches
+               out of Downloader into Settings), under the pack it updates. -->
+          {#if id === 'download'}
+            <label class="check" title={t('settings.ytdlp.autoUpdateTip')}>
+              <input type="checkbox" bind:checked={s.downloader.autoUpdate} onchange={saveSettingsSoon} />
+              {t('settings.ytdlp.autoUpdate')}
+            </label>
+            <label class="check" title={t('settings.ytdlp.nightlyTip')}>
+              <input type="checkbox" bind:checked={s.downloader.nightly} onchange={saveSettingsSoon} />
+              {t('settings.ytdlp.nightly')}
+            </label>
+          {/if}
         {/each}
       </fieldset>
       </div>
