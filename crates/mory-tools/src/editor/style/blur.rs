@@ -215,15 +215,36 @@ fn rows_par(src: &[f32], dst: &mut [f32], w: usize, f: impl Fn(&[f32], &mut [f32
 fn transpose_map(v: &[f32], w: usize, h: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; v.len()];
     const B: usize = 32;
-    for by in (0..h).step_by(B) {
-        for bx in (0..w).step_by(B) {
+    if w == 0 || h == 0 {
+        return out;
+    }
+    // Bands of B output rows (B source columns) side by side on scoped threads, as `rows_par`.
+    let fill = |band: usize, chunk: &mut [f32]| {
+        let bx = band * B;
+        for by in (0..h).step_by(B) {
             for y in by..(by + B).min(h) {
                 for x in bx..(bx + B).min(w) {
-                    out[x * h + y] = v[y * w + x];
+                    chunk[(x - bx) * h + y] = v[y * w + x];
                 }
             }
         }
-    }
+    };
+    let threads = if v.len() < 1 << 16 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16)
+    };
+    let bands_per = w.div_ceil(B).div_ceil(threads);
+    std::thread::scope(|sc| {
+        for (t, part) in out.chunks_mut(bands_per * B * h).enumerate() {
+            let fill = &fill;
+            sc.spawn(move || {
+                for (k, chunk) in part.chunks_mut(B * h).enumerate() {
+                    fill(t * bands_per + k, chunk);
+                }
+            });
+        }
+    });
     out
 }
 

@@ -1342,6 +1342,12 @@
     d.changed()
   }
 
+  /** The dialog is gone: Rust lets go of the pixels it kept for its live preview. */
+  function forgetStylePixels(): void {
+    renderer?.cache.uploaded.clear()
+    void ipc.editorStyleForget().catch(() => {})
+  }
+
   /** OK: one History step from the layer as it was to the dialog's settings. */
   function commitLayerStyle(): void {
     const l = styleLayer
@@ -1350,6 +1356,7 @@
     dialog = null
     styleLayer = null
     styleBefore = null
+    forgetStylePixels()
     if (!l || !before || !d) return
     const after: StyleState = { style: styleEmpty(styleDraft) ? null : styleDraft, blend: styleBlend, opacity: styleOpacity, light: { ...styleLight } }
     setStyleState(l, d, before)
@@ -1369,6 +1376,7 @@
     dialog = null
     styleLayer = null
     styleBefore = null
+    forgetStylePixels()
     if (l && before && doc) {
       l.style = before.style
       l.blend = before.blend

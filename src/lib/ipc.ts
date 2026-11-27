@@ -312,8 +312,22 @@ export async function editorFilterRaw(jobId: string, image: ImageData, filter: E
 /** One styled layer drawn by Rust (D-093): the backdrop and the layer's pixels over one region, back the region composited. */
 export async function editorStyleRaw(
   jobId: string,
-  req: { x: number; y: number; width: number; height: number; backdrop: Uint8ClampedArray; layer: Uint8ClampedArray; spec: string },
+  req: {
+    x: number
+    y: number
+    width: number
+    height: number
+    backdrop: Uint8ClampedArray
+    layer: Uint8ClampedArray
+    spec: string
+    pixelsKey?: string
+    pixelsRect?: { x: number; y: number; width: number; height: number }
+  },
 ): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  // With `pixelsKey` Rust keeps the pixels (over `pixelsRect`, which holds the region); empty
+  // `backdrop` and `layer` then reuse them, and an empty answer says they are gone (editor.rs,
+  // `STYLE_PIXELS`).
+  const sent = req.pixelsRect
   // The style goes in the body, not a header: a pattern's file path may not be ASCII.
   const spec = new TextEncoder().encode(req.spec)
   const body = new Uint8Array(4 + spec.length + req.backdrop.length + req.layer.length)
@@ -322,10 +336,13 @@ export async function editorStyleRaw(
   body.set(req.backdrop, 4 + spec.length)
   body.set(req.layer, 4 + spec.length + req.backdrop.length)
   const out = await invoke<ArrayBuffer>('editor_style_raw', body, {
-    headers: { 'x-width': String(req.width), 'x-height': String(req.height), 'x-x': String(req.x), 'x-y': String(req.y), 'x-bounds': '0,0,0,0', 'x-job': jobId },
+    headers: { 'x-width': String(req.width), 'x-height': String(req.height), 'x-x': String(req.x), 'x-y': String(req.y), 'x-bounds': '0,0,0,0', 'x-job': jobId, 'x-pixels-key': req.pixelsKey ?? '', 'x-pixels-rect': sent ? `${sent.x},${sent.y},${sent.width},${sent.height}` : '' },
   })
   return new Uint8ClampedArray(out)
 }
+
+/** The Layer Style dialog closed: Rust lets go of the pixels it kept for it. */
+export const editorStyleForget = () => invoke<void>('editor_style_forget')
 
 /** The Layer Style dialog's built-in patterns. */
 export const editorPatterns = () => invoke<{ id: string; name: string }[]>('editor_patterns')

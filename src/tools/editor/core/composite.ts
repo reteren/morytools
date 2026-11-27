@@ -34,6 +34,13 @@ export interface StyleRequest {
   layer: Uint8ClampedArray
   /** JSON of `StyleSpec` (wire.rs). */
   spec: string
+  /**
+   * Names `backdrop` and `layer` for Rust to keep; when they are empty, Rust reuses the ones it
+   * kept under this name, and answers an empty array if it no longer has them.
+   */
+  pixelsKey?: string
+  /** The rect `backdrop` and `layer` cover when it is larger than the region (it holds it). */
+  pixelsRect?: Rect
 }
 /** Draws one styled layer over its backdrop; resolves to the region's new RGBA. */
 export type StyleRunner = (req: StyleRequest, signal?: AbortSignal) => Promise<Uint8ClampedArray>
@@ -60,6 +67,11 @@ interface EffectEntry {
   last: { key: string; canvas: HTMLCanvasElement } | null
   inflight: { key: string; abort: AbortController } | null
   failed: string | null
+  /**
+   * A styled layer's last picture is also shown while the next one is made, but only over the
+   * same backdrop and the same layer pixels (`input`, `base`): then only the style has moved on.
+   */
+  styled?: { input: string; base: string; at: number }
 }
 
 /** Least-recently-used store of document-sized canvases, bounded in bytes. */
@@ -118,6 +130,8 @@ export class CompositeCache {
   readonly gradients = new Map<number, { key: string; canvas: HTMLCanvasElement }>()
   /** Tight bounds of a styled layer's pixels, relative to its canvas, by layer id and version. */
   readonly bounds = new Map<number, { version: number; canvas: HTMLCanvasElement; rect: Rect | null }>()
+  /** The pixels Rust last kept for each styled layer: the next run sends the style alone. */
+  readonly uploaded = new Map<number, { content: string; rect: Rect; pixelsKey: string }>()
   running = 0
 
   clear(): void {
@@ -126,6 +140,7 @@ export class CompositeCache {
     this.effects.clear()
     this.gradients.clear()
     this.bounds.clear()
+    this.uploaded.clear()
   }
 }
 
@@ -399,6 +414,9 @@ function shows(layer: Layer): boolean {
 
 let volatileSerial = 0
 
+/** Orders a styled layer's pictures: one made from older settings never replaces a newer one shown. */
+let styleSerial = 0
+
 /** Composite one scope, bottom to top. A modifier only sees the accumulator below it. */
 // ---- layer styles (core/layerstyle.ts, D-093) -----------------------------------
 
@@ -458,7 +476,7 @@ function stylePixels(layer: Layer, r: Rect, src: { canvas: HTMLCanvasElement; x:
  * The region Rust renders a styled layer over: its pixels' bounds grown by the effects' reach,
  * no further than that reach beyond the document (nothing further out can touch what shows).
  */
-function styleRegion(layer: Layer, src: { canvas: HTMLCanvasElement; x: number; y: number }, docW: number, docH: number, cache: CompositeCache): Rect | null {
+function styleRegion(layer: Layer, src: { canvas: HTMLCanvasElement; x: number; y: number }, docW: number, docH: number, cache: CompositeCache, slack = 0): Rect | null {
   let b: Rect | null
   if (layer.kind === 'fill' || layer.kind === 'gradient') b = { x: 0, y: 0, width: docW, height: docH }
   else {
@@ -470,7 +488,7 @@ function styleRegion(layer: Layer, src: { canvas: HTMLCanvasElement; x: number; 
     b = entry.rect ? { x: entry.rect.x + src.x, y: entry.rect.y + src.y, width: entry.rect.width, height: entry.rect.height } : null
   }
   if (!b) return null
-  const m = styleMargin(layer.style!)
+  const m = styleMargin(layer.style!) + slack
   const x0 = Math.max(b.x - m, -m)
   const y0 = Math.max(b.y - m, -m)
   const x1 = Math.min(b.x + b.width + m, docW + m)
@@ -479,18 +497,41 @@ function styleRegion(layer: Layer, src: { canvas: HTMLCanvasElement; x: number; 
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
 }
 
-/** What Rust needs for one styled layer over `acc`, or null when the layer has no pixels. */
-function styleRequest(layer: Layer, acc: HTMLCanvasElement, src: { canvas: HTMLCanvasElement; x: number; y: number }, light: GlobalLight, cache: CompositeCache): StyleRequest | null {
+const NO_PIXELS = new Uint8ClampedArray(0)
+
+/** How much further the pixels kept in Rust reach than the style does now: a growing Size or Distance stays inside them. */
+const KEPT_SLACK = 128
+
+const holds = (a: Rect, b: Rect): boolean => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height
+
+/**
+ * What Rust needs for one styled layer over `acc`, or null when the layer has no pixels. With
+ * `kept` (the signatures of the backdrop and of the layer's own pixels) Rust keeps the pixels,
+ * and while they stay the same only the style goes out: reading them back and sending them cost
+ * more than drawing the style (3.3.0).
+ */
+function styleRequest(layer: Layer, acc: HTMLCanvasElement, src: { canvas: HTMLCanvasElement; x: number; y: number }, light: GlobalLight, cache: CompositeCache, kept?: string): StyleRequest | null {
   const r = styleRegion(layer, src, acc.width, acc.height, cache)
   if (!r) return null
-  const back = canvas(r.width, r.height)
-  context(back).drawImage(acc, -r.x, -r.y)
-  const own = stylePixels(layer, r, src, acc.width, acc.height, cache)
+  const spec = styleSpec(layer.style!, layer.blend, layer.opacity, light)
+  const up = cache.uploaded.get(layer.id)
+  if (kept && up && up.content === kept && holds(up.rect, r)) {
+    return { ...r, backdrop: NO_PIXELS, layer: NO_PIXELS, spec, pixelsKey: up.pixelsKey, pixelsRect: up.rect }
+  }
+  // Kept pixels reach KEPT_SLACK further than the style does, so the next settings fit in them.
+  const u = kept ? styleRegion(layer, src, acc.width, acc.height, cache, KEPT_SLACK) ?? r : r
+  const pixelsKey = kept ? `${kept}:${u.x},${u.y},${u.width},${u.height}` : undefined
+  if (kept && pixelsKey) cache.uploaded.set(layer.id, { content: kept, rect: u, pixelsKey })
+  const back = canvas(u.width, u.height)
+  context(back).drawImage(acc, -u.x, -u.y)
+  const own = stylePixels(layer, u, src, acc.width, acc.height, cache)
   const req: StyleRequest = {
     ...r,
-    backdrop: context(back).getImageData(0, 0, r.width, r.height).data,
-    layer: context(own).getImageData(0, 0, r.width, r.height).data,
-    spec: styleSpec(layer.style!, layer.blend, layer.opacity, light),
+    backdrop: context(back).getImageData(0, 0, u.width, u.height).data,
+    layer: context(own).getImageData(0, 0, u.width, u.height).data,
+    spec,
+    pixelsKey,
+    pixelsRect: kept ? u : undefined,
   }
   release(back)
   release(own)
@@ -516,8 +557,8 @@ export function composite(layers: Layer[], width: number, height: number, option
 
   // Signatures first: cheap, no pixels. A layer a tool is drawing right now is
   // "volatile": it gets a one-off signature, so nothing above it is cached.
-  const sigs = new Map<Layer, { sig: string; volatile: boolean }>()
-  const sigOf = (layer: Layer): { sig: string; volatile: boolean } => {
+  const sigs = new Map<Layer, { sig: string; volatile: boolean; base: string }>()
+  const sigOf = (layer: Layer): { sig: string; volatile: boolean; base: string } => {
     let volatile = false
     let content = ''
     if (layer.kind === 'group') {
@@ -538,7 +579,10 @@ export function composite(layers: Layer[], width: number, height: number, option
       layer.style ? JSON.stringify(layer.style) + JSON.stringify(options.light ?? DEFAULT_LIGHT) : '',
       volatile ? `v${++volatileSerial}` : '',
     ]
-    const r = { sig: hash(parts.join(',')), volatile }
+    // The layer's pixels alone: what stays put while the Layer Style dialog changes the style,
+    // the mode or the opacity (indices 5, 6 and 14 above).
+    const base = hash(parts.filter((_, i) => i !== 5 && i !== 6 && i !== 14).join(','))
+    const r = { sig: hash(parts.join(',')), volatile, base }
     sigs.set(layer, r)
     return r
   }
@@ -645,9 +689,13 @@ export function composite(layers: Layer[], width: number, height: number, option
   }
 
   /**
-   * A styled layer over `acc`. Until Rust's picture for this exact input is ready, the plain
-   * layer shows and the picture is provisional, as with effects; a layer a tool is moving or
-   * painting stays plain until the tool lets go.
+   * A styled layer over `acc`. Until Rust's picture for this exact input is ready, the picture is
+   * provisional, as with effects: it shows the layer's last styled picture when only its style
+   * has changed since (a slider in the Layer Style dialog), else the plain layer. A run is never
+   * dropped half-way: Rust cannot stop it, and its picture is the nearest one to show; the next
+   * run starts as soon as it is back, with the settings as they are then (author, 3.3.0: the
+   * dialog's sliders showed nothing until let go). A layer a tool is moving or painting stays
+   * plain until the tool lets go.
    */
   const applyStyle = (acc: HTMLCanvasElement, layer: Layer, inputSig: string, inputProv: boolean, volatile: boolean): { acc: HTMLCanvasElement; prov: boolean } => {
     const src = sources.get(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
@@ -660,29 +708,38 @@ export function composite(layers: Layer[], width: number, height: number, option
     }
     const runner = options.styleRunner
     if (!runner) return { ...plain(), prov: inputProv }
-    const key = `${inputSig}:${sigs.get(layer)!.sig}`
+    const own = sigs.get(layer)!
+    const key = `${inputSig}:${own.sig}`
     const done = cache.store.get(`s${layer.id}:${key}`)
+    const entry = cache.effects.get(layer.id)
     if (done) {
+      // The picture shown last is the one to keep showing while the next is made: a slider
+      // dragged back over values made before must not jump to an older run's picture.
+      if (entry) {
+        entry.last = { key, canvas: done }
+        entry.styled = { input: inputSig, base: own.base, at: ++styleSerial }
+      }
       const out = copy(done)
       release(acc)
       return { acc: out, prov: inputProv }
     }
-    const entry = cache.effects.get(layer.id)
-    if (entry?.last && entry.last.key === key) {
-      const out = copy(entry.last.canvas)
+    /** The last picture while the next is made, when it differs from it in the style only. */
+    const nearest = (): { acc: HTMLCanvasElement; prov: boolean } => {
+      const last = entry?.last
+      const made = entry?.styled
+      if (!last || !made || made.input !== inputSig || made.base !== own.base) return plain()
+      const out = copy(last.canvas)
       release(acc)
       return { acc: out, prov: true }
     }
+    if (entry?.last && entry.last.key === key) return nearest()
     if (inputProv || volatile) return plain()
     let e = entry
     if (!e) cache.effects.set(layer.id, (e = { last: null, inflight: null, failed: null }))
-    if (e.failed === key || e.inflight?.key === key) return plain()
-    if (e.inflight) {
-      e.inflight.abort.abort()
-      return plain()
-    }
-    if (cache.running >= MAX_RUNNING) return plain()
-    const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache)
+    if (e.failed === key) return plain()
+    // One run at a time per layer; when it is back, onReady draws again and starts the next.
+    if (e.inflight || cache.running >= MAX_RUNNING) return nearest()
+    const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache, `${inputSig}:${own.base}`)
     if (!req) return { acc, prov: inputProv }
     const base = copy(acc)
     const abort = new AbortController()
@@ -690,16 +747,27 @@ export function composite(layers: Layer[], width: number, height: number, option
     e.inflight = run
     cache.running++
     const entryRef = e
+    const made = { input: inputSig, base: own.base, at: ++styleSerial }
     runner(req, abort.signal)
       .then((pixels) => {
         if (abort.signal.aborted) {
           release(base)
           return
         }
+        if (pixels.length === 0) {
+          // Rust let go of the kept pixels: the next frame sends them again.
+          if (cache.uploaded.get(layer.id)?.pixelsKey === req.pixelsKey) cache.uploaded.delete(layer.id)
+          release(base)
+          return
+        }
         const out = withRegion(base, req, pixels)
         release(base)
         cache.store.set(`s${layer.id}:${key}`, out)
+        // A newer picture went up while this one was made (a cached one, the slider back
+        // over it): this one waits in the store for its own settings.
+        if ((entryRef.styled?.at ?? 0) > made.at) return
         entryRef.last = { key, canvas: out }
+        entryRef.styled = made
       })
       .catch(() => {
         release(base)
@@ -710,7 +778,7 @@ export function composite(layers: Layer[], width: number, height: number, option
         if (entryRef.inflight === run) entryRef.inflight = null
         options.onReady?.()
       })
-    return plain()
+    return nearest()
   }
 
   const walk = (nodes: Layer[]): { canvas: HTMLCanvasElement; prov: boolean } => {
@@ -734,6 +802,12 @@ export function composite(layers: Layer[], width: number, height: number, option
       const own = sigs.get(layer)!
       // The picture under a layer a tool is busy with stays put while it moves.
       if (own.volatile && !prov && prevSig && !cache.store.has(`c${prevSig}`)) keep(prevSig)
+      // Drawn without a style now: its old styled picture never stands in again (mory3: a
+      // re-enabled effect flashed the picture from the last time it was on).
+      if (!isEffectKind(layer) && !styled(layer)) {
+        const gone = cache.effects.get(layer.id)
+        if (gone) gone.styled = undefined
+      }
       if (isEffectKind(layer)) {
         const r = applyEffect(acc, layer, prevSig || `empty${width}x${height}`, prov)
         acc = r.acc

@@ -33,6 +33,7 @@ pub use self::pattern::{Pattern, Placement, PreparedPatterns, PREPARED_PATTERN_B
 pub use self::types::*;
 
 use self::blend as psblend;
+use rayon::prelude::*;
 
 mod bevel;
 pub mod blend;
@@ -117,6 +118,9 @@ pub fn margin(layer: &Layer) -> i32 {
 /// Maximum distance (px) an effect is rendered from the layer's shape.
 pub const MAX_REACH: f32 = 512.0;
 
+/// Pixels per parallel piece of a per-pixel pass (rayon): big enough that the split costs nothing.
+pub(crate) const PIECE: usize = 1 << 14;
+
 /// A single-channel map over a rectangle.
 #[derive(Clone)]
 struct Map {
@@ -152,24 +156,23 @@ impl Map {
                 self.v[y as usize * self.w + x as usize]
             }
         };
-        for y in 0..self.h as i64 {
-            for x in 0..self.w as i64 {
-                let (sx, sy) = (x - fx as i64, y - fy as i64);
+        out.v.par_chunks_mut(self.w.max(1)).enumerate().for_each(|(y, line)| {
+            let y = y as i64;
+            for (x, o) in line.iter_mut().enumerate() {
+                let (sx, sy) = (x as i64 - fx as i64, y - fy as i64);
                 let v00 = s(sx, sy);
                 let v10 = s(sx - 1, sy);
                 let v01 = s(sx, sy - 1);
                 let v11 = s(sx - 1, sy - 1);
                 let top = v00 * (1.0 - ax) + v10 * ax;
                 let bot = v01 * (1.0 - ax) + v11 * ax;
-                out.v[y as usize * self.w + x as usize] = top * (1.0 - ay) + bot * ay;
+                *o = top * (1.0 - ay) + bot * ay;
             }
-        }
+        });
         out
     }
-    fn map(mut self, f: impl Fn(f32) -> f32) -> Self {
-        for v in &mut self.v {
-            *v = f(*v);
-        }
+    fn map(mut self, f: impl Fn(f32) -> f32 + Sync) -> Self {
+        self.v.par_iter_mut().with_min_len(PIECE).for_each(|v| *v = f(*v));
         self
     }
 }

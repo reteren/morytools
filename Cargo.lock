@@ -3116,6 +3116,7 @@ dependencies = [
  "oxipng",
  "png 0.18.1",
  "psd",
+ "rayon",
  "resvg",
  "roxmltree 0.21.2",
  "serde",

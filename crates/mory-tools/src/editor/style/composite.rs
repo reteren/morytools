@@ -9,7 +9,8 @@ use super::{
     psblend, Bevel, BevelStyle, BlendMode, Buffer, Effect, FxMaps, FxPaint, GlobalLight, Layer, Map, Pattern,
     Placement, PreparedPatterns, Rect, StrokePosition, MAX_REACH, PREPARED_PATTERN_BYTES,
 };
-use super::{BufferAlloc, InfallibleBufferAlloc, StrokeFx};
+use super::{BufferAlloc, InfallibleBufferAlloc, StrokeFx, PIECE};
+use rayon::prelude::*;
 
 /// Build every effect map for `layer` from its alpha `shape` over `rect`.
 pub fn build_maps(
@@ -161,9 +162,9 @@ const FAR: f32 = 1.0e9;
 /// layer, so avoid attenuating anti-aliased edges twice in that case.
 fn knock_out_exterior(map: &mut Map, shape: &Map, fill_opacity: f32) {
     let see_through = 1.0 - fill_opacity.clamp(0.0, 1.0);
-    for (coverage, alpha) in map.v.iter_mut().zip(&shape.v) {
+    map.v.par_iter_mut().zip(shape.v.par_iter()).with_min_len(PIECE).for_each(|(coverage, alpha)| {
         *coverage *= 1.0 - alpha * see_through;
-    }
+    });
 }
 
 /// How far the layer lets a knocked-out drop shadow show beneath its own shape (Layer Knocks Out
@@ -309,10 +310,19 @@ pub(crate) fn composite_with_effects_prepared_with<A: BufferAlloc>(
     let before = alloc.clone(backdrop)?;
     // Exterior effects are painted on a backdrop copy extended to `big`.
     let mut work = alloc.filled(big, [0.0; 4])?;
-    for y in rect.y0.max(big.y0)..rect.y1.min(big.y1) {
-        for x in rect.x0.max(big.x0)..rect.x1.min(big.x1) {
-            work.px[((y - big.y0) as usize) * pass.w + (x - big.x0) as usize] = before.get(x, y);
-        }
+    let (cx0, cx1) = (rect.x0.max(big.x0), rect.x1.min(big.x1));
+    let (cy0, cy1) = (rect.y0.max(big.y0), rect.y1.min(big.y1));
+    if cx1 > cx0 && cy1 > cy0 {
+        let (n, rw) = ((cx1 - cx0) as usize, rect.width() as usize);
+        work.px.par_chunks_mut(pass.w).enumerate().for_each(|(row, line)| {
+            let y = big.y0 + row as i32;
+            if y < cy0 || y >= cy1 {
+                return;
+            }
+            let from = ((y - rect.y0) as usize) * rw + (cx0 - rect.x0) as usize;
+            let to = (cx0 - big.x0) as usize;
+            line[to..to + n].copy_from_slice(&before.px[from..from + n]);
+        });
     }
     pass.paint_exterior(&mut work, &shape);
 
@@ -324,9 +334,9 @@ pub(crate) fn composite_with_effects_prepared_with<A: BufferAlloc>(
     let premerge = premerges_layer(layer);
     let mut lay = pass.layer_pixels_with(content, &shape, alloc)?;
     if premerge {
-        for (lp, wp) in lay.px.iter_mut().zip(&work.px) {
+        lay.px.par_iter_mut().zip(work.px.par_iter()).with_min_len(PIECE).for_each(|(lp, wp)| {
             *lp = psblend::composite_gamma(layer.blend, *wp, *lp, 1.0, gamma);
-        }
+        });
     }
     let strokes: Vec<&StrokeFx> =
         pass.items.iter().filter_map(|e| if let Effect::Stroke(s) = e { Some(s) } else { None }).collect();
@@ -336,20 +346,20 @@ pub(crate) fn composite_with_effects_prepared_with<A: BufferAlloc>(
     pass.paint_inside_strokes_with(&mut lay, &shape, &strokes, &fields, alloc)?;
     pass.paint_bevel(&mut lay, BevelPaint::Inner, Some(&shape));
     // The shape's own alpha.
-    for (p, a) in lay.px.iter_mut().zip(&shape.v) {
+    lay.px.par_iter_mut().zip(shape.v.par_iter()).with_min_len(PIECE).for_each(|(p, a)| {
         p[3] *= a.min(1.0);
-    }
+    });
     pass.paint_outside_strokes_with(&mut work, &lay, &shape, &strokes, &fields, alloc)?;
     pass.paint_bevel(&mut work, BevelPaint::Outer, None);
 
     // Layer (with interior effects) onto the exterior result, in the layer's mode.
     let mode =
         if premerge || layer.blend == BlendMode::PassThrough { BlendMode::Normal } else { layer.blend };
-    for (wp, lp) in work.px.iter_mut().zip(&lay.px) {
+    work.px.par_iter_mut().zip(lay.px.par_iter()).with_min_len(PIECE).for_each(|(wp, lp)| {
         if lp[3] > 0.0 {
             *wp = psblend::composite_gamma(mode, *wp, *lp, 1.0, gamma);
         }
-    }
+    });
     // Emboss styles shade the composited layer (their maps cover inside and outside). Painting
     // them into the layer before its (text-gamma) composite left a type layer's lit top edges up
     // to 6/255 dark (psd-tools layer_effects Emboss: 7.8 → 5.7/255).
@@ -857,16 +867,18 @@ impl<'a> EffectPass<'a> {
         let (big, w) = (self.big, self.w);
         let rect = backdrop.rect;
         let op = self.layer.opacity;
-        for y in rect.y0..rect.y1 {
-            for x in rect.x0..rect.x1 {
-                let i = ((y - rect.y0) as usize) * rect.width() as usize + (x - rect.x0) as usize;
-                let a = before.px[i];
+        let rw = rect.width().max(1) as usize;
+        backdrop.px.par_chunks_mut(rw).enumerate().for_each(|(row, line)| {
+            let y = rect.y0 + row as i32;
+            for (k, out) in line.iter_mut().enumerate() {
+                let x = rect.x0 + k as i32;
+                let a = before.px[row * rw + k];
                 let b = if x >= big.x0 && x < big.x1 && y >= big.y0 && y < big.y1 {
                     work.px[((y - big.y0) as usize) * w + (x - big.x0) as usize]
                 } else {
                     a
                 };
-                backdrop.px[i] = if self.layer.blend == BlendMode::Dissolve {
+                *out = if self.layer.blend == BlendMode::Dissolve {
                     // Dissolve applies layer opacity to the completed interior/exterior effect
                     // stack as pixel coverage, not continuous gray interpolation (#3051).
                     if psblend::dissolve_noise(x, y) < op {
@@ -878,7 +890,7 @@ impl<'a> EffectPass<'a> {
                     mix_premul(a, b, op)
                 };
             }
-        }
+        });
     }
 }
 

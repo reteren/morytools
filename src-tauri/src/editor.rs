@@ -1,6 +1,8 @@
 //! Editor IPC. Raw PNG upload is the explicit exception for the webview-owned canvas.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use mory_core::MoryError;
 use mory_tools::editor::{
@@ -102,10 +104,72 @@ pub async fn editor_filter_raw(
     Ok(tauri::ipc::Response::new(result.map_err(|e| MoryError::Other(e.to_string()))??))
 }
 
+/// A rect of document pixels: x, y, width, height.
+type PixelRect = (i32, i32, u32, u32);
+
+/// Pixels the editor sent for a style render (backdrop, then layer, RGBA), over `rect`, under
+/// the key the editor gave them.
+struct KeptPixels {
+    key: String,
+    rect: PixelRect,
+    pixels: Arc<Vec<u8>>,
+}
+
+/// The pixels of the last few style renders: while the Layer Style dialog moves a slider only
+/// the style changes, so the editor sends the style alone and Rust reuses these, cut to the
+/// region the style reaches now (3.3.0). Bounded in count and bytes.
+static STYLE_PIXELS: LazyLock<Mutex<VecDeque<KeptPixels>>> = LazyLock::new(Default::default);
+const STYLE_PIXELS_MAX: usize = 3;
+const STYLE_PIXELS_BYTES: usize = 192 << 20;
+
+fn keep_style_pixels(kept: KeptPixels) {
+    let mut all = STYLE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|k| k.key != kept.key);
+    all.push_back(kept);
+    while all.len() > STYLE_PIXELS_MAX
+        || (all.len() > 1 && all.iter().map(|k| k.pixels.len()).sum::<usize>() > STYLE_PIXELS_BYTES)
+    {
+        all.pop_front();
+    }
+}
+
+fn kept_style_pixels(key: &str) -> Option<(PixelRect, Arc<Vec<u8>>)> {
+    let all = STYLE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().find(|k| k.key == key).map(|k| (k.rect, Arc::clone(&k.pixels)))
+}
+
+/// The Layer Style dialog closed: the kept pixels go.
+#[tauri::command]
+pub fn editor_style_forget() {
+    STYLE_PIXELS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// `pixels` (backdrop then layer, both over `from`) cut to `to`, which lies inside `from`;
+/// None when it does not.
+fn cut_style_pixels(pixels: &[u8], from: PixelRect, to: PixelRect) -> Option<Vec<u8>> {
+    let (fx, fy, fw, fh) = (i64::from(from.0), i64::from(from.1), i64::from(from.2), i64::from(from.3));
+    let (tx, ty, tw, th) = (i64::from(to.0), i64::from(to.1), i64::from(to.2), i64::from(to.3));
+    if tx < fx || ty < fy || tx + tw > fx + fw || ty + th > fy + fh || pixels.len() as i64 != fw * fh * 8 {
+        return None;
+    }
+    let half = (fw * fh * 4) as usize;
+    let row = (tw * 4) as usize;
+    let mut out = Vec::with_capacity(row * th as usize * 2);
+    for plane in [&pixels[..half], &pixels[half..]] {
+        for y in 0..th {
+            let at = (((ty - fy + y) * fw + (tx - fx)) * 4) as usize;
+            out.extend_from_slice(&plane[at..at + row]);
+        }
+    }
+    Some(out)
+}
+
 /// A layer style (D-093): the body is the style's JSON (after its length, u32 LE), then raw
-/// RGBA of the backdrop and of the layer's pixels over one region (headers carry its size,
+/// RGBA of the backdrop and of the layer's pixels (headers carry the region to render, its
 /// origin, the layer's frame and a job id); raw RGBA of the region with the styled layer
-/// composited out.
+/// composited out. With `x-pixels-key` the pixels are kept under that key: they may then cover
+/// a larger rect (`x-pixels-rect`, x,y,w,h) that holds the region, and a later body of the style
+/// alone reuses them; an empty answer then means they are gone (send them again).
 #[tauri::command]
 pub async fn editor_style_raw(
     state: State<'_, AppState>,
@@ -132,11 +196,44 @@ pub async fn editor_style_raw(
     let spec: style::StyleSpec =
         serde_json::from_slice(json).map_err(|e| MoryError::InvalidParams(e.to_string()))?;
     let n = width as usize * height as usize * 4;
-    if n == 0 || u64::from(width) * u64::from(height) > 100_000_000 || bytes.len() != 4 + len + n * 2 {
+    if n == 0 || u64::from(width) * u64::from(height) > 100_000_000 {
         return Err(bad());
     }
+    let region = (origin.0, origin.1, width, height);
+    let key = header("x-pixels-key").to_string();
+    let sent: Vec<i64> = header("x-pixels-rect").split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    let sent = match sent[..] {
+        [x, y, w, h] if w > 0 && h > 0 && w * h <= 100_000_000 => (x as i32, y as i32, w as u32, h as u32),
+        _ => region,
+    };
+    let body = &bytes[4 + len..];
+    let (from, kept) = if !body.is_empty() {
+        if body.len() as u64 != u64::from(sent.2) * u64::from(sent.3) * 8 {
+            return Err(bad());
+        }
+        let pixels = Arc::new(body.to_vec());
+        if !key.is_empty() {
+            keep_style_pixels(KeptPixels { key, rect: sent, pixels: Arc::clone(&pixels) });
+        }
+        (sent, pixels)
+    } else if !key.is_empty() {
+        match kept_style_pixels(&key) {
+            Some(found) => found,
+            None => return Ok(tauri::ipc::Response::new(Vec::<u8>::new())),
+        }
+    } else {
+        return Err(bad());
+    };
+    let pixels = if from == region {
+        kept
+    } else {
+        match cut_style_pixels(&kept, from, region) {
+            Some(cut) => Arc::new(cut),
+            // Kept for a smaller region than the one wanted now: send them again.
+            None => return Ok(tauri::ipc::Response::new(Vec::<u8>::new())),
+        }
+    };
     let job_id = header("x-job").to_string();
-    let pixels = bytes[4 + len..].to_vec();
     let _token = state.start_job(&job_id);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let patterns = style::presets::for_style(&spec.pattern_ids());
@@ -383,4 +480,38 @@ pub async fn editor_save_psd(
         )
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cut_style_pixels;
+
+    /// Backdrop and layer planes over a 4 × 3 rect at (10, 20): each pixel's red is its index,
+    /// the layer plane's green marks it as the layer.
+    fn planes() -> Vec<u8> {
+        let mut out = Vec::new();
+        for plane in 0..2u8 {
+            for i in 0..12u8 {
+                out.extend_from_slice(&[i, plane, 0, 255]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn cuts_the_region_out_of_both_planes() {
+        let cut = cut_style_pixels(&planes(), (10, 20, 4, 3), (11, 21, 2, 2)).expect("inside");
+        let reds: Vec<u8> = cut.chunks_exact(4).map(|p| p[0]).collect();
+        let planes: Vec<u8> = cut.chunks_exact(4).map(|p| p[1]).collect();
+        // Row 1, columns 1..3 and row 2, columns 1..3: pixels 5, 6, 9, 10 of each plane.
+        assert_eq!(reds, [5, 6, 9, 10, 5, 6, 9, 10]);
+        assert_eq!(planes, [0, 0, 0, 0, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn refuses_a_region_reaching_outside() {
+        assert!(cut_style_pixels(&planes(), (10, 20, 4, 3), (9, 20, 2, 2)).is_none());
+        assert!(cut_style_pixels(&planes(), (10, 20, 4, 3), (12, 21, 3, 1)).is_none());
+        assert!(cut_style_pixels(&planes()[..40], (10, 20, 4, 3), (10, 20, 1, 1)).is_none());
+    }
 }

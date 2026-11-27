@@ -113,6 +113,7 @@ pub fn run() {
             editor::editor_filter,
             editor::editor_filter_raw,
             editor::editor_style_raw,
+            editor::editor_style_forget,
             editor::editor_patterns,
             editor::editor_pattern_raw,
             editor::editor_gradient_presets,

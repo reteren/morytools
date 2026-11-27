@@ -5,9 +5,11 @@
 //! pixels there, and the style. Back comes the region with the layer and its
 //! effects composited, Blend If and the channel switches applied.
 
+use rayon::prelude::*;
+
 use super::{
     build_maps, composite_with_effects, has_effects, psblend, BlendMode, Buffer, GlobalLight, Layer, Pattern,
-    Rect, StyleSpec, TextureCtx,
+    Rect, StyleSpec, TextureCtx, PIECE,
 };
 
 /// One render: a `width` × `height` region at document `origin`.
@@ -27,7 +29,8 @@ pub struct RenderInput<'a> {
 
 fn buffer(rect: Rect, bytes: &[u8]) -> Buffer {
     let px = bytes
-        .chunks_exact(4)
+        .par_chunks_exact(4)
+        .with_min_len(PIECE)
         .map(|p| {
             [
                 f32::from(p[0]) / 255.0,
@@ -42,14 +45,12 @@ fn buffer(rect: Rect, bytes: &[u8]) -> Buffer {
 
 fn bytes(b: &Buffer) -> Vec<u8> {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let mut out = Vec::with_capacity(b.px.len() * 4);
-    for p in &b.px {
-        if p[3] <= 0.0 {
-            out.extend_from_slice(&[0, 0, 0, 0]);
-        } else {
-            out.extend_from_slice(&[q(p[0]), q(p[1]), q(p[2]), q(p[3])]);
+    let mut out = vec![0u8; b.px.len() * 4];
+    out.par_chunks_exact_mut(4).zip(b.px.par_iter()).with_min_len(PIECE).for_each(|(o, p)| {
+        if p[3] > 0.0 {
+            o.copy_from_slice(&[q(p[0]), q(p[1]), q(p[2]), q(p[3])]);
         }
-    }
+    });
     out
 }
 
@@ -83,23 +84,25 @@ fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
 fn plain(layer: &Layer, content: &Buffer, backdrop: &mut Buffer) {
     let rect = backdrop.rect;
     let w = rect.width() as usize;
-    for (i, (b, p)) in backdrop.px.iter_mut().zip(&content.px).enumerate() {
-        if p[3] <= 0.0 {
-            continue;
-        }
-        let before = *b;
-        let lay = [p[0], p[1], p[2], p[3] * layer.fill_opacity];
-        if layer.blend == BlendMode::Dissolve {
-            let (x, y) = (rect.x0 + (i % w) as i32, rect.y0 + (i / w) as i32);
-            let a = lay[3] * layer.opacity;
-            if a > 0.0 && psblend::dissolve_noise(x, y) < a {
-                *b = [p[0], p[1], p[2], 1.0];
+    backdrop.px.par_iter_mut().zip(content.px.par_iter()).enumerate().with_min_len(PIECE).for_each(
+        |(i, (b, p))| {
+            if p[3] <= 0.0 {
+                return;
             }
-            continue;
-        }
-        let blended = psblend::composite(layer.blend, before, lay, 1.0);
-        *b = mix(before, blended, layer.opacity);
-    }
+            let before = *b;
+            let lay = [p[0], p[1], p[2], p[3] * layer.fill_opacity];
+            if layer.blend == BlendMode::Dissolve {
+                let (x, y) = (rect.x0 + (i % w) as i32, rect.y0 + (i / w) as i32);
+                let a = lay[3] * layer.opacity;
+                if a > 0.0 && psblend::dissolve_noise(x, y) < a {
+                    *b = [p[0], p[1], p[2], 1.0];
+                }
+                return;
+            }
+            let blended = psblend::composite(layer.blend, before, lay, 1.0);
+            *b = mix(before, blended, layer.opacity);
+        },
+    );
 }
 
 /// Blend If's weight for one range pair at value `v` (0..=255): Photoshop's 8-bit split ramp.
@@ -188,25 +191,30 @@ pub fn render(input: &RenderInput) -> Vec<u8> {
     }
     let ranges = &input.style.blend_if;
     if ranges.iter().flatten().any(|r| *r != FULL) {
-        for ((o, b), p) in out.px.iter_mut().zip(&before.px).zip(&content.px) {
-            let this = Some(*p).filter(|q| q[3] > 0.0);
-            let under = Some(*b).filter(|q| q[3] > 0.0);
-            let k = blend_if_weight(ranges, this, under);
-            if k < 1.0 {
-                *o = mix(*b, *o, k);
-            }
-        }
+        out.px
+            .par_iter_mut()
+            .zip(before.px.par_iter())
+            .zip(content.px.par_iter())
+            .with_min_len(PIECE)
+            .for_each(|((o, b), p)| {
+                let this = Some(*p).filter(|q| q[3] > 0.0);
+                let under = Some(*b).filter(|q| q[3] > 0.0);
+                let k = blend_if_weight(ranges, this, under);
+                if k < 1.0 {
+                    *o = mix(*b, *o, k);
+                }
+            });
     }
     let channels = input.style.channels;
     if channels.iter().any(|c| !c) {
         // A channel left out keeps what was beneath (nothing, where the backdrop is empty).
-        for (o, b) in out.px.iter_mut().zip(&before.px) {
+        out.px.par_iter_mut().zip(before.px.par_iter()).with_min_len(PIECE).for_each(|(o, b)| {
             for (c, on) in channels.iter().enumerate() {
                 if !on {
                     o[c] = if b[3] > 0.0 { b[c] } else { 0.0 };
                 }
             }
-        }
+        });
     }
     bytes(&out)
 }

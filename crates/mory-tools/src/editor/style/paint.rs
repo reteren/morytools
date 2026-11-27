@@ -484,22 +484,29 @@ fn sample_stops(stops: &[(f32, [f32; 3])], t: f32) -> [f32; 3] {
 }
 
 /// Composite `color × coverage` into `dst` (both over the same rectangle).
-fn paint(dst: &mut Buffer, m: &Map, color: impl Fn(usize) -> [f32; 4], blend: BlendMode, opacity: f32) {
+fn paint(
+    dst: &mut Buffer,
+    m: &Map,
+    color: impl Fn(usize) -> [f32; 4] + Sync,
+    blend: BlendMode,
+    opacity: f32,
+) {
+    use rayon::prelude::*;
     let (x0, y0, w) = (i64::from(dst.rect.x0), i64::from(dst.rect.y0), (dst.rect.width().max(1)) as usize);
-    for (i, p) in dst.px.iter_mut().enumerate() {
+    dst.px.par_iter_mut().enumerate().with_min_len(super::PIECE).for_each(|(i, p)| {
         let a = m.v[i] * opacity;
         if a <= 0.0 {
-            continue;
+            return;
         }
         let c = color(i);
         if blend == BlendMode::Dissolve {
             if dissolves_in(x0 + (i % w) as i64, y0 + (i / w) as i64, c[3] * a) {
                 *p = psblend::composite(BlendMode::Normal, *p, [c[0], c[1], c[2], 1.0], 1.0);
             }
-            continue;
+            return;
         }
         *p = psblend::composite(blend, *p, [c[0], c[1], c[2], c[3] * a], 1.0);
-    }
+    });
 }
 
 /// Dissolve on an effect (#6995): a pixel takes the effect fully or not at all, with probability

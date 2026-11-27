@@ -14,6 +14,9 @@ image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# Layer styles (editor/style): the per-pixel passes run on every core, so the Layer Style
+# dialog keeps up with a slider. The same version `image` already builds with.
+rayon = "1.12.0"
 webp-animation = { version = "0.9.0", features = ["static"] }
 # Compress (docs/tools/compress.md). imagequant is GPL-3 (D-002).
 imagequant = "4.4.1"
