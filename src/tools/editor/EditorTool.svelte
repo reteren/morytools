@@ -5324,9 +5324,10 @@
       return
     }
     if (e.key === 'Escape') {
-      // An open drop-down list or context menu closes itself on Esc; the
+      // An open drop-down list, context menu or picker (the Layer Style dialog's
+      // contour and pattern pickers, a colour picker) closes itself on Esc; the
       // default is taken so the app does not read it as "back".
-      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu')) {
+      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu, .layer-style .pop, .color-pop')) {
         e.preventDefault()
         return
       }

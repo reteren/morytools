@@ -453,7 +453,7 @@
 {#snippet contourRow(text: string, key: string, c: Contour, set: (c: Contour) => void, aa: boolean, setAa: (v: boolean) => void)}
   <div class="f-row">
     <span class="f-label">{text}</span>
-    <div class="f-wide picker-host">
+    <div class="f-wide picker-host" data-open={contourOpen === key ? '' : undefined}>
       <button class="btn contour-key" title={c.name} aria-label={text} onclick={() => (contourOpen = contourOpen === key ? null : key)}>
         <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d={contourPath(c)} /></svg>
       </button>
@@ -474,7 +474,7 @@
 {#snippet patternRow(text: string, key: string, id: string, set: (id: string) => void)}
   <div class="f-row">
     <span class="f-label">{text}</span>
-    <div class="f-wide picker-host">
+    <div class="f-wide picker-host" data-open={picking === key ? '' : undefined}>
       <button class="btn pattern-key" title={id.startsWith('file:') ? id.slice(5) : patterns.find((p) => p.id === id)?.name ?? ''} aria-label={text} onclick={() => (picking = picking === key ? null : key)}>
         <span class="pattern-swatch" style:background-image={swatch(id) ? `url(${swatch(id)})` : 'none'}></span>
       </button>
@@ -533,6 +533,25 @@
     {@render num(t('editor.fx.scale'), e.patternScale, 1, 1000, (v) => edit(e.uid, { patternScale: v }), '%')}
   {/if}
 {/snippet}
+
+<!-- An open contour or pattern picker closes on a press outside it or on Esc, as the colour
+     picker does (author, 3.3.0); Esc then leaves the dialog open. -->
+<svelte:window
+  onpointerdown={(e) => {
+    if ((contourOpen !== null || picking !== null) && !(e.target as Element | null)?.closest?.('.picker-host[data-open]')) {
+      contourOpen = null
+      picking = null
+    }
+  }}
+  onkeydowncapture={(e) => {
+    if (e.key === 'Escape' && (contourOpen !== null || picking !== null)) {
+      e.preventDefault()
+      e.stopPropagation()
+      contourOpen = null
+      picking = null
+    }
+  }}
+/>
 
 <div class="layer-style">
   <nav class="fx-list well" aria-label={t('editor.fx.title')}>
