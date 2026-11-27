@@ -26,7 +26,9 @@
     cloneStyle,
     contourAt,
     emptyStyle,
+    makeDefault,
     newEffect,
+    styleSpec,
     nextUid,
     type BlendRange,
     type Contour,
@@ -186,11 +188,15 @@
     void ipc.editorPatterns().then((list) => (patterns = list)).catch(() => {})
   })
 
-  /** A data URL of the pattern `id`, made once. */
+  /** Swatches asked for already (plain, not state: the template calls `swatch`). */
+  const requested = new Set<string>()
+
+  /** A data URL of the pattern `id`, made once; empty until it has come. */
   function swatch(id: string): string {
     if (!id) return ''
-    if (swatches[id] === undefined) {
-      swatches[id] = ''
+    if (!requested.has(id)) {
+      requested.add(id)
+      // State changes only when the picture comes, never while the page is drawn.
       void ipc
         .editorPatternRaw(id)
         .then((img) => {
@@ -328,6 +334,7 @@
     const name = (naming ?? '').trim()
     if (!name) return
     saved = [...saved.filter((s) => s.name !== name), { name, style: $state.snapshot(style) as LayerStyle }]
+    asked.delete(`s:${name}`)
     keep()
     naming = null
   }
@@ -337,10 +344,72 @@
     keep()
   }
 
+  /** Reset to Default: the effect's defaults (the user's own after Make Default), on as it was. */
   function resetPage(e: Effect): void {
     const fresh = newEffect(e.kind)
-    edit(e.uid, { ...fresh, uid: e.uid } as Partial<Effect>)
+    edit(e.uid, { ...fresh, uid: e.uid, enabled: e.enabled } as Partial<Effect>)
   }
+
+  // ---- style swatches: a sample square drawn with a style, by Rust as the canvas is -------
+
+  const SAMPLE = 56
+  const sample = (() => {
+    const back = new Uint8ClampedArray(SAMPLE * SAMPLE * 4).fill(255)
+    const layer = new Uint8ClampedArray(SAMPLE * SAMPLE * 4)
+    const m = 13
+    for (let y = m; y < SAMPLE - m; y++) {
+      for (let x = m; x < SAMPLE - m; x++) {
+        const i = (y * SAMPLE + x) * 4
+        layer[i] = layer[i + 1] = layer[i + 2] = 190
+        layer[i + 3] = 255
+      }
+    }
+    return { back, layer }
+  })()
+
+  /** `s` on the sample square, as a data URL. */
+  async function drawSwatch(s: LayerStyle): Promise<string> {
+    const pixels = await ipc.editorStyleRaw(ipc.newJobId('editor'), {
+      x: 0,
+      y: 0,
+      width: SAMPLE,
+      height: SAMPLE,
+      backdrop: sample.back,
+      layer: sample.layer,
+      spec: styleSpec($state.snapshot(s) as LayerStyle, 'normal', 1, $state.snapshot(light) as GlobalLight),
+    })
+    const c = document.createElement('canvas')
+    c.width = SAMPLE
+    c.height = SAMPLE
+    c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(pixels), SAMPLE, SAMPLE), 0, 0)
+    return c.toDataURL()
+  }
+
+  /** The style as it stands, under Preview (as Photoshop's square); redrawn a moment after a change. */
+  let current = $state('')
+  $effect(() => {
+    const s = style
+    void light.angle
+    void light.altitude
+    const timer = setTimeout(() => {
+      void drawSwatch(s).then((url) => (current = url)).catch(() => {})
+    }, 120)
+    return () => clearTimeout(timer)
+  })
+
+  /** Swatches of the Styles page, by name. */
+  let thumbs = $state<Record<string, string>>({})
+  /** Swatches asked for (plain: the effect below must not wake on its own answers). */
+  const asked = new Set<string>()
+  $effect(() => {
+    if (page !== 'styles') return
+    const want: [string, LayerStyle][] = [['none', emptyStyle()], ...BUILT_IN.map((p) => [`b:${p.name}`, p.style()] as [string, LayerStyle]), ...saved.map((s) => [`s:${s.name}`, s.style] as [string, LayerStyle])]
+    for (const [key, s] of want) {
+      if (asked.has(key)) continue
+      asked.add(key)
+      void drawSwatch(s).then((url) => (thumbs[key] = url)).catch(() => asked.delete(key))
+    }
+  })
 
   const label = (row: ListRow): string => (row.sub ? t(`editor.fx.${row.sub}`) : t(`editor.fx.kind.${row.kind}`))
 </script>
@@ -490,9 +559,15 @@
     {#if page === 'styles'}
       <h4 class="stamp">{t('editor.fx.styles')}</h4>
       <div class="style-grid">
-        <button class="btn" onclick={() => onStyle({ ...emptyStyle(), fillOpacity: style.fillOpacity, blendIf: style.blendIf, channels: style.channels })}>{t('editor.fx.preset.none')}</button>
+        <button class="btn style-btn" onclick={() => onStyle({ ...emptyStyle(), fillOpacity: style.fillOpacity, blendIf: style.blendIf, channels: style.channels })}>
+          {#if thumbs.none}<img src={thumbs.none} alt="" width="40" height="40" />{/if}
+          <span>{t('editor.fx.preset.none')}</span>
+        </button>
         {#each BUILT_IN as p (p.name)}
-          <button class="btn" onclick={() => apply(p.style())}>{t(`editor.fx.preset.${p.name}`)}</button>
+          <button class="btn style-btn" onclick={() => apply(p.style())}>
+            {#if thumbs[`b:${p.name}`]}<img src={thumbs[`b:${p.name}`]} alt="" width="40" height="40" />{/if}
+            <span>{t(`editor.fx.preset.${p.name}`)}</span>
+          </button>
         {/each}
       </div>
       {#if saved.length > 0}
@@ -500,7 +575,10 @@
         <div class="style-grid">
           {#each saved as s (s.name)}
             <span class="saved">
-              <button class="btn" onclick={() => apply(s.style)}>{s.name}</button>
+              <button class="btn style-btn" onclick={() => apply(s.style)}>
+                {#if thumbs[`s:${s.name}`]}<img src={thumbs[`s:${s.name}`]} alt="" width="40" height="40" />{/if}
+                <span>{s.name}</span>
+              </button>
               <button class="led-key" title={t('editor.fx.forget')} aria-label={t('editor.fx.forget')} onclick={() => forget(s.name)}><Icon d="M6 6l12 12M18 6L6 18" size={12} /></button>
             </span>
           {/each}
@@ -667,7 +745,10 @@
           </div>
           {@render num(t('editor.fx.opacity'), e.shadowOpacity, 0, 100, (v) => edit(e.uid, { shadowOpacity: v }), '%')}
         {/if}
-        <div class="page-foot"><button class="btn small" onclick={() => resetPage(e)}>{t('editor.fx.reset')}</button></div>
+        <div class="page-foot">
+          <button class="btn small" onclick={() => makeDefault($state.snapshot(e) as Effect)}>{t('editor.fx.makeDefault')}</button>
+          <button class="btn small" onclick={() => resetPage(e)}>{t('editor.fx.reset')}</button>
+        </div>
       {/if}
     {/if}
   </section>
@@ -683,6 +764,9 @@
       <button class="btn small" onclick={saveNew}>{t('editor.fx.save')}</button>
     {/if}
     {@render chk(t('editor.fx.preview'), preview, onPreview)}
+    <div class="swatch well" aria-label={t('editor.fx.swatch')}>
+      {#if current}<img src={current} alt="" width={SAMPLE} height={SAMPLE} />{/if}
+    </div>
   </aside>
 </div>
 
@@ -934,7 +1018,29 @@
   .page-foot {
     display: flex;
     justify-content: flex-end;
+    gap: 8px;
     margin-top: 8px;
+  }
+
+  .style-btn {
+    flex-direction: column;
+    gap: 4px;
+    height: auto;
+    padding: 6px;
+  }
+
+  .style-btn img,
+  .swatch img {
+    display: block;
+    image-rendering: auto;
+  }
+
+  .swatch {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 72px;
+    align-self: center;
   }
 
   .fx-side {

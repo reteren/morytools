@@ -315,18 +315,18 @@ Ctrl+T (Edit › Free transform) на Gradient показывает рамку �
 - Слева список, как в Photoshop: Styles, Blending Options, Bevel & Emboss (под ним Contour и Texture), Stroke, Inner Shadow, Inner Glow, Satin, Color Overlay, Gradient Overlay, Pattern Overlay, Outer Glow, Drop Shadow. Галочка включает эффект, клик по имени открывает его страницу.
 - У Stroke, Inner Shadow, Color Overlay, Gradient Overlay и Drop Shadow есть «+»: он добавляет ещё один такой эффект с теми же настройками поверх выбранного.
 - Внизу списка стрелки двигают выбранную копию среди копий того же эффекта. Верхняя в списке рисуется сверху. Корзина удаляет копию.
-- Справа OK, Cancel, New Style… (сохраняет стиль под именем, он появляется в Styles › My styles) и Preview. При включённом Preview каждое изменение сразу видно на холсте.
+- Справа OK, Cancel, New Style… (сохраняет стиль под именем, он появляется в Styles › My styles) и Preview. При включённом Preview каждое изменение сразу видно на холсте. Под Preview квадрат с текущим стилем, как в Photoshop (3.2.9).
 - OK записывает одну строку History «Layer Style». Её отменяет Ctrl+Z. Cancel и Esc возвращают слой каким он был.
 
 **Страницы:**
-- **Styles:** No style и восемь своих стилей (Drop shadow, Outline, Soft glow, Emboss, Pillow, Neon, Glass, Stamp), плюс сохранённые. Стили Photoshop не поставляются.
+- **Styles:** No style и восемь своих стилей (Drop shadow, Outline, Soft glow, Emboss, Pillow, Neon, Glass, Stamp), плюс сохранённые. Стили Photoshop не поставляются. С 3.2.9 у каждого стиля миниатюра — квадрат с этим стилем; её рисует тот же Rust, что и холст.
 - **Blending Options:**
   - режим и Opacity слоя;
   - Fill Opacity: прозрачность самого слоя без эффектов;
   - Channels R G B;
   - Blend Interior Effects as Group, Transparency Shapes Layer;
   - Blend If (Gray, Red, Green, Blue; This Layer и Underlying Layer). Alt+перетаскивание делит точку на две половины, между ними слой проявляется плавно.
-- **Эффекты:** поля как в Photoshop, на каждой странице Reset to Default.
+- **Эффекты:** поля как в Photoshop. Внизу каждой страницы Make Default (3.2.9) и Reset to Default. Make Default запоминает настройки как начальные для новых эффектов этого вида, Reset to Default возвращает к ним (без Make Default — к заводским Photoshop).
   - Режим, цвет и Opacity.
   - Angle: круг и число. Use Global Light делает угол общим для документа, общий свет хранится в проекте.
   - Distance, Spread / Choke, Size, Contour (12 пресетов Photoshop) и Anti-aliased, Noise, Range, Jitter, Technique, Source.
@@ -353,7 +353,5 @@ Ctrl+T (Edit › Free transform) на Gradient показывает рамку �
 - Knockout;
 - Blend Clipped Layers as Group и Layer/Vector Mask Hides Effects: в Editor нет обтравочных и векторных масок;
 - редактора своего контура (только пресеты);
-- Make Default;
-- миниатюр стилей;
 - стиля на группе;
 - живых стилей из PSD и записи стилей в PSD.

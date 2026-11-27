@@ -1161,6 +1161,8 @@
   "editor.fx.tech.chiselHard": "Chisel Hard",
   "editor.fx.tech.chiselSoft": "Chisel Soft",
   "editor.fx.reset": "Reset to Default",
+  "editor.fx.makeDefault": "Make Default",
+  "editor.fx.swatch": "The style on a sample square",
   "editor.fx.newStyle": "New Style\u2026",
   "editor.fx.styleName": "Style name",
   "editor.fx.save": "Save",
