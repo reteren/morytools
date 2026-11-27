@@ -258,33 +258,17 @@ export function nextUid(): number {
   return uidSerial++
 }
 
-const DEFAULTS_KEY = 'morytools.editor.fxDefaults'
-
-/** Make Default: the settings an effect of this kind starts from from now on. */
-export function makeDefault(e: Effect): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? '{}') as Record<string, unknown>
-    const { uid: _uid, enabled: _enabled, ...rest } = JSON.parse(JSON.stringify(e)) as Effect
-    all[e.kind] = rest
-    localStorage.setItem(DEFAULTS_KEY, JSON.stringify(all))
-  } catch {
-    // Storage off: the factory settings stay.
-  }
+// Make Default is gone (author, 3.3.0): what it stored would start every new effect with no
+// way left to change it, so it goes too.
+try {
+  localStorage.removeItem('morytools.editor.fxDefaults')
+} catch {
+  // Storage off: nothing was stored.
 }
 
-function userDefault(kind: EffectKind): Partial<Effect> {
-  try {
-    const all = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? '{}') as Record<string, Partial<Effect>>
-    const d = all[kind]
-    return d && typeof d === 'object' ? d : {}
-  } catch {
-    return {}
-  }
-}
-
-/** A new effect of `kind`: Photoshop's factory settings, or the user's own after Make Default. */
+/** A new effect of `kind`: Photoshop's factory settings. */
 export function newEffect(kind: EffectKind): Effect {
-  return { ...factoryEffect(kind), ...userDefault(kind), kind } as Effect
+  return factoryEffect(kind)
 }
 
 /** Photoshop's factory settings for a new effect of `kind`. */

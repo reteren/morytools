@@ -26,7 +26,6 @@
     cloneStyle,
     contourAt,
     emptyStyle,
-    makeDefault,
     newEffect,
     styleSpec,
     nextUid,
@@ -344,7 +343,7 @@
     keep()
   }
 
-  /** Reset to Default: the effect's defaults (the user's own after Make Default), on as it was. */
+  /** Reset to Default: the effect's factory settings, on or off as it was. */
   function resetPage(e: Effect): void {
     const fresh = newEffect(e.kind)
     edit(e.uid, { ...fresh, uid: e.uid, enabled: e.enabled } as Partial<Effect>)
@@ -746,10 +745,6 @@
           </div>
           {@render num(t('editor.fx.opacity'), e.shadowOpacity, 0, 100, (v) => edit(e.uid, { shadowOpacity: v }), '%')}
         {/if}
-        <div class="page-foot">
-          <button class="btn small" onclick={() => makeDefault($state.snapshot(e) as Effect)}>{t('editor.fx.makeDefault')}</button>
-          <button class="btn small" onclick={() => resetPage(e)}>{t('editor.fx.reset')}</button>
-        </div>
       {/if}
     {/if}
   </section>
@@ -764,6 +759,8 @@
       <input class="field" placeholder={t('editor.fx.styleName')} autofocus bind:value={naming} onkeydown={(e) => { if (e.key === 'Enter') saveNew(); else if (e.key === 'Escape') { e.stopPropagation(); naming = null } }} />
       <button class="btn small" onclick={saveNew}>{t('editor.fx.save')}</button>
     {/if}
+    <!-- With the other buttons, as the author asked (3.3.0); it resets the effect on the page. -->
+    <button class="btn" disabled={!selected || !page.startsWith('fx:')} onclick={() => selected && resetPage(selected)}>{t('editor.fx.reset')}</button>
     {@render chk(t('editor.fx.preview'), preview, onPreview)}
     <div class="swatch well" aria-label={t('editor.fx.swatch')}>
       {#if current}<img src={current} alt="" width={SAMPLE} height={SAMPLE} />{/if}
@@ -1019,13 +1016,6 @@
   .bif-knob.half {
     border-right-width: 4px;
     border-left-width: 4px;
-  }
-
-  .page-foot {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
   }
 
   .style-btn {

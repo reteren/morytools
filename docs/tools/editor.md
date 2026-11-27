@@ -326,7 +326,7 @@ Ctrl+T (Edit › Free transform) на Gradient показывает рамку �
   - Channels R G B;
   - Blend Interior Effects as Group, Transparency Shapes Layer;
   - Blend If (Gray, Red, Green, Blue; This Layer и Underlying Layer). Alt+перетаскивание делит точку на две половины, между ними слой проявляется плавно.
-- **Эффекты:** поля как в Photoshop. Внизу каждой страницы Make Default (3.2.9) и Reset to Default. Make Default запоминает настройки как начальные для новых эффектов этого вида, Reset to Default возвращает к ним (без Make Default — к заводским Photoshop).
+- **Эффекты:** поля как в Photoshop. Reset to Default стоит справа под New Style… и возвращает эффект открытой страницы к заводским настройкам Photoshop. На страницах Styles и Blending Options кнопка неактивна. Make Default убран в 3.3.0 по просьбе автора, сохранённые им начальные настройки стираются.
   - Режим, цвет и Opacity.
   - Angle: круг и число. Use Global Light делает угол общим для документа, общий свет хранится в проекте.
   - Distance, Spread / Choke, Size, Contour (12 пресетов Photoshop) и Anti-aliased, Noise, Range, Jitter, Technique, Source.
