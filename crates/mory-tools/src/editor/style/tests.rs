@@ -169,3 +169,62 @@ fn the_editor_json_round_trips() {
     assert!((layer.fill_opacity - 0.6).abs() < 1e-6);
     assert_eq!(layer.effects.items.len(), 2);
 }
+
+/// A 24 × 12 bar at 18, 24: no symmetry a turn of the light could hide.
+fn bar() -> (Vec<u8>, Vec<u8>) {
+    let backdrop = vec![255u8; (W * W * 4) as usize];
+    let mut layer = vec![0u8; (W * W * 4) as usize];
+    for y in 24..36 {
+        for x in 18..42 {
+            let i = ((y * W + x) * 4) as usize;
+            layer[i..i + 4].copy_from_slice(&[160, 160, 160, 255]);
+        }
+    }
+    (backdrop, layer)
+}
+
+/// Every angle dial of the Layer Style dialog changes the picture (author, 3.3.0: "в туле satin
+/// угол вообще ничего не делает"): each effect with an angle, drawn at two angles.
+#[test]
+fn every_angle_dial_moves_its_effect() {
+    let (b, l) = bar();
+    let stripes = Pattern {
+        id: "stripes".into(),
+        name: "stripes".into(),
+        w: 2,
+        h: 1,
+        px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
+    };
+    let grad = r#""gradient": {"colorStops": [{"position": 0, "color": [0, 0, 0]}, {"position": 1, "color": [255, 255, 255]}], "opacityStops": [{"position": 0, "alpha": 1}, {"position": 1, "alpha": 1}]}"#;
+    let gaussian = r#""contour": {"name": "Gaussian", "points": [[0, 0], [0.117, 0.023], [0.305, 0.234], [0.523, 0.688], [0.805, 0.953], [1, 1]]}"#;
+    let effects = [
+        format!(r##"{{"kind": "satin", "blend": "multiply", "opacity": 50, "color": "#000000", "distance": 11, "size": 14, {gaussian}, "antiAlias": true, "invert": true, "angle": ANGLE}}"##),
+        r##"{"kind": "satin", "blend": "multiply", "opacity": 100, "color": "#000000", "distance": 4, "size": 2, "invert": false, "angle": ANGLE}"##.to_string(),
+        r##"{"kind": "dropShadow", "blend": "multiply", "opacity": 75, "color": "#000000", "useGlobalLight": false, "distance": 5, "size": 3, "angle": ANGLE}"##.to_string(),
+        r##"{"kind": "innerShadow", "blend": "multiply", "opacity": 75, "color": "#000000", "useGlobalLight": false, "distance": 4, "size": 2, "angle": ANGLE}"##.to_string(),
+        r##"{"kind": "bevelEmboss", "enabled": true, "style": "inner", "technique": "smooth", "depth": 100, "direction": "up", "size": 5, "soften": 0, "altitude": 30, "useGlobalLight": false, "highlightBlend": "screen", "highlightColor": "#ffffff", "highlightOpacity": 75, "shadowBlend": "multiply", "shadowColor": "#000000", "shadowOpacity": 75, "angle": ANGLE}"##.to_string(),
+        format!(r#"{{"kind": "gradientOverlay", "blend": "normal", "opacity": 100, {grad}, "style": "linear", "scale": 100, "reverse": false, "align": true, "angle": ANGLE}}"#),
+        format!(r##"{{"kind": "stroke", "blend": "normal", "opacity": 100, "size": 3, "position": "outside", "fill": "gradient", "gradient": {{{grad}, "style": "linear", "scale": 100, "reverse": false, "align": true, "angle": ANGLE}}}}"##),
+        r#"{"kind": "patternOverlay", "blend": "normal", "opacity": 100, "pattern": "stripes", "scale": 100, "link": false, "angle": ANGLE}"#.to_string(),
+    ];
+    for fx in &effects {
+        let at = |angle: f32| {
+            let spec = style(&format!(r#"{{"effects": [{}]}}"#, fx.replace("ANGLE", &angle.to_string())));
+            run(&b, &l, &spec, std::slice::from_ref(&stripes))
+        };
+        for (a, b2) in [(19.0, -98.0), (0.0, 90.0), (45.0, -45.0)] {
+            assert_ne!(at(a), at(b2), "{a}° and {b2}° draw the same: {fx}");
+        }
+    }
+    // With Use Global Light the dial turns the document's light: shadows and the bevel follow it.
+    for fx in &effects[2..5] {
+        let lit = |angle: f32| {
+            let one =
+                fx.replace("\"useGlobalLight\": false", "\"useGlobalLight\": true").replace("ANGLE", "0");
+            let spec =
+                style(&format!(r#"{{"light": {{"angle": {angle}, "altitude": 30}}, "effects": [{one}]}}"#));
+            run(&b, &l, &spec, &[])
+        };
+        assert_ne!(lit(120.0), lit(-60.0), "global light does not turn: {fx}");
+    }
+}
