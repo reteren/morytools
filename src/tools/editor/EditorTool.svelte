@@ -3948,11 +3948,12 @@
       pickRawWhite(p)
       return
     }
-    if (e.button === 1 || space || tool === 'hand' || (rawEdit && e.button === 0)) {
+    // Camera Raw, and the Layer Style dialog round its frame (author, 3.3.0): the left button pans.
+    if (e.button === 1 || space || tool === 'hand' || ((rawEdit || dialog === 'layerStyle') && e.button === 0)) {
       gesture = { kind: 'pan', id, x: e.clientX, y: e.clientY, panX: view.panX, panY: view.panY }
       return
     }
-    if (e.button !== 0 || rawEdit) return
+    if (e.button !== 0 || rawEdit || dialog === 'layerStyle') return
     if (deletePicking) {
       pickDeleteColor(p)
       return
@@ -6108,7 +6109,14 @@
       class="scrim"
       class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha' || dialog === 'layerStyle'}
       class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor'}
+      class:viewing={dialog === 'layerStyle'}
+      class:grabbing={dialog === 'layerStyle' && gesture?.kind === 'pan'}
       role="presentation"
+      onwheel={(e) => {
+        // Round the Layer Style dialog the wheel moves and zooms the view as on the canvas
+        // (author, 3.3.0: "навестись на рабочую зону и скейлить камеру и двигать как захочу").
+        if (dialog === 'layerStyle' && e.target === e.currentTarget) onWheel(e)
+      }}
       onpointerdown={(e) =>
         e.target === e.currentTarget &&
         (dialog === 'filter'
@@ -6122,7 +6130,7 @@
                 : dialog === 'semiAlpha'
                   ? closeSemiTransparent()
                   : dialog === 'layerStyle'
-                    ? undefined
+                    ? onDown(e)
                     : (dialog = null))}
     >
       <div
@@ -7055,6 +7063,15 @@
   /* Delete color: a click on the picture round the dialog picks another colour. */
   .scrim.picker {
     cursor: crosshair;
+  }
+
+  /* Layer Style: round the dialog the left button drags the view. */
+  .scrim.viewing {
+    cursor: grab;
+  }
+
+  .scrim.viewing.grabbing {
+    cursor: grabbing;
   }
 
   /* A slider with a round angle dial after its number (Wind): a fourth column. */
