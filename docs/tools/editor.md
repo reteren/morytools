@@ -312,14 +312,14 @@ Ctrl+T (Edit › Free transform) на Gradient показывает рамку �
 Стиль можно дать обычному слою, смарт-объекту, заливке и градиенту. Группам и живым фильтрам нельзя.
 
 **Окно** перетаскивается за заголовок и запоминает место, как остальные окна Editor.
-- Слева список, как в Photoshop: Styles, Blending Options, Bevel & Emboss (под ним Contour и Texture), Stroke, Inner Shadow, Inner Glow, Satin, Color Overlay, Gradient Overlay, Pattern Overlay, Outer Glow, Drop Shadow. Галочка включает эффект, клик по имени открывает его страницу.
+- Слева список, как в Photoshop: Presets (в Photoshop — Styles, переименовано в 3.3.0 по просьбе автора), Blending Options, Bevel & Emboss (под ним Contour и Texture), Stroke, Inner Shadow, Inner Glow, Satin, Color Overlay, Gradient Overlay, Pattern Overlay, Outer Glow, Drop Shadow. Галочка включает эффект, клик по имени открывает его страницу.
 - У Stroke, Inner Shadow, Color Overlay, Gradient Overlay и Drop Shadow есть «+»: он добавляет ещё один такой эффект с теми же настройками поверх выбранного.
 - Внизу списка стрелки двигают выбранную копию среди копий того же эффекта. Верхняя в списке рисуется сверху. Корзина удаляет копию.
-- Справа OK, Cancel, New Style… (сохраняет стиль под именем, он появляется в Styles › My styles) и Preview. При включённом Preview каждое изменение сразу видно на холсте. Под Preview квадрат с текущим стилем, как в Photoshop (3.2.9).
+- Справа OK, Cancel, New Preset… (сохраняет стиль под именем и сразу открывает Presets, он там в My presets), Reset to Default и Preview. При включённом Preview каждое изменение сразу видно на холсте. Под Preview квадрат с текущим стилем, как в Photoshop (3.2.9).
 - OK записывает одну строку History «Layer Style». Её отменяет Ctrl+Z. Cancel и Esc возвращают слой каким он был.
 
 **Страницы:**
-- **Styles:** No style и восемь своих стилей (Drop shadow, Outline, Soft glow, Emboss, Pillow, Neon, Glass, Stamp), плюс сохранённые. Стили Photoshop не поставляются. С 3.2.9 у каждого стиля миниатюра — квадрат с этим стилем; её рисует тот же Rust, что и холст.
+- **Presets:** No style и восемь своих стилей (Drop shadow, Outline, Soft glow, Emboss, Pillow, Neon, Glass, Stamp), плюс сохранённые. Стили Photoshop не поставляются. С 3.2.9 у каждого стиля миниатюра — квадрат с этим стилем; её рисует тот же Rust, что и холст.
 - **Blending Options:**
   - режим и Opacity слоя;
   - Fill Opacity: прозрачность самого слоя без эффектов;

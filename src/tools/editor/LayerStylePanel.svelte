@@ -336,6 +336,8 @@
     asked.delete(`s:${name}`)
     keep()
     naming = null
+    // The new preset in sight at once (author, 3.3.0: "я создал пресет и ничего не появилось").
+    onPage('styles')
   }
 
   function forget(name: string): void {
