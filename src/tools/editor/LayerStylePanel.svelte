@@ -772,7 +772,12 @@
 </div>
 
 <style>
+  /* Above the dialog's rust sheet (.foundry-dialog::before, z-index 0), as the dialog's own
+     children are: that rule in EditorTool is scoped and does not reach a child component, so
+     the rust lay over the list and the buttons (author, 3.3.0). */
   .layer-style {
+    position: relative;
+    z-index: 1;
     display: grid;
     grid-template-columns: 210px minmax(420px, 1fr) 130px;
     gap: 12px;
