@@ -18,10 +18,32 @@ import { drawBlended } from './blend'
 import type { Layer } from './doc.svelte'
 import { filterInto, gpuKind } from './gpufilters'
 import { gradientLut, renderGradient, type GradientValue } from './gradient'
+import { DEFAULT_LIGHT, styleActive, styleMargin, styleSpec, type GlobalLight } from './layerstyle'
 
 export type LayerOverride = (layer: Layer) => { canvas: HTMLCanvasElement; x: number; y: number } | null
 /** Runs one filter. `signal` aborts a run whose result nobody wants any more. */
 export type EffectRunner = (input: HTMLCanvasElement, filter: EditorFilter, signal?: AbortSignal) => Promise<HTMLCanvasElement>
+
+/** One styled layer for Rust (D-093): a region of the document, what is beneath it there and the layer's pixels. */
+export interface StyleRequest {
+  x: number
+  y: number
+  width: number
+  height: number
+  backdrop: Uint8ClampedArray
+  layer: Uint8ClampedArray
+  /** JSON of `StyleSpec` (wire.rs). */
+  spec: string
+}
+/** Draws one styled layer over its backdrop; resolves to the region's new RGBA. */
+export type StyleRunner = (req: StyleRequest, signal?: AbortSignal) => Promise<Uint8ClampedArray>
+
+/** What the exact compositor (`compositeComplete`) runs things with. */
+export interface Runners {
+  effect: EffectRunner
+  style?: StyleRunner
+  light?: GlobalLight
+}
 
 const EFFECT_KINDS = new Set(['modifier', 'effect', 'gradientMap'])
 
@@ -94,6 +116,8 @@ export class CompositeCache {
   })
   readonly effects = new Map<number, EffectEntry>()
   readonly gradients = new Map<number, { key: string; canvas: HTMLCanvasElement }>()
+  /** Tight bounds of a styled layer's pixels, relative to its canvas, by layer id and version. */
+  readonly bounds = new Map<number, { version: number; canvas: HTMLCanvasElement; rect: Rect | null }>()
   running = 0
 
   clear(): void {
@@ -101,12 +125,15 @@ export class CompositeCache {
     for (const e of this.effects.values()) e.inflight?.abort.abort()
     this.effects.clear()
     this.gradients.clear()
+    this.bounds.clear()
   }
 }
 
 export interface CompositeOptions {
   override?: LayerOverride
   effectRunner?: EffectRunner
+  styleRunner?: StyleRunner
+  light?: GlobalLight
   onReady?: () => void
   cache?: CompositeCache
 }
@@ -373,6 +400,115 @@ function shows(layer: Layer): boolean {
 let volatileSerial = 0
 
 /** Composite one scope, bottom to top. A modifier only sees the accumulator below it. */
+// ---- layer styles (core/layerstyle.ts, D-093) -----------------------------------
+
+interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** A layer whose style changes how it looks: drawn by Rust over what is beneath. */
+export function styled(layer: Layer): boolean {
+  return !isEffectKind(layer) && layer.kind !== 'group' && styleActive(layer.style)
+}
+
+/** Tight bounds of the non-transparent pixels of `c`, in its own coordinates. */
+function alphaBounds(c: HTMLCanvasElement): Rect | null {
+  const d = context(c).getImageData(0, 0, c.width, c.height).data
+  let x0 = c.width
+  let y0 = c.height
+  let x1 = -1
+  let y1 = -1
+  for (let y = 0; y < c.height; y++) {
+    const row = y * c.width * 4
+    for (let x = 0; x < c.width; x++) {
+      if (d[row + x * 4 + 3] === 0) continue
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      y1 = y
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 }
+}
+
+/** The layer's own pixels (mask applied) over `r` (document coordinates), straight RGBA. */
+function stylePixels(layer: Layer, r: Rect, src: { canvas: HTMLCanvasElement; x: number; y: number }, docW: number, docH: number, cache: CompositeCache): HTMLCanvasElement {
+  const c = canvas(r.width, r.height)
+  const g = context(c)
+  if (layer.kind === 'gradient') {
+    if (layer.gradientValue) {
+      const shift = src.canvas === layer.canvas ? null : { x: src.x - layer.x, y: src.y - layer.y }
+      g.drawImage(gradientCanvas(layer, docW, docH, cache, shift && (shift.x || shift.y) ? shift : null), -r.x, -r.y)
+    }
+  } else {
+    g.drawImage(src.canvas, src.x - r.x, src.y - r.y)
+  }
+  if (layer.mask) {
+    g.globalCompositeOperation = 'destination-in'
+    g.drawImage(layer.mask, -r.x, -r.y)
+    g.globalCompositeOperation = 'source-over'
+  }
+  return c
+}
+
+/**
+ * The region Rust renders a styled layer over: its pixels' bounds grown by the effects' reach,
+ * no further than that reach beyond the document (nothing further out can touch what shows).
+ */
+function styleRegion(layer: Layer, src: { canvas: HTMLCanvasElement; x: number; y: number }, docW: number, docH: number, cache: CompositeCache): Rect | null {
+  let b: Rect | null
+  if (layer.kind === 'fill' || layer.kind === 'gradient') b = { x: 0, y: 0, width: docW, height: docH }
+  else {
+    let entry = cache.bounds.get(layer.id)
+    if (!entry || entry.version !== layer.version || entry.canvas !== src.canvas) {
+      entry = { version: layer.version, canvas: src.canvas, rect: alphaBounds(src.canvas) }
+      cache.bounds.set(layer.id, entry)
+    }
+    b = entry.rect ? { x: entry.rect.x + src.x, y: entry.rect.y + src.y, width: entry.rect.width, height: entry.rect.height } : null
+  }
+  if (!b) return null
+  const m = styleMargin(layer.style!)
+  const x0 = Math.max(b.x - m, -m)
+  const y0 = Math.max(b.y - m, -m)
+  const x1 = Math.min(b.x + b.width + m, docW + m)
+  const y1 = Math.min(b.y + b.height + m, docH + m)
+  if (x1 <= x0 || y1 <= y0) return null
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+/** What Rust needs for one styled layer over `acc`, or null when the layer has no pixels. */
+function styleRequest(layer: Layer, acc: HTMLCanvasElement, src: { canvas: HTMLCanvasElement; x: number; y: number }, light: GlobalLight, cache: CompositeCache): StyleRequest | null {
+  const r = styleRegion(layer, src, acc.width, acc.height, cache)
+  if (!r) return null
+  const back = canvas(r.width, r.height)
+  context(back).drawImage(acc, -r.x, -r.y)
+  const own = stylePixels(layer, r, src, acc.width, acc.height, cache)
+  const req: StyleRequest = {
+    ...r,
+    backdrop: context(back).getImageData(0, 0, r.width, r.height).data,
+    layer: context(own).getImageData(0, 0, r.width, r.height).data,
+    spec: styleSpec(layer.style!, layer.blend, layer.opacity, light),
+  }
+  release(back)
+  release(own)
+  return req
+}
+
+/** `acc` with the region Rust drew put back into it (a new canvas; `acc` is left alone). */
+function withRegion(acc: HTMLCanvasElement, req: StyleRequest, pixels: Uint8ClampedArray): HTMLCanvasElement {
+  const out = copy(acc)
+  const g = context(out)
+  const piece = canvas(req.width, req.height)
+  context(piece).putImageData(new ImageData(new Uint8ClampedArray(pixels), req.width, req.height), 0, 0)
+  g.clearRect(req.x, req.y, req.width, req.height)
+  g.drawImage(piece, req.x, req.y)
+  release(piece)
+  return out
+}
+
 export function composite(layers: Layer[], width: number, height: number, options: CompositeOptions = {}): HTMLCanvasElement {
   const cache = options.cache ?? new CompositeCache()
   const override = options.override
@@ -399,6 +535,7 @@ export function composite(layers: Layer[], width: number, height: number, option
       layer.id, layer.kind, layer.version, layer.x, layer.y, layer.opacity, layer.blend, layer.baked ? 1 : 0,
       layer.filterKind ?? '', JSON.stringify(layer.filterParams), layer.gradientValue ? JSON.stringify(layer.gradientValue) : '',
       layer.kind === 'fill' ? layer.fillColor : '', layer.mask ? 'm' : '', content,
+      layer.style ? JSON.stringify(layer.style) + JSON.stringify(options.light ?? DEFAULT_LIGHT) : '',
       volatile ? `v${++volatileSerial}` : '',
     ]
     const r = { sig: hash(parts.join(',')), volatile }
@@ -507,6 +644,75 @@ export function composite(layers: Layer[], width: number, height: number, option
     return { acc: last && last.key === key ? over(last.canvas) : acc, prov: true }
   }
 
+  /**
+   * A styled layer over `acc`. Until Rust's picture for this exact input is ready, the plain
+   * layer shows and the picture is provisional, as with effects; a layer a tool is moving or
+   * painting stays plain until the tool lets go.
+   */
+  const applyStyle = (acc: HTMLCanvasElement, layer: Layer, inputSig: string, inputProv: boolean, volatile: boolean): { acc: HTMLCanvasElement; prov: boolean } => {
+    const src = sources.get(layer) ?? { canvas: layer.canvas, x: layer.x, y: layer.y }
+    const plain = (): { acc: HTMLCanvasElement; prov: boolean } => {
+      if (layer.kind === 'gradient') {
+        const shift = sources.has(layer) ? { x: src.x - layer.x, y: src.y - layer.y } : null
+        if (layer.gradientValue) drawOnto(acc, gradientCanvas(layer, width, height, cache, shift), 0, 0, layer)
+      } else drawOnto(acc, src.canvas, src.x, src.y, layer)
+      return { acc, prov: true }
+    }
+    const runner = options.styleRunner
+    if (!runner) return { ...plain(), prov: inputProv }
+    const key = `${inputSig}:${sigs.get(layer)!.sig}`
+    const done = cache.store.get(`s${layer.id}:${key}`)
+    if (done) {
+      const out = copy(done)
+      release(acc)
+      return { acc: out, prov: inputProv }
+    }
+    const entry = cache.effects.get(layer.id)
+    if (entry?.last && entry.last.key === key) {
+      const out = copy(entry.last.canvas)
+      release(acc)
+      return { acc: out, prov: true }
+    }
+    if (inputProv || volatile) return plain()
+    let e = entry
+    if (!e) cache.effects.set(layer.id, (e = { last: null, inflight: null, failed: null }))
+    if (e.failed === key || e.inflight?.key === key) return plain()
+    if (e.inflight) {
+      e.inflight.abort.abort()
+      return plain()
+    }
+    if (cache.running >= MAX_RUNNING) return plain()
+    const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache)
+    if (!req) return { acc, prov: inputProv }
+    const base = copy(acc)
+    const abort = new AbortController()
+    const run = { key, abort }
+    e.inflight = run
+    cache.running++
+    const entryRef = e
+    runner(req, abort.signal)
+      .then((pixels) => {
+        if (abort.signal.aborted) {
+          release(base)
+          return
+        }
+        const out = withRegion(base, req, pixels)
+        release(base)
+        cache.store.set(`s${layer.id}:${key}`, out)
+        entryRef.last = { key, canvas: out }
+      })
+      .catch(() => {
+        release(base)
+        if (!abort.signal.aborted) entryRef.failed = key
+      })
+      .finally(() => {
+        cache.running--
+        if (entryRef.inflight === run) entryRef.inflight = null
+        options.onReady?.()
+      })
+    return plain()
+  }
+
   const walk = (nodes: Layer[]): { canvas: HTMLCanvasElement; prov: boolean } => {
     const info = chainSigs.get(nodes)!
     // Start from the highest picture already made.
@@ -530,6 +736,11 @@ export function composite(layers: Layer[], width: number, height: number, option
       if (own.volatile && !prov && prevSig && !cache.store.has(`c${prevSig}`)) keep(prevSig)
       if (isEffectKind(layer)) {
         const r = applyEffect(acc, layer, prevSig || `empty${width}x${height}`, prov)
+        acc = r.acc
+        prov = r.prov
+        if (!prov && i < nodes.length - 1) keep(info.at[i]!)
+      } else if (styled(layer)) {
+        const r = applyStyle(acc, layer, prevSig || `empty${width}x${height}`, prov, own.volatile)
         acc = r.acc
         prov = r.prov
         if (!prov && i < nodes.length - 1) keep(info.at[i]!)
@@ -557,18 +768,28 @@ export function composite(layers: Layer[], width: number, height: number, option
   return walk(layers).canvas
 }
 
-/** Export path: waits for every effect and never uses a stale result. */
+/** Export path: waits for every effect and style and never uses a stale result. */
 export async function compositeComplete(
   layers: Layer[],
   width: number,
   height: number,
-  runner: EffectRunner,
+  runners: Runners,
 ): Promise<HTMLCanvasElement> {
   const gradients = new CompositeCache()
+  const runner = runners.effect
   const walk = async (nodes: Layer[]): Promise<HTMLCanvasElement> => {
     let acc = canvas(width, height)
     for (const layer of nodes) {
       if (!shows(layer)) continue
+      if (styled(layer) && runners.style) {
+        const req = styleRequest(layer, acc, { canvas: layer.canvas, x: layer.x, y: layer.y }, runners.light ?? DEFAULT_LIGHT, gradients)
+        if (req) {
+          const out = withRegion(acc, req, await runners.style(req))
+          release(acc)
+          acc = out
+        }
+        continue
+      }
       if (layer.kind === 'group') {
         drawOnto(acc, await walk(layer.children), 0, 0, layer)
       } else if (layer.kind === 'gradientMap') {

@@ -29,6 +29,9 @@ pub struct ProjectManifest {
     /// profile, or untagged in Adobe RGB): the view shows it through this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<super::psd_color::ColorSpace>,
+    /// Layer styles' global light, `{angle, altitude}` (D-093).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -344,6 +347,7 @@ mod tests {
     fn manifest() -> ProjectManifest {
         ProjectManifest {
             color: None,
+            light: None,
             version: 1,
             width: 3,
             height: 2,
@@ -416,6 +420,7 @@ mod tests {
             .collect();
         let manifest = ProjectManifest {
             color: None,
+            light: None,
             version: 2,
             width: 2,
             height: 2,

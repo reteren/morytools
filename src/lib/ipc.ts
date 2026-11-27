@@ -309,6 +309,36 @@ export async function editorFilterRaw(jobId: string, image: ImageData, filter: E
   return new Uint8ClampedArray(out)
 }
 
+/** One styled layer drawn by Rust (D-093): the backdrop and the layer's pixels over one region, back the region composited. */
+export async function editorStyleRaw(
+  jobId: string,
+  req: { x: number; y: number; width: number; height: number; backdrop: Uint8ClampedArray; layer: Uint8ClampedArray; spec: string },
+): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  // The style goes in the body, not a header: a pattern's file path may not be ASCII.
+  const spec = new TextEncoder().encode(req.spec)
+  const body = new Uint8Array(4 + spec.length + req.backdrop.length + req.layer.length)
+  new DataView(body.buffer).setUint32(0, spec.length, true)
+  body.set(spec, 4)
+  body.set(req.backdrop, 4 + spec.length)
+  body.set(req.layer, 4 + spec.length + req.backdrop.length)
+  const out = await invoke<ArrayBuffer>('editor_style_raw', body, {
+    headers: { 'x-width': String(req.width), 'x-height': String(req.height), 'x-x': String(req.x), 'x-y': String(req.y), 'x-bounds': '0,0,0,0', 'x-job': jobId },
+  })
+  return new Uint8ClampedArray(out)
+}
+
+/** The Layer Style dialog's built-in patterns. */
+export const editorPatterns = () => invoke<{ id: string; name: string }[]>('editor_patterns')
+
+/** A pattern's pixels for its swatch. */
+export async function editorPatternRaw(id: string): Promise<ImageData> {
+  const buf = await invoke<ArrayBuffer>('editor_pattern_raw', { id })
+  const view = new DataView(buf)
+  const w = view.getUint32(0, true)
+  const h = view.getUint32(4, true)
+  return new ImageData(new Uint8ClampedArray(buf, 8, w * h * 4), w, h)
+}
+
 /** One gradient of the `.grd` preset folder. */
 export interface GradientPreset {
   file: string

@@ -4,7 +4,7 @@
 
 import type { History } from '../../../lib/history'
 import { drawBlended } from './blend'
-import { compositeComplete, type EffectRunner } from './composite'
+import { compositeComplete, type Runners } from './composite'
 import { ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
 import type { Mask } from './mask'
 import { boxQuad, docQuadOf, instances, layersBounds, makeContents, mapSmart, placedLayer, relocated, remapQuad, type SmartContents } from './smart'
@@ -375,7 +375,19 @@ function source(l: Layer, opacity = l.opacity, blend: Blend = l.blend): MergeSou
   return { canvas: l.canvas, x: l.x, y: l.y, width: l.width, height: l.height, opacity, blend }
 }
 
-export function mergeDown(doc: EditorDoc, history: History): void {
+/** The layer under the active one, in the same group. */
+export function layerBelow(doc: EditorDoc): Layer | null {
+  const top = doc.layer
+  if (!top) return null
+  const siblings = doc.siblings(top)
+  return siblings[siblings.indexOf(top) - 1] ?? null
+}
+
+/**
+ * Ctrl+E. `picture`: the two layers composited already (document-sized), when a layer style
+ * had to be drawn by Rust first (D-093); without it they are merged here.
+ */
+export function mergeDown(doc: EditorDoc, history: History, picture?: HTMLCanvasElement): void {
   const top = doc.layer
   if (!top) return
   const siblings = doc.siblings(top)
@@ -384,7 +396,8 @@ export function mergeDown(doc: EditorDoc, history: History): void {
   if (!top || !below) return
   // The lower layer keeps its own opacity and mode on the result, as in Photoshop.
   const pool = top.visible ? [source(below, 1, 'normal'), source(top)] : [source(below, 1, 'normal')]
-  const merged = mergeLayers(pool, below.name)
+  const merged = picture ? new Layer(below.name, doc.width, doc.height) : mergeLayers(pool, below.name)
+  if (picture) merged.ctx.drawImage(picture, 0, 0)
   merged.opacity = below.opacity
   merged.blend = below.blend
   merged.visible = below.visible
@@ -395,13 +408,16 @@ export function mergeDown(doc: EditorDoc, history: History): void {
   })
 }
 
-export function mergeVisible(doc: EditorDoc, history: History): void {
+export function mergeVisible(doc: EditorDoc, history: History, picture?: HTMLCanvasElement): void {
   const visible = doc.layers.filter((l) => l.visible)
   if (visible.length < 2) return
-  const merged = mergeLayers(
-    visible.map((l) => source(l)),
-    visible[0]!.name,
-  )
+  const merged = picture
+    ? new Layer(visible[0]!.name, doc.width, doc.height)
+    : mergeLayers(
+        visible.map((l) => source(l)),
+        visible[0]!.name,
+      )
+  if (picture) merged.ctx.drawImage(picture, 0, 0)
   docEdit(doc, history, () => {
     const at = doc.layers.indexOf(visible[0]!)
     doc.layers = doc.layers.filter((l) => !l.visible)
@@ -434,8 +450,8 @@ export function mergeLayersById(doc: EditorDoc, history: History, ids: number[])
   })
 }
 
-export function flatten(doc: EditorDoc, history: History, name: string, background: string | null): void {
-  const comp = doc.composite()
+export function flatten(doc: EditorDoc, history: History, name: string, background: string | null, picture?: HTMLCanvasElement): void {
+  const comp = picture ?? doc.composite()
   const out = new Layer(name, doc.width, doc.height)
   if (background) {
     out.ctx.fillStyle = background
@@ -479,6 +495,7 @@ function rebuilt(l: Layer, canvas: HTMLCanvasElement, x: number, y: number): Lay
   n.opacity = l.opacity
   n.blend = l.blend
   n.locked = l.locked
+  n.style = l.style
   return n
 }
 
@@ -600,7 +617,7 @@ export function swapLayer(doc: EditorDoc, from: Layer, to: Layer): void {
  * opacity, blend and visibility to the object and goes in at full strength,
  * as in Photoshop; several keep theirs inside.
  */
-export async function convertToSmart(doc: EditorDoc, history: History, runner: EffectRunner, label: string): Promise<Layer | null> {
+export async function convertToSmart(doc: EditorDoc, history: History, runners: Runners, label: string): Promise<Layer | null> {
   const picked = doc.pickedLayers()
   const chosen = new Set(picked)
   const under = (l: Layer): boolean => {
@@ -624,7 +641,7 @@ export async function convertToSmart(doc: EditorDoc, history: History, runner: E
     only.opacity = 1
     only.blend = 'normal'
   }
-  const picture = await compositeComplete(inner, b.width, b.height, runner)
+  const picture = await compositeComplete(inner, b.width, b.height, runners)
   const n = placedLayer(props, makeContents(inner, b.width, b.height, picture), boxQuad(b.width, b.height, b.x, b.y))
   // Named here: a key pressed while the contents rendered names steps too.
   history.label = label
@@ -651,6 +668,7 @@ export function rasterizeSmart(doc: EditorDoc, history: History, layer: Layer): 
   n.opacity = layer.opacity
   n.blend = layer.blend
   n.locked = layer.locked
+  n.style = layer.style
   docEdit(doc, history, () => swapLayer(doc, layer, n))
 }
 

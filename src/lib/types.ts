@@ -895,6 +895,8 @@ export interface ProjectManifest {
   layers: ProjectLayer[]
   /** Not sRGB: the view and raster exports go through it. */
   color?: ColorSpace | null
+  /** Layer styles' global light (D-093). */
+  light?: { angle: number; altitude: number }
 }
 
 export interface OpenedProject {

@@ -126,6 +126,7 @@ export function placedLayer(from: Layer, contents: SmartContents, q: Quad): Laye
   n.opacity = from.opacity
   n.blend = from.blend
   n.locked = from.locked
+  n.style = from.style
   return n
 }
 

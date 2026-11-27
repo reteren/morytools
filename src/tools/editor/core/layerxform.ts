@@ -47,6 +47,7 @@ function rebuilt(l: Layer, canvas: HTMLCanvasElement, x: number, y: number): Lay
   n.opacity = l.opacity
   n.blend = l.blend
   n.locked = l.locked
+  n.style = l.style
   return n
 }
 

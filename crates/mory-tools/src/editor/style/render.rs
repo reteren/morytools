@@ -53,6 +53,22 @@ fn bytes(b: &Buffer) -> Vec<u8> {
     out
 }
 
+/// The bounds of the non-transparent pixels of `b`, document coordinates; empty when there are none.
+fn alpha_bounds(b: &Buffer) -> Rect {
+    let w = b.rect.width() as usize;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
+    for (i, p) in b.px.iter().enumerate() {
+        if p[3] > 0.0 {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    if x0 == usize::MAX {
+        return Rect::EMPTY;
+    }
+    Rect::new(b.rect.x0 + x0 as i32, b.rect.y0 + y0 as i32, b.rect.x0 + x1 as i32, b.rect.y0 + y1 as i32)
+}
+
 /// Premultiplied linear interpolation between two straight-alpha pixels.
 fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
     let alpha = a[3] + (b[3] - a[3]) * k;
@@ -147,7 +163,9 @@ pub fn render(input: &RenderInput) -> Vec<u8> {
     let layer = input.style.layer();
     let light: GlobalLight = input.style.light();
     let (bx0, by0, bx1, by1) = input.bounds;
-    let bounds = Rect::new(bx0, by0, bx1, by1);
+    let given = Rect::new(bx0, by0, bx1, by1);
+    // No frame given: the pixels' own bounds within the region (Photoshop's layer bounds).
+    let bounds = if given.is_empty() { alpha_bounds(&content) } else { given };
     let mut out = before.clone();
     if has_effects(&layer) {
         let shape: Vec<f32> = content.px.iter().map(|p| p[3]).collect();

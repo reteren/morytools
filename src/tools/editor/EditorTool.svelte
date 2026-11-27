@@ -60,7 +60,7 @@
   import { opaqueBounds, snapLines, snapMove, SNAP_PX, targetsFrom, type SnapKinds, type SnapTargets } from './core/snap'
   import { maskOutline } from './core/outline'
   import { Renderer, type View } from './core/render'
-  import { isEffectKind, type EffectRunner } from './core/composite'
+  import { isEffectKind, type EffectRunner, type Runners, type StyleRunner } from './core/composite'
   import { clearScratch, compositeComplete } from './core/composite'
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
@@ -73,6 +73,8 @@
   import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
+  import LayerStylePanel from './LayerStylePanel.svelte'
+  import { cloneStyle, emptyStyle, FULL_RANGE, readStyle, styleActive, type GlobalLight, type LayerStyle } from './core/layerstyle'
   import GradientEditor from './GradientEditor.svelte'
   import RecolorGroups from './RecolorGroups.svelte'
   import CameraRawPanel from './CameraRawPanel.svelte'
@@ -117,7 +119,7 @@
     color: Rgb
     align: TextAlign
   }
-  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | null
+  type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | 'layerStyle' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
   /** The author's color picker icon (16×16 original, scaled to the 24 grid). */
@@ -1259,6 +1261,241 @@
     } else requestAnimationFrame(fit)
   }
 
+  // ---- layer styles (core/layerstyle.ts, D-093) -------------------------------------
+
+  /** Kinds a style can go on (Photoshop's, less groups and live filters). */
+  function styleable(l: Layer | undefined | null): l is Layer {
+    return !!l && (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'fill' || l.kind === 'gradient')
+  }
+
+  interface StyleState {
+    style: LayerStyle | null
+    blend: Blend
+    opacity: number
+    light: GlobalLight
+  }
+  let styleLayer = $state.raw<Layer | null>(null)
+  let styleBefore: StyleState | null = null
+  let styleDraft = $state.raw<LayerStyle>(emptyStyle())
+  let styleBlend = $state<Blend>('normal')
+  let styleOpacity = $state(1)
+  let styleLight = $state.raw<GlobalLight>({ angle: 120, altitude: 30 })
+  let stylePage = $state('blending')
+  let stylePreview = $state(true)
+  /** Copy Layer Style keeps it here for Paste Layer Style. */
+  let styleClipboard: LayerStyle | null = null
+
+  /** No effects and the default Blending Options: the layer has no style. */
+  function styleEmpty(s: LayerStyle): boolean {
+    return (
+      s.effects.length === 0 &&
+      s.fillOpacity >= 100 &&
+      s.channels.every(Boolean) &&
+      !s.blendInterior &&
+      s.transparencyShapes &&
+      s.blendIf.every((pair) => pair.every((r) => r.every((v, i) => v === FULL_RANGE[i])))
+    )
+  }
+
+  /** Double-click on a layer, Layer › Blending Options, or an effect's row: the Layer Style dialog. */
+  function openLayerStyle(layer: Layer, page = 'blending'): void {
+    if (!doc || busy) return
+    if (!styleable(layer)) {
+      toast(t('editor.fx.noStyle'))
+      return
+    }
+    commitPending()
+    styleLayer = layer
+    styleBefore = { style: layer.style, blend: layer.blend, opacity: layer.opacity, light: $state.snapshot(doc.light) }
+    styleDraft = layer.style ? cloneStyle(layer.style) : emptyStyle()
+    styleBlend = layer.blend
+    styleOpacity = layer.opacity
+    styleLight = $state.snapshot(doc.light)
+    stylePage = page
+    dialog = 'layerStyle'
+  }
+
+  /** What the dialog holds, on the canvas while Preview is on (else the layer as it was). */
+  function showStyleDraft(): void {
+    const l = styleLayer
+    const before = styleBefore
+    if (!l || !before || !doc) return
+    if (stylePreview) {
+      l.style = styleDraft
+      l.blend = styleBlend
+      l.opacity = styleOpacity
+      doc.light = { ...styleLight }
+    } else {
+      l.style = before.style
+      l.blend = before.blend
+      l.opacity = before.opacity
+      doc.light = { ...before.light }
+    }
+    requestRender()
+  }
+
+  function setStyleState(l: Layer, d: EditorDoc, s: StyleState): void {
+    l.style = s.style
+    l.blend = s.blend
+    l.opacity = s.opacity
+    d.light = { ...s.light }
+    d.changed()
+  }
+
+  /** OK: one History step from the layer as it was to the dialog's settings. */
+  function commitLayerStyle(): void {
+    const l = styleLayer
+    const before = styleBefore
+    const d = doc
+    dialog = null
+    styleLayer = null
+    styleBefore = null
+    if (!l || !before || !d) return
+    const after: StyleState = { style: styleEmpty(styleDraft) ? null : styleDraft, blend: styleBlend, opacity: styleOpacity, light: { ...styleLight } }
+    setStyleState(l, d, before)
+    if (JSON.stringify(before) === JSON.stringify(after)) {
+      requestRender()
+      return
+    }
+    history.label = t('editor.fx.step')
+    history.execute({ do: () => setStyleState(l, d, after), undo: () => setStyleState(l, d, before) })
+    stepDone()
+  }
+
+  /** Cancel (or Esc): the layer as it was. */
+  function cancelLayerStyle(): void {
+    const l = styleLayer
+    const before = styleBefore
+    dialog = null
+    styleLayer = null
+    styleBefore = null
+    if (l && before && doc) {
+      l.style = before.style
+      l.blend = before.blend
+      l.opacity = before.opacity
+      doc.light = { ...before.light }
+    }
+    requestRender()
+  }
+
+  /** One undoable change of a layer's style (fx eyes, Paste, Clear). */
+  function setLayerStyle(layer: Layer, next: LayerStyle | null, label: string): void {
+    if (!doc) return
+    const before = layer.style
+    const after = next && styleEmpty(next) ? null : next
+    const d = doc
+    history.label = label
+    history.execute({
+      do: () => {
+        layer.style = after
+        d.changed()
+      },
+      undo: () => {
+        layer.style = before
+        d.changed()
+      },
+    })
+    stepDone()
+  }
+
+  function copyLayerStyle(): void {
+    const l = doc?.layer
+    if (l?.style) styleClipboard = cloneStyle(l.style)
+  }
+
+  function pasteLayerStyle(): void {
+    if (!doc || !styleClipboard) return
+    for (const l of doc.pickedLayers().filter(styleable)) setLayerStyle(l, cloneStyle(styleClipboard), t('editor.fx.paste'))
+  }
+
+  function clearLayerStyle(): void {
+    if (!doc) return
+    for (const l of doc.pickedLayers().filter((x) => x.style)) setLayerStyle(l, null, t('editor.fx.clear'))
+  }
+
+  /** Whether any of `layers` (groups included) draws a layer style: then merges wait for Rust. */
+  function anyStyled(layers: Layer[]): boolean {
+    return layers.some((l) => (l.visible && styleActive(l.style)) || (l.kind === 'group' && anyStyled(l.children)))
+  }
+
+  /** Runs a merge with the exact picture when a style is involved, else as it always ran. */
+  async function exactMerge(layers: Layer[], label: string, run: (picture?: HTMLCanvasElement) => void, picture: () => Promise<HTMLCanvasElement>): Promise<void> {
+    if (!doc || busy) return
+    commitPending()
+    if (!anyStyled(layers)) {
+      run()
+      stepDone()
+      return
+    }
+    busy = label
+    try {
+      const p = await picture()
+      history.label = label
+      run(p)
+      stepDone()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      busy = null
+    }
+  }
+
+  async function mergeDownExact(): Promise<void> {
+    const d = doc
+    const top = d?.layer
+    const below = d ? ops.layerBelow(d) : null
+    if (!d || !top || !below) return
+    await exactMerge([top, below], t('editor.menu.mergeDown'), (p) => ops.mergeDown(d, history, p), () => {
+      const base = below.clone(below.name)
+      base.blend = 'normal'
+      base.opacity = 1
+      base.visible = true
+      return compositeComplete(top.visible ? [base, top] : [base], d.width, d.height, runnersOf(d))
+    })
+  }
+
+  async function mergeVisibleExact(): Promise<void> {
+    const d = doc
+    if (!d) return
+    const visible = d.layers.filter((l) => l.visible)
+    await exactMerge(visible, t('editor.menu.mergeVisible'), (p) => ops.mergeVisible(d, history, p), () => compositeComplete(visible, d.width, d.height, runnersOf(d)))
+  }
+
+  async function flattenExact(): Promise<void> {
+    const d = doc
+    if (!d) return
+    await exactMerge(d.layers, t('editor.menu.flatten'), (p) => ops.flatten(d, history, t('editor.background'), null, p), () => compositeComplete(d.layers, d.width, d.height, runnersOf(d)))
+  }
+
+  /** Layer › Rasterize › Layer Style: the effects baked into the layer's pixels, the style gone. */
+  async function rasterizeLayerStyle(): Promise<void> {
+    const l = doc?.layer
+    if (!doc || !l || !styleActive(l.style) || busy) return
+    commitPending()
+    const d = doc
+    busy = t('editor.fx.rasterize')
+    try {
+      const probe = l.clone(l.name)
+      probe.blend = 'normal'
+      probe.opacity = 1
+      probe.visible = true
+      const picture = await compositeComplete([probe], d.width, d.height, runnersOf(d))
+      const n = new Layer(l.name, d.width, d.height)
+      n.ctx.drawImage(picture, 0, 0)
+      n.blend = l.blend
+      n.opacity = l.opacity
+      n.visible = l.visible
+      n.locked = l.locked
+      history.label = t('editor.fx.rasterize')
+      ops.docEdit(d, history, () => ops.swapLayer(d, l, n))
+      stepDone()
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      busy = null
+    }
+  }
+
   // ---- smart objects (core/smart.ts) -------------------------------------------
 
   /** Layer › Convert to Smart Object: the picked layers become one. */
@@ -1268,7 +1505,7 @@
     const d = doc
     busy = t('editor.smart.convert')
     try {
-      if (await ops.convertToSmart(d, history, runEffect, t('editor.smart.convert'))) stepDone()
+      if (await ops.convertToSmart(d, history, runnersOf(d), t('editor.smart.convert'))) stepDone()
       else toast(t('editor.nothingToTransform'))
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -1284,6 +1521,7 @@
     const c = layer.smart.contents
     const inner = new EditorDoc(layer.name, c.width, c.height, null)
     inner.color = doc.color
+    inner.light = { ...doc.light }
     inner.layers = c.layers.map((l) => l.clone(l.name))
     inner.active = inner.layers.length - 1
     levels = [...levels, { doc, history, view: { ...view }, contents: c }]
@@ -1304,7 +1542,7 @@
     if (inner.dirty) {
       busy = t('editor.smart.updating')
       try {
-        const picture = await compositeComplete(inner.layers, inner.width, inner.height, runEffect)
+        const picture = await compositeComplete(inner.layers, inner.width, inner.height, runnersOf(inner))
         contents = makeContents([...inner.layers], inner.width, inner.height, picture, top.contents.id)
       } catch (e) {
         toast(errorText(ipc.asMoryError(e)))
@@ -1480,6 +1718,7 @@
         l.gradientValue = value as unknown as GradientValue
       }
       l.baked = params.baked === true && (l.kind === 'modifier' || l.kind === 'effect' || l.kind === 'gradientMap')
+      l.style = readStyle(params.style)
       const children = await loadTree(meta.children ?? [])
       if (l.kind === 'smart') {
         const id = Number(params.smartId)
@@ -1487,7 +1726,7 @@
         const h = Math.round(Number(params.height))
         let contents = contentsById.get(id)
         if (!contents && children.length > 0 && w > 0 && h > 0) {
-          contents = makeContents(children, w, h, await compositeComplete(children, w, h, runEffect))
+          contents = makeContents(children, w, h, await compositeComplete(children, w, h, runnersOf(null)))
           contentsById.set(id, contents)
         }
         const q = params.quad
@@ -1509,6 +1748,7 @@
       const m = opened.manifest
       const d = new EditorDoc(stem(path.split(/[\\/]/).pop() ?? 'project'), m.width, m.height, null)
       d.color = m.color ?? null
+      if (m.light && Number.isFinite(m.light.angle) && Number.isFinite(m.light.altitude)) d.light = { angle: m.light.angle, altitude: m.light.altitude }
       d.layers = await loadLayers(m, opened.layers)
       d.active = d.layers.length - 1
       setDoc(d)
@@ -1600,9 +1840,26 @@
     }
   }
 
+  /** Layer styles (D-093): Rust draws one styled layer over a region of what is beneath it. */
+  const runStyle: StyleRunner = async (req, signal) => {
+    const jobId = ipc.newJobId('editor')
+    const cancel = () => void ipc.cancelJob(jobId).catch(() => {})
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      return await ipc.editorStyleRaw(jobId, req)
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
+  }
+
+  /** What the exact compositor runs effects and styles with, under `d`'s global light. */
+  function runnersOf(d: EditorDoc | null): Runners {
+    return { effect: runEffect, style: runStyle, light: d ? $state.snapshot(d.light) : undefined }
+  }
+
   async function completePicture(): Promise<HTMLCanvasElement> {
     if (!doc) throw new Error('No document')
-    return compositeComplete(doc.layers, doc.width, doc.height, runEffect)
+    return compositeComplete(doc.layers, doc.width, doc.height, runnersOf(doc))
   }
 
   async function mergePickedExact(): Promise<void> {
@@ -1611,7 +1868,7 @@
     if (selected.length < 2) return
     busy = t('editor.context.merge')
     try {
-      const canvas = await compositeComplete(selected, doc.width, doc.height, runEffect)
+      const canvas = await compositeComplete(selected, doc.width, doc.height, runnersOf(doc))
       const bottom = selected[0]!
       const merged = new Layer(bottom.name, doc.width, doc.height)
       merged.ctx.drawImage(canvas, 0, 0)
@@ -1701,6 +1958,18 @@
     async function stageTree(nodes: Layer[]): Promise<ProjectLayer[]> {
       const result: ProjectLayer[] = []
       for (const l of nodes) {
+      // PSD keeps no layer styles here (D-093): the layer goes with its effects baked in.
+      const bake = psd && styleable(l) && styleActive(l.style)
+      if (bake) {
+        const probe = l.clone(l.name)
+        probe.blend = 'normal'
+        probe.opacity = 1
+        probe.visible = true
+        files.push(await stageCanvas(await compositeComplete([probe], d.width, d.height, runnersOf(d)), `layer-${l.id}`))
+        masks.push(null)
+        result.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: 0, y: 0, locked: l.locked, file: '', kind: 'raster', params: {}, children: [] })
+        continue
+      }
       files.push(await stageCanvas(l.canvas, `layer-${l.id}`))
       masks.push(l.mask ? await stageCanvas(l.mask, `mask-${l.id}`) : null)
       const smart = psd ? null : l.smart
@@ -1721,6 +1990,7 @@
           ...(smart ? { smartId: smart.contents.id, width: smart.contents.width, height: smart.contents.height, quad: smart.quad } : {}),
           ...(l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...($state.snapshot(l.gradientValue) ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: $state.snapshot(l.filterParams) } : {}),
           ...(l.baked ? { baked: true } : {}),
+          ...(!psd && l.style ? { style: $state.snapshot(l.style) } : {}),
         },
         children,
       })
@@ -1728,7 +1998,7 @@
       return result
     }
     layers.push(...(await stageTree(d.layers)))
-    return { manifest: { version: 2, width: d.width, height: d.height, layers, color: d.color }, files, masks }
+    return { manifest: { version: 2, width: d.width, height: d.height, layers, color: d.color, light: $state.snapshot(d.light) }, files, masks }
   }
 
   /** A layered PSD or PSB: groups, gradient maps, adjustments, fills and masks as Photoshop's own (Rust maps them). */
@@ -3599,6 +3869,8 @@
       l.visible = old.visible
       l.opacity = old.opacity
       l.blend = old.blend
+      // Editing the words keeps the layer's style, as in Photoshop.
+      l.style = old.style
       ops.docEdit(d, history, () => {
         const siblings = d.siblings(old)
         const i = siblings.indexOf(old)
@@ -5059,6 +5331,7 @@
       else if (dialog === 'replaceColor' || replacePicking) closeReplaceColor()
       else if (dialog === 'recolor') closeRecolor()
       else if (dialog === 'semiAlpha') closeSemiTransparent()
+      else if (dialog === 'layerStyle') cancelLayerStyle()
       else if (dialog) dialog = null
       else if (menu) menu = null
       else if (polygon) polygon = null
@@ -5113,13 +5386,9 @@
       else if (k === 'x') void cut()
       else if (k === 'j') layerViaCopy()
       else if (k === 't') startTransform()
-      else if (k === 'e' && e.shiftKey) {
-        ops.mergeVisible(doc, history)
-        stepDone()
-      } else if (k === 'e') {
-        ops.mergeDown(doc, history)
-        stepDone()
-      } else if (k === '0') fit()
+      else if (k === 'e' && e.shiftKey) void mergeVisibleExact()
+      else if (k === 'e') void mergeDownExact()
+      else if (k === '0') fit()
       else if (k === '1') actualSize()
       else if (k === '=' || k === '+') zoomAt(1.25)
       else if (k === '-') zoomAt(0.8)
@@ -5196,7 +5465,7 @@
 
   $effect(() => {
     if (!screen) return
-    const r = new Renderer(screen, runEffect, requestRender)
+    const r = new Renderer(screen, runEffect, requestRender, runStyle)
     renderer = r
     const ro = new ResizeObserver(() => requestRender())
     ro.observe(screen)
@@ -5289,9 +5558,14 @@
         { label: t('editor.menu.newLayer'), key: 'Ctrl+Shift+N', run: newLayer, disabled: !doc },
         { label: t('editor.menu.viaCopy'), key: 'Ctrl+J', run: layerViaCopy, disabled: !doc },
         { label: t('editor.menu.deleteLayer'), run: () => doc && (ops.deleteLayer(doc, history), stepDone()), disabled: !doc || doc.layers.length < 2 },
-        { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => doc && (ops.mergeDown(doc, history), stepDone()), disabled: !doc || !doc.layer || doc.siblings(doc.layer).indexOf(doc.layer) === 0 },
-        { label: t('editor.menu.mergeVisible'), key: 'Ctrl+Shift+E', run: () => doc && (ops.mergeVisible(doc, history), stepDone()), disabled: !doc },
-        { label: t('editor.menu.flatten'), run: () => doc && (ops.flatten(doc, history, t('editor.background'), null), stepDone()), disabled: !doc },
+        { sep: true, label: t('editor.menu.mergeDown'), key: 'Ctrl+E', run: () => void mergeDownExact(), disabled: !doc || !doc.layer || doc.siblings(doc.layer).indexOf(doc.layer) === 0 },
+        { label: t('editor.menu.mergeVisible'), key: 'Ctrl+Shift+E', run: () => void mergeVisibleExact(), disabled: !doc },
+        { label: t('editor.menu.flatten'), run: () => void flattenExact(), disabled: !doc },
+        { sep: true, label: t('editor.fx.menu'), run: () => doc?.layer && openLayerStyle(doc.layer), disabled: !styleable(doc?.layer) },
+        { label: t('editor.fx.copy'), run: copyLayerStyle, disabled: !doc?.layer?.style },
+        { label: t('editor.fx.paste'), run: pasteLayerStyle, disabled: !doc },
+        { label: t('editor.fx.clear'), run: clearLayerStyle, disabled: !doc?.layer?.style },
+        { label: t('editor.fx.rasterize'), run: () => void rasterizeLayerStyle(), disabled: !styleActive(doc?.layer?.style) },
         { sep: true, label: t('editor.smart.convert'), run: () => void convertSmart(), disabled: !doc },
         { label: t('editor.smart.edit'), run: () => doc?.layer && enterContents(doc.layer), disabled: doc?.layer?.kind !== 'smart' },
         { label: t('editor.smart.rasterize'), run: rasterize, disabled: doc?.layer?.kind !== 'smart' },
@@ -5813,14 +6087,14 @@
     </div>
     {/if}
     {#if doc && !rawEdit}
-            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} onConvertSmart={() => void convertSmart()} onRasterize={rasterize} />
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} onConvertSmart={() => void convertSmart()} onRasterize={rasterize} onLayerStyle={openLayerStyle} onSetStyle={setLayerStyle} onCopyStyle={copyLayerStyle} onPasteStyle={pasteLayerStyle} onClearStyle={clearLayerStyle} />
     {/if}
   </aside>
 
   {#if dialog}
     <div
       class="scrim"
-      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha'}
+      class:clear={dialog === 'filter' || dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor' || dialog === 'grow' || dialog === 'shrink' || dialog === 'semiAlpha' || dialog === 'layerStyle'}
       class:picker={dialog === 'deleteColor' || dialog === 'replaceColor' || dialog === 'recolor'}
       role="presentation"
       onpointerdown={(e) =>
@@ -5835,13 +6109,16 @@
                 ? pickRecolorGroup(toDoc(e))
                 : dialog === 'semiAlpha'
                   ? closeSemiTransparent()
-                  : (dialog = null))}
+                  : dialog === 'layerStyle'
+                    ? undefined
+                    : (dialog = null))}
     >
       <div
         class="dialog plate rusted foundry-dialog"
         class:gradient-dialog={dialog === 'gradient'}
         class:replace-dialog={dialog === 'replaceColor' || dialog === 'recolor'}
         class:new-dialog={dialog === 'new'}
+        class:style-dialog={dialog === 'layerStyle'}
         role="dialog"
         aria-modal="true"
         use:draggableDialog={dialog}
@@ -5851,7 +6128,25 @@
         style:top={dialogPosition?.kind === dialog ? `${dialogPosition.y}px` : '50%'}
         style:transform={dialogPosition?.kind === dialog ? 'none' : dialog === 'replaceColor' || dialog === 'recolor' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)'}
       >
-        {#if dialog === 'new'}
+        {#if dialog === 'layerStyle' && styleLayer}
+          <h3 class="stamp">{t('editor.fx.title')} · {styleLayer.name}</h3>
+          <LayerStylePanel
+            style={styleDraft}
+            blend={styleBlend}
+            opacity={styleOpacity}
+            light={styleLight}
+            page={stylePage}
+            preview={stylePreview}
+            onStyle={(next) => { styleDraft = next; showStyleDraft() }}
+            onBlend={(next) => { styleBlend = next; showStyleDraft() }}
+            onOpacity={(next) => { styleOpacity = next; showStyleDraft() }}
+            onLight={(next) => { styleLight = next; showStyleDraft() }}
+            onPage={(next) => (stylePage = next)}
+            onPreview={(on) => { stylePreview = on; showStyleDraft() }}
+            onOk={commitLayerStyle}
+            onCancel={cancelLayerStyle}
+          />
+        {:else if dialog === 'new'}
           <h3 class="stamp">{t('editor.menu.new')}</h3>
           <div class="new-top">
             <div class="new-preview" aria-hidden="true">
@@ -6887,6 +7182,10 @@
   .foundry-dialog > * {
     position: relative;
     z-index: 1;
+  }
+
+  .style-dialog {
+    width: min(860px, calc(100% - 2 * var(--beam)));
   }
 
   .dialog h3 {

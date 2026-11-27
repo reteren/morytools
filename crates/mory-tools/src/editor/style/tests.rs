@@ -66,7 +66,9 @@ fn drop_shadow_falls_away_from_the_light() {
 #[test]
 fn outside_stroke_has_its_width() {
     let (b, l) = square([255, 255, 255, 255]);
-    let spec = style(r##"{"effects": [{"kind": "stroke", "size": 3, "position": "outside", "fill": "color", "color": "#ff0000"}]}"##);
+    let spec = style(
+        r##"{"effects": [{"kind": "stroke", "size": 3, "position": "outside", "fill": "color", "color": "#ff0000"}]}"##,
+    );
     let out = run(&b, &l, &spec, &[]);
     assert_eq!(px(&out, 18, 30), [255, 0, 0, 255]);
     assert_eq!(px(&out, 15, 30)[3], 0);
@@ -85,7 +87,9 @@ fn color_overlay_recolours_the_layer() {
 #[test]
 fn fill_zero_keeps_the_effects_only() {
     let (b, l) = square([255, 255, 255, 255]);
-    let spec = style(r##"{"fillOpacity": 0, "effects": [{"kind": "stroke", "size": 2, "position": "inside", "fill": "color", "color": "#0000ff"}]}"##);
+    let spec = style(
+        r##"{"fillOpacity": 0, "effects": [{"kind": "stroke", "size": 2, "position": "inside", "fill": "color", "color": "#0000ff"}]}"##,
+    );
     let out = run(&b, &l, &spec, &[]);
     assert_eq!(px(&out, 30, 30)[3], 0);
     assert_eq!(px(&out, 20, 30), [0, 0, 255, 255]);
@@ -134,8 +138,16 @@ fn inner_bevel_lights_the_top_left_edge() {
 fn pattern_overlay_tiles_the_pattern() {
     let (b, l) = square([255, 255, 255, 255]);
     // A 2 × 1 pattern: red, blue.
-    let pattern = Pattern { id: "two".into(), name: "two".into(), w: 2, h: 1, px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]] };
-    let spec = style(r##"{"effects": [{"kind": "patternOverlay", "pattern": "two", "scale": 100, "link": false}]}"##);
+    let pattern = Pattern {
+        id: "two".into(),
+        name: "two".into(),
+        w: 2,
+        h: 1,
+        px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
+    };
+    let spec = style(
+        r##"{"effects": [{"kind": "patternOverlay", "pattern": "two", "scale": 100, "link": false}]}"##,
+    );
     let out = run(&b, &l, &spec, &[pattern]);
     assert_eq!(px(&out, 30, 30), [255, 0, 0, 255]);
     assert_eq!(px(&out, 31, 30), [0, 0, 255, 255]);

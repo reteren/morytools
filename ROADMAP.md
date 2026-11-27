@@ -350,6 +350,8 @@
 - [x] Магнит к краям и к центрам объектов — две галочки в Settings › Editor; рамки выделения и фигуры тоже прилипают (2.9.2, D-071)
 - [x] Смарт-объекты (3.2.7, D-092): выбранные слои → один смарт-объект; двойной клик — его слои на своём холсте со своей History, Done возвращает правку одним шагом; Ctrl+T, поворот, отражение и размер без потерь; копии Ctrl+J общие; Rasterize; хранится в `.mtproj`, в PSD уходит картинкой
 - [ ] Смарт-фильтры, warp смарт-объекта, Replace Contents, смарт-объекты из чужих PSD
+- [x] Стили слоя (3.2.8, D-093): окно Layer Style как в Photoshop (двойной клик по слою или ПКМ › Blending Options): Styles, Blending Options (режим, непрозрачность, Fill, каналы, Blend Interior Effects as Group, Transparency Shapes Layer, Blend If с разделяемыми ползунками) и все 10 эффектов с «+» у Stroke, Inner Shadow, Color/Gradient Overlay и Drop Shadow; эффекты живые, рисует Rust (код PhotoCraft); fx и строки эффектов с глазами в панели слоёв; Copy/Paste/Clear/Rasterize Layer Style; хранятся в `.mtproj`, в PSD уходят впечёнными
+- [ ] Стили слоя: Knockout, редактор своего контура, стиль на группе, стили из PSD живыми и запись их в PSD
 
 ---
 

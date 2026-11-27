@@ -1501,8 +1501,14 @@ pub fn open_psd_in(
     // Only RGB numbers are in a profile's space; Gray, CMYK and Lab are turned into sRGB on reading.
     let space = if h.mode == 3 { psd_color::color_space(icc, untagged) } else { None };
     let mut notes = PsdNotes::default();
-    let mut manifest =
-        ProjectManifest { version: 2, width: h.width, height: h.height, layers: Vec::new(), color: None };
+    let mut manifest = ProjectManifest {
+        version: 2,
+        width: h.width,
+        height: h.height,
+        layers: Vec::new(),
+        color: None,
+        light: None,
+    };
     let mut paths = Vec::new();
     fs::create_dir_all(out_dir)?;
     let result = (|| {
@@ -2462,6 +2468,7 @@ mod tests {
         top.save(&pt).unwrap();
         let manifest = ProjectManifest {
             color: None,
+            light: None,
             version: 1,
             width: 8,
             height: 6,
@@ -2519,6 +2526,7 @@ mod tests {
         }
         let manifest = ProjectManifest {
             color: None,
+            light: None,
             version: 1,
             width: 2,
             height: 2,
@@ -2714,6 +2722,7 @@ mod tests {
             height: h,
             layers: vec![solid, group, inv, blur],
             color: None,
+            light: None,
         };
         // Tree order: Solid, Group, Pixels, Map, Invert, Blur.
         let files = vec![fill, group_png, raster, empty.clone(), empty.clone(), empty];

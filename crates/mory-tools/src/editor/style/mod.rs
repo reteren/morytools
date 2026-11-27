@@ -41,6 +41,7 @@ mod composite;
 mod distance;
 mod paint;
 pub mod pattern;
+pub mod presets;
 mod render;
 mod support;
 pub mod types;

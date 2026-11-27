@@ -4,7 +4,7 @@
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
 import { viewFilter } from './colorspace'
-import { composite, CompositeCache, release, type EffectRunner } from './composite'
+import { composite, CompositeCache, release, type EffectRunner, type StyleRunner } from './composite'
 
 export interface View {
   zoom: number
@@ -30,6 +30,7 @@ export class Renderer {
     private readonly screen: HTMLCanvasElement,
     private readonly effectRunner?: EffectRunner,
     private readonly onReady?: () => void,
+    private readonly styleRunner?: StyleRunner,
   ) {}
 
   private pattern(g: CanvasRenderingContext2D, light: string, dark: string): CanvasPattern | null {
@@ -67,6 +68,8 @@ export class Renderer {
     const comp = composite(doc.layers, doc.width, doc.height, {
       override,
       effectRunner: this.effectRunner,
+      styleRunner: this.styleRunner,
+      light: doc.light,
       onReady: this.onReady,
       cache: this.cache,
     })

@@ -11,6 +11,7 @@ import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
 import type { GradientValue } from './gradient'
 import type { SmartPlacement } from './smart'
+import { cloneStyle, DEFAULT_LIGHT, type GlobalLight, type LayerStyle } from './layerstyle'
 
 /** Modes the 2D canvas draws itself (its globalCompositeOperation names). */
 export type NativeBlend =
@@ -99,6 +100,11 @@ export class Layer {
   baked = $state(false)
   /** A smart object's contents and where they land (core/smart.ts); null for every other kind. */
   smart = $state.raw<SmartPlacement | null>(null)
+  /**
+   * Blending Options and effects (core/layerstyle.ts, D-093). Never edited in
+   * place: a change sets a new object, so undo swaps objects.
+   */
+  style = $state.raw<LayerStyle | null>(null)
   x = $state(0)
   y = $state(0)
   /** Bumped on every pixel change: thumbnails and the view redraw on it. */
@@ -203,6 +209,7 @@ export class Layer {
     l.baked = this.baked
     // Copies share the contents, as Ctrl+J does in Photoshop.
     l.smart = this.smart
+    l.style = this.style ? cloneStyle(this.style) : null
     l.children = this.children.map((child) => child.clone(child.name))
     if (this.mask) {
       l.mask = newCanvas(this.mask.width, this.mask.height)
@@ -255,6 +262,8 @@ export class EditorDoc {
   source: string | null
   /** Its colour space when not sRGB (a PSD in Adobe RGB …): shown and exported through it. */
   color: ColorSpace | null = null
+  /** Layer Style › Use Global Light: the angle and altitude effects share. */
+  light = $state<GlobalLight>({ ...DEFAULT_LIGHT })
 
   constructor(name: string, width: number, height: number, source: string | null = null) {
     this.name = name

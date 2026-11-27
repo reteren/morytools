@@ -102,6 +102,82 @@ pub async fn editor_filter_raw(
     Ok(tauri::ipc::Response::new(result.map_err(|e| MoryError::Other(e.to_string()))??))
 }
 
+/// A layer style (D-093): the body is the style's JSON (after its length, u32 LE), then raw
+/// RGBA of the backdrop and of the layer's pixels over one region (headers carry its size,
+/// origin, the layer's frame and a job id); raw RGBA of the region with the styled layer
+/// composited out.
+#[tauri::command]
+pub async fn editor_style_raw(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, MoryError> {
+    use mory_tools::editor::style;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(MoryError::InvalidParams("expected raw RGBA bytes".into()));
+    };
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let number = |name: &str| header(name).parse::<i64>().map_err(|_| MoryError::InvalidParams(name.into()));
+    let width = u32::try_from(number("x-width")?).map_err(|_| MoryError::InvalidParams("x-width".into()))?;
+    let height =
+        u32::try_from(number("x-height")?).map_err(|_| MoryError::InvalidParams("x-height".into()))?;
+    let origin = (number("x-x")? as i32, number("x-y")? as i32);
+    let bounds: Vec<i32> = header("x-bounds").split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    let [bx0, by0, bx1, by1] = bounds[..] else {
+        return Err(MoryError::InvalidParams("x-bounds".into()));
+    };
+    let bad = || MoryError::InvalidParams("style region does not match its pixels".into());
+    let len =
+        bytes.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(bad)?;
+    let json = bytes.get(4..4 + len).ok_or_else(bad)?;
+    let spec: style::StyleSpec =
+        serde_json::from_slice(json).map_err(|e| MoryError::InvalidParams(e.to_string()))?;
+    let n = width as usize * height as usize * 4;
+    if n == 0 || u64::from(width) * u64::from(height) > 100_000_000 || bytes.len() != 4 + len + n * 2 {
+        return Err(bad());
+    }
+    let job_id = header("x-job").to_string();
+    let pixels = bytes[4 + len..].to_vec();
+    let _token = state.start_job(&job_id);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let patterns = style::presets::for_style(&spec.pattern_ids());
+        style::render(&style::RenderInput {
+            origin,
+            width,
+            height,
+            backdrop: &pixels[..n],
+            layer: &pixels[n..],
+            bounds: (bx0, by0, bx1, by1),
+            style: &spec,
+            patterns: &patterns,
+        })
+    })
+    .await;
+    state.finish_job(&job_id);
+    Ok(tauri::ipc::Response::new(result.map_err(|e| MoryError::Other(e.to_string()))?))
+}
+
+#[derive(Serialize)]
+pub struct PatternEntry {
+    id: &'static str,
+    name: &'static str,
+}
+
+/// The built-in patterns of the Layer Style dialog.
+#[tauri::command]
+pub fn editor_patterns() -> Vec<PatternEntry> {
+    mory_tools::editor::style::presets::BUILTIN.iter().map(|(id, name)| PatternEntry { id, name }).collect()
+}
+
+/// A pattern's pixels for its swatch: width, height (u32 LE) and RGBA bytes.
+#[tauri::command]
+pub async fn editor_pattern_raw(id: String) -> Result<tauri::ipc::Response, MoryError> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || mory_tools::editor::style::presets::raw(&id))
+        .await
+        .map_err(|e| MoryError::Other(e.to_string()))?
+        .ok_or_else(|| MoryError::InvalidParams("unknown pattern".into()))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// The `.grd` preset folder: the one in settings, else Documents\morytools\Gradients.
 fn gradient_folder(app: &AppHandle, state: &AppState, folder: Option<String>) -> Result<PathBuf, MoryError> {
     use tauri::Manager;

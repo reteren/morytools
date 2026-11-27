@@ -15,6 +15,7 @@
   import { BLEND_GROUPS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
   import { FILTERS, type FilterDef } from './core/filters'
+  import { EFFECT_KINDS, type LayerStyle } from './core/layerstyle'
 
   let {
     doc,
@@ -29,6 +30,11 @@
     onMerge = undefined,
     onConvertSmart = () => {},
     onRasterize = () => {},
+    onLayerStyle = () => {},
+    onSetStyle = () => {},
+    onCopyStyle = () => {},
+    onPasteStyle = () => {},
+    onClearStyle = () => {},
   }: {
     doc: EditorDoc
     history: History
@@ -45,6 +51,13 @@
     onConvertSmart?: () => void
     /** Layer › Rasterize, on the active smart object. */
     onRasterize?: () => void
+    /** The Layer Style dialog for `layer`, at `page` (an effect's row opens its page). */
+    onLayerStyle?: (layer: Layer, page?: string) => void
+    /** One undoable change of a layer's style (the fx eyes). */
+    onSetStyle?: (layer: Layer, style: LayerStyle | null, label: string) => void
+    onCopyStyle?: () => void
+    onPasteStyle?: () => void
+    onClearStyle?: () => void
   } = $props()
 
   const THUMB = 36
@@ -60,6 +73,9 @@
   let expanded = $state<Set<number>>(new Set())
   function gradientThumb(value: unknown): string { return value ? 'linear-gradient(90deg,#111,#eee)' : 'var(--well-0)' }
   let createMenu = $state<'modifier' | 'effect' | 'content' | null>(null)
+  /** Layers whose effects are listed under them (the fx key, as Photoshop's triangle). */
+  let fxOpen = $state<number[]>([])
+  const styleable = (l: Layer): boolean => l.kind === 'raster' || l.kind === 'smart' || l.kind === 'fill' || l.kind === 'gradient'
   /** Live filters have no place or opacity of their own until baked (author, 2026-11-05). */
   const live = (layer: Layer | undefined) => !!layer && (layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradientMap') && !layer.baked
   /** Motion blur is a one-off from the Filter menu only (author, 2026-11-05). */
@@ -399,7 +415,16 @@
         tabindex="0"
         aria-selected={doc.picked.includes(layer.id) || (doc.picked.length === 0 && layer.id === doc.activeId)}
         oncontextmenu={(e) => openMenu(e, index, layer)}
-        ondblclick={() => !layer.baked && (layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradient' || layer.kind === 'gradientMap') && onEditLayer(layer)}
+        ondblclick={(e) => {
+          // As in Photoshop: the name renames, a fill's or filter's picture edits it, a smart
+          // object's opens its contents, anywhere else opens Layer Style.
+          const el = e.target as Element
+          if (layer.baked || el.closest('.name, .name-edit, .eye, .disclosure, .smart-thumb, .fx-tag')) return
+          const onThumb = !!el.closest('.thumb, .kind-thumb')
+          const editable = layer.kind === 'fill' || layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradient' || layer.kind === 'gradientMap'
+          if (editable && (onThumb || !styleable(layer))) onEditLayer(layer)
+          else if (styleable(layer)) onLayerStyle(layer)
+        }}
         onpointerdown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest('button, input')) return
           select(index, e.ctrlKey || e.metaKey, e.shiftKey, layer)
@@ -467,7 +492,35 @@
         {/if}
         {#if layer.baked}<span class="tag muted">{t('editor.bakedTag')}</span>{/if}
         {#if layer.blend !== 'normal'}<span class="tag muted">{t(`editor.blendMode.${layer.blend}`)}</span>{/if}
+        {#if layer.style && layer.style.effects.length > 0}
+          <button
+            class="fx-tag"
+            class:off={!layer.style.enabled}
+            title={t('editor.fx.badge')}
+            aria-expanded={fxOpen.includes(layer.id)}
+            onpointerdown={(e) => e.stopPropagation()}
+            onclick={(e) => { e.stopPropagation(); fxOpen = fxOpen.includes(layer.id) ? fxOpen.filter((id) => id !== layer.id) : [...fxOpen, layer.id] }}
+            ondblclick={(e) => { e.stopPropagation(); onLayerStyle(layer) }}
+          >fx</button>
+        {/if}
       </li>
+      {#if layer.style && layer.style.effects.length > 0 && fxOpen.includes(layer.id)}
+        {@const style = layer.style}
+        <li class="fx-row" style:padding-left={`${30 + row.depth * 14}px`} role="presentation">
+          <button class="eye" class:off={!style.enabled} title={t('editor.toggleVisible')} onclick={() => onSetStyle(layer, { ...style, enabled: !style.enabled }, t('editor.fx.step'))}>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.7" />{#if style.enabled}<circle cx="12" cy="12" r="3" fill="currentColor" />{/if}</svg>
+          </button>
+          <span class="fx-name" role="presentation" ondblclick={() => onLayerStyle(layer)}>{t('editor.fx.effects')}</span>
+        </li>
+        {#each [...style.effects].sort((a, b) => EFFECT_KINDS.indexOf(a.kind) - EFFECT_KINDS.indexOf(b.kind)) as fx (fx.uid)}
+          <li class="fx-row" style:padding-left={`${46 + row.depth * 14}px`} role="presentation">
+            <button class="eye" class:off={!fx.enabled} title={t('editor.toggleVisible')} onclick={() => onSetStyle(layer, { ...style, effects: style.effects.map((x) => (x.uid === fx.uid ? { ...x, enabled: !x.enabled } : x)) }, t('editor.fx.step'))}>
+              <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.7" />{#if fx.enabled}<circle cx="12" cy="12" r="3" fill="currentColor" />{/if}</svg>
+            </button>
+            <span class="fx-name" role="presentation" ondblclick={() => onLayerStyle(layer, `fx:${fx.uid}`)}>{t(`editor.fx.kind.${fx.kind}`)}</span>
+          </li>
+        {/each}
+      {/if}
     {/each}
   </ul>
 
@@ -497,6 +550,10 @@
         <button role="menuitem" onclick={() => menuAction(t('editor.duplicate'), () => ops.duplicateLayersById(doc, history, doc.picked, (name) => t('editor.copyOf', { name })))}>{t('editor.duplicate')}</button>
         <button role="menuitem" onclick={() => { menu = null; renaming = active?.id ?? null }}>{t('editor.context.rename')}</button>
         {#if active && active.kind !== 'raster' && active.kind !== 'group' && active.kind !== 'smart' && !active.baked}<button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.context.edit')}</button>{/if}
+        {#if active && styleable(active)}<button role="menuitem" onclick={() => { menu = null; onLayerStyle(active) }}>{t('editor.fx.menu')}</button>{/if}
+        {#if active?.style}<button role="menuitem" onclick={() => { menu = null; onCopyStyle() }}>{t('editor.fx.copy')}</button>{/if}
+        <button role="menuitem" onclick={() => { menu = null; onPasteStyle() }}>{t('editor.fx.paste')}</button>
+        {#if active?.style}<button role="menuitem" onclick={() => { menu = null; onClearStyle() }}>{t('editor.fx.clear')}</button>{/if}
         <button role="menuitem" onclick={() => { menu = null; onConvertSmart() }}>{t('editor.smart.convert')}</button>
         {#if active?.kind === 'smart'}
           <button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.smart.edit')}</button>
@@ -595,6 +652,34 @@
     color: var(--text-3);
   }
 
+  /* Photoshop's "fx" by a styled layer: shows and hides its effects. */
+  .fx-tag {
+    flex: none;
+    padding: 0 4px;
+    border: 1px solid var(--steel-0);
+    background: var(--steel-3);
+    color: var(--ink-plate);
+    font: italic 700 var(--fs-sm) / 1.2 serif;
+    cursor: pointer;
+  }
+
+  .fx-tag.off {
+    opacity: 0.5;
+  }
+
+  .fx-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    font-size: var(--fs-sm);
+  }
+
+  .fx-row .fx-name {
+    cursor: default;
+    user-select: none;
+  }
+
   .smart-thumb {
     position: relative;
     flex: none;
@@ -636,9 +721,11 @@
   .kind-thumb { display: grid; place-items: center; flex: none; width: 36px; height: 36px; color: var(--hazard); font-size: var(--fs-lg); background: var(--well-0); box-shadow: 0 0 0 1px var(--steel-0); }
   .kind-thumb.color { border: 2px solid var(--steel-0); }
 
+  /* As long as its text, as in Photoshop: a double-click past the name opens Layer Style (D-093). */
   .name {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
+    margin-right: auto;
     overflow: hidden;
     font-size: var(--fs-sm);
     text-overflow: ellipsis;
