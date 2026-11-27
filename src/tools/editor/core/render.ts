@@ -4,7 +4,7 @@
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
 import { viewFilter } from './colorspace'
-import { composite, CompositeCache, release, type EffectRunner, type StyleRunner } from './composite'
+import { composite, CompositeCache, previewScaleFor, release, type EffectRunner, type StyleRunner } from './composite'
 
 export interface View {
   zoom: number
@@ -72,6 +72,9 @@ export class Renderer {
       light: doc.light,
       onReady: this.onReady,
       cache: this.cache,
+      // Styled layers preview at the screen's resolution, and only what is on screen, first (3.3.1).
+      previewScale: previewScaleFor(view.zoom * dpr),
+      visible: { x: -view.panX / view.zoom, y: -view.panY / view.zoom, width: cssW / view.zoom, height: cssH / view.zoom },
     })
 
     const x = view.panX

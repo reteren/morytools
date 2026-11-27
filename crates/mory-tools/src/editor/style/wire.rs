@@ -647,6 +647,45 @@ impl StyleSpec {
     }
 
     /// The pattern ids the style paints with (overlays, strokes, glows, bevel textures).
+    /// The style for the picture drawn `s` times its size: a preview at the screen's resolution
+    /// while the Layer Style dialog moves a slider (3.3.1). Every length in pixels and every
+    /// pattern scale follows `s`; percentages, angles and colours stay.
+    pub fn scaled(&self, s: f32) -> StyleSpec {
+        let mut out = self.clone();
+        if !(s.is_finite() && s > 0.0) || (s - 1.0).abs() < 1e-6 {
+            return out;
+        }
+        let paint = |p: &mut PaintSpec| p.pattern_scale = Some(p.pattern_scale.unwrap_or(100.0) * s);
+        for e in &mut out.effects {
+            match e {
+                EffectSpec::DropShadow(sh) | EffectSpec::InnerShadow(sh) => {
+                    sh.distance *= s;
+                    sh.size *= s;
+                }
+                EffectSpec::OuterGlow(g) | EffectSpec::InnerGlow(g) => {
+                    g.size *= s;
+                    paint(&mut g.paint);
+                }
+                EffectSpec::Stroke(st) => {
+                    st.size *= s;
+                    paint(&mut st.paint);
+                }
+                EffectSpec::Satin(sa) => {
+                    sa.distance *= s;
+                    sa.size *= s;
+                }
+                EffectSpec::PatternOverlay { scale, .. } => *scale *= s,
+                EffectSpec::BevelEmboss(b) => {
+                    b.size *= s;
+                    b.soften *= s;
+                    b.texture_scale *= s;
+                }
+                EffectSpec::ColorOverlay { .. } | EffectSpec::GradientOverlay { .. } => {}
+            }
+        }
+        out
+    }
+
     pub fn pattern_ids(&self) -> Vec<String> {
         let mut out = Vec::new();
         let mut add = |id: &str| {

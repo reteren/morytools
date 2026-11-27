@@ -41,6 +41,11 @@ export interface StyleRequest {
   pixelsKey?: string
   /** The rect `backdrop` and `layer` cover when it is larger than the region (it holds it). */
   pixelsRect?: Rect
+  /**
+   * Below 1: a preview, every rect above in pixels of the document shrunk this much, the style
+   * shrunk with it in Rust (`StyleSpec::scaled`).
+   */
+  scale?: number
 }
 /** Draws one styled layer over its backdrop; resolves to the region's new RGBA. */
 export type StyleRunner = (req: StyleRequest, signal?: AbortSignal) => Promise<Uint8ClampedArray>
@@ -72,6 +77,17 @@ interface EffectEntry {
    * same backdrop and the same layer pixels (`input`, `base`): then only the style has moved on.
    */
   styled?: { input: string; base: string; at: number }
+  /**
+   * The last preview of a styled layer (3.3.1): drawn at the screen's resolution while a slider
+   * moves, a small piece stretched over `rect` (document pixels). Shown like `last`, whichever
+   * is newer (`at`), over the same backdrop and layer pixels.
+   */
+  glimpse?: { key: string; piece: HTMLCanvasElement; rect: Rect; input: string; base: string; at: number }
+  /** The preview on its way (one at a time; it does not wait for the full picture). */
+  glimpsing?: boolean
+  /** The settings shown since `t`: the full picture waits until they have held still. */
+  since?: { key: string; t: number }
+  settle?: ReturnType<typeof setTimeout>
 }
 
 /** Least-recently-used store of document-sized canvases, bounded in bytes. */
@@ -130,13 +146,16 @@ export class CompositeCache {
   readonly gradients = new Map<number, { key: string; canvas: HTMLCanvasElement }>()
   /** Tight bounds of a styled layer's pixels, relative to its canvas, by layer id and version. */
   readonly bounds = new Map<number, { version: number; canvas: HTMLCanvasElement; rect: Rect | null }>()
-  /** The pixels Rust last kept for each styled layer: the next run sends the style alone. */
-  readonly uploaded = new Map<number, { content: string; rect: Rect; pixelsKey: string }>()
+  /** The pixels Rust last kept for each styled layer (and preview scale): the next run sends the style alone. */
+  readonly uploaded = new Map<string, { content: string; rect: Rect; pixelsKey: string }>()
   running = 0
 
   clear(): void {
     this.store.clear()
-    for (const e of this.effects.values()) e.inflight?.abort.abort()
+    for (const e of this.effects.values()) {
+      e.inflight?.abort.abort()
+      clearTimeout(e.settle)
+    }
     this.effects.clear()
     this.gradients.clear()
     this.bounds.clear()
@@ -146,6 +165,13 @@ export class CompositeCache {
 
 export interface CompositeOptions {
   override?: LayerOverride
+  /**
+   * The screen's pixels per document pixel, rounded up to 1/2, 1/4 …: below 1, a styled layer
+   * whose picture is not made yet shows a preview at that size first (3.3.1).
+   */
+  previewScale?: number
+  /** The document pixels on screen: a preview draws only them, and the reach of the effects round them. */
+  visible?: Rect
   effectRunner?: EffectRunner
   styleRunner?: StyleRunner
   light?: GlobalLight
@@ -510,33 +536,85 @@ const holds = (a: Rect, b: Rect): boolean => b.x >= a.x && b.y >= a.y && b.x + b
  * and while they stay the same only the style goes out: reading them back and sending them cost
  * more than drawing the style (3.3.0).
  */
-function styleRequest(layer: Layer, acc: HTMLCanvasElement, src: { canvas: HTMLCanvasElement; x: number; y: number }, light: GlobalLight, cache: CompositeCache, kept?: string): StyleRequest | null {
-  const r = styleRegion(layer, src, acc.width, acc.height, cache)
+function styleRequest(layer: Layer, acc: HTMLCanvasElement, src: { canvas: HTMLCanvasElement; x: number; y: number }, light: GlobalLight, cache: CompositeCache, kept?: string, scale = 1, view?: Rect): StyleRequest | null {
+  const whole = styleRegion(layer, src, acc.width, acc.height, cache)
+  // A preview of what is on screen: the pixels within the effects' reach of it are all it needs.
+  const reach = view ? styleMargin(layer.style!) : 0
+  const r = whole && view ? meet(whole, grow(view, reach)) : whole
   if (!r) return null
   const spec = styleSpec(layer.style!, layer.blend, layer.opacity, light)
-  const up = cache.uploaded.get(layer.id)
+  const shrunk = scale < 1
+  // A rect in the pixels of the picture Rust draws (the document's, or the preview's).
+  const at = (q: Rect): Rect => (shrunk ? shrink(q, scale) : q)
+  const slot = view || shrunk ? `${layer.id}@${scale}${view ? 'v' : ''}` : String(layer.id)
+  const up = cache.uploaded.get(slot)
   if (kept && up && up.content === kept && holds(up.rect, r)) {
-    return { ...r, backdrop: NO_PIXELS, layer: NO_PIXELS, spec, pixelsKey: up.pixelsKey, pixelsRect: up.rect }
+    return { ...at(r), backdrop: NO_PIXELS, layer: NO_PIXELS, spec, pixelsKey: up.pixelsKey, pixelsRect: at(up.rect), scale }
   }
   // Kept pixels reach KEPT_SLACK further than the style does, so the next settings fit in them.
-  const u = kept ? styleRegion(layer, src, acc.width, acc.height, cache, KEPT_SLACK) ?? r : r
-  const pixelsKey = kept ? `${kept}:${u.x},${u.y},${u.width},${u.height}` : undefined
-  if (kept && pixelsKey) cache.uploaded.set(layer.id, { content: kept, rect: u, pixelsKey })
-  const back = canvas(u.width, u.height)
-  context(back).drawImage(acc, -u.x, -u.y)
+  const slack = kept ? styleRegion(layer, src, acc.width, acc.height, cache, KEPT_SLACK) ?? r : r
+  const u = view ? meet(slack, grow(view, reach + KEPT_SLACK)) ?? r : slack
+  const p = at(u)
+  const pixelsKey = kept ? `${kept}@${scale}:${u.x},${u.y},${u.width},${u.height}` : undefined
+  if (kept && pixelsKey) cache.uploaded.set(slot, { content: kept, rect: u, pixelsKey })
+  const back = canvas(p.width, p.height)
   const own = stylePixels(layer, u, src, acc.width, acc.height, cache)
+  let ownPixels: HTMLCanvasElement = own
+  const gb = context(back)
+  if (shrunk) {
+    // Both shrunk the same way, smoothly (a 4 × 4 average, not every fourth pixel).
+    gb.imageSmoothingQuality = 'high'
+    gb.setTransform(scale, 0, 0, scale, -p.x, -p.y)
+    gb.drawImage(acc, 0, 0)
+    ownPixels = canvas(p.width, p.height)
+    const go = context(ownPixels)
+    go.imageSmoothingQuality = 'high'
+    go.setTransform(scale, 0, 0, scale, u.x * scale - p.x, u.y * scale - p.y)
+    go.drawImage(own, 0, 0)
+  } else gb.drawImage(acc, -u.x, -u.y)
   const req: StyleRequest = {
-    ...r,
-    backdrop: context(back).getImageData(0, 0, u.width, u.height).data,
-    layer: context(own).getImageData(0, 0, u.width, u.height).data,
+    ...at(r),
+    backdrop: gb.getImageData(0, 0, p.width, p.height).data,
+    layer: context(ownPixels).getImageData(0, 0, p.width, p.height).data,
     spec,
     pixelsKey,
-    pixelsRect: kept ? u : undefined,
+    pixelsRect: kept ? p : undefined,
+    scale,
   }
   release(back)
   release(own)
+  if (ownPixels !== own) release(ownPixels)
   return req
 }
+
+/** Where `a` and `b` overlap, or null. */
+function meet(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  const x1 = Math.min(a.x + a.width, b.x + b.width)
+  const y1 = Math.min(a.y + a.height, b.y + b.height)
+  return x1 > x && y1 > y ? { x, y, width: x1 - x, height: y1 - y } : null
+}
+
+function grow(q: Rect, m: number): Rect {
+  return { x: q.x - m, y: q.y - m, width: q.width + 2 * m, height: q.height + 2 * m }
+}
+
+/** `q` (document pixels) in the pixels of a picture `scale` times as large, covering it whole. */
+function shrink(q: Rect, scale: number): Rect {
+  const x = Math.floor(q.x * scale)
+  const y = Math.floor(q.y * scale)
+  return { x, y, width: Math.ceil((q.x + q.width) * scale) - x, height: Math.ceil((q.y + q.height) * scale) - y }
+}
+
+/** The screen's pixels per document pixel rounded up to 1, 1/2, 1/4 … 1/16: a preview's size. */
+export function previewScaleFor(screenPerDoc: number): number {
+  if (!(screenPerDoc > 0) || screenPerDoc >= 1) return 1
+  return 2 ** Math.ceil(Math.log2(Math.max(screenPerDoc, 1 / 16)))
+}
+
+/** How long the settings must hold still before the full picture is made (a slider let go). */
+const SETTLE_MS = 200
 
 /** `acc` with the region Rust drew put back into it (a new canvas; `acc` is left alone). */
 function withRegion(acc: HTMLCanvasElement, req: StyleRequest, pixels: Uint8ClampedArray): HTMLCanvasElement {
@@ -723,30 +801,108 @@ export function composite(layers: Layer[], width: number, height: number, option
       release(acc)
       return { acc: out, prov: inputProv }
     }
-    /** The last picture while the next is made, when it differs from it in the style only. */
+    /**
+     * The newest picture while the next is made, when it differs from it in the style only: the
+     * last full one, or the last preview stretched over its region of `acc`.
+     */
     const nearest = (): { acc: HTMLCanvasElement; prov: boolean } => {
-      const last = entry?.last
-      const made = entry?.styled
-      if (!last || !made || made.input !== inputSig || made.base !== own.base) return plain()
-      const out = copy(last.canvas)
+      const same = (m: { input: string; base: string } | undefined): boolean => !!m && m.input === inputSig && m.base === own.base
+      const full = entry?.last && same(entry.styled) ? entry.styled!.at : -1
+      const g = entry?.glimpse
+      const quick = g && same(g) ? g.at : -1
+      if (full < 0 && quick < 0) return plain()
+      if (g && quick > full) {
+        // Off screen (a preview of the screen only) the layer shows plain until the full picture.
+        plain()
+        const ga = context(acc)
+        ga.clearRect(g.rect.x, g.rect.y, g.rect.width, g.rect.height)
+        ga.imageSmoothingEnabled = true
+        ga.drawImage(g.piece, g.rect.x, g.rect.y, g.rect.width, g.rect.height)
+        return { acc, prov: true }
+      }
+      const out = copy(entry!.last!.canvas)
       release(acc)
       return { acc: out, prov: true }
     }
-    if (entry?.last && entry.last.key === key) return nearest()
+    if (entry?.last && entry.last.key === key) {
+      // The full picture of these very settings (gone from the store, not from here).
+      const out = copy(entry.last.canvas)
+      release(acc)
+      return { acc: out, prov: true }
+    }
     if (inputProv || volatile) return plain()
     let e = entry
     if (!e) cache.effects.set(layer.id, (e = { last: null, inflight: null, failed: null }))
     if (e.failed === key) return plain()
-    // One run at a time per layer; when it is back, onReady draws again and starts the next.
+    const now = performance.now()
+    if (e.since?.key !== key) e.since = { key, t: now }
+    const scale = options.previewScale ?? 1
+    // Zoomed in on a large layer the screen shows a part of it: the preview draws that part.
+    let view: Rect | undefined
+    const vis = options.visible
+    const whole = vis ? styleRegion(layer, src, width, height, cache) : null
+    if (vis && whole) {
+      const Q = 64
+      const v = { x: Math.floor(vis.x / Q) * Q, y: Math.floor(vis.y / Q) * Q, width: 0, height: 0 }
+      v.width = Math.ceil((vis.x + vis.width) / Q) * Q - v.x
+      v.height = Math.ceil((vis.y + vis.height) / Q) * Q - v.y
+      const part = meet(whole, grow(v, styleMargin(layer.style!)))
+      if (part && part.width * part.height < 0.6 * whole.width * whole.height) view = v
+    }
+    const previewing = scale < 1 || !!view
+    const glimpseKey = `${key}@${scale}${view ? `#${view.x},${view.y},${view.width},${view.height}` : ''}`
+    const entryRef = e
+    const kept = `${inputSig}:${own.base}`
+    // A preview first, at the screen's resolution and of the screen only: quick enough to follow a slider (3.3.1).
+    if (previewing && !e.glimpsing && e.glimpse?.key !== glimpseKey) {
+      const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache, kept, scale, view)
+      if (req) {
+        e.glimpsing = true
+        const made = { input: inputSig, base: own.base, at: ++styleSerial }
+        runner(req)
+          .then((pixels) => {
+            if (pixels.length === 0) {
+              const slot = `${layer.id}@${scale}${view ? 'v' : ''}`
+              if (cache.uploaded.get(slot)?.pixelsKey === req.pixelsKey) cache.uploaded.delete(slot)
+              return
+            }
+            if (Math.max(entryRef.styled?.at ?? 0, entryRef.glimpse?.at ?? 0) > made.at) return
+            const piece = canvas(req.width, req.height)
+            context(piece).putImageData(new ImageData(new Uint8ClampedArray(pixels), req.width, req.height), 0, 0)
+            release(entryRef.glimpse?.piece)
+            entryRef.glimpse = {
+              key: glimpseKey,
+              piece,
+              rect: { x: req.x / scale, y: req.y / scale, width: req.width / scale, height: req.height / scale },
+              ...made,
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            entryRef.glimpsing = false
+            options.onReady?.()
+          })
+      }
+    }
+    // The full picture once the settings have held still for a moment (a slider let go).
+    if (previewing && now - e.since.t < SETTLE_MS) {
+      if (!e.settle) {
+        e.settle = setTimeout(() => {
+          entryRef.settle = undefined
+          options.onReady?.()
+        }, SETTLE_MS - (now - e.since.t) + 5)
+      }
+      return nearest()
+    }
+    // One full run at a time per layer; when it is back, onReady draws again and starts the next.
     if (e.inflight || cache.running >= MAX_RUNNING) return nearest()
-    const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache, `${inputSig}:${own.base}`)
+    const req = styleRequest(layer, acc, src, options.light ?? DEFAULT_LIGHT, cache, kept)
     if (!req) return { acc, prov: inputProv }
     const base = copy(acc)
     const abort = new AbortController()
     const run = { key, abort }
     e.inflight = run
     cache.running++
-    const entryRef = e
     const made = { input: inputSig, base: own.base, at: ++styleSerial }
     runner(req, abort.signal)
       .then((pixels) => {
@@ -756,7 +912,7 @@ export function composite(layers: Layer[], width: number, height: number, option
         }
         if (pixels.length === 0) {
           // Rust let go of the kept pixels: the next frame sends them again.
-          if (cache.uploaded.get(layer.id)?.pixelsKey === req.pixelsKey) cache.uploaded.delete(layer.id)
+          if (cache.uploaded.get(String(layer.id))?.pixelsKey === req.pixelsKey) cache.uploaded.delete(String(layer.id))
           release(base)
           return
         }
@@ -764,8 +920,8 @@ export function composite(layers: Layer[], width: number, height: number, option
         release(base)
         cache.store.set(`s${layer.id}:${key}`, out)
         // A newer picture went up while this one was made (a cached one, the slider back
-        // over it): this one waits in the store for its own settings.
-        if ((entryRef.styled?.at ?? 0) > made.at) return
+        // over it, a preview): this one waits in the store for its own settings.
+        if (Math.max(entryRef.styled?.at ?? 0, entryRef.glimpse?.at ?? 0) > made.at) return
         entryRef.last = { key, canvas: out }
         entryRef.styled = made
       })
@@ -806,7 +962,11 @@ export function composite(layers: Layer[], width: number, height: number, option
       // re-enabled effect flashed the picture from the last time it was on).
       if (!isEffectKind(layer) && !styled(layer)) {
         const gone = cache.effects.get(layer.id)
-        if (gone) gone.styled = undefined
+        if (gone) {
+          gone.styled = undefined
+          release(gone.glimpse?.piece)
+          gone.glimpse = undefined
+        }
       }
       if (isEffectKind(layer)) {
         const r = applyEffect(acc, layer, prevSig || `empty${width}x${height}`, prov)

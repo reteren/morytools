@@ -119,8 +119,8 @@ struct KeptPixels {
 /// the style changes, so the editor sends the style alone and Rust reuses these, cut to the
 /// region the style reaches now (3.3.0). Bounded in count and bytes.
 static STYLE_PIXELS: LazyLock<Mutex<VecDeque<KeptPixels>>> = LazyLock::new(Default::default);
-const STYLE_PIXELS_MAX: usize = 3;
-const STYLE_PIXELS_BYTES: usize = 192 << 20;
+const STYLE_PIXELS_MAX: usize = 4;
+const STYLE_PIXELS_BYTES: usize = 256 << 20;
 
 fn keep_style_pixels(kept: KeptPixels) {
     let mut all = STYLE_PIXELS.lock().unwrap_or_else(|e| e.into_inner());
@@ -167,7 +167,8 @@ fn cut_style_pixels(pixels: &[u8], from: PixelRect, to: PixelRect) -> Option<Vec
 /// A layer style (D-093): the body is the style's JSON (after its length, u32 LE), then raw
 /// RGBA of the backdrop and of the layer's pixels (headers carry the region to render, its
 /// origin, the layer's frame and a job id); raw RGBA of the region with the styled layer
-/// composited out. With `x-pixels-key` the pixels are kept under that key: they may then cover
+/// composited out. `x-scale` below 1 marks a preview drawn that much smaller than the document,
+/// the style scaled to it. With `x-pixels-key` the pixels are kept under that key: they may then cover
 /// a larger rect (`x-pixels-rect`, x,y,w,h) that holds the region, and a later body of the style
 /// alone reuses them; an empty answer then means they are gone (send them again).
 #[tauri::command]
@@ -195,6 +196,12 @@ pub async fn editor_style_raw(
     let json = bytes.get(4..4 + len).ok_or_else(bad)?;
     let spec: style::StyleSpec =
         serde_json::from_slice(json).map_err(|e| MoryError::InvalidParams(e.to_string()))?;
+    // A preview at the screen's resolution (`x-scale` < 1): the pixels come shrunk, the style
+    // is shrunk with them.
+    let spec = match header("x-scale").parse::<f32>() {
+        Ok(scale) if scale > 0.0 && scale < 1.0 => spec.scaled(scale),
+        _ => spec,
+    };
     let n = width as usize * height as usize * 4;
     if n == 0 || u64::from(width) * u64::from(height) > 100_000_000 {
         return Err(bad());

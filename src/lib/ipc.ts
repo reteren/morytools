@@ -322,6 +322,8 @@ export async function editorStyleRaw(
     spec: string
     pixelsKey?: string
     pixelsRect?: { x: number; y: number; width: number; height: number }
+    /** Below 1: a preview that much smaller than the document (rects in its pixels). */
+    scale?: number
   },
 ): Promise<Uint8ClampedArray<ArrayBuffer>> {
   // With `pixelsKey` Rust keeps the pixels (over `pixelsRect`, which holds the region); empty
@@ -336,7 +338,7 @@ export async function editorStyleRaw(
   body.set(req.backdrop, 4 + spec.length)
   body.set(req.layer, 4 + spec.length + req.backdrop.length)
   const out = await invoke<ArrayBuffer>('editor_style_raw', body, {
-    headers: { 'x-width': String(req.width), 'x-height': String(req.height), 'x-x': String(req.x), 'x-y': String(req.y), 'x-bounds': '0,0,0,0', 'x-job': jobId, 'x-pixels-key': req.pixelsKey ?? '', 'x-pixels-rect': sent ? `${sent.x},${sent.y},${sent.width},${sent.height}` : '' },
+    headers: { 'x-width': String(req.width), 'x-height': String(req.height), 'x-x': String(req.x), 'x-y': String(req.y), 'x-bounds': '0,0,0,0', 'x-job': jobId, 'x-pixels-key': req.pixelsKey ?? '', 'x-pixels-rect': sent ? `${sent.x},${sent.y},${sent.width},${sent.height}` : '', 'x-scale': req.scale !== undefined && req.scale < 1 ? String(req.scale) : '' },
   })
   return new Uint8ClampedArray(out)
 }

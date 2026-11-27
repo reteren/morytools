@@ -228,3 +228,66 @@ fn every_angle_dial_moves_its_effect() {
         assert_ne!(lit(120.0), lit(-60.0), "global light does not turn: {fx}");
     }
 }
+
+/// A preview drawn at half size with the style scaled to it (`StyleSpec::scaled`) looks like the
+/// full-size picture shrunk: what the Layer Style dialog shows while a slider moves (3.3.1).
+#[test]
+fn a_half_size_preview_matches_the_full_picture_shrunk() {
+    const F: u32 = 160;
+    let shape = |w: u32, k: u32| {
+        let mut layer = vec![0u8; (w * w * 4) as usize];
+        for y in 40 / k..120 / k {
+            for x in 30 / k..130 / k {
+                let i = ((y * w + x) * 4) as usize;
+                layer[i..i + 4].copy_from_slice(&[200, 120, 60, 255]);
+            }
+        }
+        (vec![255u8; (w * w * 4) as usize], layer)
+    };
+    let draw = |w: u32, k: u32, spec: &StyleSpec| {
+        let (b, l) = shape(w, k);
+        render(&RenderInput {
+            origin: (0, 0),
+            width: w,
+            height: w,
+            backdrop: &b,
+            layer: &l,
+            bounds: (0, 0, 0, 0),
+            style: spec,
+            patterns: &[],
+        })
+    };
+    let styles = [
+        r##"{"effects": [{"kind": "dropShadow", "blend": "multiply", "opacity": 75, "color": "#000000", "useGlobalLight": false, "angle": 120, "distance": 10, "size": 12}]}"##,
+        r##"{"effects": [{"kind": "innerShadow", "blend": "multiply", "opacity": 75, "color": "#000000", "useGlobalLight": false, "angle": 120, "distance": 8, "size": 10}]}"##,
+        r##"{"effects": [{"kind": "bevelEmboss", "enabled": true, "style": "inner", "technique": "smooth", "depth": 300, "direction": "up", "size": 14, "soften": 4, "angle": 120, "altitude": 30, "useGlobalLight": false, "highlightBlend": "screen", "highlightColor": "#ffffff", "highlightOpacity": 75, "shadowBlend": "multiply", "shadowColor": "#000000", "shadowOpacity": 75}]}"##,
+        r##"{"effects": [{"kind": "outerGlow", "blend": "normal", "opacity": 90, "fill": "color", "color": "#0080ff", "size": 16}]}"##,
+        r##"{"effects": [{"kind": "satin", "blend": "multiply", "opacity": 60, "color": "#000000", "angle": 19, "distance": 12, "size": 14, "invert": true}]}"##,
+        r##"{"effects": [{"kind": "stroke", "blend": "normal", "opacity": 100, "size": 6, "position": "outside", "fill": "color", "color": "#000000"}]}"##,
+    ];
+    for json in styles {
+        let spec = style(json);
+        let full = draw(F, 1, &spec);
+        let half = draw(F / 2, 2, &spec.scaled(0.5));
+        // The full picture shrunk by 2 × 2 averages, against the half-size preview.
+        let (mut sum, mut worst, n) = (0.0f64, 0.0f64, (F / 2) * (F / 2) * 4);
+        for y in 0..F / 2 {
+            for x in 0..F / 2 {
+                for c in 0..4usize {
+                    let at = |xx: u32, yy: u32| f64::from(full[((yy * F + xx) * 4) as usize + c]);
+                    let shrunk = (at(2 * x, 2 * y)
+                        + at(2 * x + 1, 2 * y)
+                        + at(2 * x, 2 * y + 1)
+                        + at(2 * x + 1, 2 * y + 1))
+                        / 4.0;
+                    let d = (shrunk - f64::from(half[((y * F / 2 + x) * 4) as usize + c])).abs();
+                    sum += d;
+                    worst = worst.max(d);
+                }
+            }
+        }
+        let mean = sum / f64::from(n);
+        eprintln!("{mean:.2} mean, {worst:.0} worst: {}", &json[16..40]);
+        assert!(mean < 3.0, "the preview strays {mean:.2}/255 on average: {json}");
+    }
+}
