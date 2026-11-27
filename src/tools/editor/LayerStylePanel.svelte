@@ -647,7 +647,8 @@
           {@render blendRow(e.blend, (v) => edit(e.uid, { blend: v }), e.color, (c) => edit(e.uid, { color: c }))}
           {@render num(t('editor.fx.opacity'), e.opacity, 0, 100, (v) => edit(e.uid, { opacity: v }), '%')}
           {@render angleRow(t('editor.fx.angle'), e.useGlobalLight ? light.angle : e.angle, (v) => (e.useGlobalLight ? onLight({ ...light, angle: v }) : edit(e.uid, { angle: v })), e.useGlobalLight, (v) => edit(e.uid, { useGlobalLight: v, angle: light.angle }))}
-          {@render num(t('editor.fx.distance'), e.distance, 0, 30000, (v) => edit(e.uid, { distance: v }), 'px')}
+          <!-- 0..250 like Size: the slider used to run to 30 000, its middle read 20 000 px, and Rust draws nothing past 512 px (MAX_REACH) anyway. -->
+          {@render num(t('editor.fx.distance'), e.distance, 0, 250, (v) => edit(e.uid, { distance: v }), 'px')}
           {@render num(t(e.kind === 'dropShadow' ? 'editor.fx.spread' : 'editor.fx.choke'), e.spread, 0, 100, (v) => edit(e.uid, { spread: v }), '%')}
           {@render num(t('editor.fx.size'), e.size, 0, 250, (v) => edit(e.uid, { size: v }), 'px')}
           <h4 class="stamp">{t('editor.fx.quality')}</h4>
