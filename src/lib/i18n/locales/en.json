@@ -1104,7 +1104,6 @@
   "editor.fx.addTip": "Add another one of this effect",
   "editor.fx.up": "Up",
   "editor.fx.down": "Down",
-  "editor.fx.delete": "Delete effect",
   "editor.fx.angle": "Angle",
   "editor.fx.useGlobal": "Use Global Light",
   "editor.fx.distance": "Distance",

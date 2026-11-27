@@ -5286,6 +5286,9 @@
     }
     // The gradient dialog owns Delete (a stop) and Ctrl+Z / Ctrl+Y (its own steps).
     if (dialog === 'gradient' && (e.key === 'Delete' || e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))))) return
+    // The Layer Style dialog owns Delete (the chosen effect): it must not reach the layers or
+    // the pixels behind it.
+    if (dialog === 'layerStyle' && (e.key === 'Delete' || e.key === 'Backspace')) return
     if (dialog === 'filter' && (e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))) {
       // Inside a filter dialog the knobs are undone, not the picture (and not a number's text).
       stepFilter(shortcutKey(e) === 'z' && !e.shiftKey)

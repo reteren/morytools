@@ -137,22 +137,7 @@
     edit(row.effect.uid, { enabled: on })
   }
 
-  /** Moves the chosen instance up or down among those of its kind. */
-  function move(dir: -1 | 1): void {
-    const e = selected
-    if (!e) return
-    const same = style.effects.filter((x) => x.kind === e.kind)
-    const i = same.indexOf(e)
-    const other = same[i + dir]
-    if (!other) return
-    const effects = [...style.effects]
-    const a = effects.indexOf(e)
-    const b = effects.indexOf(other)
-    effects[a] = other
-    effects[b] = e
-    replace(effects)
-  }
-
+  /** Delete on the list: the chosen effect goes (the up, down and bin keys are gone, author 3.3.0). */
   function remove(): void {
     const e = selected
     if (!e) return
@@ -160,13 +145,61 @@
     onPage('blending')
   }
 
-  const canMove = $derived.by(() => {
-    const e = selected
-    if (!e || !MULTI_KINDS.has(e.kind)) return { up: false, down: false }
-    const same = style.effects.filter((x) => x.kind === e.kind)
-    const i = same.indexOf(e)
-    return { up: i > 0, down: i >= 0 && i < same.length - 1 }
-  })
+  // ---- dragging instances into order (author, 3.3.0: "перетаскивание сделай по зажатию лкм") ----
+
+  /** The row being dragged and the row of its kind it would land before or after. */
+  let drag = $state<{ uid: number; over: number | null; after: boolean } | null>(null)
+
+  /**
+   * The left button held on an effect's row and moved: the row follows among the instances of
+   * its kind, as in Photoshop (the order between kinds is the order they are drawn in).
+   */
+  function pressRow(e: PointerEvent, row: ListRow): void {
+    const fx = row.effect
+    if (e.button !== 0 || !fx || row.sub || !MULTI_KINDS.has(row.kind)) return
+    if ((e.target as Element).closest('input, .fx-plus')) return
+    if (style.effects.filter((x) => x.kind === fx.kind).length < 2) return
+    const y0 = e.clientY
+    let moved = false
+    const follow = (ev: PointerEvent): void => {
+      if (!moved && Math.abs(ev.clientY - y0) < 4) return
+      moved = true
+      const under = document.elementFromPoint(ev.clientX, ev.clientY)
+      const el = under?.closest<HTMLElement>('[data-fx]')
+      const target = el ? style.effects.find((x) => x.uid === Number(el.dataset.fx)) : undefined
+      if (!el || !target || target.kind !== fx.kind) {
+        // Between rows or over another kind the last place holds; out of the list, none.
+        drag = under?.closest('.fx-list') && drag ? drag : { uid: fx.uid, over: null, after: false }
+        return
+      }
+      const box = el.getBoundingClientRect()
+      drag = { uid: fx.uid, over: target.uid, after: ev.clientY > box.top + box.height / 2 }
+    }
+    const done = (): void => {
+      window.removeEventListener('pointermove', follow)
+      window.removeEventListener('pointerup', done)
+      window.removeEventListener('pointercancel', done)
+      const d = drag
+      drag = null
+      if (moved && d && d.over !== null && d.over !== d.uid) place(d.uid, d.over, d.after)
+    }
+    window.addEventListener('pointermove', follow)
+    window.addEventListener('pointerup', done)
+    window.addEventListener('pointercancel', done)
+  }
+
+  /** Puts instance `uid` before (or after) instance `over` of the same kind. */
+  function place(uid: number, over: number, after: boolean): void {
+    const fx = style.effects.find((x) => x.uid === uid)
+    if (!fx) return
+    const same = style.effects.filter((x) => x.kind === fx.kind && x !== fx)
+    const at = same.findIndex((x) => x.uid === over)
+    if (at < 0) return
+    same.splice(at + (after ? 1 : 0), 0, fx)
+    // The kind's instances keep their slots in the list, in the new order.
+    let k = 0
+    replace(style.effects.map((x) => (x.kind === fx.kind ? same[k++]! : x)))
+  }
 
   // ---- angles ---------------------------------------------------------------------------
 
@@ -550,17 +583,34 @@
       contourOpen = null
       picking = null
     }
+    // Delete in the list (a row's name has the focus after a click): the chosen effect goes.
+    const target = e.target as Element | null
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selected && target?.closest?.('.fx-list') && !target.closest('input')) {
+      e.preventDefault()
+      remove()
+    }
   }}
 />
 
 <div class="layer-style">
-  <nav class="fx-list well" aria-label={t('editor.fx.title')}>
+  <nav class="fx-list well" class:sorting={drag !== null} aria-label={t('editor.fx.title')}>
     <button class="fx-item head" aria-current={page === 'styles'} onclick={() => onPage('styles')}>{t('editor.fx.styles')}</button>
     <button class="fx-item head" aria-current={page === 'blending'} onclick={() => onPage('blending')}>{t('editor.fx.blending')}</button>
     {#each listRows as row, i (`${row.kind}:${row.sub ?? ''}:${row.effect?.uid ?? 'none'}:${i}`)}
       {@const on = row.sub ? !!row.effect && (row.sub === 'contour' ? (row.effect as Extract<Effect, { kind: 'bevelEmboss' }>).contourOn : (row.effect as Extract<Effect, { kind: 'bevelEmboss' }>).textureOn) : !!row.effect?.enabled}
       {@const current = row.effect ? (row.sub ? page === `${row.sub}:${row.effect.uid}` : page === `fx:${row.effect.uid}`) : false}
-      <div class="fx-item" class:sub={!!row.sub} aria-current={current}>
+      {@const mine = !row.sub && !!row.effect}
+      <div
+        class="fx-item"
+        class:sub={!!row.sub}
+        class:dragging={mine && drag?.uid === row.effect?.uid}
+        class:drop-before={mine && drag?.over === row.effect?.uid && !drag?.after}
+        class:drop-after={mine && drag?.over === row.effect?.uid && drag?.after}
+        aria-current={current}
+        data-fx={mine ? row.effect?.uid : undefined}
+        role="presentation"
+        onpointerdown={(e) => pressRow(e, row)}
+      >
         <input type="checkbox" checked={on} aria-label={label(row)} onchange={(e) => toggle(row, e.currentTarget.checked)} />
         <button class="fx-name" onclick={() => choose(row)}>{label(row)}</button>
         {#if MULTI_KINDS.has(row.kind) && !row.sub}
@@ -568,11 +618,6 @@
         {/if}
       </div>
     {/each}
-    <div class="fx-tools">
-      <button class="led-key" title={t('editor.fx.up')} aria-label={t('editor.fx.up')} disabled={!canMove.up} onclick={() => move(-1)}><Icon d="M12 19V5M6 11l6-6 6 6" size={16} /></button>
-      <button class="led-key" title={t('editor.fx.down')} aria-label={t('editor.fx.down')} disabled={!canMove.down} onclick={() => move(1)}><Icon d="M12 5v14M6 13l6 6 6-6" size={16} /></button>
-      <button class="led-key" title={t('editor.fx.delete')} aria-label={t('editor.fx.delete')} disabled={!selected} onclick={remove}><Icon d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" size={16} /></button>
-    </div>
   </nav>
 
   <section class="fx-page">
@@ -808,6 +853,25 @@
     flex-direction: column;
     overflow-y: auto;
     padding: 4px;
+    user-select: none;
+  }
+
+  /* A row dragged into order (pressRow): it dims, a hazard line marks where it lands. */
+  .fx-list.sorting,
+  .fx-list.sorting * {
+    cursor: grabbing;
+  }
+
+  .fx-item.dragging {
+    opacity: 0.55;
+  }
+
+  .fx-item.drop-before {
+    box-shadow: inset 0 2px 0 var(--hazard);
+  }
+
+  .fx-item.drop-after {
+    box-shadow: inset 0 -2px 0 var(--hazard);
   }
 
   .fx-item {
@@ -857,13 +921,6 @@
     background: var(--steel-2);
     color: var(--text-bright);
     cursor: pointer;
-  }
-
-  .fx-tools {
-    display: flex;
-    gap: 6px;
-    margin-top: auto;
-    padding-top: 8px;
   }
 
   .fx-page {
