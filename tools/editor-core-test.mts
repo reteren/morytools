@@ -132,18 +132,33 @@ assert.equal(area(magicWand(two, 0, 0, hard)), 15)
 assert.equal(area(magicWand(two, 0, 0, { ...hard, contiguous: false })), 30)
 assert.ok(isEmpty(magicWand(two, -1, 0, hard)))
 assert.ok(isEmpty(magicWand(two, NaN, 0, hard)))
+// Anti-aliasing as measured on Photoshop (ae2e569): the region stays fully
+// selected, only the pixel just outside it is softened, by how far past the
+// tolerance its colour is. Red against blue is 410 levels apart, past the
+// 216-level fringe: nothing to soften.
 const aa = magicWand(two, 0, 0, { ...hard, antialias: true })
-assert.ok(aa.data[2]! > 128 && aa.data[2]! < 255)
-assert.ok(aa.data[3]! > 0 && aa.data[3]! < 128)
+assert.equal(aa.data[2], 255)
+assert.equal(aa.data[3], 0)
 assert.equal(aa.data[4], 0)
+// 100 levels past the tolerance: the touching pixel gets (1 - 100 / 216) of it, the next one nothing.
+const fringe = pixels(5, 1, [200, 100, 100, 255])
+fringe.data.set([200, 100, 200, 255], 2 * 4)
+fringe.data.set([200, 100, 200, 255], 3 * 4)
+fringe.data.set([200, 100, 200, 255], 4 * 4)
+const soft = magicWand(fringe, 0, 0, { ...hard, antialias: true })
+assert.deepEqual([...soft.data], [255, 255, Math.round((1 - 100 / 216) * 255), 0, 0])
 const diagonal = pixels(2, 2)
 diagonal.data.set([255, 255, 255, 255], 0)
 diagonal.data.set([255, 255, 255, 255], 12)
 assert.equal(area(magicWand(diagonal, 0, 0, hard)), 1)
-const transparent = pixels(2, 1, [0, 0, 0, 0])
+// A transparent seed takes every fully transparent pixel, whatever colour it
+// hides (ae2e569: a copied selection leaves colour under zero alpha); a partly
+// transparent one only within the tolerance.
+const transparent = pixels(3, 1, [0, 0, 0, 0])
 transparent.data[4] = 100
-assert.equal(area(magicWand(transparent, 0, 0, hard)), 1)
-assert.equal(area(magicWand(transparent, 0, 0, { ...hard, tolerance: 100 })), 2)
+transparent.data[11] = 100
+assert.equal(area(magicWand(transparent, 0, 0, hard)), 2)
+assert.equal(area(magicWand(transparent, 0, 0, { ...hard, tolerance: 100 })), 3)
 
 const loops = maskOutline(square)
 assert.equal(loops.length, 1)
