@@ -10,7 +10,7 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte'
-  import { flip } from 'svelte/animate'
+  import { flip, type AnimationConfig, type FlipParams } from 'svelte/animate'
   import Icon from './Icon.svelte'
   import { t } from '../i18n/index.svelte'
   import { app, closeTool, moveTab, navigate } from '../stores/app.svelte'
@@ -24,6 +24,17 @@
 
   /** The tool on screen has no tab of its own: its name is already on the display (2.8.7, author). */
   const shown = $derived(app.tabOrder.filter((id) => id !== current))
+
+  /**
+   * flip, except for a strip that is hidden or shown again. Every tool page
+   * has its own strip and a tool in the background is display: none (D-053),
+   * so its strip measures 0 × 0: flip divided by that and every tab change
+   * built `scale(Infinity)` keyframes for each hidden strip (3.3.4).
+   */
+  function slide(node: Element, rects: { from: DOMRect; to: DOMRect }, params: FlipParams): AnimationConfig {
+    if (!rects.from.width || !rects.to.width) return { duration: 0 }
+    return flip(node, rects, params)
+  }
 
   let moreLeft = $state(false)
   let moreRight = $state(false)
@@ -144,7 +155,7 @@
       class:lifted={id === dragId}
       style:transform={id === dragId ? `translateX(${dragX}px)` : null}
       role="presentation"
-      animate:flip={{ duration: id === dragId ? 0 : 120 }}
+      animate:slide={{ duration: id === dragId ? 0 : 120 }}
       onpointerdown={(e) => down(e, id)}
       onauxclick={(e) => auxClick(e, id)}
     >
