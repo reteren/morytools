@@ -8,6 +8,7 @@
   import { confirm } from '../../lib/stores/confirm.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import Icon from '../../lib/components/Icon.svelte'
+  import { floating } from '../../lib/floating'
   import type { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -290,7 +291,7 @@
     const layer = selectedLayer ?? doc.layers[index]
     if (!layer) return
     if (!doc.picked.includes(layer.id)) select(index, false, false, layer)
-    menu = { x: Math.max(0, Math.min(e.clientX, window.innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, window.innerHeight - 212)) }
+    menu = { x: e.clientX, y: e.clientY }
   }
 
   function menuAction(label: string, action: () => void): void {
@@ -543,7 +544,7 @@
   </div>
 
   {#if menu}
-    <div bind:this={menuNode} class="ctx-menu iron-frame" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
+    <div bind:this={menuNode} class="ctx-menu iron-frame" use:floating={{ x: menu.x, y: menu.y, flip: true }}>
       <div class="menu well" role="menu" aria-label={t('editor.layers')}>
         <button role="menuitem" disabled={doc.pickedLayers().length < 2} onclick={() => onMerge ? (menu = null, onMerge()) : menuAction(t('editor.context.merge'), () => ops.mergeLayersById(doc, history, doc.picked))}>{t('editor.context.merge')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.deleteLayer'), () => ops.deleteLayersById(doc, history, doc.picked, t('editor.layer')))}>{t('editor.menu.deleteLayer')}</button>

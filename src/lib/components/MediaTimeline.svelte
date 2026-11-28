@@ -24,6 +24,7 @@
   import Dropdown from './Dropdown.svelte'
   import { t } from '../i18n/index.svelte'
   import { fileUrl } from '../ipc'
+  import { floating } from '../floating'
   import { isEditable, shortcutKey } from '../keys'
   import { evalNumber, numeric } from '../numeric'
   import type { Piece, TimeEdit } from '../types'
@@ -441,14 +442,8 @@
     active = row
     selected = { track: owner(row), index }
     menuVolume = null
-    // Kept inside the window: the menu is about 200 × 140 px.
-    menu = {
-      track: owner(row),
-      row,
-      index,
-      x: Math.min(event.clientX, window.innerWidth - 220),
-      y: Math.min(event.clientY, window.innerHeight - 160),
-    }
+    // `floating` keeps it inside the window by its real size.
+    menu = { track: owner(row), row, index, x: event.clientX, y: event.clientY }
   }
 
   function menuPiece(): Piece | undefined {
@@ -819,7 +814,7 @@
     {#if p}
       {@const count = piecesOf(menu.track).length}
       {@const sound = menu.row === 'audio'}
-      <div class="menu well" class:flip={menu.x + 380 > window.innerWidth} style:left="{menu.x}px" style:top="{menu.y}px" role="menu">
+      <div class="menu well" class:flip={menu.x + 380 > window.innerWidth} use:floating={{ x: menu.x, y: menu.y, flip: true }} role="menu">
         <button role="menuitem" class="danger" disabled={count < 2} title={count < 2 ? t('timeline.menu.lastPiece') : ''} onclick={() => remove(menu!.track, menu!.index)}>
           {t('timeline.menu.delete')}
         </button>

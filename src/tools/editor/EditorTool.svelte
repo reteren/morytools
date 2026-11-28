@@ -24,6 +24,7 @@
   import * as ipc from '../../lib/ipc'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
+  import { floating } from '../../lib/floating'
   import { rustField, rustFieldIf } from '../../lib/rustField'
   import { app, onCloseTool, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { EditorFilter, FileInfo, ProjectLayer, ProjectManifest } from '../../lib/types'
@@ -5880,7 +5881,7 @@
 
   {#if flyout}
     {@const slot = flyout.slot}
-    <div class="tool-fly girder-frame" role="menu" style:left="{flyout.left}px" style:top="{flyout.top}px">
+    <div class="tool-fly girder-frame" role="menu" use:floating={{ x: flyout.left, y: flyout.top }}>
       <div class="fly-plate plate" use:rustField={{ seed: 5200 + slot * 7, edges: [1, 0.9, 0.95, 0.9], edgeReach: 11, stains: 0.45, clean: '.fly-name, .fly-key' }}>
         {#each PALETTE[slot]!.items as it (it.key)}
           <button class="fly-item plate-item" role="menuitemradio" aria-checked={itemActive(it)} onclick={() => useItem(slot, it)}>

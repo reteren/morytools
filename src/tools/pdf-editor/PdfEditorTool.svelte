@@ -54,6 +54,7 @@
   import CompareView from './CompareView.svelte'
   import PageGrid from './PageGrid.svelte'
   import PageView from './PageView.svelte'
+  import { floating } from '../../lib/floating'
   import SignaturePad from './SignaturePad.svelte'
   import {
     A4,
@@ -1294,7 +1295,7 @@
       </div>
     {/if}
     {#if menu}
-      <div class="menu well" style:left="{menu.x}px" style:top="{menu.y}px" role="menu">
+      <div class="menu well" use:floating={{ x: menu.x, y: menu.y, flip: true }} role="menu">
         <button role="menuitem" onclick={() => menuAction('open')}>{t('pdf.menu.open')}</button>
         <button role="menuitem" onclick={() => menuAction('left')}>{t('pdf.rotateLeft')}</button>
         <button role="menuitem" onclick={() => menuAction('right')}>{t('pdf.rotateRight')}</button>
