@@ -166,6 +166,8 @@
     if (isEditable(e.target)) return
     switch (action) {
       case 'open':
+        // The Editor opens its own file on Ctrl+O; both answering showed two dialogs.
+        if (e.defaultPrevented) return
         void openFilesDialog()
         break
       case 'paste':
