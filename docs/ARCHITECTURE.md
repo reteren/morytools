@@ -114,10 +114,13 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
 
 ## i18n
 
-- Фронтенд: механизм из Rebuffer (`src/lib/i18n/index.svelte.ts`), `en.json` — контракт, остальные языки повторяют его ключи; отсутствующий ключ → английский.
-- Rust не выдаёт пользовательский текст: ошибки — коды, тексты меню Проводника — единственное исключение (их пишет приложение на выбранном языке).
-- Язык «как в Windows»: WebView2 всегда отвечает `en-US`, поэтому системный язык надо брать из Rust (готовое решение в Rebuffer — `setSystemLanguages`).
-- Добавить язык: `locales/xx.json` + две строки в `index.svelte.ts`.
+- Фронтенд: механизм из Rebuffer (`src/lib/i18n/index.svelte.ts`), `en.json` — контракт, остальные языки повторяют его ключи; отсутствующий ключ → английский. Языки — как в Rebuffer, без арабского: en, zh, fr, de, it, ja, pt, ru, es (D-096).
+- Rust не выдаёт пользовательский текст: ошибки — коды. Исключения — меню Проводника, заголовок и итог быстрого действия. Их Rust берёт из тех же JSON: `mory_core::i18n` (`include_str!`, `Texts::get`/`fill`), ключи `shell.*` и `quick.*`. Язык для них — `crate::system_language::texts(&settings.general.language)`. Смена языка в `set_settings` переписывает меню.
+- Язык «как в Windows»: WebView2 всегда отвечает `en-US`, поэтому системный язык берётся из Rust (`get_system_languages` → `setSystemLanguages`). Rust выбирает так же (`mory_core::i18n::resolve`). Окно быстрого действия выбирает язык само, установщик берёт язык Windows.
+- Добавить язык: `locales/xx.json`; `DICTS` и `LANGUAGE_NAMES` в `index.svelte.ts`; `LOCALES` и `source()` в `crates/mory-core/src/i18n.rs`. Тест `every_locale_parses_and_has_every_english_key` проверяет ключи и `{подстановки}`.
+- Название тула (`tool.<id>.name`) должно влезать в табличку карточки на главном экране: до 200 px.
+- `t()` в `const` на верхнем уровне компонента не следит за языком. Списки с подписями — через `$derived`.
+- Меню на другом языке: `cargo run -p mory-cli -- menu-preview image --all --lang ru`.
 
 ## Настройки
 

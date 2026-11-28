@@ -45,7 +45,7 @@
 //!                   | crop <in> --rect l,t,r,b (shares of the page) [--pages 1,3]
 //!                   | redact <in> --area page,x,y,w,h […] | compare <a> <b>     [-o <output>]
 //!                   (through the MuPDF pack; PDF/A through Ghostscript, OCR with the ocr-<lang> packs)
-//! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook|<ext>] [--all]
+//! morytools-cli menu-preview [image|animated|video|audio|vector|pdf|document|ebook|<ext>] [--all] [--lang xx]
 //! ```
 //!
 //! Without `-o`, the output goes next to the input as `<name>_cropped.<ext>`.
@@ -91,7 +91,7 @@ fn main() -> ExitCode {
         Some("probe") => cmd_probe(&args[1..]),
         Some("menu-preview") => cmd_menu_preview(&args[1..]),
         _ => {
-            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|a,b,c|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--mode blend|words|layers] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | pdf <op> <input> … | menu-preview <kind|ext> [--all]");
+            eprintln!("usage: morytools-cli tools | crop <input> [--rect x,y,w,h] [--half|--quarter|--scale N|--size WxH] [--filter lanczos|bicubic|bilinear|nearest] [--start ms] [--end ms] [--speed N] [--cpu] [--no-video|--no-audio] [--audio-start|--audio-end|--audio-speed N] [--record] [--fit F] [-o out] | compress <input> [--strength N] [--size-mb N] [--cpu] [--preset fast|balanced|slow] [--max-kbps N] [--fps N] [--audio auto|copy|encode|remove] [--audio-kbps N] [--rate HZ] [--channels 1|2] [-o out] | rip <input> --quad x1,y1,…,y4 [--quad …] [--size WxH] [-o out.png] | ico <input> [--sizes 16,32,…|--windows|--favicon|--all] [--cur x,y] [--png] [--filter lanczos|nearest] [-o out] | meta <input> [--json] [--strip all|gps|camera|copyright] [-o out] | palette <input> [--colors N] [--median] [--no-extremes] [-o out.gpl] | sheet slice <input> [--cell WxH|--auto] [--margin X,Y] [--spacing X,Y] [--skip-empty] [--gif|--webp] [--fps N] [-o out] | sheet pack <inputs...> [--grid] [--columns N] [--trim] [--padding N] [--extrude N] [--pot] [--max N] [--every N] [--simple-json] [-o out.png] | convert <input> <format> [--quality N] [--lossless] [--speed N] [--dds bc1|bc3|bc7|rgba] [--no-mips] [--svg-scale N] [-o out] | text <style|a,b,c|all|list> <text…> [--intensity N] [--seed N] [--latin|--no-latin] [--mode blend|words|layers] [--png out.png [--size N] [--width N] [--height N] [--color RRGGBB] [--bg RRGGBB]] | upscale <input> [--model M] [--scale N] [--tta] [-o out] | nobg <input> [--hard] [--cpu] [--no-clean] [-o out.png] | pack list|download <id>|install <zip>|remove <id> | probe <video|audio> | pdf <op> <input> … | menu-preview <kind|ext> [--all] [--lang xx]");
             return ExitCode::from(2);
         }
     };
@@ -1162,6 +1162,7 @@ fn cmd_pdf(args: &[String]) -> Result<(), MoryError> {
 /// for one extension (`menu-preview djvu`): then "Convert to" lists only the
 /// pairs the converter's engines make for it. `--all` pretends every tool is
 /// implemented and every pack installed, to preview the final menu.
+/// `--lang ru` writes the labels in that UI language (English by default).
 fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
     let arg = args.first().filter(|a| !a.starts_with("--")).map(String::as_str).unwrap_or("image");
     let by_name = mory_shell::MENU_KINDS.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(arg));
@@ -1191,7 +1192,9 @@ fn cmd_menu_preview(args: &[String]) -> Result<(), MoryError> {
         })
         .collect();
     let enabled = mory_core::settings::Settings::default().shell.tools;
-    let items = mory_shell::build_menu(kind, &enabled, &ready, &targets);
+    let lang = args.iter().position(|a| a == "--lang").and_then(|i| args.get(i + 1));
+    let texts = mory_core::i18n::Texts::new(lang.map_or("en", String::as_str));
+    let items = mory_shell::build_menu(kind, &enabled, &ready, &targets, &texts);
     println!("morytools ▸ ({kind:?})");
     print!("{}", mory_shell::registry::describe(&items, r"C:\Program Files\morytools\morytools.exe"));
     Ok(())

@@ -28,6 +28,7 @@ Each tool has a spec in [`docs/tools/`](docs/tools).
 - **Offline.** Files never leave the computer. The network is only used to download optional packs and updates, and can be switched off.
 - **Results are staged.** Every result waits in a temp folder until you Save (Ctrl+S), Save as (Ctrl+Shift+S), Save all (Ctrl+Alt+S) or Copy (Ctrl+C).
 - **Small installer.** Heavy engines (FFmpeg, AI models, LibreOffice, …) are separate packs, downloaded on first use.
+- **Your language.** English, 中文, Français, Deutsch, Italiano, 日本語, Português, Русский and Español; the Explorer menu follows the choice.
 
 ## Stack
 

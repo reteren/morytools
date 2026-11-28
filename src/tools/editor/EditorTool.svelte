@@ -6383,7 +6383,10 @@
     z-index: 30;
     top: 100%;
     left: -3px;
+    /* As wide as its longest item (longer in other languages), not the button. */
+    width: max-content;
     min-width: 260px;
+    max-width: 480px;
     margin: 4px 0 0;
   }
 
@@ -6430,10 +6433,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
   }
 
+  /* Longer labels in other languages narrow the sliders before the row cuts a control off. */
   .opt input[type='range'] {
     width: 120px;
+    min-width: 48px;
   }
 
   /* Filter dialogs: the knobs in one column, long sliders, labels and numbers aligned. */

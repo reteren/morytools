@@ -1589,7 +1589,10 @@
   /* A steel strip across the top of the board, like the PDF Editor's page bar. */
   .toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    /* A wrapped row (longer words in other languages) stays on the right. */
+    justify-content: flex-end;
     gap: 6px;
     padding: 6px 12px;
     box-shadow: none;
@@ -1850,12 +1853,13 @@
 
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
 
+  /* Longer words in other languages put the buttons on two rows rather than cutting them. */
   .buttons .btn {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
     padding-inline: 4px;
   }
 

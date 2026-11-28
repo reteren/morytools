@@ -262,7 +262,7 @@ fn handle_shell_command(cmd: ShellCommand) -> i32 {
     let result = match cmd {
         ShellCommand::Register => {
             let s = settings::load(&config_dir().join("settings.json"));
-            explorer::apply_explorer_menu(&s.shell)
+            explorer::apply_explorer_menu(&s.shell, &s.general.language)
         }
         ShellCommand::Unregister => mory_shell::registry::unregister(),
         // The Windows 11 menu package: exit codes of its own (1223 = the

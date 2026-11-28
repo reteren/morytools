@@ -61,9 +61,9 @@ pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<()
     settings::save(&state.settings_path, &settings)?;
     let old =
         std::mem::replace(&mut *state.settings.lock().unwrap_or_else(|e| e.into_inner()), settings.clone());
-    // The Explorer menu follows the toggle and the tool list right away.
-    if old.shell != settings.shell {
-        crate::explorer::apply_explorer_menu(&settings.shell)?;
+    // The Explorer menu follows the toggle, the tool list and the language right away.
+    if old.shell != settings.shell || old.general.language != settings.general.language {
+        crate::explorer::apply_explorer_menu(&settings.shell, &settings.general.language)?;
     }
     Ok(())
 }
@@ -213,10 +213,12 @@ pub async fn set_win11_menu(
         0 => {
             // The classic entry hides while the package shows it (and comes
             // back without it), so "Show more options" lists morytools once.
-            let shell = state.settings().shell;
-            tauri::async_runtime::spawn_blocking(move || crate::explorer::apply_explorer_menu(&shell))
-                .await
-                .map_err(|e| MoryError::Other(e.to_string()))??;
+            let settings = state.settings();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::explorer::apply_explorer_menu(&settings.shell, &settings.general.language)
+            })
+            .await
+            .map_err(|e| MoryError::Other(e.to_string()))??;
             Ok(tauri::async_runtime::spawn_blocking(crate::win11_menu::status)
                 .await
                 .map_err(|e| MoryError::Other(e.to_string()))?)
@@ -1097,7 +1099,8 @@ pub fn list_packs() -> Vec<PackInfo> {
 
 fn after_pack_change(state: &AppState) {
     // Tools that need a pack appear in (or leave) the Explorer menu.
-    if let Err(e) = crate::explorer::apply_explorer_menu(&state.settings().shell) {
+    let settings = state.settings();
+    if let Err(e) = crate::explorer::apply_explorer_menu(&settings.shell, &settings.general.language) {
         tracing::warn!("explorer menu refresh failed: {e}");
     }
 }

@@ -10,6 +10,7 @@
 
 pub mod batch;
 pub mod error;
+pub mod i18n;
 pub mod job;
 pub mod launch;
 pub mod media;

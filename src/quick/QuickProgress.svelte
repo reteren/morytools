@@ -9,7 +9,7 @@
   import { onMount } from 'svelte'
 
   import JobProgress from '../lib/components/JobProgress.svelte'
-  import { t } from '../lib/i18n/index.svelte'
+  import { setLanguage, setSystemLanguages, t } from '../lib/i18n/index.svelte'
   import * as ipc from '../lib/ipc'
   import { rustStyle, seedOf } from '../lib/rust'
   import type { QuickSnapshot } from '../lib/types'
@@ -18,6 +18,13 @@
 
   onMount(() => {
     let alive = true
+    // The window speaks the interface language, like the title Rust gives it.
+    void Promise.all([ipc.getSettings(), ipc.getSystemLanguages().catch(() => [])])
+      .then(([settings, tags]) => {
+        setSystemLanguages(tags)
+        setLanguage(settings.general.language)
+      })
+      .catch(() => {})
     const poll = async () => {
       while (alive) {
         try {

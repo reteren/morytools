@@ -4,24 +4,41 @@
  * Every future locale mirrors its keys; a key missing from a translation falls
  * back to English rather than showing the key itself.
  *
- * Only English ships today. Adding a language = add `locales/xx.json`, add it
- * to `DICTS` and `LANGUAGE_NAMES`. Rust never produces user-facing text: errors
- * arrive as codes (`error.<code>`), the Explorer menu labels are rewritten by
- * the app in the chosen language (docs/ARCHITECTURE.md, "i18n").
+ * The languages are Rebuffer's, Arabic left out (author, 3.3.2). Adding a
+ * language = add `locales/xx.json`, add it to `DICTS` and `LANGUAGE_NAMES`.
+ * Rust never produces user-facing text of its own: errors arrive as codes
+ * (`error.<code>`); the Explorer menu and the quick-action notifications read
+ * the same locale files (`mory_core::i18n`, docs/ARCHITECTURE.md, "i18n").
  */
 
+import de from './locales/de.json'
 import en from './locales/en.json'
+import es from './locales/es.json'
+import fr from './locales/fr.json'
+import it from './locales/it.json'
+import ja from './locales/ja.json'
+import pt from './locales/pt.json'
+import ru from './locales/ru.json'
+import zh from './locales/zh.json'
 
-export type LocaleCode = 'en'
+export type LocaleCode = 'en' | 'zh' | 'fr' | 'de' | 'it' | 'ja' | 'pt' | 'ru' | 'es'
 export type LanguageSetting = 'system' | LocaleCode
 
 type Dict = Record<string, string>
 
-const DICTS: Record<LocaleCode, Dict> = { en }
+const DICTS: Record<LocaleCode, Dict> = { en, zh, fr, de, it, ja, pt, ru, es }
 
-/** Native names, so people can find their own language in the list. */
+/** Native names, so people can find their own language in the list (in Rebuffer's order). */
 export const LANGUAGE_NAMES: Record<LocaleCode, string> = {
   en: 'English',
+  zh: '中文',
+  fr: 'Français',
+  de: 'Deutsch',
+  it: 'Italiano',
+  ja: '日本語',
+  pt: 'Português',
+  ru: 'Русский',
+  es: 'Español',
 }
 
 /** Languages written right to left. Empty until e.g. Arabic is added. */

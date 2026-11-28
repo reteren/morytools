@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use mory_core::i18n::Texts;
 use mory_core::naming::{ConflictPolicy, Resolved};
 use mory_core::{media, JobContext, LaunchRequest, MoryError, MoryResult, ToolId};
 use mory_tools::compress::{self, CompressParams};
@@ -200,23 +201,23 @@ fn handle_file(
     }
 }
 
-/// What the batch does, "Convert to JPG"; English like the menu.
-fn title(tool: ToolId, action: Option<&str>) -> String {
-    let label = mory_shell::tool_label(tool).replace("&&", "&");
+/// What the batch does, "Convert to JPG"; in the UI language, like the menu.
+fn title(tool: ToolId, action: Option<&str>, texts: &Texts) -> String {
+    let label = mory_shell::tool_label(tool, texts).replace("&&", "&");
     match action {
         Some("half") => format!("{label} 1/2"),
         Some("quarter") => format!("{label} 1/4"),
         Some("x2") => format!("{label} \u{d7}2"),
         Some("x4") => format!("{label} \u{d7}4"),
-        Some("strip") => format!("{label}: strip all"),
+        Some("strip") => texts.fill("quick.title.strip", &[("label", &label)]),
         Some(a) if a.starts_with("to:") => format!("{label} {}", a[3..].to_uppercase()),
         _ => label,
     }
 }
 
 /// Notification (or progress window) text.
-fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String, String) {
-    let title = title(tool, action);
+fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome], texts: &Texts) -> (String, String) {
+    let title = title(tool, action, texts);
     let (mut saved, mut before, mut after, mut no_gain, mut failed, mut cancelled) = (0, 0u64, 0u64, 0, 0, 0);
     for o in outcomes {
         match o {
@@ -230,19 +231,21 @@ fn summary(tool: ToolId, action: Option<&str>, outcomes: &[Outcome]) -> (String,
             Outcome::Cancelled => cancelled += 1,
         }
     }
-    let mut parts = vec![if saved == 1 { "1 file".to_string() } else { format!("{saved} files") }];
+    let count = |key: &str, n: usize| texts.fill(key, &[("n", &n.to_string())]);
+    let mut parts =
+        vec![if saved == 1 { texts.get("quick.oneFile").to_string() } else { count("quick.files", saved) }];
     if tool == ToolId::Compress && before > 0 && saved > 0 {
         let pct = (after as f64 / before as f64 - 1.0) * 100.0;
         parts.push(format!("{}{:.0}%", if pct < 0.0 { "\u{2212}" } else { "+" }, pct.abs()));
     }
     if no_gain > 0 {
-        parts.push(format!("{no_gain} already optimal"));
+        parts.push(count("quick.alreadyOptimal", no_gain));
     }
     if failed > 0 {
-        parts.push(format!("{failed} failed"));
+        parts.push(count("quick.failed", failed));
     }
     if cancelled > 0 {
-        parts.push(format!("{cancelled} cancelled"));
+        parts.push(count("quick.cancelled", cancelled));
     }
     (title, parts.join(" · "))
 }
@@ -259,8 +262,9 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
     // card one, LibreOffice one…), the lanes side by side.
     let target = req.action.as_deref().and_then(|a| a.strip_prefix("to:"));
     let cores = mory_core::batch::cores();
+    let texts = crate::system_language::texts(&app.state::<AppState>().settings().general.language);
     // The progress window (Settings can turn it off): the saw, the bar, Cancel.
-    let window = crate::quick_window::open(app, &title(tool, req.action.as_deref()), files.len());
+    let window = crate::quick_window::open(app, &title(tool, req.action.as_deref(), &texts), files.len());
     let cancel = window.as_ref().map(|w| w.cancel.clone()).unwrap_or_default();
     let indexed: Vec<(usize, &PathBuf)> = files.iter().enumerate().collect();
     let outcomes = mory_core::batch::run_lanes(
@@ -286,7 +290,7 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
         },
     );
 
-    let (title, body) = summary(tool, req.action.as_deref(), &outcomes);
+    let (title, body) = summary(tool, req.action.as_deref(), &outcomes, &texts);
     match &window {
         Some(run) => run.finish(app, body),
         None => {
@@ -328,11 +332,25 @@ mod tests {
     fn summary_reads_like_the_roadmap() {
         let saved = |before, after| Outcome::Saved { path: PathBuf::from("x"), before, after };
         let outcomes = vec![saved(100, 30), saved(100, 34), Outcome::NoGain];
-        let (title, body) = summary(ToolId::Compress, None, &outcomes);
+        let en = Texts::english();
+        let (title, body) = summary(ToolId::Compress, None, &outcomes, &en);
         assert_eq!(title, "Compress");
         assert_eq!(body, "2 files · \u{2212}68% · 1 already optimal");
-        let (title, body) = summary(ToolId::CropStretch, Some("half"), &[saved(10, 5), Outcome::Failed]);
+        let (title, body) = summary(ToolId::CropStretch, Some("half"), &[saved(10, 5), Outcome::Failed], &en);
         assert_eq!(title, "Crop & Stretch 1/2");
         assert_eq!(body, "1 file · 1 failed");
+    }
+
+    #[test]
+    fn summary_follows_the_ui_language() {
+        let saved = |before, after| Outcome::Saved { path: PathBuf::from("x"), before, after };
+        let ru = Texts::new("ru");
+        let (title, body) =
+            summary(ToolId::Metadata, Some("strip"), &[saved(10, 9), Outcome::Cancelled], &ru);
+        assert_eq!(title, "Метаданные: удалить всё");
+        assert_eq!(body, "1 файл · Отменено: 1");
+        let (title, body) = summary(ToolId::Converter, Some("to:webp"), &[saved(1, 1), saved(1, 1)], &ru);
+        assert_eq!(title, "Конвертировать в WEBP");
+        assert_eq!(body, "Файлов: 2");
     }
 }

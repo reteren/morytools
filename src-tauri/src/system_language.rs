@@ -1,4 +1,4 @@
-//! Windows display languages for the frontend's `"system"` setting.
+//! Windows display languages for the `"system"` language setting.
 
 /// Preferred Windows UI languages as BCP-47 tags, in priority order.
 #[cfg(windows)]
@@ -31,4 +31,10 @@ pub fn system_ui_languages() -> Vec<String> {
 #[cfg(not(windows))]
 pub fn system_ui_languages() -> Vec<String> {
     Vec::new()
+}
+
+/// The strings Rust shows itself (Explorer menu, quick actions) in the
+/// language of a `general.language` setting.
+pub fn texts(language: &str) -> mory_core::i18n::Texts {
+    mory_core::i18n::Texts::new(mory_core::i18n::resolve(language, &system_ui_languages()))
 }

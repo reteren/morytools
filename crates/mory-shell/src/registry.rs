@@ -78,6 +78,7 @@ fn clsid_path() -> String {
 mod imp {
     use std::io;
 
+    use mory_core::i18n::Texts;
     use mory_core::ToolId;
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
@@ -129,13 +130,15 @@ mod imp {
     /// extension today; extensions with no ready tool get no menu at all.
     /// `targets(ext)`: what that extension converts into today. `dll`:
     /// `morytools_shell.dll`, which shows the whole menu; without it the
-    /// menu is a static cascade, cut by Windows at 16 entries.
+    /// menu is a static cascade, cut by Windows at 16 entries. `texts`: the
+    /// UI language the labels are written in.
     pub fn register(
         exe: &str,
         dll: Option<&str>,
         enabled: &[ToolId],
         ready: &dyn Fn(ToolId, &str) -> bool,
         targets: &dyn Fn(&str) -> Vec<ConvertTarget>,
+        texts: &Texts,
     ) -> io::Result<()> {
         unregister()?;
         let win11 = win11_package_registered();
@@ -149,7 +152,7 @@ mod imp {
         }
         for kind in MENU_KINDS {
             for ext in kind.extensions() {
-                let items = build_menu(kind, enabled, &|tool| ready(tool, ext), &targets(ext));
+                let items = build_menu(kind, enabled, &|tool| ready(tool, ext), &targets(ext), texts);
                 if items.is_empty() {
                     continue;
                 }
@@ -268,6 +271,7 @@ mod imp {
 mod imp {
     use std::io;
 
+    use mory_core::i18n::Texts;
     use mory_core::ToolId;
 
     use crate::ConvertTarget;
@@ -278,6 +282,7 @@ mod imp {
         _enabled: &[ToolId],
         _ready: &dyn Fn(ToolId, &str) -> bool,
         _targets: &dyn Fn(&str) -> Vec<ConvertTarget>,
+        _texts: &Texts,
     ) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is Windows-only"))
     }

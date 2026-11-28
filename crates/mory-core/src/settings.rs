@@ -71,7 +71,7 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GeneralSettings {
-    /// `"system"` or a locale code. Only `"en"` ships today (docs/ARCHITECTURE.md, i18n).
+    /// `"system"` or a locale code from [`crate::i18n::LOCALES`] (docs/ARCHITECTURE.md, i18n).
     pub language: String,
 }
 

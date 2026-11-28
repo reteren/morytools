@@ -23,7 +23,7 @@
     squareHeight?: number
   } = $props()
 
-  const formatOptions = FORMATS.map((f) => ({ value: f, label: t(`color.format.${f}`) }))
+  const formatOptions = $derived(FORMATS.map((f) => ({ value: f, label: t(`color.format.${f}`) })))
 
   let h = $state(0)
   let s = $state(0)

@@ -72,7 +72,7 @@
     onCancel: () => void
   } = $props()
 
-  const blendOptions = BLEND_GROUPS.flatMap((group, gi) => group.map((b, i) => ({ value: b, label: t(`editor.blendMode.${b}`), divider: gi > 0 && i === 0 })))
+  const blendOptions = $derived(BLEND_GROUPS.flatMap((group, gi) => group.map((b, i) => ({ value: b, label: t(`editor.blendMode.${b}`), divider: gi > 0 && i === 0 }))))
 
   // ---- the list ---------------------------------------------------------------------
 

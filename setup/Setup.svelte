@@ -11,7 +11,7 @@
 
   import appIcon from '../src/assets/app-icon.png'
   import JobProgress from '../src/lib/components/JobProgress.svelte'
-  import { t } from '../src/lib/i18n/index.svelte'
+  import { setLanguage, t } from '../src/lib/i18n/index.svelte'
   import { rustStyle, seedOf } from '../src/lib/rust'
   import { ask, onEvent, tell, type SetupInfo } from './bridge'
 
@@ -20,6 +20,9 @@
   let fraction = $state(0)
   let error = $state('')
   let desktop = $state(true)
+
+  // Nothing is installed yet, so no setting: the Windows display language.
+  setLanguage('system')
 
   onMount(() => {
     const off = onEvent((e) => {
