@@ -68,6 +68,9 @@ pub fn run() {
 
     let settings_path = config_dir().join("settings.json");
     let settings = settings::load(&settings_path);
+    let shell = settings.shell.clone();
+    // Off the start path: a registry read, and a write only after a Photoshop update.
+    std::thread::spawn(move || explorer::reclaim_file_types(&shell));
     let state = AppState::new(settings, settings_path).expect("cannot create the staging folder");
 
     let app = tauri::Builder::default()

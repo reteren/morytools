@@ -11,13 +11,34 @@ use mory_core::settings::ShellSettings;
 /// the `general.language` setting; the labels are written in it.
 pub fn apply_explorer_menu(shell: &ShellSettings, language: &str) -> io::Result<()> {
     let result = write_menu(shell, &crate::system_language::texts(language));
-    // PSD and PSB icons change with it: Explorer redraws them now, not at the next sign-in.
+    associations_changed();
+    result
+}
+
+/// At start: takes PSD, PSB and `.mtproj` back from a program that took them
+/// since (a Photoshop update), while the Explorer menu is on (D-097).
+pub fn reclaim_file_types(shell: &ShellSettings) {
+    if !shell.context_menu {
+        return;
+    }
+    match mory_shell::registry::reclaim_file_types() {
+        Ok(true) => {
+            tracing::info!("file types taken back");
+            associations_changed();
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!("file types not taken back: {e}"),
+    }
+}
+
+/// The file types' icons and owners change with the menu: Explorer redraws
+/// them now, not at the next sign-in.
+fn associations_changed() {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
     }
-    result
 }
 
 fn write_menu(shell: &ShellSettings, texts: &Texts) -> io::Result<()> {

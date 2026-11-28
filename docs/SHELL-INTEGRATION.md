@@ -115,6 +115,20 @@ HKCU\Software\Classes\SystemFileAssociations\.png\shell\morytools
 - `cargo run -p mory-shell-ext --example probe -- <файлы…>`: создаёт объект через регистрацию пакета, как Проводник, и печатает дерево меню. С `PROBE_INVOKE=<подпись>` ещё и нажимает пункт.
 - `--example classic -- <файл>[|<файл>…] [Подпись]`: строит классическое меню файла так же, как Проводник, и печатает его. С подписью пункта печатает и его подменю. С `CLASSIC_INVOKE=<подпись>` нажимает пункт. Важно: из повышенного процесса обработчики с классом только в HKCU не грузятся.
 
+## Типы файлов: PSD, PSB, .mtproj (D-097)
+
+Та же регистрация делает .psd, .psb и .mtproj файлами morytools: иконка автора (`icons\psd.ico` рядом с exe) и открытие в Editor двойным кликом. Расширение забирается у прежнего владельца (у автора — Photoshop), тот запоминается в `HKCU\Software\Classes\.<ext>` → `morytools.previous` и остаётся в «Открыть с помощью». Выключение меню в Settings и удаление программы возвращают расширение ему. При каждом запуске morytools забирает расширения назад, если их взяла другая программа (обновление Photoshop).
+
+```
+HKCU\Software\Classes\morytools.psd        = "Photoshop document"
+    DefaultIcon                            = C:\...\icons\psd.ico,0
+    shell\open\command                     = "C:\...\morytools.exe" --tool editor -- "%1"
+HKCU\Software\Classes\morytools.project    = "morytools project"   (так же)
+HKCU\Software\Classes\.psd                 = morytools.psd
+    morytools.previous                     = Photoshop.Image.26
+    OpenWithProgids\                         morytools.psd, Photoshop.Image.26
+```
+
 ## Командная строка (контракт)
 
 ```
