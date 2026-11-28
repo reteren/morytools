@@ -1476,7 +1476,7 @@
           <p class="small muted">{t('pdf.edit.count', { n: doc.marks.length })}</p>
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
         {:else}
-          <div class="row">
+          <div class="row page-actions">
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↻ {t('pdf.rotateLeft')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↺ {t('pdf.rotateRight')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()} title="Del">{t('pdf.delete')}</button>
@@ -1784,6 +1784,19 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
+  }
+
+  /* Longer words in other languages ("Оставить только выбранные") take a
+     second line inside the key rather than running out of it (3.3.4). */
+  .page-actions .btn {
+    height: auto;
+    min-height: 28px;
+    /* 2 px off each side (the rivets end at 10 px): "Keep only selected"
+       stays on one line in English, as before. */
+    padding: 4px 12px;
+    white-space: normal;
+    line-height: 1.2;
+    text-align: center;
   }
 
   .field-row {

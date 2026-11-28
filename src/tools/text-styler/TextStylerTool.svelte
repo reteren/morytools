@@ -1056,6 +1056,8 @@
 
   .buttons {
     display: flex;
+    /* Longer words in other languages put the keys on two rows rather than out of the panel (3.3.4). */
+    flex-wrap: wrap;
     gap: 8px;
   }
 
