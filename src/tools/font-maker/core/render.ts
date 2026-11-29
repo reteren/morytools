@@ -1,7 +1,8 @@
 /**
  * Drawing glyphs on a canvas. Font units are y up; the canvas is y down.
- * Strokes are painted the way Rust paints them for the font (outlines
- * filled non-zero; older strokes as round segments), so what you see is
+ * Strokes are painted the way Rust paints them for the font (chains of
+ * discs as the hulls of each two neighbours; outlines, from an imported
+ * font or the brush of 2.9.9–3.3.9, filled non-zero), so what you see is
  * what you get.
  */
 
@@ -31,29 +32,68 @@ export function paintOutline(ctx: CanvasRenderingContext2D, v: View, outline: [n
   ctx.restore()
 }
 
-/** A stroke from 2.9.8: points `[x, y, radius]` as round segments. */
-function paintPoints(ctx: CanvasRenderingContext2D, v: View, points: [number, number, number][], erase: boolean, color: string): void {
+/** The thinnest disc a chain is painted with, canvas px. */
+const MIN_RADIUS = 0.35
+
+/** A disc as a closed subpath, turning the same way as `capsule`. */
+function disc(path: CanvasPath, x: number, y: number, r: number): void {
+  path.moveTo(x + r, y)
+  path.arc(x, y, r, 0, Math.PI * 2)
+}
+
+/**
+ * The hull of two discs: both discs and the two lines touching them. Always
+ * the same turn, so subpaths filled non-zero add up to their union.
+ */
+function capsule(path: CanvasPath, ax: number, ay: number, ar: number, bx: number, by: number, br: number): void {
+  const dx = bx - ax
+  const dy = by - ay
+  const d = Math.hypot(dx, dy)
+  if (d <= Math.abs(ar - br) + 1e-6) {
+    // One disc inside the other.
+    if (ar >= br) disc(path, ax, ay, ar)
+    else disc(path, bx, by, br)
+    return
+  }
+  const th = Math.atan2(dy, dx)
+  const al = Math.acos((ar - br) / d)
+  path.moveTo(ax + ar * Math.cos(th + al), ay + ar * Math.sin(th + al))
+  path.arc(ax, ay, ar, th + al, th - al + Math.PI * 2)
+  path.arc(bx, by, br, th - al, th + al)
+  path.closePath()
+}
+
+/**
+ * Adds a chain of discs `[x, y, radius]` to the current path, mapped by
+ * `x * sx + ox`, `y * sy + oy` (radius times |sx|). Fill it non-zero.
+ */
+export function chainPath(path: CanvasPath, pts: readonly (readonly number[])[], ox = 0, oy = 0, sx = 1, sy = 1): void {
+  if (pts.length === 0) return
+  const k = Math.abs(sx)
+  const at = (p: readonly number[]): [number, number, number] => [ox + p[0]! * sx, oy + p[1]! * sy, Math.max(MIN_RADIUS, p[2]! * k)]
+  let [ax, ay, ar] = at(pts[0]!)
+  if (pts.length === 1) {
+    disc(path, ax, ay, ar)
+    return
+  }
+  for (let i = 1; i < pts.length; i++) {
+    const [bx, by, br] = at(pts[i]!)
+    capsule(path, ax, ay, ar, bx, by, br)
+    ax = bx
+    ay = by
+    ar = br
+  }
+}
+
+/** A brush stroke: points `[x, y, radius]` in font units. */
+export function paintChain(ctx: CanvasRenderingContext2D, v: View, points: [number, number, number][], erase: boolean, color: string): void {
   if (points.length === 0) return
   ctx.save()
   ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over'
   ctx.fillStyle = color
-  ctx.strokeStyle = color
-  ctx.lineCap = 'round'
-  if (points.length === 1) {
-    const [x, y] = toScreen(v, points[0]![0], points[0]![1])
-    ctx.beginPath()
-    ctx.arc(x, y, Math.max(0.5, points[0]![2] * v.scale), 0, Math.PI * 2)
-    ctx.fill()
-  }
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1]!
-    const b = points[i]!
-    ctx.lineWidth = Math.max(1, (a[2] + b[2]) * v.scale)
-    ctx.beginPath()
-    ctx.moveTo(...toScreen(v, a[0], a[1]))
-    ctx.lineTo(...toScreen(v, b[0], b[1]))
-    ctx.stroke()
-  }
+  ctx.beginPath()
+  chainPath(ctx, points, v.ox, v.oy, v.scale, -v.scale)
+  ctx.fill('nonzero')
   ctx.restore()
 }
 
@@ -61,7 +101,7 @@ function paintPoints(ctx: CanvasRenderingContext2D, v: View, points: [number, nu
 export function paintStrokes(ctx: CanvasRenderingContext2D, v: View, strokes: FontStroke[], color: string): void {
   for (const s of strokes) {
     if (s.outline?.length >= 3) paintOutline(ctx, v, s.outline, s.erase, color)
-    else paintPoints(ctx, v, s.points, s.erase, color)
+    else paintChain(ctx, v, s.points, s.erase, color)
   }
 }
 

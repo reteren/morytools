@@ -90,8 +90,8 @@ pub fn paint_strokes(strokes: &[Stroke], scale: f32) -> Option<Bitmap> {
     bitmap.any().then_some(bitmap)
 }
 
-/// Drops points closer to the last kept one than a third of the radius:
-/// they add no shape, only work.
+/// Drops points closer than a pixel to the last kept one: a brush chain has
+/// one every pixel or two, and below a pixel they add work, not shape.
 fn thin(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
     let mut out: Vec<[f32; 3]> = Vec::with_capacity(points.len());
     for (i, p) in points.iter().enumerate() {
@@ -99,7 +99,7 @@ fn thin(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
             None => true,
             Some(q) => {
                 let d = ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
-                d >= (p[2].abs().min(q[2].abs()) * 0.33).max(1.0) || i == points.len() - 1
+                d >= 1.0 || (p[2] - q[2]).abs() >= 0.5 || i == points.len() - 1
             }
         };
         if keep {
@@ -109,24 +109,44 @@ fn thin(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
     out
 }
 
-/// A segment whose radius goes from `a[2]` to `b[2]`: every pixel whose
-/// centre is within the radius at its nearest point of the segment.
+/// The hull of two discs, `a` and `b` (`[x, y, radius]`): the discs and the
+/// two lines touching both, the shape the canvas paints (`chainPath` in
+/// render.ts). Every pixel whose centre is inside.
 fn capsule(bitmap: &mut Bitmap, a: [f32; 3], b: [f32; 3], value: bool) {
-    let r = a[2].max(b[2]).max(0.5);
+    let (ra, rb) = (a[2].max(0.5), b[2].max(0.5));
+    let r = ra.max(rb);
     let x0 = (a[0].min(b[0]) - r).floor() as i32;
     let x1 = (a[0].max(b[0]) + r).ceil() as i32;
     let y0 = (a[1].min(b[1]) - r).floor() as i32;
     let y1 = (a[1].max(b[1]) + r).ceil() as i32;
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len2 = dx * dx + dy * dy;
+    let len = (dx * dx + dy * dy).sqrt();
+    // One disc inside the other: the hull is the big one.
+    if len <= (ra - rb).abs() {
+        let (c, rc) = if ra >= rb { (a, ra) } else { (b, rb) };
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (px, py) = (x as f32 + 0.5 - c[0], y as f32 + 0.5 - c[1]);
+                if px * px + py * py <= rc * rc {
+                    bitmap.set(x, y, value);
+                }
+            }
+        }
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    // The radius along the axis is ra + k·s; the nearest disc to a point sits
+    // where the distance minus the radius is least, s = along + k·|across| / q.
+    let k = (rb - ra) / len;
+    let q = (1.0 - k * k).sqrt();
     for y in y0..=y1 {
         for x in x0..=x1 {
-            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let t =
-                if len2 > 0.0 { (((cx - a[0]) * dx + (cy - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            let (px, py) = (a[0] + dx * t - cx, a[1] + dy * t - cy);
-            let rad = (a[2] + (b[2] - a[2]) * t).max(0.5);
-            if px * px + py * py <= rad * rad {
+            let (px, py) = (x as f32 + 0.5 - a[0], y as f32 + 0.5 - a[1]);
+            let along = px * ux + py * uy;
+            let across = px * uy - py * ux;
+            let s = (along + k * across.abs() / q).clamp(0.0, len);
+            let rad = ra + k * s;
+            if (along - s).powi(2) + across * across <= rad * rad {
                 bitmap.set(x, y, value);
             }
         }
@@ -180,4 +200,42 @@ pub fn paint_cells(cells: &[[i32; 2]]) -> Option<Bitmap> {
         bitmap.set(c[0], c[1], true);
     }
     Some(bitmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stroke(points: &[[f32; 3]]) -> Stroke {
+        Stroke { points: points.to_vec(), outline: Vec::new(), erase: false }
+    }
+
+    #[test]
+    fn a_tapered_segment_fills_the_hull_of_its_two_discs() {
+        // Discs r 20 at (0, 0) and r 2 at (30, 0): the tangent from (12, 16) to
+        // (31.2, 1.6) bounds the shape, as on the canvas.
+        let b = paint_strokes(&[stroke(&[[0.0, 0.0, 20.0], [30.0, 0.0, 2.0]])], 1.0).unwrap();
+        assert!(b.get(21, 8), "inside the hull, near the tangent");
+        assert!(b.get(29, 2) && b.get(31, 0));
+        assert!(!b.get(21, 11), "outside the hull");
+        assert!(!b.get(33, 0), "past the small disc");
+    }
+
+    #[test]
+    fn a_disc_inside_its_neighbour_paints_the_big_one() {
+        let b = paint_strokes(&[stroke(&[[0.0, 0.0, 10.0], [3.0, 0.0, 2.0]])], 1.0).unwrap();
+        assert!(b.get(-10, 0) && b.get(9, 0) && b.get(0, 9));
+        assert!(!b.get(10, 0));
+    }
+
+    #[test]
+    fn dense_points_keep_the_whole_line() {
+        // A brush chain is a point every pixel or so: none of it may be lost.
+        let points: Vec<[f32; 3]> = (0..=200).map(|i| [i as f32 * 0.6, 0.0, 4.0]).collect();
+        let b = paint_strokes(&[stroke(&points)], 1.0).unwrap();
+        for x in -4..123 {
+            assert!(b.get(x, 0), "pixel {x} of the line");
+        }
+        assert!(!b.get(125, 0));
+    }
 }

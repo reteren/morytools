@@ -72,9 +72,10 @@ impl Default for Spacing {
     }
 }
 
-/// One brush stroke in font units: a closed `outline` (the polygon the
-/// brush left, filled non-zero) or, in projects from 2.9.8, `points`
-/// `[x, y, radius]`. An eraser stroke clears what the strokes before it painted.
+/// One stroke in font units: the brush's `points` `[x, y, radius]`, a chain
+/// of discs joined by their hulls (2.9.8, again since 3.4.0), or a closed
+/// `outline` filled non-zero (an imported font's glyph, a brush stroke of
+/// 2.9.9–3.3.9). An eraser stroke clears what the strokes before it painted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Stroke {

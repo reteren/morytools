@@ -70,8 +70,6 @@
 
 **hive** — https://github.com/reteren/hive, тот же автор, что и у morytools (перенос разрешён, как Repix в D-048). Модель тем дизайна Simple (D-072): `src/lib/theme/colors.ts` и `presets.ts` по `app/src/theme/colors.ts` и `presets.ts`; `ThemeEditor.svelte` и `ThemePreviewCard.svelte` по `AppearanceSettings.svelte` и `ThemePreviewCard.svelte`. Пять цветов приведены к morytools: вместо цвета сетки — рабочие области, вместо цвета иконок — цвет текста.
 
-**perfect-freehand** 1.2 (MIT, Steve Ruiz) — npm-зависимость, кисть Font Maker (`src/tools/font-maker/core/assist.ts`): контур штриха с толщиной от скорости и нажима. Автор попросил кисть «как на perfect-freehand-example.vercel.app».
-
 ## Только как референс (код не копируется)
 
 | Проект | Что смотрим | Лицензия |

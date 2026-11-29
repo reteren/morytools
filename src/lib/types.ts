@@ -955,9 +955,9 @@ export interface FontSpacing {
 
 /** Font units: 1000 per em, y up. */
 export interface FontStroke {
-  /** Strokes from 2.9.8; newer ones keep their outline instead. */
+  /** The brush's chain of discs `[x, y, radius]`, joined by their hulls (2.9.8, again since 3.4.0). */
   points: [number, number, number][]
-  /** The brush's closed outline, font units, filled non-zero. */
+  /** A closed outline, filled non-zero: an imported font's glyph, or a brush stroke of 2.9.9–3.3.9. */
   outline: [number, number][]
   erase: boolean
 }

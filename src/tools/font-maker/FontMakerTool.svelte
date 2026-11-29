@@ -6,8 +6,8 @@
     of text in the font being made, savable as PNG (center) · mode, brush,
     hand assist, stencil, guides, spacing, export (right)
 
-  Two modes: Vector (perfect-freehand brush strokes, kept as outlines in font
-  units) and Bitmap (cells of a grid, a resolution per em). Rust paints,
+  Two modes: Vector (brush strokes, kept as chains of discs in font units,
+  core/assist.ts) and Bitmap (cells of a grid, a resolution per em). Rust paints,
   traces and writes the font (`font_build`) and draws the live line as PNG
   (`font_render_png`). Undo covers every change to the project, the fields of
   the side panel included. The project is kept in an autosave file and can
@@ -27,21 +27,24 @@
   import FontPicker from '../editor/FontPicker.svelte'
   import { ensureFont } from '../editor/core/fontload'
   import {
+    Brush,
     DEFAULT_PEN,
-    mirrorOutline,
+    lineChain,
+    simplify,
     snapAngle,
     snapToGuides,
-    straight,
-    strokeOutline,
-    type InputPoint,
+    type BrushOptions,
+    type ChainPoint,
     type PenSettings,
   } from './core/assist'
   import { ALL_CHARS, CHAR_GROUPS } from './core/charset'
   import { brushCells, cellSize, floodArea, key, lineCells, parse, resample, type Cell } from './core/pixels'
   import { emptyGlyph, isDrawn, newProject, normalize } from './core/project'
-  import { inkBounds, paintCells, paintOutline, paintStrokes, toScreen, toUnits, token, type View } from './core/render'
+  import { chainPath, inkBounds, paintCells, paintStrokes, toScreen, toUnits, token, type View } from './core/render'
 
   const PREFS_KEY = 'morytools.fontMaker'
+  /** 2 (3.4.0): hand assist off and the Arial stencil, also for prefs saved before. */
+  const PREFS_VERSION = 2
   const AUTOSAVE_MS = 800
   const PREVIEW_MS = 450
   const HISTORY_MAX = 300
@@ -53,6 +56,7 @@
   type PixelTool = 'pencil' | 'eraser' | 'fill'
 
   interface Prefs {
+    version: number
     current: string
     vectorTool: VectorTool
     pixelTool: PixelTool
@@ -127,6 +131,7 @@
 
   function loadPrefs(): Prefs {
     const fallback: Prefs = {
+      version: PREFS_VERSION,
       current: 'A',
       vectorTool: 'brush',
       pixelTool: 'pencil',
@@ -136,7 +141,7 @@
       snap: true,
       mirror: false,
       stencil: true,
-      stencilFont: 'B612 Mono',
+      stencilFont: 'Arial',
       stencilOpacity: 0.65,
       previewText: '',
       previewSize: 48,
@@ -150,7 +155,12 @@
       const raw = localStorage.getItem(PREFS_KEY)
       if (!raw) return fallback
       const saved = JSON.parse(raw) as Partial<Prefs>
-      return { ...fallback, ...saved, pen: { ...DEFAULT_PEN, ...saved.pen } }
+      if ((saved.version ?? 1) < 2) {
+        // The old defaults, saved with everything else: the new ones replace them.
+        if (saved.pen) saved.pen.assist = false
+        if (!saved.stencilFont || saved.stencilFont === 'B612 Mono') saved.stencilFont = fallback.stencilFont
+      }
+      return { ...fallback, ...saved, version: PREFS_VERSION, pen: { ...DEFAULT_PEN, ...saved.pen } }
     } catch {
       return fallback
     }
@@ -158,6 +168,7 @@
 
   $effect(() => {
     const values: Prefs = {
+      version: PREFS_VERSION,
       current,
       vectorTool,
       pixelTool,
@@ -423,7 +434,6 @@
   let wrap: HTMLDivElement
   let groupsEl: HTMLDivElement | undefined = $state()
   let canvas: HTMLCanvasElement
-  let ink: HTMLCanvasElement | null = null
   let view: View = { ox: 0, oy: 0, scale: 1 }
   /** Zoom on top of "whole glyph in view", and how far the view is moved, CSS px. */
   let zoom = 1
@@ -435,10 +445,29 @@
   let cssH = 0
   let frame = 0
 
-  // Vector drawing in progress: screen samples, or a Shift line.
-  let input: InputPoint[] | null = null
-  let inputTimes: number[] = []
-  let realPressure = false
+  /*
+   * Layers the size of the canvas, so a frame is a few copies, not a repaint:
+   * grid, guides and stencil; the glyph's ink; the finished part of the stroke
+   * being drawn (painted bit by bit as it grows); that with its tip, this frame.
+   * Each is repainted only when what it shows changes (its key).
+   */
+  let bgLayer: HTMLCanvasElement | null = null
+  let inkLayer: HTMLCanvasElement | null = null
+  let liveLayer: HTMLCanvasElement | null = null
+  let frameLayer: HTMLCanvasElement | null = null
+  let bgKey = ''
+  let inkKey = ''
+  let inkGlyph: FontGlyph | undefined | null = null
+  /** Bumped when the design or the stencil's font changes what the layers show. */
+  let themeVersion = 0
+  let fontVersion = 0
+
+  // Vector drawing in progress: the brush (screen px), or a Shift line (font units).
+  let brush: Brush | null = null
+  /** Discs of the brush already on the live layer. */
+  let painted = 0
+  /** The view the stroke began in: its screen points become font units through it. */
+  let strokeView: View = view
   let lineFrom: { x: number; y: number } | null = null
   let lineTo: { x: number; y: number } | null = null
   let erasing = false
@@ -469,6 +498,8 @@
   /** Ctrl+wheel zooms around the pointer; the wheel moves the view (Shift: sideways). */
   function onWheel(e: WheelEvent): void {
     e.preventDefault()
+    // The stroke being drawn is in screen pixels: the view holds still under it.
+    if (brush || lineFrom || work) return
     const [sx, sy] = [e.offsetX, e.offsetY]
     if (e.ctrlKey || e.metaKey) {
       const [ux, uy] = toUnits(view, sx, sy)
@@ -511,18 +542,120 @@
     return [-2, Math.floor(project.metrics.descender / cell) - 1, project.grid + 2, Math.ceil(project.metrics.ascender / cell) + 1]
   }
 
+  /** `canvas`-sized: a new layer, or the old one resized (which clears it). */
+  function layer(c: HTMLCanvasElement | null): HTMLCanvasElement {
+    const l = c ?? document.createElement('canvas')
+    if (l.width !== canvas.width || l.height !== canvas.height) {
+      l.width = canvas.width
+      l.height = canvas.height
+    }
+    return l
+  }
+
+  function context(l: HTMLCanvasElement, dpr: number, clear: boolean): CanvasRenderingContext2D {
+    const c = l.getContext('2d')!
+    c.setTransform(1, 0, 0, 1, 0, 0)
+    c.globalCompositeOperation = 'source-over'
+    c.globalAlpha = 1
+    if (clear) c.clearRect(0, 0, l.width, l.height)
+    c.setTransform(dpr, 0, 0, dpr, 0, 0)
+    return c
+  }
+
   function paint(): void {
     const ctx = canvas?.getContext('2d')
     if (!ctx) return
     const dpr = window.devicePixelRatio || 1
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, cssW, cssH)
-    const faint = token('--lcd-faint', '#666')
-    const dim = token('--lcd-dim', '#999')
     const text = token('--lcd-text', '#ddd')
     const accent = token('--hazard', '#e8b030')
+    const danger = token('--danger', '#d04a3a')
 
-    // Bitmap grid.
+    bgLayer = layer(bgLayer)
+    const bk = JSON.stringify([
+      bgLayer.width,
+      bgLayer.height,
+      view,
+      pixel,
+      project.grid,
+      mirrorOn,
+      guides,
+      stencil,
+      stencilFont,
+      stencilOpacity,
+      current,
+      themeVersion,
+      fontVersion,
+      t('fontmaker.guide.baseline'),
+    ])
+    if (bk !== bgKey) {
+      bgKey = bk
+      paintBackground(context(bgLayer, dpr, true), text, accent)
+    }
+
+    // Ink, on its own layer so the eraser cuts only ink.
+    inkLayer = layer(inkLayer)
+    const ik = JSON.stringify([inkLayer.width, inkLayer.height, view, pixel, project.grid, themeVersion])
+    if (ik !== inkKey || inkGlyph !== glyph || work) {
+      inkKey = ik
+      inkGlyph = glyph
+      const ictx = context(inkLayer, dpr, true)
+      if (pixel) {
+        const cells = work ? [...work].map(parse) : (glyph?.cells ?? [])
+        paintCells(ictx, view, cells, cellSize(project.grid), text)
+      } else paintStrokes(ictx, view, $state.snapshot(glyph?.strokes ?? []), text)
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.globalAlpha = 1
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(inkLayer, 0, 0)
+    const live = !pixel && paintLive(dpr, erasing ? danger : text)
+    if (live && frameLayer) {
+      ctx.globalCompositeOperation = erasing ? 'destination-out' : 'source-over'
+      ctx.drawImage(frameLayer, 0, 0)
+    }
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.drawImage(bgLayer, 0, 0)
+    ctx.globalCompositeOperation = 'source-over'
+    // The eraser's path stays visible while it is drawn, so erasing is never silent.
+    if (live && erasing && frameLayer) {
+      ctx.globalAlpha = 0.35
+      ctx.drawImage(frameLayer, 0, 0)
+      ctx.globalAlpha = 1
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+    // What the brush covers, under the pointer.
+    if (hover) {
+      const eraser = pixel ? pixelTool === 'eraser' : vectorTool === 'eraser'
+      ctx.save()
+      ctx.lineWidth = 1
+      ctx.strokeStyle = eraser ? danger : accent
+      ctx.setLineDash(eraser ? [3, 3] : [])
+      ctx.beginPath()
+      if (pixel) {
+        const cell = cellSize(project.grid)
+        const [ux, uy] = toUnits(view, ...hover)
+        const n = pixelTool === 'fill' ? 1 : pixelSize
+        const from = -Math.floor((n - 1) / 2)
+        const c = Math.floor(ux / cell) + from
+        const r = Math.floor(uy / cell) + from
+        const [x0, y0] = toScreen(view, c * cell, (r + n) * cell)
+        const [x1, y1] = toScreen(view, (c + n) * cell, r * cell)
+        ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0))
+      } else {
+        ctx.arc(hover[0], hover[1], Math.max(2, (size * view.scale) / 2), 0, Math.PI * 2)
+      }
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  /** Bitmap grid, the em box's sides (and mirror axis), guides and the stencil. */
+  function paintBackground(ctx: CanvasRenderingContext2D, text: string, accent: string): void {
+    const faint = token('--lcd-faint', '#666')
+    const dim = token('--lcd-dim', '#999')
     if (pixel) {
       const cell = cellSize(project.grid)
       if (cell * view.scale >= 5) {
@@ -547,7 +680,6 @@
       }
     }
 
-    // Side lines of the em box and, when mirroring, its axis.
     ctx.lineWidth = 1
     ctx.setLineDash([3, 5])
     ctx.strokeStyle = faint
@@ -560,7 +692,6 @@
     }
     ctx.setLineDash([])
 
-    // Guides.
     const names = ['descender', 'baseline', 'xHeight', 'capHeight', 'ascender']
     ctx.font = `11px ${getComputedStyle(canvas).fontFamily}`
     ctx.textBaseline = 'bottom'
@@ -575,7 +706,6 @@
       ctx.fillText(t(`fontmaker.guide.${names[i]}`), 6, Math.round(sy) - 2)
     })
 
-    // Stencil.
     if (stencil && stencilOpacity > 0) {
       ctx.save()
       ctx.globalAlpha = stencilOpacity
@@ -587,88 +717,62 @@
       ctx.fillText(current, cx - w / 2, by)
       ctx.restore()
     }
+  }
 
-    // Ink, on its own layer so the eraser cuts only ink.
-    if (!ink) ink = document.createElement('canvas')
-    ink.width = canvas.width
-    ink.height = canvas.height
-    const ictx = ink.getContext('2d')!
-    ictx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    if (pixel) {
-      const cells = work ? [...work].map(parse) : (glyph?.cells ?? [])
-      paintCells(ictx, view, cells, cellSize(project.grid), text)
-    } else {
-      paintStrokes(ictx, view, glyph?.strokes ?? [], text)
-      const live = liveOutline(false)
-      if (live.length) {
-        paintOutline(ictx, view, live, erasing, text)
-        if (mirrorOn) paintOutline(ictx, view, mirrorOutline(live, 500), erasing, text)
-      }
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.drawImage(ink, 0, 0)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-
-    // The eraser's path stays visible while it is drawn, so erasing is never silent.
-    if (!pixel && erasing) {
-      const live = liveOutline(false)
-      if (live.length) {
-        ctx.save()
-        ctx.globalAlpha = 0.35
-        paintOutline(ctx, view, live, false, token('--danger', '#d04a3a'))
-        if (mirrorOn) paintOutline(ctx, view, mirrorOutline(live, 500), false, token('--danger', '#d04a3a'))
-        ctx.restore()
-      }
-    }
-
-    // What the brush covers, under the pointer.
-    if (hover) {
-      const eraser = pixel ? pixelTool === 'eraser' : vectorTool === 'eraser'
-      ctx.save()
-      ctx.lineWidth = 1
-      ctx.strokeStyle = eraser ? token('--danger', '#d04a3a') : accent
-      ctx.setLineDash(eraser ? [3, 3] : [])
-      ctx.beginPath()
-      if (pixel) {
-        const cell = cellSize(project.grid)
-        const [ux, uy] = toUnits(view, ...hover)
-        const n = pixelTool === 'fill' ? 1 : pixelSize
-        const from = -Math.floor((n - 1) / 2)
-        const c = Math.floor(ux / cell) + from
-        const r = Math.floor(uy / cell) + from
-        const [x0, y0] = toScreen(view, c * cell, (r + n) * cell)
-        const [x1, y1] = toScreen(view, (c + n) * cell, r * cell)
-        ctx.rect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0))
-      } else {
-        ctx.arc(hover[0], hover[1], Math.max(2, (size * view.scale) / 2), 0, Math.PI * 2)
-      }
-      ctx.stroke()
-      ctx.restore()
+  function brushOptions(realPressure: boolean): BrushOptions {
+    return {
+      radius: (size * view.scale) / 2,
+      pen: $state.snapshot(pen),
+      pxPerUnit: view.scale,
+      even: !pen.assist || erasing,
+      realPressure,
     }
   }
 
-  /** The stroke being drawn, font units. */
-  function liveOutline(last: boolean): [number, number][] {
-    let samples: InputPoint[] | null = null
-    let isLine = false
-    if (lineFrom && lineTo) {
-      samples = straight(toScreen(view, lineFrom.x, lineFrom.y), toScreen(view, lineTo.x, lineTo.y))
-      isLine = true
-    } else if (input) samples = input
-    if (!samples || samples.length === 0) return []
-    const out = strokeOutline(samples, pen, {
-      size: size * view.scale,
-      pxPerUnit: view.scale,
-      times: isLine ? null : inputTimes,
-      realPressure,
-      eraser: erasing,
-      last,
-      straight: isLine,
-    })
-    return out.map(([x, y]) => {
-      const [ux, uy] = toUnits(view, x, y)
-      return [Math.round(ux * 10) / 10, Math.round(uy * 10) / 10]
-    })
+  /**
+   * The stroke being drawn, with its mirror, into `frameLayer`: the brush's
+   * newly finished discs go onto the live layer once, the tip is painted over
+   * a copy of it. False when nothing is being drawn.
+   */
+  function paintLive(dpr: number, color: string): boolean {
+    const axis = toScreen(view, 500, 0)[0]
+    const fill = (c: CanvasRenderingContext2D, pts: ChainPoint[]) => {
+      c.fillStyle = color
+      c.beginPath()
+      chainPath(c, pts)
+      if (mirrorOn) chainPath(c, pts, 2 * axis, 0, -1, 1)
+      c.fill('nonzero')
+    }
+    let tip: ChainPoint[]
+    if (brush) {
+      const resized = !liveLayer || liveLayer.width !== canvas.width || liveLayer.height !== canvas.height
+      liveLayer = layer(liveLayer)
+      if (resized) painted = 0
+      const settled = brush.settled
+      if (settled > painted) {
+        fill(context(liveLayer, dpr, painted === 0), brush.chain.slice(Math.max(0, painted - 1), settled))
+        painted = settled
+      }
+      tip = brush.tip()
+    } else if (lineFrom && lineTo) {
+      tip = lineChain(toScreen(view, lineFrom.x, lineFrom.y), toScreen(view, lineTo.x, lineTo.y), brushOptions(false))
+    } else return false
+    frameLayer = layer(frameLayer)
+    const fctx = context(frameLayer, dpr, true)
+    if (brush && liveLayer && painted > 0) {
+      fctx.setTransform(1, 0, 0, 1, 0, 0)
+      fctx.drawImage(liveLayer, 0, 0)
+      fctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+    fill(fctx, tip)
+    return true
+  }
+
+  /** A finished chain, screen px in view `v`, as font units: fewer discs, rounded. */
+  function toUnitChain(chain: ChainPoint[], v: View): ChainPoint[] {
+    const round = (n: number) => Math.round(n * 10) / 10
+    const units = chain.map(([x, y, r]): ChainPoint => [(x - v.ox) / v.scale, (v.oy - y) / v.scale, r / v.scale])
+    return simplify(units, Math.max(0.15, 0.25 / v.scale)).map(([x, y, r]) => [round(x), round(y), Math.max(0.1, round(r))])
   }
 
   function localXY(e: PointerEvent): [number, number] {
@@ -698,7 +802,7 @@
   let grabbing = $state(false)
 
   function onDown(e: PointerEvent): void {
-    if (e.button === 1 && !input && !lineFrom && !work) {
+    if (e.button === 1 && !brush && !lineFrom && !work) {
       e.preventDefault()
       canvas.setPointerCapture(e.pointerId)
       grab = { x: e.clientX, y: e.clientY }
@@ -713,14 +817,15 @@
       return
     }
     erasing = vectorTool === 'eraser' || e.button === 2
+    strokeView = { ...view }
+    painted = 0
     if (e.shiftKey) {
       const p = unitsAt(e)
       lineFrom = { x: p.x, y: snapY(p.y) }
       lineTo = lineFrom
     } else {
-      realPressure = e.pointerType === 'pen' && e.pressure > 0
-      input = [[...localXY(e), pressureOf(e)]]
-      inputTimes = [e.timeStamp]
+      const [x, y] = localXY(e)
+      brush = new Brush(brushOptions(e.pointerType === 'pen' && e.pressure > 0), x, y, pressureOf(e), e.timeStamp)
     }
     redraw()
   }
@@ -734,7 +839,7 @@
       return
     }
     hover = localXY(e)
-    if (!input && !lineFrom && !work) redraw()
+    if (!brush && !lineFrom && !work) redraw()
     if (pixel) {
       pixelMove(e)
       return
@@ -750,12 +855,10 @@
       redraw()
       return
     }
-    if (!input) return
+    if (!brush) return
+    const rect = canvas.getBoundingClientRect()
     const events = e.getCoalescedEvents?.() ?? []
-    for (const ev of events.length ? events : [e]) {
-      input.push([...localXY(ev), pressureOf(ev)])
-      inputTimes.push(ev.timeStamp)
-    }
+    for (const ev of events.length ? events : [e]) brush.add(ev.clientX - rect.left, ev.clientY - rect.top, pressureOf(ev), ev.timeStamp)
     redraw()
   }
 
@@ -771,13 +874,18 @@
       pixelUp()
       return
     }
-    const outline = liveOutline(true)
-    if (outline.length >= 3) {
-      const strokes: FontStroke[] = [{ points: [], outline, erase: erasing }]
-      if (mirrorOn) strokes.push({ points: [], outline: mirrorOutline(outline, 500), erase: erasing })
+    let chain: ChainPoint[] | null = null
+    if (brush) chain = brush.finish()
+    else if (lineFrom && lineTo)
+      chain = lineChain(toScreen(view, lineFrom.x, lineFrom.y), toScreen(view, lineTo.x, lineTo.y), brushOptions(false))
+    if (chain?.length) {
+      const points = toUnitChain(chain, brush ? strokeView : view)
+      const strokes: FontStroke[] = [{ points, outline: [], erase: erasing }]
+      if (mirrorOn) strokes.push({ points: points.map(([x, y, r]) => [1000 - x, y, r]), outline: [], erase: erasing })
       edit(current, (g) => ({ ...g, strokes: [...g.strokes, ...strokes] }))
     }
-    input = null
+    brush = null
+    painted = 0
     lineFrom = null
     lineTo = null
     redraw()
@@ -1132,7 +1240,10 @@
   // Redraw when the stencil's font arrives, or options move.
   $effect(() => {
     const face = stencilFont
-    void ensureFont(face).then(() => redraw())
+    void ensureFont(face).then(() => {
+      fontVersion++
+      redraw()
+    })
   })
   $effect(() => {
     void [stencil, stencilOpacity, mirrorOn, current, glyph, pixel, project.grid]
@@ -1144,7 +1255,10 @@
     ro.observe(wrap)
     // Not passive: the wheel zooms and moves the canvas, never the page.
     canvas.addEventListener('wheel', onWheel, { passive: false })
-    const mo = new MutationObserver(() => redraw())
+    const mo = new MutationObserver(() => {
+      themeVersion++
+      redraw()
+    })
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-design', 'style'] })
     void ipc.editorFonts().then((list) => (fonts = list))
     // A dropped font file or project opens here (only the first of several).
@@ -1418,7 +1532,7 @@
               <input type="range" min="0" max="1" step="0.01" bind:value={pen.speed} />
             </label>
           {/if}
-          <button class="btn" onclick={() => (pen = { ...DEFAULT_PEN })}>{t('fontmaker.pen.reset')}</button>
+          <button class="btn" onclick={() => (pen = { ...DEFAULT_PEN, assist: pen.assist })}>{t('fontmaker.pen.reset')}</button>
         {/if}
         <label class="check" title={t('fontmaker.snapTip')}>
           <input type="checkbox" bind:checked={snap} />
