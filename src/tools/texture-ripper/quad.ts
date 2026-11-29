@@ -157,9 +157,16 @@ export function flattenTransform(q: Quad, width: number, height: number): string
   const inv = m && invert(m)
   if (!inv) return null
   const s = [inv[0] * width, inv[1] * width, inv[2] * width, inv[3] * height, inv[4] * height, inv[5] * height, inv[6], inv[7], inv[8]]
-  const n = s[8]!
-  const [a, b, c, d, e, f, g, h] = s.map((v) => v / n) as Mat3
-  return `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,1)`
+  // Scale so w = 1 in the middle of the quad. The browser draws only points
+  // with w > 0; scaling by w at the picture's corner flipped the sign for a
+  // quad across the plane's vanishing line from that corner, and the preview
+  // came out empty.
+  const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4
+  const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4
+  const n = s[6]! * cx + s[7]! * cy + s[8]!
+  if (!Number.isFinite(n) || Math.abs(n) < 1e-12) return null
+  const [a, b, c, d, e, f, g, h, i] = s.map((v) => v / n) as Mat3
+  return `matrix3d(${a},${d},0,${g},${b},${e},0,${h},0,0,1,0,${c},${f},0,${i})`
 }
 
 export interface CornerRef {

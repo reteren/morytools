@@ -7,14 +7,18 @@
   Add a region by clicking its four corners in order (TL, TR, BR, BL), or by
   holding the button for a moment and dragging a rectangle: a quick click
   that slips is still a corner, and rectangles too small to mean anything
-  are dropped. Corners move freely (perspective). A corner placed near another region's corner snaps onto
+  are dropped. Corners clicked in so far can be dragged before the fourth.
+  Corners move freely (perspective). A corner placed near another region's corner snaps onto
   it, and corners that coincide move together, so boxes can share edges.
   The preview flattens every region live with a CSS matrix3d; RIP renders
-  the real PNG in Rust and saves it. Every change is one undo step.
+  the real PNG in Rust and saves it; then the key shrinks and the result's
+  Show in folder / Copy / Drag / Save as appear under it. Every change is
+  one undo step.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
   import { save } from '@tauri-apps/plugin-dialog'
+  import { revealItemInDir } from '@tauri-apps/plugin-opener'
   import { confirm } from '../../lib/stores/confirm.svelte'
 
   import AddFilesButton from '../../lib/components/AddFilesButton.svelte'
@@ -62,7 +66,10 @@
   const MIN_RECT_PX = 25 // screen px, the shorter side of a drawn rectangle
   // A dragged corner follows the mouse at a third of its speed, for precise placement.
   const CORNER_GAIN = 1 / 3
-  const PREVIEW_W = 236 // px: column 300 − padding − piece frame
+  // The previews fit the column's measured width less the well's padding and
+  // the piece's frame: a fixed width ignored the girder and the scroll bar
+  // and scrolled sideways.
+  const PREVIEW_INSET = 2 * 8 + 2 * 6
   const ROTATE_ICON = 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5'
   const FLIP_ICON = 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z'
 
@@ -73,6 +80,8 @@
   let canvas = $state<ImageCanvas>()
   let stage = $state<HTMLElement>()
   let loupeCanvas = $state<HTMLCanvasElement>()
+  let previewsWidth = $state(0)
+  let dragStart: { x: number; y: number; path: string; pointerId: number; button: HTMLButtonElement } | null = null
   // Regions being edited, shown instead of the stored ones (index → quad);
   // `fresh` is a region being drawn.
   let draft = $state<{ quads: Map<number, Quad>; fresh: Quad | null } | null>(null)
@@ -81,7 +90,9 @@
   let gesture: {
     pointerId: number
     target: Element
-    kind: 'draw' | 'move' | number
+    /** 'point' drags a corner of the region still being clicked in (`clicks`). */
+    kind: 'draw' | 'move' | 'point' | number
+    /** The region, or for 'point' the index in `clicks`. */
     region: number | null
     origin: RipPoint
     client: { x: number; y: number }
@@ -240,6 +251,20 @@
     if (typeof kind === 'number') showLoupe(e, at(from, kind))
   }
 
+  /** Press on a corner already clicked in for a region not yet closed: it can be dragged. */
+  function beginPoint(e: PointerEvent, index: number): void {
+    const p = clicks[index]
+    if (e.button !== 0 || !current || busy || !p) return
+    e.preventDefault()
+    e.stopPropagation()
+    canvas?.focus()
+    const target = e.currentTarget as Element
+    target.setPointerCapture(e.pointerId)
+    gesture = { pointerId: e.pointerId, target, kind: 'point', region: index, origin: imagePoint(e), client: { x: e.clientX, y: e.clientY }, pressed: performance.now(), from: rectQuad(p, p), linked: [], moved: false }
+    draft = null
+    showLoupe(e, p)
+  }
+
   function move(e: PointerEvent): void {
     const g = gesture
     if (!g || e.pointerId !== g.pointerId || !current) return
@@ -249,6 +274,14 @@
     const p = imagePoint(e)
     if (g.kind === 'draw') {
       draft = { quads: new Map(), fresh: rectQuad(g.origin, snapped(current, p, null)) }
+    } else if (g.kind === 'point' && g.region !== null) {
+      // Slowed down and snapped like a region's corner.
+      const start = g.from[0]
+      const { w, h } = bounds()
+      const slow = clampPoint({ x: start.x + (p.x - g.origin.x) * CORNER_GAIN, y: start.y + (p.y - g.origin.y) * CORNER_GAIN }, w, h)
+      const point = snapped(current, slow, null)
+      clicks = clicks.map((c, i) => (i === g.region ? point : c))
+      showLoupe(e, point)
     } else if (g.kind === 'move' && g.region !== null) {
       const { w, h } = bounds()
       draft = { quads: new Map([[g.region, moveQuadInside(g.from, p.x - g.origin.x, p.y - g.origin.y, w, h)]]), fresh: null }
@@ -393,7 +426,8 @@
     const w = r.width ?? flat.width
     const h = r.height ?? flat.height
     const turned = r.rotate % 2 === 1
-    const k = Math.min(PREVIEW_W / (turned ? h : w), 220 / (turned ? w : h))
+    const fit = Math.max(40, Math.floor(previewsWidth) - PREVIEW_INSET)
+    const k = Math.min(fit / (turned ? h : w), 220 / (turned ? w : h))
     return {
       boxW: (turned ? h : w) * k,
       boxH: (turned ? w : h) * k,
@@ -475,6 +509,43 @@
     }
   }
 
+  async function showInFolder(path: string): Promise<void> {
+    try {
+      await revealItemInDir(path)
+    } catch {
+      toast(t('error.revealFile'))
+    }
+  }
+
+  // Dragging the result out to Explorer or another program, as in Compress.
+  function stopDrag(pointerId?: number): void {
+    if (!dragStart || (pointerId !== undefined && dragStart.pointerId !== pointerId)) return
+    const { button, pointerId: capturedId } = dragStart
+    dragStart = null
+    if (button.hasPointerCapture(capturedId)) button.releasePointerCapture(capturedId)
+  }
+
+  function startDrag(e: PointerEvent, path: string): void {
+    if (e.button !== 0 || e.pointerType !== 'mouse') return
+    e.preventDefault()
+    stopDrag()
+    const button = e.currentTarget as HTMLButtonElement
+    button.setPointerCapture(e.pointerId)
+    dragStart = { x: e.clientX, y: e.clientY, path, pointerId: e.pointerId, button }
+  }
+
+  function moveDrag(e: PointerEvent): void {
+    if (!dragStart || e.pointerId !== dragStart.pointerId) return
+    if (!(e.buttons & 1)) {
+      stopDrag(e.pointerId)
+      return
+    }
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 5) return
+    const path = dragStart.path
+    stopDrag(e.pointerId)
+    ipc.beginDrag(path).catch((error) => toast(errorText(ipc.asMoryError(error))))
+  }
+
   /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
   const onScreen = screenGuard()
 
@@ -537,7 +608,7 @@
 
 </script>
 
-<svelte:window onkeydowncapture={onKey} />
+<svelte:window onkeydowncapture={onKey} onpointermove={moveDrag} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
 
 <div class="tool">
   <!-- queue -->
@@ -613,7 +684,19 @@
             {#if clicks.length > 0}
               <polyline class="pending" points={polygonPoints(clicks)} />
               {#each clicks as p, c (c)}
-                <circle class="corner active" cx={p.x} cy={p.y} r={5 / scale} />
+                <circle
+                  class="corner active"
+                  role="button"
+                  tabindex="-1"
+                  aria-label={t('rip.corner', { n: c + 1 })}
+                  cx={p.x}
+                  cy={p.y}
+                  r={5 / scale}
+                  onpointerdown={(e) => beginPoint(e, c)}
+                  onpointermove={move}
+                  onpointerup={end}
+                  onpointercancel={end}
+                />
               {/each}
             {/if}
           </svg>
@@ -627,16 +710,17 @@
 
   <!-- live preview + RIP -->
   <aside class="side plate rusted beam-l">
-    <div class="previews well">
+    <div class="previews well" bind:clientWidth={previewsWidth}>
       {#if current && current.regions.length > 0}
         {#each current.regions as r, i (i)}
           {@const v = preview(current, i)}
           {@const size = outSize(current, r)}
           <div class="piece" class:selected={i === selected}>
-            <!-- turn and flip by click, the same as R and F -->
-            <span class="piece-tools" style:width="{v.boxW}px">
-              <button class="btn tiny" title={t('rip.rotate')} aria-label={t('rip.rotate')} disabled={busy} onclick={() => turnPiece(i)}><Icon d={ROTATE_ICON} size={14} /></button>
-              <button class="btn tiny" class:on={r.flip} title={t('rip.flip')} aria-label={t('rip.flip')} aria-pressed={r.flip} disabled={busy} onclick={() => flipPiece(i)}><Icon d={FLIP_ICON} size={14} /></button>
+            <!-- turn and flip by click, the same as R and F; centred above the
+                 piece, so a turn that changes its width leaves them in place -->
+            <span class="piece-tools">
+              <button class="btn primary tiny" title={t('rip.rotate')} aria-label={t('rip.rotate')} disabled={busy} onclick={() => turnPiece(i)}><Icon d={ROTATE_ICON} size={14} /></button>
+              <button class="btn primary tiny" class:on={r.flip} title={t('rip.flip')} aria-label={t('rip.flip')} aria-pressed={r.flip} disabled={busy} onclick={() => flipPiece(i)}><Icon d={FLIP_ICON} size={14} /></button>
             </span>
             <button class="piece-pick" onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
               <span class="box" style:width="{v.boxW}px" style:height="{v.boxH}px">
@@ -662,10 +746,20 @@
       {/if}
     </div>
     <p class="muted small hint">{t('rip.hint')}</p>
-    <button class="rip btn primary" disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
+    <button class="rip btn primary" class:done={!!current?.result} disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
       {#if busy}<SawSpinner size={16} spill={8} throwAngle={205} />{/if}
       {busy ? t('rip.ripping') : t('rip.run')}
     </button>
+    {#if current?.result}
+      <div class="actions">
+        {#if current.savedPath}
+          <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
+        {/if}
+        <button class="btn" disabled={current.busy} onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+        <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
+        <button class="btn" disabled={current.busy} onclick={() => saveAs(current)} title="Ctrl+Shift+S">{t('action.saveAs')}</button>
+      </div>
+    {/if}
   </aside>
 </div>
 
@@ -824,7 +918,9 @@
     align-items: center;
     gap: 14px;
     min-height: 0;
-    overflow: auto;
+    overflow: hidden auto;
+    /* the scroll bar's room is kept, so its coming and going never resizes the previews */
+    scrollbar-gutter: stable;
     padding: 8px;
   }
 
@@ -849,9 +945,9 @@
     padding: 0;
   }
 
+  /* a yellow key stays yellow when on: it sinks instead */
   .piece-tools .btn.on {
-    box-shadow: var(--pressed);
-    color: var(--hazard);
+    box-shadow: var(--pressed), 0 0 0 1px var(--steel-0);
   }
 
   .piece-pick {
@@ -918,5 +1014,25 @@
     height: 96px;
     font-size: 2rem;
     letter-spacing: 0.12em;
+    transition:
+      height var(--dur-fast) var(--ease-out),
+      font-size var(--dur-fast) var(--ease-out);
+  }
+
+  /* ripped: the key gives room to what can be done with the result */
+  .rip.done {
+    height: 48px;
+    font-size: 1.25rem;
+  }
+
+  .actions {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .drag-file {
+    cursor: grab;
   }
 </style>
