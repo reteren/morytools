@@ -316,7 +316,7 @@
   const GRADIENT_RUST = {
     seed: 5401,
     targets: '.btn, .field, .well, .bar, .swatch, .dial, .trigger, input[type=range], input[type=checkbox], .marker',
-    clean: '.label, .stamp',
+    clean: '.label, .stamp, .key',
     edges: [1, 1, 1, 1] as [number, number, number, number],
     edgeReach: 18,
     reach: 22,
@@ -5332,7 +5332,7 @@
       // An open drop-down list, context menu or picker (the Layer Style dialog's
       // contour and pattern pickers, a colour picker) closes itself on Esc; the
       // default is taken so the app does not read it as "back".
-      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu, .layer-style .pop, .color-pop')) {
+      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu, .kind-menu, .layer-style .pop, .color-pop')) {
         e.preventDefault()
         return
       }
@@ -6327,7 +6327,8 @@
      canvas makes the header a stacking context of its own. */
   .top {
     position: relative;
-    z-index: 5;
+    /* The menus drop from here over the canvas: above its History dock (7). */
+    z-index: 8;
     grid-column: 1 / -1;
     display: flex;
     flex-direction: column;
@@ -6481,6 +6482,8 @@
 
   .check {
     gap: 4px;
+    /* Its words cannot shrink: the row's sliders do. */
+    flex: none;
   }
 
   .segments {
@@ -7082,7 +7085,9 @@
   }
 
   /* A slider with a round angle dial after its number (Wind): a fourth column. */
-  .knobs:has(.dial-row) {
+  /* A unit after the number takes a fourth column as well. */
+  .knobs:has(.dial-row),
+  .knobs:has(.opt > .muted) {
     grid-template-columns: auto 1fr auto auto;
   }
 
@@ -7119,6 +7124,11 @@
      picture it changes stays in view. */
   .replace-dialog {
     width: min(440px, calc(100% - 2 * var(--beam)));
+  }
+
+  /* The width is set: long labels take it from the sliders, not from the frame. */
+  .replace-dialog .knobs .opt input[type='range'] {
+    min-width: 120px;
   }
 
   .new-dialog {
@@ -7215,7 +7225,8 @@
       var(--tx-beam-v) right top / var(--beam) 384px repeat-y;
   }
 
-  .foundry-dialog > * {
+  /* Child components too (colour field, Recolor's list): the rust lay over them. */
+  .foundry-dialog > :global(*) {
     position: relative;
     z-index: 1;
   }

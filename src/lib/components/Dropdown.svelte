@@ -193,7 +193,13 @@
     cursor: default;
   }
 
+  /* One line: a long choice is cut with an ellipsis, not wrapped out of the key. */
   .value {
+    min-width: 0;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
 
@@ -202,9 +208,7 @@
     width: 14px;
     height: 16px;
     flex: none;
-    background:
-      linear-gradient(var(--ink-plate), var(--ink-plate)) center / 7px 4px no-repeat,
-      var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
     -webkit-mask: none;
     mask: none;
     box-shadow: var(--raised-soft), inset 0 0 0 1px var(--steel-0);

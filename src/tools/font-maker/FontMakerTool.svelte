@@ -1662,6 +1662,11 @@
     pointer-events: none;
   }
 
+  .hint {
+    left: 10px;
+    text-align: end;
+  }
+
   .loading {
     left: 10px;
     top: 8px;
@@ -1860,7 +1865,8 @@
   /* Longer words in other languages put the buttons on two rows rather than cutting them. */
   .buttons .btn {
     flex: 1 0 auto;
-    padding-inline: 4px;
+    /* Clear of the rivets. */
+    padding-inline: 11px;
   }
 
   :global(:root[data-design='simple']) .bay {

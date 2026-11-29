@@ -4,7 +4,7 @@
   module opens it with them.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import ToolCard from '../lib/components/ToolCard.svelte'
   import ToolTabs from '../lib/components/ToolTabs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
@@ -35,17 +35,29 @@
   const RACK_W = 1116
   const RACK_H = 672
   let yard: HTMLDivElement | undefined = $state()
+  let grid: HTMLDivElement | undefined = $state()
   let scale = $state(1)
+  /** Longer descriptions make taller rows: the gaps close up before the last row is cut. */
+  let tight = $state(false)
+  const GAP = 16
+  const TIGHT_GAP = 10
+  const TOP = 24
 
   $effect(() => {
-    if (!yard) return
+    if (!yard || !grid) return
     const el = yard
+    const cards = grid
     const fit = (): void => {
       const s = Math.min(el.clientWidth / RACK_W, el.clientHeight / RACK_H)
       scale = Math.max(1, Math.floor(s * 1000) / 1000)
+      // The rows as they stand with full gaps, against what the window shows of the rack.
+      const rows = getComputedStyle(cards).gridTemplateRows.split(' ').length
+      const full = cards.offsetHeight + (untrack(() => tight) ? (rows - 1) * (GAP - TIGHT_GAP) : 0)
+      tight = TOP + full + 6 > Math.min(RACK_H, el.clientHeight / scale)
     }
     const ro = new ResizeObserver(fit)
     ro.observe(el)
+    ro.observe(cards)
     fit()
     return () => ro.disconnect()
   })
@@ -84,8 +96,8 @@
 
   <div class="yard" bind:this={yard} style:--rack-scale={scale}>
   <div class="bay" aria-hidden="true"><div class="door"></div></div>
-  <div class="rack" style:zoom={scale}>
-    <div class="grid">
+  <div class="rack" class:tight style:zoom={scale}>
+    <div class="grid" bind:this={grid}>
       {#each TOOL_ORDER as id, i (id)}
         <ToolCard
           {id}
@@ -344,6 +356,14 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
     gap: 16px;
+  }
+
+  .rack.tight {
+    padding-block: 14px 8px;
+  }
+
+  .rack.tight .grid {
+    row-gap: 10px;
   }
 
   /* ---- Simple design (D-072): same boxes, no iron ---------------------- */

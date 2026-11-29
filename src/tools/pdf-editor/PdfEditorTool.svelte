@@ -1157,7 +1157,7 @@
     {@render color(t('pdf.color'), v.color, (c) => apply({ color: c }))}
   {/if}
   {#if kind === 'text'}
-    <div class="row">
+    <div class="row text-style">
       {@render number(t('pdf.size'), v.size, 4, 400, (n) => apply({ size: n }))}
       <Dropdown label={t('pdf.font')} value={v.font} disabled={busy} options={fonts} onChange={(f) => apply({ font: f })} />
     </div>
@@ -1477,8 +1477,8 @@
           {@render button(t('pdf.apply'), applyMarks, doc.marks.length === 0)}
         {:else}
           <div class="row page-actions">
-            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↻ {t('pdf.rotateLeft')}</button>
-            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↺ {t('pdf.rotateRight')}</button>
+            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(-90)}>↺ {t('pdf.rotateLeft')}</button>
+            <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => rotate(90)}>↻ {t('pdf.rotateRight')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => removePages()} title="Del">{t('pdf.delete')}</button>
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
@@ -1766,6 +1766,11 @@
     font-size: var(--fs-sm);
   }
 
+  /* Three in a row leave no room for rivets beside the longer words. */
+  .tools .chip {
+    --key-rivets: linear-gradient(transparent, transparent);
+  }
+
   /* The chosen key stays down with a lit strip along its bottom. */
   .btn[aria-pressed='true'] {
     box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);
@@ -1784,6 +1789,11 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
+  }
+
+  /* The size has a label over its field, the font does not: their fields line up. */
+  .text-style {
+    align-items: end;
   }
 
   /* Longer words in other languages ("Оставить только выбранные") take a

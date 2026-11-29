@@ -1092,6 +1092,8 @@
   .row {
     display: grid;
     grid-template-columns: 1fr 1fr;
+    /* A label on two lines does not push its field out of line with its neighbour. */
+    align-items: end;
     gap: 8px;
   }
 

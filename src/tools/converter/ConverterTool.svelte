@@ -873,6 +873,11 @@
     font-size: var(--fs-sm);
   }
 
+  /* A key alone in its group has room to stand clear of its rivets ("PNG frames"). */
+  .chip:only-child {
+    padding: 0 14px;
+  }
+
   /* The chosen key stays down with a lit strip along its bottom. */
   .btn[aria-pressed='true'] {
     box-shadow: var(--pressed), inset 0 -3px 0 var(--hazard);

@@ -344,7 +344,7 @@
     <button class="btn primary" type="button" disabled={(selected.lane === 'color' ? value.gradient.colorStops : value.gradient.opacityStops).length <= 2} onclick={() => removeStop(selected.lane, selected.index)}>{t('editor.gradient.deleteStop')}</button>
   </div>
   {#if selectedColor}
-    <ColorField bind:color={colorBinding, changeColor} />
+    <ColorField bind:color={colorBinding, changeColor} squareHeight={100} />
   {/if}
   {#if mode === 'fill'}
     <div class="fill-fields">

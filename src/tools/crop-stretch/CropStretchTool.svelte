@@ -1378,7 +1378,8 @@
     position: absolute;
     box-sizing: border-box;
     background: var(--accent);
-    box-shadow: 0 0 0 1px var(--hazard-ink);
+    /* One screen pixel at any zoom, like the frame's line. */
+    box-shadow: 0 0 0 var(--line) var(--hazard-ink);
     transform: translate(-50%, -50%);
   }
 

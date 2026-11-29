@@ -622,7 +622,7 @@
     {/if}
 
     {#if busy}
-      <JobProgress fileName={mode === 'slice' ? (current?.name ?? '') : t('sprite.packing')} fraction={progress} {cancelling} onCancel={cancel} />
+      <JobProgress fileName={current?.name ?? ''} label={mode === 'slice' ? undefined : t('sprite.packing')} fraction={progress} {cancelling} onCancel={cancel} />
     {/if}
     {#if error}
       <p class="small error-text">{errorText(error)}</p>

@@ -17,7 +17,7 @@
   import PackGate from '../../lib/components/PackGate.svelte'
   import SawBar from '../../lib/components/SawBar.svelte'
   import { formatBytes, formatDuration } from '../../lib/format'
-  import { errorText, t } from '../../lib/i18n/index.svelte'
+  import { errorText, systemLocales, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { actionFor, isEditable } from '../../lib/keys'
   import { app, onFiles, saveSettingsSoon, screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
@@ -412,7 +412,7 @@
   const checkedAt = $derived(
     engine?.lastCheck
       ? t('downloader.checked', {
-          when: new Date(engine.lastCheck * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }),
+          when: new Date(engine.lastCheck * 1000).toLocaleString(systemLocales(), { dateStyle: 'short', timeStyle: 'short' }),
         })
       : t('downloader.never'),
   )

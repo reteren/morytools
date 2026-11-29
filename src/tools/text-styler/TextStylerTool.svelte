@@ -981,8 +981,9 @@
     gap: 4px;
   }
 
+  /* Longer words get more of the row, so none of them runs over the rivets. */
   .segmented button {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -1026,12 +1027,13 @@
 
   .colors {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
 
   .colors .segmented {
-    flex: 1;
+    flex: 1 1 auto;
   }
 
   .preview {

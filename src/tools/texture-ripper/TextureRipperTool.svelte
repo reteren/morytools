@@ -638,7 +638,7 @@
               <button class="btn tiny" title={t('rip.rotate')} aria-label={t('rip.rotate')} disabled={busy} onclick={() => turnPiece(i)}><Icon d={ROTATE_ICON} size={14} /></button>
               <button class="btn tiny" class:on={r.flip} title={t('rip.flip')} aria-label={t('rip.flip')} aria-pressed={r.flip} disabled={busy} onclick={() => flipPiece(i)}><Icon d={FLIP_ICON} size={14} /></button>
             </span>
-            <button class="pick" onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
+            <button class="piece-pick" onclick={() => (selected = i)} title={`#${i + 1} · ${size.width} × ${size.height}`}>
               <span class="box" style:width="{v.boxW}px" style:height="{v.boxH}px">
                 <span class="turn" style:width="{v.w}px" style:height="{v.h}px" style:transform={v.turn}>
                   {#if v.matrix}
@@ -854,7 +854,7 @@
     color: var(--hazard);
   }
 
-  .pick {
+  .piece-pick {
     display: flex;
     flex-direction: column;
     align-items: center;

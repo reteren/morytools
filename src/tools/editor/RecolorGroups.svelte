@@ -128,12 +128,18 @@
   }
 
   .row.on {
-    background: var(--steel-3);
+    background: var(--well-3);
     box-shadow: inset 2px 0 0 var(--hazard);
   }
 
+  .row.on .arrow,
+  .row.on .same,
+  .row.on .share {
+    color: var(--text-bright);
+  }
+
   .row:not(.on):hover {
-    background: var(--steel-2);
+    background: var(--well-2);
   }
 
   .pick {

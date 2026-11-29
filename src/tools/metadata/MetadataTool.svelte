@@ -695,6 +695,7 @@
   }
 
   .badge {
+    margin-inline-start: 6px;
     font-size: var(--fs-2xs);
     letter-spacing: var(--track-stamp);
     text-transform: uppercase;

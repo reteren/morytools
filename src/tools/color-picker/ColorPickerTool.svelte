@@ -920,7 +920,13 @@
 
   .export {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
+  }
+
+  /* A long format name takes a line of its own. */
+  .export > :global(*) {
+    flex: 1 1 auto;
   }
 
   .small {

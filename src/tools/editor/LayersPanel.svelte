@@ -358,7 +358,7 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape') { menu = null; return }
+    if (e.key === 'Escape') { menu = null; createMenu = null; return }
     if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'g') return
     e.preventDefault()
     if (e.shiftKey) act(t('editor.ungroup'), () => ops.ungroupPicked(doc, history))
@@ -367,7 +367,10 @@
   onpointermove={pointerMove}
   onpointerup={pointerUp}
   onpointercancel={pointerCancel}
-  onpointerdown={(e) => { if (menu && !menuNode?.contains(e.target as Node)) menu = null }}
+  onpointerdown={(e) => {
+    if (menu && !menuNode?.contains(e.target as Node)) menu = null
+    if (createMenu && !(e.target as Element).closest('.action-menu')) createMenu = null
+  }}
 />
 
 <section class="layers">

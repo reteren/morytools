@@ -798,7 +798,7 @@
       />
       <span class="small">× {size} px</span>
     </label>
-    <div class="segments">
+    <div class="segments sizes">
       {#each SIZES as s (s)}
         <button class="btn" aria-pressed={size === s} onclick={() => {
           size = s
@@ -880,7 +880,8 @@
 
     {#if activeJob}
       <JobProgress
-        fileName={activeJob.stage === 'mask' ? t('repix.findingSubject', { name: activeJob.info.name }) : activeJob.info.name}
+        fileName={activeJob.info.name}
+        label={activeJob.stage === 'mask' ? t('repix.findingSubject', { name: activeJob.info.name }) : undefined}
         fraction={activeJob.progress}
         cancelling={activeJob.cancelling}
         onCancel={cancelJobs}
@@ -1085,6 +1086,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  /* All five sizes on one row, with or without the panel's scrollbar. */
+  .sizes .btn {
+    flex: 1 0 auto;
+    padding: 0 11px;
   }
 
   .divider {

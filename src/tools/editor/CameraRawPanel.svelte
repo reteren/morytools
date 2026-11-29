@@ -230,7 +230,9 @@
 
   .tools .btn,
   .tabs .btn {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 6px;
   }
 
   .scroll {

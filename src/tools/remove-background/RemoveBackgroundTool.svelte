@@ -665,7 +665,8 @@
 
       {#if activeJob && !batchRunning}
         <JobProgress
-          fileName={activeJob.stage === 'mask' ? t('nobg.findingSubject', { name: activeJob.info.name }) : activeJob.info.name}
+          fileName={activeJob.info.name}
+          label={activeJob.stage === 'mask' ? t('nobg.findingSubject', { name: activeJob.info.name }) : undefined}
           fraction={activeJob.progress}
           cancelling={activeJob.cancelling}
           onCancel={cancelJobs}
