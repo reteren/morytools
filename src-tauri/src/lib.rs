@@ -18,6 +18,7 @@ mod staging;
 mod state;
 mod system_language;
 mod ui_scale;
+mod updates;
 mod win11_menu;
 
 use std::path::PathBuf;
@@ -88,9 +89,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
             clipboard::cleanup_old_files();
+            updates::remove_leftovers();
             set_taskbar_icon(app.handle());
             // Before the first show: a small screen gets the page zoomed out
             // and the window sized to it (D-098).
@@ -202,6 +205,9 @@ pub fn run() {
             commands::copy_image_to_clipboard,
             commands::paste_from_clipboard,
             commands::begin_drag,
+            updates::update_check,
+            updates::update_download,
+            updates::update_apply,
         ])
         .build(tauri::generate_context!())
         .expect("error while building morytools");

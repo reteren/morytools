@@ -18,6 +18,10 @@ export interface SetupInfo {
   desktop: boolean
   /** The exe carries an installer (a plain cargo build does not). */
   packaged: boolean
+  /** The app started this to update itself (D-100): no questions, then open it again. */
+  update: boolean
+  /** The app's language, when the app started this. */
+  lang: string | null
 }
 
 /** Progress ticks and the end of the install. */

@@ -70,6 +70,7 @@ import {
   type FontTextPng,
   type ToolId,
   type ToolInfo,
+  type UpdateInfo,
   type DownloadEngine,
   type DownloadParams,
   type DownloadProgress,
@@ -102,7 +103,14 @@ export const fileUrl = (path: string) => convertFileSrc(path)
 // ---- jobs -------------------------------------------------------------------
 
 let jobCounter = 0
-export const newJobId = (scope: ToolId | `pack-${string}`) => `${scope}-${Date.now()}-${++jobCounter}`
+export const newJobId = (scope: ToolId | `pack-${string}` | 'update') => `${scope}-${Date.now()}-${++jobCounter}`
+
+/** The newer version, or null when this one is the newest (D-100). */
+export const updateCheck = () => invoke<UpdateInfo | null>('update_check')
+/** Downloads what the last check found and verifies its signature. */
+export const updateDownload = (jobId: string) => invoke<void>('update_download', { jobId })
+/** Starts the downloaded installer and closes the app. */
+export const updateApply = () => invoke<void>('update_apply')
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
 

@@ -26,6 +26,7 @@
     screenKey,
     toast,
   } from './lib/stores/app.svelte'
+  import { checkOnStart, updates } from './lib/stores/updates.svelte'
   import type { LaunchRequest } from './lib/types'
   import TitleBar from './lib/components/TitleBar.svelte'
   import ScrollSparks from './lib/components/ScrollSparks.svelte'
@@ -34,6 +35,7 @@
   import Home from './routes/Home.svelte'
   import Settings from './routes/Settings.svelte'
   import ConfirmDialog from './lib/components/ConfirmDialog.svelte'
+  import UpdateWindow from './lib/components/UpdateWindow.svelte'
   import ToolPage from './routes/ToolPage.svelte'
 
   let dragging = $state(false)
@@ -92,6 +94,7 @@
           if (disposed) return
           await handleLaunch(req)
         }
+        void checkOnStart()
       } catch (e) {
         if (!disposed) toast(errorText(ipc.asMoryError(e)))
       }
@@ -106,6 +109,8 @@
       const unDrop = await getCurrentWebview().onDragDropEvent((event) => {
         if (disposed) return
         const p = event.payload
+        // The update window covers whatever would take the files.
+        if (updates.open && p.type !== 'leave') return
         // Physical pixels; a tool may care where the files are.
         const dpr = window.devicePixelRatio || 1
         if (p.type === 'enter' || p.type === 'over') {
@@ -248,6 +253,7 @@
     </div>
   {/if}
 
+  <UpdateWindow />
   <ConfirmDialog />
   <Tooltip />
   <ScrollSparks />

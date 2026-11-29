@@ -6,6 +6,7 @@
 //! with one Windows notification, e.g. "Compress: 30 files, −68%".
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mory_core::i18n::Texts;
 use mory_core::naming::{ConflictPolicy, Resolved};
@@ -22,6 +23,29 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::commands::{output_path, OutputTarget};
 use crate::AppState;
+
+/// Batches running now: an update waits for them (updates.rs).
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+pub fn busy() -> bool {
+    RUNNING.load(Ordering::SeqCst) > 0
+}
+
+/// Counts a batch while it lives.
+struct Running;
+
+impl Running {
+    fn start() -> Running {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// How one file went.
 enum Outcome {
@@ -256,6 +280,7 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
     if files.is_empty() {
         return;
     }
+    let _running = Running::start();
     tracing::info!("quick {tool:?} {:?} on {} files", req.action, files.len());
     // The batch queue (Phase 12): every file in its lane, a lane runs as
     // many at a time as it holds (the processor one per core, the graphics

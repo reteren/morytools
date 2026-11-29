@@ -36,3 +36,6 @@ desktop.ini
 src-tauri/shell-package/out/
 
 __pycache__/
+
+# Keys that sign updates live outside the repository (docs/UPDATES.md)
+*.key

@@ -13,6 +13,7 @@
   import appIcon from '../../assets/app-icon.png'
   import { t } from '../i18n/index.svelte'
   import { navigate } from '../stores/app.svelte'
+  import { showUpdate, updates } from '../stores/updates.svelte'
 
   const win = getCurrentWindow()
 
@@ -38,6 +39,17 @@
   <span class="rv" aria-hidden="true"></span>
 
   <div class="buttons">
+    <!-- A newer version is out: lit until it is installed (D-100). -->
+    {#if updates.info?.installed}
+      <button
+        class="tb-btn update"
+        onclick={showUpdate}
+        title={t('update.available', { version: updates.info.version })}
+        aria-label={t('update.available', { version: updates.info.version })}
+      >
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M4 0h2v4h2v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h2zM1 8h8v2h-8z" /></svg>
+      </button>
+    {/if}
     <button
       class="tb-btn"
       onclick={() => navigate({ name: 'settings' })}
@@ -169,6 +181,17 @@
       0 0 9px color-mix(in srgb, var(--hazard) 75%, transparent);
   }
 
+  /* The update lamp burns orange, like the close lamp under the pointer. */
+  .tb-btn.update {
+    background: radial-gradient(circle at 38% 32%, var(--hot) 0 5px, var(--rust-2) 100%);
+    box-shadow:
+      inset 1px 1px 0 color-mix(in srgb, var(--spark-core) 60%, transparent),
+      inset -1px -1px 0 var(--rust-1),
+      0 0 0 1px var(--steel-0),
+      0 0 7px color-mix(in srgb, var(--hot) 65%, transparent);
+  }
+
+  .tb-btn.update:hover,
   .tb-btn.close:hover {
     background: radial-gradient(circle at 38% 32%, var(--hot) 0 7px, var(--rust-2) 100%);
     box-shadow:
@@ -180,6 +203,7 @@
 
   /* Held down: the lamp is out. */
   .tb-btn:active,
+  .tb-btn.update:active,
   .tb-btn.close:active {
     background: radial-gradient(circle at 38% 32%, #4a4332 0 2px, var(--well-0) 6px, var(--well-0) 100%);
     color: color-mix(in srgb, var(--hazard) 35%, var(--well-0));
@@ -219,6 +243,12 @@
     background: transparent;
     box-shadow: none;
     color: var(--text-2);
+  }
+
+  :global(:root[data-design='simple']) .tb-btn.update {
+    background: transparent;
+    box-shadow: none;
+    color: var(--accent);
   }
 
   :global(:root[data-design='simple']) .tb-btn:hover {

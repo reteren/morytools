@@ -83,6 +83,28 @@ pub enum MoryError {
     #[error("{0}")]
     Download(String),
 
+    /// Updates: no connection to the place the releases are published at.
+    #[error("{0}")]
+    UpdateOffline(String),
+
+    /// Updates: there is no release there, or it cannot be read.
+    #[error("{0}")]
+    UpdateServer(String),
+
+    /// Updates: the downloaded file is not signed with the author's key, or
+    /// is signed as another version. It is thrown away.
+    #[error("{0}")]
+    UpdateSignature(String),
+
+    /// Updates: this copy was not put here by the installer (a build folder,
+    /// a copied exe), so there is nothing to update in place.
+    #[error("this copy was not installed")]
+    UpdateNotInstalled,
+
+    /// Updates: other jobs are running and the restart would stop them.
+    #[error("other work is still running")]
+    UpdateBusy,
+
     #[error("{0}")]
     Other(String),
 }
@@ -112,6 +134,11 @@ impl MoryError {
             MoryError::DownloadNoSound(_) => "downloadNoSound",
             MoryError::DownloadOffline(_) => "downloadOffline",
             MoryError::Download(_) => "download",
+            MoryError::UpdateOffline(_) => "updateOffline",
+            MoryError::UpdateServer(_) => "updateServer",
+            MoryError::UpdateSignature(_) => "updateSignature",
+            MoryError::UpdateNotInstalled => "updateNotInstalled",
+            MoryError::UpdateBusy => "updateBusy",
             MoryError::Other(_) => "other",
         }
     }

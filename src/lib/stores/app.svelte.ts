@@ -79,6 +79,18 @@ export function onCloseTool(guard: CloseGuard): () => void {
   }
 }
 
+/** Every open tool's question about unsaved work, in turn (an update closes the app); false when one says stay. */
+export async function leaveAllTools(): Promise<boolean> {
+  const was = app.route
+  for (const { screen, guard } of [...closeGuards]) {
+    // The question is about what is on that tab, so it is shown first (as closeTool does).
+    if (screenKey() !== screen) navigate({ name: 'tool', tool: screen.slice('tool:'.length) as ToolId })
+    if (!(await guard())) return false
+  }
+  if (app.route !== was) go(was)
+  return true
+}
+
 /** Drag a tab to another place in the strip (D-070): in front of `before`, or last when null. */
 export function moveTab(tool: ToolId, before: ToolId | null): void {
   const from = app.tabOrder.indexOf(tool)

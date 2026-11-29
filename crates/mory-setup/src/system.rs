@@ -3,6 +3,7 @@
 //! template), whether it is running there, and where the desktop is.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
@@ -12,7 +13,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
@@ -115,6 +117,17 @@ pub fn running_in(dir: &Path) -> bool {
     }
 }
 
+/// Waits until the process ends, at most `limit`. Gone already counts as ended.
+pub fn wait_for_exit(pid: u32, limit: Duration) {
+    // SAFETY: the handle opened here is closed here.
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(process, limit.as_millis().min(u32::MAX as u128 - 1) as u32);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
 /// -1, 0 or 1 as `a` is older, the same as or newer than `b` ("3.2.4").
 pub fn compare_versions(a: &str, b: &str) -> i32 {
     let parts =
@@ -132,6 +145,24 @@ pub fn compare_versions(a: &str, b: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_ends_with_the_process_or_the_limit() {
+        use std::process::Command;
+        use std::time::Instant;
+        let mut child = Command::new("cmd").args(["/C", "ping -n 2 127.0.0.1 >nul"]).spawn().unwrap();
+        wait_for_exit(child.id(), Duration::from_secs(30));
+        assert!(child.try_wait().unwrap().is_some(), "returned before the process ended");
+
+        let start = Instant::now();
+        wait_for_exit(std::process::id(), Duration::from_millis(150));
+        assert!(start.elapsed() >= Duration::from_millis(140), "our own process is still here");
+        assert!(start.elapsed() < Duration::from_secs(5));
+
+        // Not a process: at once.
+        wait_for_exit(u32::MAX - 3, Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn versions_compare_by_number() {

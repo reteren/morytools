@@ -75,6 +75,16 @@ export interface MoryError {
   message: string
 }
 
+/** A newer morytools (src-tauri/src/updates.rs). */
+export interface UpdateInfo {
+  version: string
+  current: string
+  notes: string | null
+  size: number | null
+  /** Put here by the installer, so it can be updated in place. */
+  installed: boolean
+}
+
 export type ConflictPolicy = 'add-number' | 'overwrite' | 'ask'
 
 /** `win11_menu::Win11MenuStatus`: the Windows 11 short-menu package (Phase 12). */
@@ -138,7 +148,8 @@ export interface Settings {
   privacy: { stripMetadata: boolean; allowNetwork: boolean }
   performance: { gpuIndex: number | null; upscaleTile: number; upscaleModels: string | null; threads: number }
   shell: { contextMenu: boolean; tools: ToolId[]; quickProgress: boolean }
-  updates: { checkOnStart: boolean }
+  /** `dismissed`: the version answered "Later"; its window no longer opens by itself. */
+  updates: { checkOnStart: boolean; dismissed: string | null }
   /** `gradientFolder` null: Documents\morytools\Gradients. */
   /** Snapping while dragging: to edges and to centre lines (D-071). */
   editor: { gradientFolder: string | null; snapEdges: boolean; snapCenters: boolean; psdUntagged: 'srgb' | 'adobeRgb' }

@@ -7,6 +7,7 @@ use mory_core::{CancelToken, MoryResult};
 
 use crate::launches::Launches;
 use crate::staging::Staging;
+use crate::updates::Updates;
 
 pub struct AppState {
     pub settings: Mutex<Settings>,
@@ -16,6 +17,8 @@ pub struct AppState {
     pub jobs: Mutex<HashMap<String, CancelToken>>,
     /// Launch requests: batching, quick actions, delivery to the frontend.
     pub launches: Launches,
+    /// A newer version: found, downloaded (D-100).
+    pub updates: Updates,
 }
 
 impl AppState {
@@ -26,6 +29,7 @@ impl AppState {
             staging: Staging::create()?,
             jobs: Mutex::new(HashMap::new()),
             launches: Launches::default(),
+            updates: Updates::default(),
         })
     }
 

@@ -48,14 +48,12 @@ export function packInfo(id: string): PackInfo | undefined {
   return packs.infos.find((p) => p.id === id)
 }
 
-/** Downloads are off until the user allows the network; ask once, here. */
-async function networkAllowed(): Promise<boolean> {
+/** With the network off in Settings, downloads ask once; a yes turns it on. */
+export async function networkAllowed(question = t('pack.askNetwork'), okLabel = t('pack.allowNetwork')): Promise<boolean> {
   const s = app.settings
   if (!s) return false
   if (s.privacy.allowNetwork) return true
-  const yes = await confirm(t('pack.askNetwork'), {
-    okLabel: t('pack.allowNetwork'),
-  })
+  const yes = await confirm(question, { okLabel })
   if (!yes) return false
   s.privacy.allowNetwork = true
   // The backend checks the saved settings: save before the first download.

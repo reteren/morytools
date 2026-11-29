@@ -4,6 +4,9 @@
 //
 //   target/dist/release/bundle/setup/morytools_<version>_x64-setup.exe
 //
+// and, with the author's key (tools/sign-update.mjs), its .sig and latest.json
+// beside it: the three files of an update (docs/UPDATES.md).
+//
 // The NSIS setup it wraps stays in target/dist/release/bundle/nsis/ (the same
 // installer without the window: it still works with /S, /P and /NS).
 //
@@ -16,6 +19,8 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { keyPath, signUpdate } from './sign-update.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, 'target', 'dist')
@@ -65,4 +70,6 @@ const outDir = join(target, 'release', 'bundle', 'setup')
 mkdirSync(outDir, { recursive: true })
 const out = join(outDir, `morytools_${version}_x64-setup.exe`)
 copyFileSync(join(target, 'release', 'morytools-setup.exe'), out)
+const signed = signUpdate(out, version)
 console.log(`\ninstaller: ${out} (${(statSync(out).size / 1048576).toFixed(1)} MB)`)
+console.log(signed ? 'update: signed, latest.json is beside it' : `update: not signed, no key at ${keyPath()}`)

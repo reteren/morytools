@@ -14,6 +14,7 @@
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
+  import { checkNow, showUpdate, updates } from '../lib/stores/updates.svelte'
   import type { ConflictPolicy, McpClientStatus, ToolId, Win11MenuStatus } from '../lib/types'
 
   const DESIGNS = ['foundry', 'simple'] as const
@@ -394,6 +395,19 @@
           <input type="checkbox" bind:checked={s.updates.checkOnStart} onchange={saveSettingsSoon} />
           {t('settings.updates.check')}
         </label>
+        <div class="update-row">
+          <button class="btn small" disabled={updates.checking} onclick={() => void checkNow()}>{t('settings.updates.now')}</button>
+          <span class="small" role="status">
+            {#if updates.checking}{t('settings.updates.checking')}
+            {:else if updates.checkError}<span class="error-text">{errorText(updates.checkError)}</span>
+            {:else if updates.info}{t('settings.updates.found', { version: updates.info.version })}
+            {:else if updates.latest}{t('settings.updates.latest', { version: __APP_VERSION__ })}
+            {:else if !s.privacy.allowNetwork}<span class="muted">{t('error.networkOff')}</span>{/if}
+          </span>
+          {#if updates.info && !updates.checking && !updates.checkError}
+            <button class="btn small" onclick={showUpdate}>{t('settings.updates.show')}</button>
+          {/if}
+        </div>
       </fieldset>
 
       <fieldset>
@@ -422,6 +436,13 @@
 
   .mcp-name {
     font-weight: 700;
+  }
+
+  .update-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
   }
 
   .mcp-command {

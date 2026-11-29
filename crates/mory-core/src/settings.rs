@@ -342,11 +342,14 @@ impl Default for DownloaderSettings {
 #[serde(default, rename_all = "camelCase")]
 pub struct UpdateSettings {
     pub check_on_start: bool,
+    /// The version the user answered "Later" to: its window does not open by
+    /// itself again, only the lamp in the title bar stays lit (D-100).
+    pub dismissed: Option<String>,
 }
 
 impl Default for UpdateSettings {
     fn default() -> Self {
-        Self { check_on_start: true }
+        Self { check_on_start: true, dismissed: None }
     }
 }
 

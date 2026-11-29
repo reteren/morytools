@@ -5,6 +5,9 @@
   the name stamped into the steel and a readout with the version. Below them
   the folder and Install; while the NSIS installer works silently, the saw
   cuts the slot (JobProgress); when it is done, INSTALLED is stamped in.
+
+  Started by the app to update itself (D-100) it asks nothing: the saw runs at
+  once, UPDATED is stamped in and the new version opens.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -22,7 +25,10 @@
   let desktop = $state(true)
 
   // Nothing is installed yet, so no setting: the Windows display language.
+  // An update comes with the app's own (below).
   setLanguage('system')
+  /** UPDATED stays readable this long before the new version opens. */
+  const READ_UPDATED_MS = 1100
 
   onMount(() => {
     const off = onEvent((e) => {
@@ -30,7 +36,10 @@
       if (e.done) {
         fraction = 1
         // The saw reaches the end of the slot before the stamp comes down.
-        setTimeout(() => (stage = 'done'), 450)
+        setTimeout(() => {
+          stage = 'done'
+          if (info?.update) setTimeout(launch, READ_UPDATED_MS)
+        }, 450)
       }
       if (e.error) {
         error = e.error
@@ -39,6 +48,8 @@
     })
     void ask<SetupInfo>('info').then((i) => {
       take(i)
+      if (i.lang) setLanguage(i.lang)
+      if (i.update) install()
       // Shown once painted: no white window first.
       requestAnimationFrame(() => requestAnimationFrame(() => tell('ready')))
     })
@@ -63,6 +74,16 @@
     tell('install', { dir: info.dir, desktop })
   }
 
+  function launch(): void {
+    if (info) tell('launch', { dir: info.dir })
+  }
+
+  /** An update has no folder to choose: it just tries again. */
+  function retry(): void {
+    stage = 'ready'
+    if (info?.update) install()
+  }
+
   function errorText(e: string): string {
     if (e === 'noPayload') return t('setup.noPayload')
     const code = /^code (-?\d+)$/.exec(e)?.[1]
@@ -71,9 +92,11 @@
 
   const action = $derived(!info?.installed ? 'setup.install' : info.installed === info.version ? 'setup.reinstall' : 'setup.update')
 
+  const title = $derived(info?.update ? 'setup.updateTitle' : 'setup.title')
+
   function onKey(e: KeyboardEvent): void {
     if (e.key === 'Enter' && stage === 'ready') install()
-    else if (e.key === 'Enter' && stage === 'done' && info) tell('launch', { dir: info.dir })
+    else if (e.key === 'Enter' && stage === 'done') launch()
     else if (e.key === 'Escape' && stage !== 'installing') tell('close')
     else return
     e.preventDefault()
@@ -93,7 +116,7 @@
     <img class="icon" src={appIcon} alt="" width="16" height="16" draggable="false" />
     <span class="name">{t('app.name')}</span>
     <span class="rv" aria-hidden="true"></span>
-    <span class="name dim">{t('setup.title')}</span>
+    <span class="name dim">{t(title)}</span>
     <div class="buttons">
       <button class="tb-btn" onclick={() => tell('minimize')} aria-label={t('window.minimize')} title={t('window.minimize')}>
         <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 7h6v1h-6z" /></svg>
@@ -124,7 +147,7 @@
           <h1 class="maker">{t('app.name')}</h1>
           <p class="readout well">
             <span class="led on" class:hot={stage === 'installing'} aria-hidden="true"></span>
-            <span class="what">{t('setup.title')}</span>
+            <span class="what">{t(title)}</span>
             {#if info}<span class="ver">v{info.version}</span>{/if}
           </p>
         </div>
@@ -162,24 +185,26 @@
           </div>
         {:else if stage === 'installing'}
           <div class="working">
-            <JobProgress fileName={t('app.name')} {fraction} cancelling={false} label={t('setup.installing', { version: info.version })} />
+            <JobProgress fileName={t('app.name')} {fraction} cancelling={false} label={t(info.update ? 'setup.updating' : 'setup.installing', { version: info.version })} />
           </div>
         {:else if stage === 'done'}
           <div class="done">
-            <p class="stamped" aria-live="polite">{t('setup.done')}</p>
+            <p class="stamped" aria-live="polite">{t(info.update ? 'setup.updated' : 'setup.done')}</p>
             <p class="where" title={info.dir}>{info.dir}</p>
           </div>
-          <div class="actions">
-            <span class="vent" aria-hidden="true"></span>
-            <button class="btn" onclick={() => tell('close')}>{t('setup.close')}</button>
-            <button class="btn primary go" onclick={() => info && tell('launch', { dir: info.dir })}>{t('setup.launch')}</button>
-          </div>
+          {#if !info.update}
+            <div class="actions">
+              <span class="vent" aria-hidden="true"></span>
+              <button class="btn" onclick={() => tell('close')}>{t('setup.close')}</button>
+              <button class="btn primary go" onclick={launch}>{t('setup.launch')}</button>
+            </div>
+          {/if}
         {:else}
           <p class="note failed" role="alert"><span class="led hot on" aria-hidden="true"></span><span class="error-text">{errorText(error)}</span></p>
           <div class="actions">
             <span class="vent" aria-hidden="true"></span>
             <button class="btn" onclick={() => tell('close')}>{t('setup.close')}</button>
-            <button class="btn primary go" onclick={() => (stage = 'ready')}>{t('setup.retry')}</button>
+            <button class="btn primary go" onclick={retry}>{t('setup.retry')}</button>
           </div>
         {/if}
       </section>

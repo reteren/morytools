@@ -150,9 +150,9 @@ pub async fn probe_files(paths: Vec<String>) -> Vec<FileInfo> {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct JobProgress {
-    job_id: String,
-    fraction: f32,
+pub(crate) struct JobProgress {
+    pub job_id: String,
+    pub fraction: f32,
 }
 
 /// A result waiting in the staging folder.

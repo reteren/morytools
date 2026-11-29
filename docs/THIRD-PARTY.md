@@ -8,6 +8,7 @@
 |---|---|---|---|
 | Tauri 2 + плагины dialog, opener, single-instance | приложение | MIT / Apache-2.0 | 0 |
 | Svelte 5, Vite | UI | MIT | 0 |
+| `tauri-plugin-updater` 2.14 (+ `minisign-verify` 0.3) | автообновления: манифест и проверка подписи | MIT / Apache-2.0; MIT | 13 |
 | `image` | декодирование и кодирование картинок | MIT / Apache-2.0 | 0 |
 | `arboard` | буфер обмена | MIT / Apache-2.0 | 0 |
 | `serde`, `serde_json`, `thiserror`, `tracing` | инфраструктура | MIT / Apache-2.0 | 0 |
