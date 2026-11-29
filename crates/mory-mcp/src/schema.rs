@@ -1,502 +1,560 @@
 //! `tools/list`: names, descriptions and JSON Schemas of every tool.
+//!
+//! The model reads every byte of this on every turn, so it is kept short
+//! (D-101): only what changes a call is described, defaults in a few words.
+//! Rarely used arguments are accepted but not listed (`gpu`, `previewSize`,
+//! `limitColors`, `previewBackground`, the app's `edits` list, `cpu`, most
+//! `params`). Titles and annotations go to the client, not to the model.
 
 use serde_json::{json, Map, Value};
 
-fn tool(
-    name: &str,
-    title: &str,
-    description: &str,
-    props: Value,
-    required: &[&str],
-    read_only: bool,
-) -> Value {
-    json!({
-        "name": name,
-        "title": title,
-        "description": description,
-        "inputSchema": {
-            "type": "object",
-            "properties": props,
-            "required": required,
-        },
-        "annotations": {
-            "title": title,
-            "readOnlyHint": read_only,
-            "destructiveHint": false,
-            "idempotentHint": read_only,
-            "openWorldHint": false,
-        },
-    })
+/// What a tool does to the machine, for the client's annotations. The spec's
+/// defaults are: destructive, not idempotent, open world.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Only looks.
+    Read,
+    /// Writes a new file, never over an existing one.
+    Write,
+    /// Changes the given file (a backup is kept).
+    Edit,
+    /// Writes a new file from the internet.
+    Net,
+    /// Downloads and removes packs: the spec's defaults hold.
+    Packs,
 }
 
+fn tool(name: &str, title: &str, description: &str, props: Value, required: &[&str], kind: Kind) -> Value {
+    let mut schema = json!({ "type": "object", "properties": props });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    let mut t = json!({ "name": name, "title": title, "description": description, "inputSchema": schema });
+    let hints = match kind {
+        Kind::Read => json!({ "readOnlyHint": true, "openWorldHint": false }),
+        Kind::Write => json!({ "destructiveHint": false, "openWorldHint": false }),
+        Kind::Edit => json!({ "openWorldHint": false }),
+        Kind::Net => json!({ "destructiveHint": false }),
+        Kind::Packs => Value::Null,
+    };
+    if !hints.is_null() {
+        t["annotations"] = hints;
+    }
+    t
+}
+
+fn typed(kind: &str, desc: &str) -> Value {
+    if desc.is_empty() {
+        json!({ "type": kind })
+    } else {
+        json!({ "type": kind, "description": desc })
+    }
+}
 fn s(desc: &str) -> Value {
-    json!({ "type": "string", "description": desc })
+    typed("string", desc)
 }
 fn n(desc: &str) -> Value {
-    json!({ "type": "number", "description": desc })
+    typed("number", desc)
 }
 fn i(desc: &str) -> Value {
-    json!({ "type": "integer", "description": desc })
+    typed("integer", desc)
 }
 fn b(desc: &str) -> Value {
-    json!({ "type": "boolean", "description": desc })
-}
-fn e(desc: &str, values: &[&str]) -> Value {
-    json!({ "type": "string", "enum": values, "description": desc })
-}
-fn nums(desc: &str) -> Value {
-    json!({ "type": "array", "items": { "type": "number" }, "description": desc })
-}
-fn strs(desc: &str) -> Value {
-    json!({ "type": "array", "items": { "type": "string" }, "description": desc })
+    typed("boolean", desc)
 }
 fn obj(desc: &str) -> Value {
-    json!({ "type": "object", "description": desc, "additionalProperties": true })
+    typed("object", desc)
+}
+fn e(values: &[&str]) -> Value {
+    json!({ "type": "string", "enum": values })
+}
+fn list(item: &str, desc: &str) -> Value {
+    let mut v = json!({ "type": "array", "items": { "type": item } });
+    if !desc.is_empty() {
+        v["description"] = json!(desc);
+    }
+    v
 }
 
-/// Common to the tools that write a file.
-fn out_props(mut props: Value, params_doc: &str) -> Value {
+const FILTERS: [&str; 4] = ["lanczos", "bicubic", "bilinear", "nearest"];
+
+/// `output` and `preview`, common to the tools that write a picture.
+fn out(mut props: Value) -> Value {
     let m: &mut Map<String, Value> = props.as_object_mut().expect("object");
-    m.insert(
-        "output".into(),
-        s("Output path. Default: next to the input as <name>_<tool>.<ext>, never overwriting an existing file."),
-    );
-    m.insert("preview".into(), b("Return a small picture of the result (default true)."));
-    m.insert("previewSize".into(), i("Longest side of that picture, px (default 384)."));
-    m.insert(
-        "params".into(),
-        obj(&format!(
-            "Advanced: raw engine parameters (camelCase JSON, exactly what the morytools app sends), deep-merged over what the other arguments built. {params_doc}"
-        )),
-    );
+    m.insert("output".into(), s(""));
+    m.insert("preview".into(), b("Image of the result (default true)"));
     props
 }
 
 pub fn tools() -> Vec<Value> {
-    let input = || s("Absolute path of the input file.");
+    let input = || s("");
     vec![
         // ------------------------------------------------------------ Repix
         tool(
             "repix",
-            "Repix: picture → pixel-art sprite",
-            "Turns any picture into a crisp pixel-art sprite (morytools' Repix): cuts the background away with BiRefNet \
-             (Remove background's model, needs the onnxruntime + birefnet packs; the mask is cached per file), fits the object \
-             into a size×size square with transparent margins (no stretching), keeps a sprite pixel only when at least \
-             `threshold` of its patch is object and gives it the hard colour of the patch centre (no blur), then optionally \
-             limits the palette (median cut, optional Floyd–Steinberg dither). Always writes PNG, alpha is hard (0 or 255). \
-             Typical: AI-made 'pixel art' with uneven pseudo-pixels → size 32–64, colors 8–24. \
-             Tips: higher threshold (0.6–0.75) trims fringe and stray dots; lower (0.3–0.4) keeps thin parts (antennas, outlines). \
-             A picture that is already transparent works with removeBackground:false. Returns the sprite's colours and a preview. \
-             Use repix_variants first when unsure about size/threshold/colours.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "inputs": strs("Several pictures at once (batch); use with outputDir."),
-                    "outputDir": s("Folder for the sprites (batch, or instead of output)."),
-                    "size": json!({
-                        "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 1024 }, { "type": "string", "enum": ["auto"] }],
-                        "description": "Side of the square sprite, px: 1–1024 (the app offers 16, 32, 64, 128, 256). Default 64.                             \"auto\" finds the pseudo-pixel grid of blown-up / AI pixel art and puts one sprite pixel on each block                             (best for AI 'pixel art'; the answer says what it found)."
-                    }),
-                    "threshold": n("0–1: share of a sprite pixel's patch that must be object for the pixel to stay. Default 0.5."),
-                    "removeBackground": b("Cut the background with BiRefNet (default true). If not given and the packs are missing, the sprite is made without it and a warning says so."),
-                    "colors": i("Limit the palette to this many colours, 2–256; 0 = no limit (default: no limit)."),
-                    "limitColors": b("Turn colour limiting on/off explicitly (colors > 0 turns it on)."),
-                    "dither": b("Floyd–Steinberg dithering when limiting colours (default false; usually off for clean sprites)."),
-                    "gpu": b("Run BiRefNet on DirectML (default true); false = CPU."),
-                    "previewBackground": s("checker (default), white, black, none or #rrggbb."),
-                    "grid": b("Draw the pixel grid on the preview (default false)."),
-                }),
-                "RepixParams: {size, removeBg, threshold, limitColors, colors, dither}.",
-            ),
+            "Repix",
+            "Picture → pixel-art PNG sprite (hard alpha). Cuts the background (packs onnxruntime+birefnet; mask \
+             cached per file), fits it in a size² square, keeps a pixel when ≥threshold of its patch is object. \
+             AI 'pixel art': size \"auto\". Unsure? repix_variants first.",
+            out(json!({
+                "input": input(),
+                "inputs": list("string", "Batch, with outputDir"),
+                "outputDir": s(""),
+                "size": { "anyOf": [{ "type": "integer" }, { "const": "auto" }],
+                    "description": "1-1024, default 64; auto = the picture's pseudo-pixel grid" },
+                "threshold": n("0-1, default 0.5; higher trims fringe, lower keeps thin parts"),
+                "colors": i("Palette limit 2-256 (default none)"),
+                "dither": b("With colors"),
+                "removeBackground": b("Default true"),
+                "grid": b("Pixel grid on the preview"),
+            })),
             &[],
-            false,
+            Kind::Write,
         ),
         tool(
             "repix_variants",
-            "Repix: compare settings",
-            "Renders several Repix settings of ONE picture and returns them side by side in one image (numbered left→right, \
-             top→bottom) with a table: size, threshold, colours, colours used, file path. The background mask is computed once \
-             (and cached for later `repix` calls). Give lists: sizes, thresholds, colorCounts (0 = no limit); every combination \
-             is rendered (max 24). With no lists: the auto size (pseudo-pixel grid) plus 32, 64, 96. Files go to outputDir or a temp folder.",
+            "Repix: compare",
+            "Renders combinations of Repix settings of one picture (max 24) on one numbered sheet with a table; the \
+             mask is computed once. Default sizes: auto, 32, 64, 96. size/threshold/colors/dither are the base for \
+             lists not given.",
             json!({
                 "input": input(),
-                "sizes": { "type": "array", "items": { "anyOf": [{ "type": "number" }, { "type": "string", "enum": ["auto"] }] },
-                    "description": "Sprite sizes, e.g. [\"auto\", 32, 64]. Default: auto (when a grid is found) + 32, 64, 96." },
-                "thresholds": nums("Thresholds 0–1, e.g. [0.35, 0.5, 0.7]."),
-                "colorCounts": nums("Palette sizes, 0 = no limit, e.g. [0, 16, 8]."),
-                "compareDither": b("Also render each limited palette with dithering."),
-                "size": i("Base size when `sizes` is not given."),
-                "threshold": n("Base threshold when `thresholds` is not given."),
-                "colors": i("Base palette when `colorCounts` is not given."),
-                "dither": b("Base dithering."),
-                "removeBackground": b("Default true."),
-                "gpu": b("Default true."),
-                "outputDir": s("Where the variant files go (default: %TEMP%\\morytools-mcp\\variants\\...)."),
-                "columns": i("Tiles per row (default up to 4)."),
-                "cellSize": i("Tile size in the sheet, px (64–512)."),
-                "params": obj("Raw RepixParams merged over the base."),
+                "sizes": { "type": "array", "items": { "type": ["integer", "string"] }, "description": "px or \"auto\"" },
+                "thresholds": list("number", ""),
+                "colorCounts": list("integer", "0 = no limit"),
+                "compareDither": b("Each limited palette also dithered"),
+                "size": i(""),
+                "threshold": n(""),
+                "colors": i(""),
+                "dither": b(""),
+                "removeBackground": b(""),
+                "outputDir": s("Default: a temp folder"),
             }),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "repix_inspect",
-            "Repix: read a sprite as text",
-            "Prints a sprite as a character map so pixels can be addressed exactly: a legend (character → #rrggbb → pixel count, \
-             most used colour = 'A', '.' = transparent), an x ruler (x mod 10) and one row per y with its number. Also returns the \
-             legend as JSON for repix_edit's `paint` and a zoomed preview with a pixel grid (darker line every 8 px). \
-             Sprites over 128×128 need `region`.",
+            "Repix: read",
+            "A sprite as text: legend (char, #hex, count; '.' transparent), x ruler, numbered rows, and a zoomed grid \
+             preview. Over 128² needs region.",
             json!({
                 "input": input(),
-                "region": { "type": "object", "description": "Part of the sprite: {x, y, width, height}.", "properties": {
-                    "x": { "type": "integer" }, "y": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" } } },
-                "map": b("Print the map (default true); false = legend and stats only."),
-                "preview": b("Zoomed preview with grid (default true)."),
-                "previewSize": i("Longest side of the preview (default 640)."),
+                "region": obj("{x,y,width,height}"),
+                "map": b("false = legend only"),
+                "preview": b(""),
             }),
             &["input"],
-            true,
+            Kind::Read,
         ),
         tool(
             "repix_edit",
-            "Repix: edit sprite pixels",
-            "Hand touch-up of a sprite (any PNG), applied in order. Writes in place by default and keeps a backup (path in the answer). \
-             ops (coordinates are pixels, x→right, y→down, rects inclusive [x0,y0,x1,y1]; colours \"#rrggbb\", null/\"transparent\" erases):\n\
-             • {op:\"paint\", x, y, rows:[\"..AAB.\", ...], legend?:{\"A\":\"#112233\"}} — rows of characters from (x,y); without \
-             legend the sprite's own repix_inspect legend is used; '.' = transparent; ' ' or '_' = leave as is.\n\
-             • {op:\"pixels\", color, pixels:[[x,y],...]} / {op:\"erase\", pixels:[[x,y],...]}\n\
-             • {op:\"fill\", at:[x,y], color, tolerance?:0-100, global?:false, selection?:[x0,y0,x1,y1]} — paint bucket like the app \
-             (global = every matching pixel)\n\
-             • {op:\"replace\", from:\"#rrggbb\"|\"transparent\", to:\"#rrggbb\"|null, tolerance?:0-100} — recolour everywhere\n\
-             • {op:\"rect\", rect, color, filled?:true} · {op:\"line\", from:[x,y], to:[x,y], color} · {op:\"clear\", rect}\n\
-             • {op:\"outline\", color, diagonal?:false} — 1 px outline around the opaque shape\n\
-             • {op:\"flip\", axis:\"horizontal\"|\"vertical\"} · {op:\"shift\", dx, dy}\n\
-             Returns changed pixel count and a preview with grid.",
+            "Repix: edit",
+            "Edits a sprite in order; in place with a backup unless output. x right, y down; rect [x0,y0,x1,y1] \
+             inclusive; color \"#rrggbb\", null erases. ops [{op,...}]: paint{x,y,rows:[\"..AB\"],legend?} \
+             (repix_inspect chars, '.' clears, ' ' keeps) · pixels{color,pixels:[[x,y]]} · erase{pixels} · \
+             fill{at:[x,y],color,tolerance?,global?,selection?} · replace{from,to,tolerance?} · \
+             rect{rect,color,filled?} · line{from,to,color} · clear{rect} · outline{color,diagonal?} · flip{axis} · \
+             shift{dx,dy}",
             json!({
-                "input": s("Sprite to edit (PNG)."),
-                "ops": { "type": "array", "items": { "type": "object" }, "description": "Operations, see the tool description." },
-                "edits": { "type": "array", "items": { "type": "object" }, "description": "Alternative: the app's own edit list ({kind:\"pixels\"|\"fill\"|\"clear\", ...}), applied before ops." },
-                "output": s("Write here instead of in place."),
-                "preview": b("Default true."),
-                "previewSize": i("Default 512."),
-                "grid": b("Pixel grid on the preview (default true)."),
+                "input": input(),
+                "ops": list("object", ""),
+                "output": s(""),
+                "preview": b(""),
             }),
-            &["input"],
-            false,
+            &["input", "ops"],
+            Kind::Edit,
         ),
         // ------------------------------------------------------------ look
         tool(
             "view_image",
-            "View an image",
-            "Returns any picture the engine reads (PNG, JPEG, GIF first frame, WebP, BMP, TIFF, TGA, ICO, HEIC/AVIF via Windows) \
-             as an image you can see: big pictures scaled down, small ones (pixel art) enlarged crisply, transparency on a checkerboard.",
+            "View image",
+            "Shows a picture (PNG, JPEG, GIF, WebP, BMP, TIFF, TGA, ICO, HEIC, AVIF…); small ones enlarged crisply, \
+             alpha on a checker.",
             json!({
                 "input": input(),
-                "maxSize": i("Longest side shown, px (default 768, max 2048)."),
-                "background": s("checker (default), white, black, none or #rrggbb."),
-                "grid": b("Pixel grid when enlarged ≥ 6×."),
+                "maxSize": i("Default 768"),
+                "background": s("checker, white, black, none or #hex"),
+                "grid": b(""),
             }),
             &["input"],
-            true,
+            Kind::Read,
         ),
         tool(
             "image_info",
             "File info",
-            "What a file is: kind, size, dimensions, alpha, animation (frames, duration), whether it looks like pixel art, \
-             which morytools tools open it and what it converts to. Video/audio details through the ffmpeg pack.",
+            "Kind, size, dimensions, alpha, animation, pixel-art grid, which tools open it; video/audio streams.",
             json!({ "input": input() }),
             &["input"],
-            true,
+            Kind::Read,
         ),
-        tool(
-            "morytools_status",
-            "Status",
-            "Server version, which tools are ready, installed packs and their folders.",
-            json!({}),
-            &[],
-            true,
-        ),
+        tool("morytools_status", "Status", "Version and which packs and tools are ready.", json!({}), &[], Kind::Read),
         tool(
             "packs",
-            "Packs (external engines)",
-            "List, download, install from file or remove the packs (FFmpeg, Real-ESRGAN, onnxruntime, BiRefNet, MuPDF, LibreOffice, \
-             Calibre, Inkscape, Ghostscript, UniConvertor, pandoc, OCR languages) in %LOCALAPPDATA%\\morytools\\packs — the same \
-             folder the app uses. `download` goes to the internet: only when the user asked for it.",
+            "Packs",
+            "Engine packs (ffmpeg, realesrgan, onnxruntime, birefnet, mupdf, ytdlp…): list, download, install from \
+             a file, remove. Download only when the user agrees.",
             json!({
-                "action": e("Default list.", &["list", "download", "install", "remove"]),
-                "id": s("Pack id (download/remove)."),
-                "file": s("Pack archive (install)."),
+                "action": e(&["list", "download", "install", "remove"]),
+                "id": s(""),
+                "file": s("Archive, for install"),
             }),
             &[],
-            false,
+            Kind::Packs,
         ),
         // ------------------------------------------------------------ tools
         tool(
             "crop_stretch",
             "Crop & Stretch",
-            "Crop and/or resize pictures, animated GIF/WebP (timing kept, trim with startMs/endMs, speed) and video/audio \
-             (FFmpeg pack). Width or height alone keeps the aspect (keepAspect, default true); both = stretch.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "crop": { "type": "object", "description": "{x, y, width, height} in source pixels.", "properties": {
-                        "x": { "type": "integer" }, "y": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" } } },
-                    "width": i("Output width."),
-                    "height": i("Output height."),
-                    "scale": n("Output = crop × scale (e.g. 0.5)."),
-                    "keepAspect": b("Default true."),
-                    "filter": e("Resampling (default lanczos; nearest for pixel art).", &["lanczos", "bicubic", "bilinear", "nearest"]),
-                    "startMs": i("Animation/video: start."),
-                    "endMs": i("Animation/video: end."),
-                    "speed": n("Animation/video speed (default 1)."),
-                    "cpu": b("Video: no hardware encoder."),
-                }),
-                "CropStretchParams: {crop, output:{width,height}, filter, startMs, endMs, speed, tracks:{dropVideo, dropAudio, audio, record, fit, pieces}}.",
-            ),
+            "Crops and resizes pictures, GIF/WebP animations and video/audio. Only width or height keeps the aspect.",
+            out(json!({
+                "input": input(),
+                "crop": obj("{x,y,width,height}"),
+                "width": i(""),
+                "height": i(""),
+                "scale": n("e.g. 0.5"),
+                "keepAspect": b("Default true"),
+                "filter": e(&FILTERS),
+                "startMs": i("Animation/video trim"),
+                "endMs": i(""),
+                "speed": n(""),
+                "params": obj("CropStretchParams, e.g. {tracks:{dropAudio:true}}"),
+            })),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "compress",
             "Compress",
-            "Makes a file smaller without changing its format (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO; video/audio via FFmpeg). \
-             Refuses (noGain) when the result would not be smaller.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "strength": i("0 = gentle (lossless where possible) … 100 = smallest. Default 40."),
-                    "targetMb": n("Video/audio: target size in MB."),
-                    "cpu": b("Video: no hardware encoder."),
-                }),
-                "CompressParams: {strength, png, jpeg, webp, gif, av:{targetMb, preset, audio, maxKbps, audioKbps, fps, sampleRate, channels, cpuOnly}}.",
-            ),
+            "Smaller file, same format (PNG, JPEG, WebP, GIF, TIFF, BMP, ICO, video, audio). Error noGain when it \
+             would not be smaller.",
+            out(json!({
+                "input": input(),
+                "strength": i("0 gentle - 100 smallest, default 40"),
+                "targetMb": n("Video/audio"),
+                "params": obj("CompressParams"),
+            })),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "texture_rip",
             "Texture Ripper",
-            "Cuts flat textures out of a photo by perspective: each quad (4 corners, clockwise from top-left, source pixels) \
-             becomes a straight rectangle; several quads are laid out in one PNG.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "quads": { "type": "array", "description": "[[[x1,y1],[x2,y2],[x3,y3],[x4,y4]], ...] or flat [x1,y1,...,y4].", "items": { "type": "array" } },
-                    "width": i("Output width of each piece (default: from the quad)."),
-                    "height": i("Output height of each piece."),
-                }),
-                "RipParams: {regions:[{corners:[{x,y}×4], width, height, rotate, flip}]}.",
-            ),
+            "Unwarps quads of a photo into flat rectangles, laid out in one PNG.",
+            out(json!({
+                "input": input(),
+                "quads": { "type": "array", "items": { "type": "array" },
+                    "description": "[[[x,y]×4 clockwise from top-left], …]" },
+                "width": i("Per piece; default from the quad"),
+                "height": i(""),
+            })),
             &["input", "quads"],
-            false,
+            Kind::Write,
         ),
         tool(
             "upscale",
-            "Upscale (Real-ESRGAN)",
-            "AI upscaling with Real-ESRGAN-ncnn-vulkan on the GPU (realesrgan pack). Without input (or listModels) lists the models.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "model": s("Default realesrgan-x4plus (anime: realesrgan-x4plus-anime)."),
-                    "scale": n("1–16 (default 4)."),
-                    "tta": b("8× slower, slightly better."),
-                    "listModels": b("Only list the installed models."),
-                }),
-                "UpscaleParams: {model, scale, tta}.",
-            ),
+            "Upscale",
+            "AI upscale with Real-ESRGAN on the GPU. Without input lists the models.",
+            out(json!({
+                "input": input(),
+                "model": s("Default realesrgan-x4plus; anime: realesrgan-x4plus-anime"),
+                "scale": n("1-16, default 4"),
+                "tta": b("Slower, slightly better"),
+            })),
             &[],
-            false,
+            Kind::Write,
         ),
         tool(
             "remove_background",
             "Remove background",
-            "Cuts the background away (BiRefNet on ONNX Runtime/DirectML; onnxruntime + birefnet packs) at full resolution; PNG with alpha.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "hardEdges": b("No half-transparent pixels."),
-                    "cleanEdges": b("Remove the background's colour from soft edges (default true)."),
-                    "gpu": b("Default true."),
-                }),
-                "RemoveBgParams: {decontaminate, hardEdges, strokes}.",
-            ),
+            "Cuts the background away (BiRefNet), full size PNG with alpha.",
+            out(json!({
+                "input": input(),
+                "hardEdges": b(""),
+                "cleanEdges": b("Default true"),
+            })),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "ico_generate",
             "ICO Generator",
-            "Windows icon (ICO), cursor (CUR, with hotspot) or favicon set (zip) from a picture or SVG. An .ico/.cur input without \
-             output/sizes lists its entries.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "sizes": nums("Sizes, e.g. [16, 32, 48, 256] (default the Windows set)."),
-                    "preset": e("windows (default), all, favicon.", &["windows", "all", "favicon"]),
-                    "hotspot": { "type": "object", "description": "Cursor hotspot {x, y} as 0–1 fractions; makes a CUR." },
-                    "png": b("Store every entry as PNG."),
-                    "filter": e("Default lanczos (nearest for pixel art).", &["lanczos", "bicubic", "bilinear", "nearest"]),
-                }),
-                "IcoParams: {output: ico|cur|favicon, sizes:[{size, filter, source}], storage: auto|png|bmp, hotspot}.",
-            ),
+            "ICO, CUR (hotspot) or favicon zip from a picture or SVG. An .ico/.cur alone lists its entries.",
+            out(json!({
+                "input": input(),
+                "sizes": list("integer", "Default 16-256"),
+                "preset": e(&["windows", "all", "favicon"]),
+                "hotspot": obj("{x,y} 0-1, makes a CUR"),
+                "png": b("PNG entries"),
+                "filter": e(&FILTERS),
+            })),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "metadata",
             "Metadata",
-            "Reads EXIF/XMP/ICC/PNG text (photos) or container tags (video/audio), or writes a copy without them.",
+            "Reads EXIF/XMP/ICC/tags, or strips them into a copy.",
             json!({
                 "input": input(),
-                "action": e("Default read.", &["read", "strip"]),
-                "mode": e("strip: what to remove (default all).", &["all", "gps", "camera", "keep-copyright"]),
-                "output": s("strip: output path."),
+                "action": e(&["read", "strip"]),
+                "mode": e(&["all", "gps", "camera", "keep-copyright"]),
+                "output": s(""),
             }),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "palette",
-            "Color palette",
-            "Main colours of a picture with their share; optional export to .gpl/.ase/.hex/.css/.json/.png.",
+            "Color Picker",
+            "Main colours with shares; with similarTo, the shades near that colour and how much of the picture \
+             they cover. export: .gpl .ase .hex .css .json .png",
             json!({
                 "input": input(),
-                "colors": i("2–32 (default 8)."),
-                "method": e("Default kmeans.", &["kmeans", "median-cut"]),
-                "ignoreExtremes": b("Skip near-black and near-white."),
-                "export": s("Write the palette here (format by extension)."),
-                "params": obj("PaletteParams."),
+                "colors": i("2-32, default 8"),
+                "method": e(&["kmeans", "median-cut"]),
+                "ignoreExtremes": b(""),
+                "similarTo": s("#rrggbb"),
+                "export": s(""),
             }),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "sprite_sheet_slice",
-            "Sprite sheet: slice",
-            "Cuts a sheet into frames (zip of PNGs) or an animation (gif/webp): grid (cell, margin, spacing) or auto-detected sprites.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "cell": nums("[w, h] of a cell (default [32, 32])."),
-                    "margin": nums("[x, y] offset of the first cell."),
-                    "spacing": nums("[x, y] gap between cells."),
-                    "auto": b("Find the sprites instead of a grid."),
-                    "skipEmpty": b("Leave out empty cells."),
-                    "as": e("Default frames (zip).", &["frames", "gif", "webp"]),
-                    "fps": n("Animation speed (default 12)."),
-                }),
-                "SliceParams.",
-            ),
+            "Sheet: slice",
+            "Cuts a sheet into frames (zip of PNG) or a GIF/WebP, by grid or auto-detected sprites.",
+            json!({
+                "input": input(),
+                "cell": list("integer", "[w,h], default [32,32]"),
+                "margin": list("integer", "[x,y]"),
+                "spacing": list("integer", "[x,y]"),
+                "auto": b(""),
+                "skipEmpty": b(""),
+                "as": e(&["frames", "gif", "webp"]),
+                "fps": n(""),
+                "output": s(""),
+            }),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "sprite_sheet_pack",
-            "Sprite sheet: pack",
-            "Packs pictures, animation frames or video frames into one sheet PNG + atlas JSON (TexturePacker hash or simple).",
-            out_props(
-                json!({
-                    "inputs": strs("Pictures / an animation / a video."),
-                    "grid": b("Grid layout instead of tight packing."),
-                    "columns": i("Grid columns."),
-                    "trim": b("Cut transparent edges of each frame."),
-                    "padding": i("Default 2."),
-                    "extrude": i("0–4."),
-                    "powerOfTwo": b("Sheet side a power of two."),
-                    "maxSize": i("Default 4096."),
-                    "everyNth": i("Animations/video: every N-th frame."),
-                    "json": e("Default texture-packer.", &["texture-packer", "simple"]),
-                }),
-                "PackParams.",
-            ),
+            "Sheet: pack",
+            "Packs pictures, animation or video frames into one sheet PNG with an atlas JSON.",
+            out(json!({
+                "inputs": list("string", ""),
+                "grid": b(""),
+                "columns": i(""),
+                "trim": b(""),
+                "padding": i("Default 2"),
+                "extrude": i(""),
+                "powerOfTwo": b(""),
+                "maxSize": i("Default 4096"),
+                "everyNth": i(""),
+                "json": e(&["texture-packer", "simple"]),
+            })),
             &["inputs"],
-            false,
+            Kind::Write,
         ),
         tool(
             "convert",
             "Converter",
-            "Converts between formats: pictures (PNG, JPEG, WebP, AVIF, GIF, BMP, TIFF, TGA, ICO, DDS, PSD, QOI, SVG embed/trace…), \
-             animations, video/audio (FFmpeg), documents (LibreOffice, pandoc), PDF/XPS pages (MuPDF), e-books (Calibre), \
-             vector (Inkscape, Ghostscript, UniConvertor). Without `format` it lists the targets for this file and the packs they need.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "format": s("Target extension, e.g. webp, png, mp4, pdf, docx, svg."),
-                    "quality": i("JPEG/WebP/AVIF quality 0–100."),
-                    "lossless": b("WebP lossless."),
-                    "trace": b("SVG: trace into shapes instead of embedding pixels."),
-                }),
-                "ConvertParams (jpegQuality, webpQuality, avifQuality, avifSpeed, ddsFormat, ddsMipmaps, svgScale, videoQuality, audioKbps, animFps, animWidth, everyNth, startMs, endMs, remux, loopForever, cpuOnly, pdfDpi, svgMode…).",
-            ),
+            "Converts pictures (incl. AVIF, DDS, PSD, QOI, SVG embed/trace), animations, video/audio, documents, \
+             PDF/XPS pages, e-books, vector. Without format lists the targets and their packs.",
+            out(json!({
+                "input": input(),
+                "format": s("Target extension"),
+                "quality": i("JPEG/WebP/AVIF 0-100"),
+                "lossless": b("WebP"),
+                "trace": b("SVG: shapes, not pixels"),
+                "params": obj("ConvertParams"),
+            })),
             &["input"],
-            false,
+            Kind::Write,
         ),
         tool(
             "text_style",
             "Text Styler",
-            "Unicode text styles (fancy fonts, glitch, scripts, symbols…). style \"list\" lists them, \"all\" shows every style, \
-             several styles mix (mix: blend|words|layers). `png` renders the text into a picture.",
+            "Unicode text styles (fancy fonts, glitch, symbols…). style \"list\" gives the ids, \"all\" shows each, \
+             several ids mix. png renders a picture.",
             json!({
-                "style": { "description": "Style id, [ids…] to mix, \"list\" or \"all\".", "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
-                "text": s("The text."),
-                "intensity": i("0–100."),
-                "seed": i("Random seed."),
-                "mix": e("When several styles.", &["blend", "words", "layers"]),
-                "png": s("Render into this PNG."),
-                "color": s("#rrggbb text colour."),
-                "background": s("#rrggbb (default transparent)."),
-                "fontSize": i("px."),
-                "width": i("px."),
-                "height": i("px."),
-                "params": obj("TextParams {intensity, seed, latin: auto|always|never}."),
+                "style": { "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
+                "text": s(""),
+                "intensity": i("0-100"),
+                "seed": i(""),
+                "mix": e(&["blend", "words", "layers"]),
+                "png": s(""),
+                "color": s(""),
+                "background": s("Default transparent"),
+                "fontSize": i(""),
             }),
             &[],
-            true,
+            Kind::Write,
         ),
         tool(
             "pdf_info",
-            "PDF info / compare",
-            "Pages of a PDF (size, rotation, locked?) through the MuPDF pack; with compareWith, the text differences of two PDFs.",
-            json!({ "input": input(), "password": s("For locked files."), "compareWith": s("Second PDF to compare.") }),
+            "PDF info",
+            "Pages, sizes, rotation, lock; with compareWith the text differences of two PDFs.",
+            json!({ "input": input(), "password": s(""), "compareWith": s("") }),
             &["input"],
-            true,
+            Kind::Read,
         ),
         tool(
             "pdf",
             "PDF Editor",
-            "Any PDF Editor operation (MuPDF pack; PDF/A via Ghostscript; OCR via ocr-<lang> packs). `operation` is the app's PdfOp JSON, \
-             tag \"op\": assemble {pages:[{kind:\"page\",path,index,rotate}|{kind:\"image\",path}]} (merge/reorder/delete/rotate), \
-             split {input, mode:\"ranges\"|\"every\"|\"each\", ranges:\"1-3,5\", every}, compress {input, level:\"low\"|\"recommended\"|\"extreme\"}, \
-             repair {input}, pdfA {input}, protect {input, userPassword, ownerPassword, allowPrint, allowCopy, allowEdit}, \
-             unlock {input, password}, ocr {input, languages:[\"eng\",\"rus\"]}, crop {input, pages:[0-based], rect:[l,t,r,b] shares}, \
-             pageNumbers {input, params}, watermark {input, params}, stamp {...}, redact {input, areas:[{page,x,y,width,height}]}. \
-             Page indices are 0-based.",
-            json!({
-                "operation": obj("PdfOp JSON with \"op\"."),
-                "output": s("Output path (default next to the first input)."),
-            }),
+            "operation {op,...}, every field required unless '?'; pages 0-based: \
+             assemble{pages:[{kind:\"page\",path,index,rotate}|{kind:\"image\",path}|{kind:\"blank\",width,height}]} \
+             · split{input,mode:ranges|every|each,ranges,every} · compress{input,level:low|recommended|extreme} · \
+             repair{input} · pdfA{input} · protect{input,userPassword,ownerPassword,allowPrint,allowCopy,allowEdit} \
+             · unlock{input,password} · ocr{input,languages:[\"eng\"]} · crop{input,pages,rect:[l,t,r,b] 0-1} · \
+             pageNumbers{input,params:{}} · watermark{input,params:{text}} · \
+             stamp{input,marks:[{kind:\"text\",page,x,y,size,text}]} · redact{input,areas:[{page,x,y,width,height}]}",
+            json!({ "operation": obj(""), "output": s("") }),
             &["operation"],
-            false,
+            Kind::Write,
         ),
         tool(
             "editor_filter",
             "Editor filter",
-            "Applies one of the Editor's filters (the same Rust code as the app) to a picture, optionally inside a selection mask \
-             (grey PNG). filter = {kind, ...}: gaussianBlur{radius}, motionBlur{angle,distance}, pixelate{cell}, twirl{angle,radius}, \
-             spherize{amount,radius}, sharpen{amount,radius}, addNoise{amount,mono,seed}, brightnessContrast{brightness,contrast}, \
-             hueSaturation{hue,saturation,lightness}, invert, desaturate, posterize{levels}, threshold{level}, crystallize{cell}, \
-             mezzotint{amount}, pointillize{cell}, fragment{distance}, wind{strength,angle,frequency}, findEdges, diffuse{mode}, \
-             tiles{count,offset,fill,foreground,background}, solarize, emboss{angle,height,amount}.",
-            out_props(
-                json!({
-                    "input": input(),
-                    "filter": obj("{kind:\"gaussianBlur\", radius: 4} etc."),
-                    "selection": s("Grey PNG mask of the same size (white = affected)."),
-                }),
-                "(unused here; the filter object is the parameters).",
-            ),
+            "An Editor filter, optionally inside a grey mask. filter {kind,...}: gaussianBlur{radius} \
+             motionBlur{angle,distance} pixelate{cell} twirl{angle,radius} spherize{amount,radius} \
+             sharpen{amount,radius} addNoise{amount,mono,seed} brightnessContrast{brightness,contrast} \
+             hueSaturation{hue,saturation,lightness} invert desaturate posterize{levels} threshold{level} \
+             crystallize{cell} mezzotint{amount} pointillize{cell} fragment{distance} wind{strength,angle,frequency} \
+             findEdges diffuse{mode} tiles{count,offset,fill,foreground,background} solarize emboss{angle,height,amount}",
+            out(json!({
+                "input": input(),
+                "filter": obj(""),
+                "selection": s("Grey PNG, white = affected"),
+            })),
             &["input", "filter"],
-            false,
+            Kind::Write,
+        ),
+        // ------------------------------------------------------------ more of the app
+        tool(
+            "download",
+            "Downloader",
+            "Saves a YouTube, TikTok, Instagram or Facebook link the user gave as video or audio. probe: title and \
+             sizes; update: refresh yt-dlp. Defaults follow the app's Downloader settings.",
+            json!({
+                "url": s(""),
+                "action": e(&["fetch", "probe", "update"]),
+                "mode": e(&["video", "audio"]),
+                "height": i("Max height, 0 = best"),
+                "audioFormat": e(&["mp3", "m4a"]),
+                "bitrate": i("MP3 kbps"),
+                "h264": b(""),
+                "tags": b("Audio tags and cover"),
+                "outputDir": s(""),
+            }),
+            &[],
+            Kind::Net,
+        ),
+        tool(
+            "video",
+            "Video frames",
+            "frame: PNG at atMs; frames: count evenly spaced stills on one numbered sheet; loops: seamless loop \
+             candidates.",
+            json!({
+                "input": input(),
+                "action": e(&["frame", "frames", "loops"]),
+                "atMs": i(""),
+                "height": i("Frame height"),
+                "count": i("Default 12"),
+                "outputDir": s("frames: keep the PNGs"),
+                "output": s(""),
+                "preview": b(""),
+            }),
+            &["input"],
+            Kind::Write,
+        ),
+        tool(
+            "psd",
+            "PSD",
+            "PSD/PSB or Editor project (.mtproj). info: layer tree; layers: each layer to PNG; merged: the stored \
+             composite; build: a new .psd/.psb/.mtproj (output) from pictures.",
+            json!({
+                "input": input(),
+                "action": e(&["info", "layers", "merged", "build"]),
+                "layers": list("object", "Bottom first: {file,name?,x?,y?,opacity?,blend?,visible?}"),
+                "width": i("Default: fits the layers"),
+                "height": i(""),
+                "outputDir": s(""),
+                "output": s(""),
+                "preview": b(""),
+            }),
+            &["action"],
+            Kind::Write,
+        ),
+        tool(
+            "font",
+            "Font Maker",
+            "Pixel fonts. build: glyphs → TTF (save keeps the .moryfont); render: text → PNG; import: TTF/OTF → \
+             .moryfont; install: for this user, only when asked. glyphs {\"A\":[\".#.\",\"#.#\",\"###\"]}, rows top \
+             first, non-'.' is ink; or {rows,baseline,left,right}.",
+            json!({
+                "action": e(&["build", "render", "import", "install"]),
+                "glyphs": obj(""),
+                "baseline": i("Rows below the baseline, default 0"),
+                "name": s(""),
+                "grid": i("Cells per em; default fits the glyphs"),
+                "spacing": i("Gap in cells, default 1"),
+                "input": s(".moryfont, or TTF/OTF to import"),
+                "text": s(""),
+                "size": i("px per em"),
+                "color": s(""),
+                "background": s(""),
+                "output": s(""),
+                "save": s(""),
+                "preview": b(""),
+            }),
+            &[],
+            Kind::Write,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tools that only look: nothing is written or changed.
+    const READ_ONLY: [&str; 5] =
+        ["view_image", "image_info", "morytools_status", "repix_inspect", "pdf_info"];
+
+    #[test]
+    fn the_list_stays_small() {
+        let n = serde_json::to_string(&json!({ "tools": tools() })).unwrap().len();
+        assert!(n < 20_000, "tools/list is {n} bytes");
+    }
+
+    #[test]
+    fn no_runs_of_spaces() {
+        for t in tools() {
+            assert!(!t.to_string().contains("  "), "{}", t["name"]);
+        }
+    }
+
+    #[test]
+    fn hints_tell_looking_from_writing() {
+        for t in tools() {
+            let name = t["name"].as_str().unwrap();
+            let a = &t["annotations"];
+            assert!(a.get("title").is_none(), "{name}: the title is already top-level");
+            let req = &t["inputSchema"]["required"];
+            assert!(req.is_null() || !req.as_array().unwrap().is_empty(), "{name}: empty required");
+            let ro = a["readOnlyHint"].as_bool().unwrap_or(false);
+            assert_eq!(ro, READ_ONLY.contains(&name), "{name}: readOnlyHint");
+            if name != "download" && name != "packs" {
+                assert_eq!(a["openWorldHint"], json!(false), "{name}: offline");
+            }
+        }
+        let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        for new in ["download", "video", "psd", "font"] {
+            assert!(names.iter().any(|n| n == new), "{new} is listed");
+        }
+        let dl = tools().into_iter().find(|t| t["name"] == "download").unwrap();
+        assert!(dl["annotations"].get("openWorldHint").is_none(), "download goes online");
+    }
 }

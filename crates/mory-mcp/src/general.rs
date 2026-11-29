@@ -4,7 +4,6 @@
 //! `mory_tools::<tool>::run`.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use mory_core::{JobContext, MediaKind, MoryError, ToolId};
 use mory_sidecar::{install, packs as pk};
@@ -14,21 +13,17 @@ use serde_json::{json, Value};
 use crate::preview::{self, Backdrop, Options};
 use crate::util::{self, bad, file_size, Args, Reply, Scratch, ToolError, ToolResult};
 
-fn ms(t: Instant) -> u64 {
-    t.elapsed().as_millis() as u64
-}
-
 fn is_av(path: &Path) -> bool {
     mory_tools::needs_ffmpeg(&mory_core::media::extension(path))
 }
 
 /// The answer of a file-producing tool, with a preview of the result when it
 /// is a picture.
-fn produced(a: &Args, summary: Value, output: &Path) -> ToolResult {
+pub(crate) fn produced(a: &Args, summary: Value, output: &Path) -> ToolResult {
     let mut r = Reply::json(&summary);
     let picture = MediaKind::from_path(output).is_raster() || mory_core::media::extension(output) == "ico";
     if picture && a.bool("preview").unwrap_or(true) {
-        let o = Options { max: a.u32("previewSize")?.unwrap_or(384), ..Options::default() };
+        let o = Options { max: a.u32("previewSize")?.unwrap_or(256), ..Options::default() };
         if let Ok(shown) = preview::file(output, o) {
             r.push_png(&shown.png);
         }
@@ -45,36 +40,28 @@ fn filter_arg(a: &Args, default: ResampleFilter) -> Result<ResampleFilter, ToolE
 
 // ---------------------------------------------------------------- status & packs
 
+/// What can run now, in a few words: the tools that need packs, and the
+/// packs still missing (`packs` lists them all).
 pub fn status(_a: &Args) -> ToolResult {
     let packs = util::packs();
-    let tools: Vec<&str> = mory_tools::registry().into_iter().map(|t| t.id.as_str()).collect();
-    let mut installed = serde_json::Map::new();
-    let mut missing = Vec::new();
-    for src in install::SOURCES {
-        match install::read_manifest(&packs, src.id) {
-            Some(m) => {
-                installed.insert(src.id.to_string(), json!(m.version));
-            }
-            None => missing.push(src.id),
-        }
-    }
+    let missing: Vec<&str> = install::SOURCES
+        .iter()
+        .filter(|s| install::read_manifest(&packs, s.id).is_none())
+        .map(|s| s.id)
+        .collect();
     let needs = |ids: &[&str]| ids.iter().all(|id| packs.is_installed(id));
+    let s = util::settings();
     Ok(Reply::json(&json!({
-        "server": format!("mcp-morytools {}", env!("CARGO_PKG_VERSION")),
-        "engine": "morytools crates (mory-tools, mory-core, mory-sidecar), linked directly",
-        "packsFolder": packs.root(),
-        "workFolder": std::env::temp_dir().join("morytools-mcp"),
+        "version": env!("CARGO_PKG_VERSION"),
         "ready": {
-            "repix (with background removal)": needs(&[pk::ONNXRUNTIME, pk::BIREFNET]),
-            "repix (picture already transparent / removeBackground:false)": true,
-            "remove_background": needs(&[pk::ONNXRUNTIME, pk::BIREFNET]),
+            "removeBackground": needs(&[pk::ONNXRUNTIME, pk::BIREFNET]),
             "upscale": needs(&[pk::REALESRGAN]),
-            "video & audio (crop_stretch, compress, convert, metadata)": needs(&[pk::FFMPEG]),
+            "videoAudio": needs(&[pk::FFMPEG]),
+            "download": needs(&[pk::FFMPEG, pk::YTDLP, pk::DENO]),
             "pdf": needs(&[pk::MUPDF]),
         },
-        "packsInstalled": installed,
-        "packsNotInstalled": missing,
-        "appTools": tools,
+        "network": s.privacy.allow_network,
+        "missingPacks": missing,
     })))
 }
 
@@ -82,22 +69,21 @@ pub fn packs(a: &Args, ctx: &JobContext) -> ToolResult {
     let packs = util::packs();
     match a.str("action").unwrap_or("list") {
         "list" => {
+            let mb = |b: u64| (b as f64 / 100_000.0).round() / 10.0;
             let list: Vec<Value> = install::SOURCES
                 .iter()
                 .map(|s| {
-                    let m = install::read_manifest(&packs, s.id);
-                    json!({
-                        "id": s.id,
-                        "version": s.version,
-                        "installed": m.as_ref().map(|m| m.version.clone()),
-                        "installedBytes": m.as_ref().map(|m| m.size),
-                        "downloadBytes": s.size,
-                    })
+                    let mut v = json!({ "id": s.id, "version": s.version, "downloadMb": mb(s.size) });
+                    if let Some(m) = install::read_manifest(&packs, s.id) {
+                        v["installed"] = json!(m.version);
+                    }
+                    v
                 })
                 .collect();
             Ok(Reply::json(&json!({ "folder": packs.root(), "packs": list })))
         }
         "download" => {
+            util::online(&util::settings())?;
             let id = a.req_str("id")?;
             let source = install::source(id).ok_or_else(|| bad(format!("unknown pack {id}")))?;
             std::fs::create_dir_all(packs.root())?;
@@ -132,11 +118,9 @@ pub fn image_info(a: &Args, ctx: &JobContext) -> ToolResult {
     let opens: Vec<&str> =
         ToolId::ALL.iter().filter(|t| mory_tools::opens(**t, &ext)).map(|t| t.as_str()).collect();
     let mut info = json!({
-        "path": input,
         "kind": format!("{kind:?}").to_lowercase(),
         "bytes": file_size(&input),
         "openedBy": opens,
-        "convertsTo": mory_tools::converter::targets(&ext).iter().map(|t| t.format).collect::<Vec<_>>(),
     });
     if is_av(&input) {
         match util::packs().ffprobe() {
@@ -152,7 +136,7 @@ pub fn image_info(a: &Args, ctx: &JobContext) -> ToolResult {
             info["height"] = json!(h);
         }
         if let Ok(Some(anim)) = crop_stretch::probe_animation(&input) {
-            info["animation"] = serde_json::to_value(anim).unwrap_or_default();
+            info["animation"] = json!({ "frames": anim.frame_count, "durationMs": anim.duration_ms });
         }
         if let Ok(img) = mory_tools::imageio::load_oriented(&input) {
             info["hasAlpha"] = json!(img.color().has_alpha());
@@ -180,8 +164,7 @@ pub fn view_image(a: &Args) -> ToolResult {
     let shown = preview::file(&input, o)?;
     let (w, h) = mory_tools::imageio::dimensions(&input)?;
     let mut r = Reply::text(format!(
-        "{}: {w}x{h}, shown at {}x{} ({}x)",
-        input.display(),
+        "{w}x{h}, shown at {}x{} ({}x)",
         shown.width,
         shown.height,
         (shown.scale * 100.0).round() / 100.0
@@ -244,7 +227,6 @@ pub fn crop_stretch(a: &Args, ctx: &JobContext) -> ToolResult {
     let params = a.with_params(params)?;
     let output = util::output_for(a.opt_path("output"), &input, ToolId::CropStretch.file_suffix(), None);
     util::prepare_output(&input, &output)?;
-    let t = Instant::now();
     let out = if video {
         let packs = util::packs();
         mory_tools::av::crop_stretch::run(
@@ -259,7 +241,7 @@ pub fn crop_stretch(a: &Args, ctx: &JobContext) -> ToolResult {
     } else {
         crop_stretch::run(&input, &output, &params, ctx)?
     };
-    produced(a, json!({ "output": output, "result": out, "params": params, "ms": ms(t) }), &output)
+    produced(a, util::outcome(&output, &out), &output)
 }
 
 // ---------------------------------------------------------------- compress
@@ -276,7 +258,6 @@ pub fn compress(a: &Args, ctx: &JobContext) -> ToolResult {
     let params = a.with_params(params)?;
     let output = util::output_for(a.opt_path("output"), &input, ToolId::Compress.file_suffix(), None);
     util::prepare_output(&input, &output)?;
-    let t = Instant::now();
     let out = match MediaKind::from_path(&input) {
         MediaKind::Video | MediaKind::Audio => {
             let packs = util::packs();
@@ -293,11 +274,9 @@ pub fn compress(a: &Args, ctx: &JobContext) -> ToolResult {
         _ => compress::run(&input, &output, &params, ctx)?,
     };
     let saved = 100.0 - out.bytes as f64 / out.original_bytes.max(1) as f64 * 100.0;
-    produced(
-        a,
-        json!({ "output": output, "result": out, "savedPercent": (saved * 10.0).round() / 10.0, "ms": ms(t) }),
-        &output,
-    )
+    let mut v = util::outcome(&output, &out);
+    v["savedPercent"] = json!((saved * 10.0).round() / 10.0);
+    produced(a, v, &output)
 }
 
 // ---------------------------------------------------------------- texture ripper
@@ -338,7 +317,7 @@ pub fn texture_rip(a: &Args, ctx: &JobContext) -> ToolResult {
         util::output_for(a.opt_path("output"), &input, ToolId::TextureRipper.file_suffix(), Some("png"));
     util::prepare_output(&input, &output)?;
     let out = texture_ripper::run(&input, &output, &params, ctx)?;
-    produced(a, json!({ "output": output, "result": out }), &output)
+    produced(a, util::outcome(&output, &out), &output)
 }
 
 // ---------------------------------------------------------------- upscale
@@ -363,9 +342,8 @@ pub fn upscale(a: &Args, ctx: &JobContext) -> ToolResult {
     let output = util::output_for(a.opt_path("output"), &input, ToolId::Upscale.file_suffix(), None);
     util::prepare_output(&input, &output)?;
     let scratch = Scratch::new("upscale")?;
-    let t = Instant::now();
     let out = upscale::run(&exe, &models, &input, &output, &scratch.0, &params, ctx)?;
-    produced(a, json!({ "output": output, "result": out, "params": params, "ms": ms(t) }), &output)
+    produced(a, util::outcome(&output, &out), &output)
 }
 
 // ---------------------------------------------------------------- remove background
@@ -389,9 +367,8 @@ pub fn remove_background(a: &Args, ctx: &JobContext) -> ToolResult {
     let output =
         util::output_for(a.opt_path("output"), &input, ToolId::RemoveBackground.file_suffix(), Some("png"));
     util::prepare_output(&input, &output)?;
-    let t = Instant::now();
     let out = remove_bg::run(&model, &input, &output, &params, ctx)?;
-    produced(a, json!({ "output": output, "result": out, "ms": ms(t) }), &output)
+    produced(a, util::outcome(&output, &out), &output)
 }
 
 // ---------------------------------------------------------------- ico
@@ -408,7 +385,7 @@ pub fn ico_generate(a: &Args, ctx: &JobContext) -> ToolResult {
                 json!({ "width": i.width, "height": i.height, "bitsPerPixel": i.bits_per_pixel, "png": i.png, "hotspot": i.hotspot })
             })
             .collect();
-        return Ok(Reply::json(&json!({ "input": input, "entries": entries })));
+        return Ok(Reply::json(&json!({ "entries": entries })));
     }
     let filter = filter_arg(a, ResampleFilter::Lanczos)?;
     let sizes: Vec<u32> = if a.get("sizes").is_some() {
@@ -444,7 +421,7 @@ pub fn ico_generate(a: &Args, ctx: &JobContext) -> ToolResult {
     );
     util::prepare_output(&input, &output)?;
     let out = ico_generator::run(&input, &output, &params, ctx)?;
-    produced(a, json!({ "output": output, "result": out }), &output)
+    produced(a, util::outcome(&output, &out), &output)
 }
 
 // ---------------------------------------------------------------- metadata
@@ -478,7 +455,7 @@ pub fn metadata(a: &Args, ctx: &JobContext) -> ToolResult {
                 }
                 metadata::av::strip(&util::packs().ffmpeg()?, &input, &output, ctx)?
             };
-            Ok(Reply::json(&json!({ "output": output, "result": out })))
+            Ok(Reply::json(&util::outcome(&output, &out)))
         }
         other => Err(bad(format!("action {other:?}: read|strip"))),
     }
@@ -489,6 +466,22 @@ pub fn metadata(a: &Args, ctx: &JobContext) -> ToolResult {
 pub fn palette(a: &Args, ctx: &JobContext) -> ToolResult {
     use mory_tools::color_picker::{self, PaletteMethod, PaletteParams};
     let input = a.input("input")?;
+    // `"#rrggbb 12.5%"`: a colour and its part, in one short string.
+    let shade = |c: &color_picker::PaletteColor| {
+        format!(
+            "#{} {}%",
+            color_picker::hex(c.rgb).trim_start_matches('#'),
+            (c.share * 1000.0).round() / 10.0
+        )
+    };
+    if let Some(near) = a.str("similarTo") {
+        let rgb = util::parse_hex(near)?;
+        let img = mory_tools::imageio::load_oriented(&input)?.to_rgba8();
+        let found = color_picker::similar_of(&img, rgb, a.u32("colors")?.unwrap_or(8), None, ctx)?;
+        let colors: Vec<String> = found.colors.iter().map(shade).collect();
+        let coverage = format!("{}%", (found.coverage * 1000.0).round() / 10.0);
+        return Ok(Reply::json(&json!({ "coverage": coverage, "colors": colors })));
+    }
     let params = PaletteParams {
         count: a.u32("colors")?.unwrap_or(8),
         method: if a.str("method") == Some("median-cut") {
@@ -500,11 +493,8 @@ pub fn palette(a: &Args, ctx: &JobContext) -> ToolResult {
     };
     let params = a.with_params(params)?;
     let colors = color_picker::palette(&input, &params, ctx)?;
-    let list: Vec<Value> = colors
-        .iter()
-        .map(|c| json!({ "hex": format!("#{}", color_picker::hex(c.rgb).trim_start_matches('#')), "share": (c.share * 1000.0).round() / 10.0 }))
-        .collect();
-    let mut summary = json!({ "input": input, "colors": list });
+    let list: Vec<String> = colors.iter().map(shade).collect();
+    let mut summary = json!({ "colors": list });
     if let Some(out) = a.opt_path("export") {
         let name = input.file_stem().and_then(|s| s.to_str()).unwrap_or("palette");
         let bytes = color_picker::export(&colors, name, &out)?;
@@ -551,7 +541,7 @@ pub fn sheet_slice(a: &Args, ctx: &JobContext) -> ToolResult {
     let output = util::output_for(a.opt_path("output"), &input, "frames", Some(params.output.extension()));
     util::prepare_output(&input, &output)?;
     let out = sprite_sheet::slice(&input, &output, &params, ctx)?;
-    Ok(Reply::json(&json!({ "output": output, "result": out })))
+    Ok(Reply::json(&util::outcome(&output, &out)))
 }
 
 pub fn sheet_pack(a: &Args, ctx: &JobContext) -> ToolResult {
@@ -610,7 +600,7 @@ pub fn convert(a: &Args, ctx: &JobContext) -> ToolResult {
                 json!({ "format": t.format, "needsPacks": t.packs, "missingPacks": missing })
             })
             .collect();
-        return Ok(Reply::json(&json!({ "input": input, "targets": targets })));
+        return Ok(Reply::json(&json!({ "targets": targets })));
     };
     let mut p = ConvertParams::default();
     if let Some(q) = a.u32("quality")? {
@@ -642,10 +632,9 @@ pub fn convert(a: &Args, ctx: &JobContext) -> ToolResult {
         util::output_for(a.opt_path("output"), &input, ToolId::Converter.file_suffix(), Some(&format));
     util::prepare_output(&input, &output)?;
     let scratch = Scratch::new("convert")?;
-    let t = Instant::now();
     let out = converter::run(&input, &output, &p, &tools, &scratch.0, ctx)?;
     let path = out.path.clone();
-    produced(a, json!({ "output": path, "result": out, "ms": ms(t) }), &path)
+    produced(a, util::outcome(&path, &out), &path)
 }
 
 // ---------------------------------------------------------------- text styler
@@ -730,7 +719,40 @@ pub fn pdf_info(a: &Args, ctx: &JobContext) -> ToolResult {
         return Ok(Reply::json(&c));
     }
     let info = pdf::info(&mutool, &input, a.str("password"), &scratch.0)?;
-    Ok(Reply::json(&json!({ "input": input, "pages": info.pages.len(), "info": info })))
+    let mut v = json!({ "pages": info.pages.len(), "sizes": page_runs(&info.pages) });
+    // Flags only when set: each one suggests an operation.
+    if let Value::Object(fields) = serde_json::to_value(&info).unwrap_or_default() {
+        for (k, f) in fields {
+            if k != "pages"
+                && !matches!(f, Value::Bool(false) | Value::Null)
+                && f != json!([])
+                && f != json!("")
+            {
+                v[k] = f;
+            }
+        }
+    }
+    Ok(Reply::json(&v))
+}
+
+/// Pages as runs of one size: `"1-3: 595x842pt"`, `" r90"` when turned.
+fn page_runs(pages: &[mory_tools::pdf_editor::PageInfo]) -> Vec<String> {
+    let key =
+        |p: &mory_tools::pdf_editor::PageInfo| (p.width.round() as i64, p.height.round() as i64, p.rotation);
+    let mut runs: Vec<(usize, usize, (i64, i64, u32))> = Vec::new();
+    for (i, p) in pages.iter().enumerate() {
+        match runs.last_mut() {
+            Some(r) if r.2 == key(p) => r.1 = i + 1,
+            _ => runs.push((i + 1, i + 1, key(p))),
+        }
+    }
+    runs.iter()
+        .map(|&(from, to, (w, h, rot))| {
+            let span = if from == to { from.to_string() } else { format!("{from}-{to}") };
+            let turned = if rot == 0 { String::new() } else { format!(" r{rot}") };
+            format!("{span}: {w}x{h}pt{turned}")
+        })
+        .collect()
 }
 
 pub fn pdf(a: &Args, ctx: &JobContext) -> ToolResult {
@@ -759,9 +781,15 @@ pub fn pdf(a: &Args, ctx: &JobContext) -> ToolResult {
     );
     util::prepare_output(&first, &output)?;
     let scratch = Scratch::new("pdf")?;
-    let t = Instant::now();
     let out = pdf::run(&op, &output, &pdf_tools(), &scratch.0, ctx)?;
-    Ok(Reply::json(&json!({ "output": out.path, "result": out, "ms": ms(t) })))
+    let mut v = json!({ "output": out.path, "bytes": out.bytes });
+    if out.pages.is_empty() {
+        v["parts"] = json!(out.parts);
+    } else {
+        v["pages"] = json!(out.pages.len());
+        v["sizes"] = json!(page_runs(&out.pages));
+    }
+    Ok(Reply::json(&v))
 }
 
 // ---------------------------------------------------------------- editor filters
@@ -788,5 +816,57 @@ pub fn editor_filter(a: &Args, ctx: &JobContext) -> ToolResult {
     };
     let selection = a.opt_path("selection");
     filters::apply(&png, selection.as_deref(), &output, &filter, ctx)?;
-    produced(a, json!({ "output": output, "filter": filter }), &output)
+    produced(a, json!({ "output": output }), &output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    fn first_json(r: &Reply) -> Value {
+        serde_json::from_str(r.content[0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_crop_answers_with_the_file_not_the_parameters() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        RgbaImage::from_pixel(8, 6, Rgba([10, 20, 30, 255])).save(&src).unwrap();
+        let args = json!({ "input": src, "width": 4, "preview": false });
+        let r = crop_stretch(&Args(&args), &JobContext::detached()).unwrap();
+        assert_eq!(r.content.len(), 1);
+        let v = first_json(&r);
+        assert!(v["output"].is_string(), "{v}");
+        assert_eq!(v["width"], 4, "{v}");
+        for gone in ["params", "ms", "result"] {
+            assert!(v.get(gone).is_none(), "{gone} in {v}");
+        }
+    }
+
+    #[test]
+    fn palette_finds_the_shades_near_a_colour() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.png");
+        let img = RgbaImage::from_fn(4, 2, |x, y| match (x < 2, y) {
+            (true, 0) => Rgba([200, 10, 10, 255]),
+            (true, _) => Rgba([150, 5, 5, 255]),
+            _ => Rgba([10, 10, 200, 255]),
+        });
+        img.save(&src).unwrap();
+        let args = json!({ "input": src, "similarTo": "#c00000", "colors": 4 });
+        let v = first_json(&palette(&Args(&args), &JobContext::detached()).unwrap());
+        assert_eq!(v["coverage"], "50%", "{v}");
+        let colors = v["colors"].as_array().unwrap();
+        assert!(!colors.is_empty() && colors.iter().all(|c| c.as_str().unwrap().starts_with('#')), "{v}");
+        assert!(v.get("input").is_none(), "{v}");
+    }
+
+    #[test]
+    fn status_is_short() {
+        let r = status(&Args(&json!({}))).unwrap();
+        let text = r.content[0]["text"].as_str().unwrap();
+        assert!(text.len() < 600, "{} bytes: {text}", text.len());
+        assert!(first_json(&r)["version"].is_string(), "{text}");
+    }
 }

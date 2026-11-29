@@ -78,7 +78,7 @@ impl Reply {
     }
 
     pub fn json(v: &impl Serialize) -> Self {
-        Self::text(serde_json::to_string_pretty(v).unwrap_or_default())
+        Self::text(serde_json::to_string(v).unwrap_or_default())
     }
 
     pub fn push_text(&mut self, s: impl Into<String>) {
@@ -302,4 +302,70 @@ pub fn parse_hex(s: &str) -> Result<[u8; 3], ToolError> {
 
 pub fn file_size(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+/// `{"output": path, ...the outcome's fields}`, nulls left out: what a
+/// file-producing tool answers.
+pub fn outcome(output: &Path, out: &impl Serialize) -> Value {
+    let mut m = serde_json::Map::new();
+    m.insert("output".into(), json!(output));
+    if let Ok(Value::Object(fields)) = serde_json::to_value(out) {
+        for (k, v) in fields {
+            if !v.is_null() && k != "path" && k != "output" {
+                m.insert(k, v);
+            }
+        }
+    }
+    Value::Object(m)
+}
+
+/// The app's settings (`%APPDATA%\morytools\settings.json`), read only.
+pub fn settings() -> mory_core::settings::Settings {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    settings_at(&base.join("morytools").join("settings.json"))
+}
+
+/// Never `settings::load`: that renames a broken file, and the app owns it.
+pub fn settings_at(path: &Path) -> mory_core::settings::Settings {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// The app's Allow network switch (D-074, D-101).
+pub fn online(s: &mory_core::settings::Settings) -> Result<(), ToolError> {
+    if s.privacy.allow_network {
+        Ok(())
+    } else {
+        Err(MoryError::NetworkOff.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_read_without_touching_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = settings_at(&dir.path().join("none.json"));
+        assert!(missing.privacy.allow_network);
+        let broken = dir.path().join("settings.json");
+        std::fs::write(&broken, b"{not json").unwrap();
+        assert_eq!(settings_at(&broken), mory_core::settings::Settings::default());
+        assert!(broken.is_file(), "a broken file stays where the app left it");
+        std::fs::write(&broken, br#"{"privacy":{"allowNetwork":false}}"#).unwrap();
+        let off = settings_at(&broken);
+        assert!(matches!(online(&off), Err(ToolError::Mory(MoryError::NetworkOff))));
+    }
+
+    #[test]
+    fn an_outcome_is_flat() {
+        let v = outcome(Path::new("C:/a.png"), &json!({ "width": 4, "path": "x", "gone": null }));
+        assert_eq!(v, json!({ "output": "C:/a.png", "width": 4 }));
+    }
+
+    #[test]
+    fn json_replies_are_compact() {
+        let r = Reply::json(&json!({ "a": 1, "b": [1, 2] }));
+        assert_eq!(r.content[0]["text"], "{\"a\":1,\"b\":[1,2]}");
+    }
 }

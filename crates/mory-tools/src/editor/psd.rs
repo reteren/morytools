@@ -47,7 +47,7 @@ pub struct PsdNotes {
 
 /// Photoshop's layer blend keys and the editor's names for them (every mode
 /// but Pass through, which only groups have).
-pub(crate) const BLENDS: [(&[u8; 4], &str); 27] = [
+pub const BLENDS: [(&[u8; 4], &str); 27] = [
     (b"norm", "normal"),
     (b"mul ", "multiply"),
     (b"scrn", "screen"),

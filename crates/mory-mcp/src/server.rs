@@ -22,21 +22,17 @@ use mory_core::job::CancelToken;
 use mory_core::JobContext;
 use serde_json::{json, Value};
 
-use crate::{general, repix, schema, util};
+use crate::{extra, general, repix, schema, util};
 
 const SERVER_NAME: &str = "morytools";
 const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
-const INSTRUCTIONS: &str = "morytools — local, offline image/media toolkit for Windows (the same engine as the morytools app). \
-All tools take absolute Windows file paths and write a NEW file (never the input) next to the input unless `output` is given; \
-the result path is always in the answer. \
-Repix (pixel-art sprite from any picture) is the main workflow: \
-1) `repix_variants` to compare sizes/thresholds/palettes side by side (the background mask is computed once and cached), \
-2) `repix` for the final sprite, 3) `repix_inspect` to read the sprite as a character map with coordinates, \
-4) `repix_edit` to fix pixels (paint rows of characters, fill, replace colours, outline, erase), 5) `view_image` to look at any file. \
-Tools that need external packs (Upscale, Remove background, Repix background removal, video/audio, PDF, documents) report a pack_missing error; \
-`packs` lists and installs them. `morytools_status` shows what is ready.";
+/// Read by the model on every turn: short (D-101).
+const INSTRUCTIONS: &str = "Local offline morytools engine (the app's own). Paths are absolute. Tools write a NEW \
+file beside the input unless `output` is set and return its path. Sprites: repix_variants, repix, repix_inspect, \
+repix_edit; view_image shows any file. A pack_missing error names the pack: `packs` installs it, only if the user \
+agrees. Network (packs download, download) follows the app's Allow network setting.";
 
 type Out = Arc<Mutex<std::io::Stdout>>;
 
@@ -219,6 +215,30 @@ fn dispatch(name: &str, args: &Value, ctx: &JobContext) -> Result<util::Reply, u
         "repix_variants" => repix::variants(&a, ctx),
         "repix_inspect" => repix::inspect(&a),
         "repix_edit" => repix::edit(&a),
+        "download" => extra::download(&a, ctx),
+        "video" => extra::video(&a, ctx),
+        "psd" => extra::psd(&a, ctx),
+        "font" => extra::font(&a, ctx),
         _ => Err(util::ToolError::Unknown),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instructions_are_short() {
+        assert!(INSTRUCTIONS.len() < 500, "{} chars", INSTRUCTIONS.len());
+    }
+
+    #[test]
+    fn every_listed_tool_is_served() {
+        let ctx = JobContext::detached();
+        for t in schema::tools() {
+            let name = t["name"].as_str().unwrap();
+            let r = dispatch(name, &json!({}), &ctx);
+            assert!(!matches!(r, Err(util::ToolError::Unknown)), "{name} is listed but not served");
+        }
     }
 }

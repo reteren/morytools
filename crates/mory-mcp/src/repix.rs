@@ -76,33 +76,21 @@ fn r3(v: f32) -> f64 {
     (f64::from(v) * 1000.0).round() / 1000.0
 }
 
-fn params_json(p: &RepixParams) -> Value {
-    json!({
-        "size": p.size,
-        "threshold": r3(p.threshold),
-        "removeBackground": p.remove_bg,
-        "colors": if p.limit_colors { json!(p.colors) } else { json!("no limit") },
-        "dither": p.dither,
-    })
-}
-
 /// The pseudo-pixel grid of `input`, or `None` when none shows.
 fn auto_grid(input: &Path) -> Result<Option<(pitch::Grid, Value)>, ToolError> {
     let img = mory_tools::imageio::load_oriented(input)?.to_rgba8();
     Ok(pitch::grid(&img).map(|g| {
         let (x, y, w, h) = g.crop;
-        let info = json!({
+        let mut info = json!({
             "size": g.size,
-            "pitch": g.pitch.pitch,
+            "blockPx": g.pitch.pitch,
             "confidence": r3(g.pitch.confidence),
-            "gridOrigin": [x, y],
-            "usedArea": [w, h],
-            "note": format!(
-                "blocks of {} px found, starting at ({x}, {y}); the picture is read block by block (one sprite pixel each){}",
-                g.pitch.pitch,
-                if g.pitch.confidence < 0.25 { "; weak grid, compare with repix_variants" } else { "" }
-            ),
+            "origin": [x, y],
+            "area": [w, h],
         });
+        if g.pitch.confidence < 0.25 {
+            info["hint"] = json!("weak grid: compare with repix_variants");
+        }
         (g, info)
     }))
 }
@@ -160,9 +148,6 @@ fn check(p: &RepixParams) -> Result<(), ToolError> {
 
 struct Mask {
     path: PathBuf,
-    cached: bool,
-    provider: Option<Value>,
-    millis: Option<u64>,
 }
 
 fn mask_key(input: &Path) -> Result<String, ToolError> {
@@ -192,27 +177,18 @@ fn mask(input: &Path, gpu: bool, ctx: &JobContext) -> Result<Mask, ToolError> {
     if path.is_file() {
         // Touch it, so the cache drops the least recently used.
         let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(now()));
-        return Ok(Mask { path, cached: true, provider: None, millis: None });
+        return Ok(Mask { path });
     }
     let model = model(gpu)?;
     let tmp = dir.join(format!(".{}-{}.png", std::process::id(), mask_key(input)?));
-    let out = mory_tools::remove_bg::compute_mask(&model, input, &tmp, ctx);
-    let out = match out {
-        Ok(o) => o,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-    };
+    if let Err(e) = mory_tools::remove_bg::compute_mask(&model, input, &tmp, ctx) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     std::fs::rename(&tmp, &path).or_else(|_| std::fs::copy(&tmp, &path).map(|_| ()))?;
     let _ = std::fs::remove_file(&tmp);
     trim_cache(&dir);
-    Ok(Mask {
-        path,
-        cached: false,
-        provider: serde_json::to_value(out.provider).ok(),
-        millis: Some(out.millis),
-    })
+    Ok(Mask { path })
 }
 
 fn now() -> std::time::SystemTime {
@@ -232,14 +208,6 @@ fn trim_cache(dir: &Path) {
     files.sort();
     for (_, p) in &files[..files.len() - MASK_CACHE] {
         let _ = std::fs::remove_file(p);
-    }
-}
-
-fn mask_json(m: &Option<Mask>) -> Value {
-    match m {
-        None => json!("off"),
-        Some(m) if m.cached => json!({ "cached": true }),
-        Some(m) => json!({ "cached": false, "provider": m.provider, "millis": m.millis }),
     }
 }
 
@@ -345,20 +313,21 @@ pub fn render(a: &Args, ctx: &JobContext) -> ToolResult {
         let out = engine::run(&src, src_mask.as_deref(), &output, &this, one)?;
         let img = image::open(&output).map_err(|e| bad(e.to_string()))?.to_rgba8();
         let stats = colour_stats(&img);
-        results.push(json!({
-            "input": input,
+        let mut one = json!({
             "output": output,
-            "width": out.width,
-            "height": out.height,
-            "bytes": out.bytes,
-            "opaquePixels": stats.opaque,
-            "colorsUsed": stats.colours.len(),
-            "topColors": stats.colours.iter().take(16).map(|(c, n)| json!({ "hex": hex(*c), "pixels": n })).collect::<Vec<_>>(),
-            "palette": out.palette.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
-            "mask": mask_json(&m),
-            "autoSize": auto,
-            "params": params_json(&this),
-        }));
+            "size": [out.width, out.height],
+            "opaque": stats.opaque,
+            "colors": stats.colours.len(),
+            "top": stats.colours.iter().take(8).map(|(c, n)| format!("{}:{n}", hex(*c))).collect::<Vec<_>>(),
+        });
+        // The exact palette only when it was limited and short.
+        if this.limit_colors && out.palette.len() <= 16 {
+            one["palette"] = json!(out.palette.iter().map(|c| hex(*c)).collect::<Vec<_>>());
+        }
+        if !auto.is_null() {
+            one["auto"] = auto;
+        }
+        results.push(one);
         if show {
             if n > 1 {
                 reply.push_text(format!("{}:", output.display()));
@@ -370,15 +339,11 @@ pub fn render(a: &Args, ctx: &JobContext) -> ToolResult {
         }
     }
     warnings.dedup();
-    let summary = json!({
-        "warnings": warnings,
-        "results": results,
-        "next": "repix_inspect reads a sprite as a character map; repix_edit fixes pixels; repix_variants compares settings.",
-    });
-    reply.content.insert(
-        0,
-        json!({ "type": "text", "text": serde_json::to_string_pretty(&summary).unwrap_or_default() }),
-    );
+    let mut summary = if results.len() == 1 { results.remove(0) } else { json!({ "results": results }) };
+    if !warnings.is_empty() {
+        summary["warnings"] = json!(warnings);
+    }
+    reply.content.insert(0, json!({ "type": "text", "text": summary.to_string() }));
     Ok(reply)
 }
 
@@ -492,15 +457,12 @@ pub fn variants(a: &Args, ctx: &JobContext) -> ToolResult {
                     };
                     let img = image::open(&out).map_err(|e| bad(e.to_string()))?.to_rgba8();
                     let stats = colour_stats(&img);
+                    // The file name carries the settings: s<size>[auto] t<threshold> c<colours> d.
                     rows.push(json!({
                         "n": k,
-                        "size": if is_auto { json!(format!("{size} (auto, grid-aligned)")) } else { json!(size) },
-                        "threshold": r3(threshold),
-                        "colors": if c > 0 { json!(c) } else { json!("no limit") },
-                        "dither": p.dither,
-                        "colorsUsed": stats.colours.len(),
-                        "opaquePixels": stats.opaque,
-                        "path": out,
+                        "file": out.file_name().map(|f| f.to_string_lossy().into_owned()),
+                        "colors": stats.colours.len(),
+                        "opaque": stats.opaque,
                     }));
                     images.push(img);
                     ctx.progress(k as f32 / total as f32);
@@ -511,14 +473,11 @@ pub fn variants(a: &Args, ctx: &JobContext) -> ToolResult {
     let columns = a.u32("columns")?.unwrap_or_else(|| (images.len() as u32).min(4)).max(1);
     let cell = a.u32("cellSize")?.unwrap_or(if images.len() <= 4 { 256 } else { 192 }).clamp(64, 512);
     let sheet = preview::sheet(&images, cell, columns)?;
-    let mut reply = Reply::json(&json!({
-        "input": input,
-        "mask": mask_json(&m),
-        "autoSize": auto.as_ref().map(|(_, info)| info),
-        "layout": format!("{columns} per row, left to right, top to bottom; each tile carries its number (top-left)"),
-        "variants": rows,
-        "next": "Pick one and call `repix` with its settings (and `output`), or copy its file. The mask stays cached.",
-    }));
+    let mut v = json!({ "dir": dir, "columns": columns, "variants": rows });
+    if let Some((_, info)) = &auto {
+        v["auto"] = info.clone();
+    }
+    let mut reply = Reply::json(&v);
     reply.push_png(&preview::encode(&sheet));
     Ok(reply)
 }
@@ -622,8 +581,7 @@ pub fn inspect(a: &Args) -> ToolResult {
     }
     let mut text = String::new();
     text.push_str(&format!(
-        "{}: {w}x{h}, {} opaque pixels, {} colours{}{}\n",
-        input.display(),
+        "{w}x{h}, {} opaque pixels, {} colours{}{}\n",
         stats.opaque,
         stats.colours.len(),
         if stats.partial > 0 {
@@ -658,17 +616,11 @@ pub fn inspect(a: &Args) -> ToolResult {
             text.push_str(&format!("{y:>pad$} {row}\n"));
         }
     }
-    let legend_json: serde_json::Map<String, Value> =
-        legend.entries.iter().map(|(ch, c, _)| (ch.to_string(), json!(hex(*c)))).collect();
     let mut reply = Reply::text(text);
-    reply.push_text(format!(
-        "legend for repix_edit `paint` (pass it back as `legend`): {}",
-        Value::Object(legend_json)
-    ));
     if a.bool("preview").unwrap_or(true) {
         let crop = image::imageops::crop_imm(&img, x0, y0, rw, rh).to_image();
         let o =
-            Options { max: a.u32("previewSize")?.unwrap_or(640), backdrop: Backdrop::Checker, grid: true };
+            Options { max: a.u32("previewSize")?.unwrap_or(512), backdrop: Backdrop::Checker, grid: true };
         reply.push_png(&preview::image(&crop, o).png);
     }
     Ok(reply)
@@ -957,7 +909,7 @@ pub fn edit(a: &Args) -> ToolResult {
         let was = img.clone();
         apply_op(&mut img, op, i)?;
         let n = img.pixels().zip(was.pixels()).filter(|(x, y)| x != y).count();
-        touched.push(json!({ "op": op.get("op"), "changedPixels": n }));
+        touched.push(n);
     }
     let output = a.opt_path("output").unwrap_or_else(|| input.clone());
     let in_place = util::same_file(&input, &output) || output == input;
@@ -979,15 +931,15 @@ pub fn edit(a: &Args) -> ToolResult {
         .map_err(|e| bad(format!("writing {}: {e}", output.display())))?;
     let changed = img.pixels().zip(before.pixels()).filter(|(a, b)| a != b).count();
     let stats = colour_stats(&img);
-    let mut reply = Reply::json(&json!({
-        "output": output,
-        "backup": backup,
-        "changedPixels": changed,
-        "ops": touched,
-        "colorsUsed": stats.colours.len(),
-        "opaquePixels": stats.opaque,
-        "undo": backup.as_ref().map(|_| "copy `backup` over `output` to undo"),
-    }));
+    let mut v = json!({ "output": output, "changed": changed, "colors": stats.colours.len(), "opaque": stats.opaque });
+    if let Some(b) = backup {
+        v["backup"] = json!(b);
+    }
+    // Per operation only when there are several: a 0 shows the one that missed.
+    if touched.len() > 1 {
+        v["perOp"] = json!(touched);
+    }
+    let mut reply = Reply::json(&v);
     if a.bool("preview").unwrap_or(true) {
         let o = Options {
             max: a.u32("previewSize")?.unwrap_or(512),
@@ -1039,6 +991,15 @@ mod tests {
         assert_eq!(n, 4);
         assert_eq!(img.get_pixel(0, 0)[3], 0);
         assert_eq!(img.get_pixel(1, 0).0, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn inspect_answers_in_one_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.png");
+        sprite().save(&p).unwrap();
+        let args = json!({ "input": p, "preview": false });
+        assert_eq!(inspect(&Args(&args)).unwrap().content.len(), 1);
     }
 
     #[test]
