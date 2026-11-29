@@ -67,7 +67,7 @@
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
-  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, squareToQuad, transformedBounds, type Handle, type Quad, type TransformState } from './core/transform'
+  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, resizeCursor, squareToQuad, transformedBounds, type Handle, type Quad, type TransformState } from './core/transform'
   import { drawWarped, warpCanvas } from './core/distort'
   import { toSrgb } from './core/colorspace'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
@@ -4697,10 +4697,16 @@
     return distanceToBox(xform.state, p) * view.zoom <= ROTATE_RING_PX ? 'rotate' : null
   }
 
+  /** The part of the open free transform being dragged, or the one a press here would take. */
+  const xformOver = $derived.by((): Handle | null => {
+    if (!xform || !cursor || tool === 'eyedropper' || tool === 'zoom' || tool === 'hand' || space) return null
+    if (gesture) return gesture.kind === 'xform' ? gesture.handle : null
+    return xformAt(cursor)
+  })
   /** The pointer is over the ring or the turn handle, or turning the box: the arc cursor shows. */
-  const rotateCursor = $derived(
-    !!xform && !!cursor && tool !== 'eyedropper' && tool !== 'zoom' && tool !== 'hand' && !space && (gesture ? gesture.kind === 'xform' && gesture.handle === 'rotate' : xformAt(cursor) === 'rotate'),
-  )
+  const rotateCursor = $derived(xformOver === 'rotate')
+  /** Over a scale handle, or scaling: the double arrow along it, as in Photoshop (author, 2026-11-29). */
+  const scaleCursor = $derived(xform && xformOver && xformOver !== 'rotate' && xformOver !== 'move' ? resizeCursor(xform.state, xformOver) : null)
 
   // ---- autoscroll -------------------------------------------------------------------
   // Zoomed in, a frame, a selection, a stroke or a dragged layer that reaches the
@@ -6191,7 +6197,7 @@
       class:zoom-out={tool === 'zoom' && alt}
       class:texty={overText}
       class:dragging={gesture?.kind === 'move'}
-      style:cursor={rawEdit ? (rawPicking ? PICK_CURSOR : gesture?.kind === 'pan' ? 'grabbing' : 'grab') : picking ? PICK_CURSOR : rotateCursor ? 'none' : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
+      style:cursor={rawEdit ? (rawPicking ? PICK_CURSOR : gesture?.kind === 'pan' ? 'grabbing' : 'grab') : picking ? PICK_CURSOR : rotateCursor ? 'none' : scaleCursor ? scaleCursor : tool === 'crop' ? (gesture?.kind === 'cropEdit' ? cropCursorFor(gesture.edges) : cropCursor) : null}
       onpointerdown={onDown}
       onpointermove={onMove}
       onpointerup={onUp}

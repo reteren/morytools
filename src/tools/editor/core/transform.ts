@@ -225,6 +225,38 @@ export function hitHandle(state: TransformState, p: Point, zoom: number, toleran
   return local.x >= b.x && local.y >= b.y && local.x <= b.x + b.width && local.y <= b.y + b.height ? 'move' : null
 }
 
+export type ResizeCursor = 'ew-resize' | 'nwse-resize' | 'ns-resize' | 'nesw-resize'
+
+/**
+ * The cursor over a scale handle, as in Photoshop: the double arrow that lies
+ * nearest the way the handle pulls, as the frame is turned, mirrored or
+ * distorted now. A corner follows its own two edges, not the line from the
+ * middle: it stays diagonal on a long thin frame.
+ */
+export function resizeCursor(state: TransformState, handle: Exclude<Handle, 'rotate' | 'move'>): ResizeCursor {
+  const upright = { nw: [-1, -1], n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0] } as const
+  const q = corners(state)
+  // Half a thousandth of a pixel is no edge: a frame squeezed flat keeps its upright arrows.
+  const unit = (from: Point, to: Point): Point | null => {
+    const d = Math.hypot(to.x - from.x, to.y - from.y)
+    return d > 5e-4 ? { x: (to.x - from.x) / d, y: (to.y - from.y) / d } : null
+  }
+  let dir: Point = { x: upright[handle][0], y: upright[handle][1] }
+  const i = cornerIndex(handle)
+  if (i >= 0) {
+    const p = q[i]!
+    const a = unit(q[(i + 3) % 4]!, p)
+    const b = unit(q[(i + 1) % 4]!, p)
+    if (a && b && Math.hypot(a.x + b.x, a.y + b.y) > 1e-6) dir = { x: a.x + b.x, y: a.y + b.y }
+  } else {
+    const at = handlePoints(state)
+    const across = { n: at.s, e: at.w, s: at.n, w: at.e }[handle as 'n' | 'e' | 's' | 'w']
+    dir = unit(across, at[handle]) ?? dir
+  }
+  const step = ((Math.round(Math.atan2(dir.y, dir.x) / (Math.PI / 4)) % 4) + 4) % 4
+  return (['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const)[step]!
+}
+
 /** Pure pointer-down-relative drag: always supply the original state and pointer position. */
 export function drag(
   start: TransformState,

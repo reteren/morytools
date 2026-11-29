@@ -18,7 +18,7 @@ import {
   shrinkMask,
   maskToGray,
 } from '../src/tools/editor/core/mask.ts'
-import type { Mask, Pixels } from '../src/tools/editor/core/mask.ts'
+import type { Mask, Pixels, Rect } from '../src/tools/editor/core/mask.ts'
 import { maskOutline } from '../src/tools/editor/core/outline.ts'
 import {
   identity,
@@ -29,10 +29,12 @@ import {
   corners,
   handlePoints,
   hitHandle,
+  resizeCursor,
   drag,
   transformedBounds,
   distanceToBox,
 } from '../src/tools/editor/core/transform.ts'
+import type { TransformState } from '../src/tools/editor/core/transform.ts'
 import {
   blurDab,
   sharpenDab,
@@ -407,6 +409,35 @@ near(
 )
 const flipped = drag(original, 'e', { x: 110, y: 45 }, { x: -90, y: 45 }, noMods)
 assert.deepEqual(transformedBounds(flipped), { x: -90, y: 20, width: 100, height: 50 })
+
+// The cursor over a handle: a double arrow along the way that handle pulls.
+{
+  const all = (state: TransformState) => (['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const).map((h) => resizeCursor(state, h).replace('-resize', '')).join(' ')
+  const upright = 'nwse ns nesw ew nwse ns nesw ew'
+  const turned = (box: Rect, degrees: number): TransformState => {
+    const a = (degrees * Math.PI) / 180
+    return { box, m: { a: Math.cos(a), b: Math.sin(a), c: -Math.sin(a), d: Math.cos(a), e: 0, f: 0 } }
+  }
+  const box = { x: 10, y: 20, width: 100, height: 50 }
+  assert.equal(all(fromBox(box)), upright)
+  // Corners stay diagonal on a long thin frame, and on one with no height at all.
+  assert.equal(all(fromBox({ x: 0, y: 0, width: 2000, height: 4 })), upright)
+  assert.equal(all(fromBox({ x: 0, y: 0, width: 2000, height: 0 })), upright)
+  assert.equal(all(fromBox({ x: 5, y: 5, width: 0, height: 0 })), upright)
+  // Turned with the frame, to the nearest of the four arrows.
+  assert.equal(all(turned(box, 20)), upright)
+  assert.equal(all(turned(box, 45)), 'ns nesw ew nwse ns nesw ew nwse')
+  assert.equal(all(turned(box, 90)), 'nesw ew nwse ns nesw ew nwse ns')
+  assert.equal(all(turned(box, -45)), 'ew nwse ns nesw ew nwse ns nesw')
+  assert.equal(all(turned(box, 180)), upright)
+  // Mirrored: the corner called nw is on the right now.
+  assert.equal(all(flipped), 'nesw ns nwse ew nesw ns nwse ew')
+  // Distorted: each corner by its own two edges, a side by the line to the one across.
+  const quad: TransformState = { ...fromBox(box), quad: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }] }
+  assert.equal(all(quad), upright)
+  const diamond: TransformState = { ...fromBox(box), quad: [{ x: 0, y: -50 }, { x: 50, y: 0 }, { x: 0, y: 50 }, { x: -50, y: 0 }] }
+  assert.equal(all(diamond), 'ns nesw ew nwse ns nesw ew nwse')
+}
 
 // Retouch alpha, selection, kernel snapshots, carried color and tonal behavior.
 function rgba(img: Pixels, x: number, y: number): number[] {
