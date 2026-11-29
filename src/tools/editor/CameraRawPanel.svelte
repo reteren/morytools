@@ -1,21 +1,30 @@
 <!--
   Filter > Camera Raw: the develop sliders in folding sections, with a
   histogram on top. Each section has an eye that switches it off; a double
-  click on a slider puts it back to its default.
+  click on a slider puts it back to its default. The curve is drawn and dragged
+  (RawCurve.svelte).
 -->
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte'
+  import ColorButton from '../../lib/components/ColorButton.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import { t } from '../../lib/i18n/index.svelte'
-  import { RAW_BAND_COLORS, RAW_BANDS, RAW_SECTIONS, RAW_WHEELS, type RawKnob, type RawSectionId, type RawValues } from './core/cameraraw'
+  import { RAW_BAND_COLORS, RAW_BANDS, RAW_SECTIONS, RAW_WHEELS, rawHex, rawInt, rawKnobVisible, type RawKnob, type RawSectionId, type RawValues } from './core/cameraraw'
+  import { CURVE_ZONES, curvesLinear, type CurveId, type CurvePoints, type CurveTab, type RawCurves } from './core/rawcurve'
+  import RawCurve from './RawCurve.svelte'
 
   interface Props {
     values: RawValues
+    curves: RawCurves
     off: ReadonlySet<RawSectionId>
     histogram: [Uint32Array, Uint32Array, Uint32Array] | null
+    /** Of what goes into the curves. */
+    curveHistogram: [Uint32Array, Uint32Array, Uint32Array] | null
     picking: boolean
     before: boolean
     canApply: boolean
     onSet: (key: string, value: number) => void
+    onCurve: (id: CurveId, points: CurvePoints) => void
     onSettle: () => void
     onToggle: (section: RawSectionId) => void
     onAuto: () => void
@@ -27,20 +36,24 @@
     onApply: () => void
   }
 
-  let { values, off, histogram, picking, before, canApply, onSet, onSettle, onToggle, onAuto, onWhite, onPick, onBefore, onReset, onCancel, onApply }: Props = $props()
+  let { values, curves, off, histogram, curveHistogram, picking, before, canApply, onSet, onCurve, onSettle, onToggle, onAuto, onWhite, onPick, onBefore, onReset, onCancel, onApply }: Props = $props()
 
-  let closed = $state<Record<string, boolean>>({ curve: true, mixer: true, grading: true, detail: true })
+  let closed = $state<Record<string, boolean>>({ curve: true, mixer: true, grading: true, detail: true, halftone: true })
   let mixerTab = $state<'hue' | 'sat' | 'lum'>('hue')
   let wheel = $state<(typeof RAW_WHEELS)[number]>('sh')
   let graph = $state<HTMLCanvasElement | null>(null)
+  // A layer developed with the four zones alone opens on them.
+  let curveTab = $state<CurveTab>(untrack(() => (curvesLinear(curves) && CURVE_ZONES.some((z) => values[z] !== 0) ? 'zones' : 'rgb')))
 
   const knobs = new Map(RAW_SECTIONS.flatMap((s) => s.knobs).map((k) => [k.key, k]))
   const whiteMode = $derived(values.temperature === 0 && values.tint === 0 ? 'asShot' : 'custom')
 
-  function visible(k: RawKnob): boolean {
-    if (!k.parent) return true
-    const parent = knobs.get(k.parent)!
-    return values[parent.key] !== parent.value
+  // A colour changes all the while its picker is open: one step for the lot.
+  let settleTimer = 0
+  onDestroy(() => clearTimeout(settleTimer))
+  function settleSoon(): void {
+    clearTimeout(settleTimer)
+    settleTimer = window.setTimeout(onSettle, 400)
   }
 
   function typed(k: RawKnob, text: string): void {
@@ -108,6 +121,39 @@
   </label>
 {/snippet}
 
+{#snippet knob(k: RawKnob)}
+  {@const label = t(`editor.raw.p.${k.key}`)}
+  {#if k.options}
+    <div class="choice">
+      <span class="name">{label}</span>
+      <Dropdown
+        value={String(values[k.key])}
+        {label}
+        options={k.options.map((o, i) => ({ value: String(i), label: t(`editor.raw.${k.key}.${o}`) }))}
+        onChange={(v) => {
+          onSet(k.key, Number(v))
+          onSettle()
+        }}
+      />
+    </div>
+  {:else if k.color}
+    <div class="choice">
+      <span class="name">{label}</span>
+      <ColorButton
+        value={rawHex(values[k.key]!)}
+        {label}
+        showLabel={false}
+        onChange={(hex) => {
+          onSet(k.key, rawInt(hex))
+          settleSoon()
+        }}
+      />
+    </div>
+  {:else}
+    {@render slider(k, label)}
+  {/if}
+{/snippet}
+
 {#snippet head(id: RawSectionId)}
   <div class="head">
     <button class="fold" aria-expanded={!closed[id]} onclick={() => (closed[id] = !closed[id])}>
@@ -162,7 +208,11 @@
                 </button>
               </div>
             {/if}
-            {#if s.id === 'mixer'}
+            {#if s.id === 'curve'}
+              <RawCurve bind:tab={curveTab} {curves} {values} histogram={curveHistogram} {onCurve} {onSet} {onSettle}>
+                {#each s.knobs as k (k.key)}{@render knob(k)}{/each}
+              </RawCurve>
+            {:else if s.id === 'mixer'}
               <div class="tabs" role="group">
                 {#each ['hue', 'sat', 'lum'] as const as tab (tab)}
                   <button class="btn small" aria-pressed={mixerTab === tab} onclick={() => (mixerTab = tab)}>{t(`editor.raw.mixer.${tab}`)}</button>
@@ -183,8 +233,8 @@
               {@render slider(knobs.get('gradeBlend')!, t('editor.raw.p.gradeBlend'))}
               {@render slider(knobs.get('gradeBalance')!, t('editor.raw.p.gradeBalance'))}
             {:else}
-              {#each s.knobs.filter(visible) as k (k.key)}
-                <div class:sub={!!k.parent}>{@render slider(k, t(`editor.raw.p.${k.key}`))}</div>
+              {#each s.knobs.filter((k) => rawKnobVisible(k, values)) as k (k.key)}
+                <div class:sub={!!k.parent}>{@render knob(k)}</div>
               {/each}
             {/if}
           </div>
@@ -272,6 +322,11 @@
     cursor: pointer;
   }
 
+  /* White on a light theme's panel is no text at all. */
+  :global(:root[data-design='simple']) .fold {
+    color: var(--text-1);
+  }
+
   .arrow {
     width: 0;
     height: 0;
@@ -356,6 +411,13 @@
     align-items: center;
     gap: 6px;
     margin-bottom: 3px;
+  }
+
+  .choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    align-items: center;
+    gap: 8px;
   }
 
   .pick {

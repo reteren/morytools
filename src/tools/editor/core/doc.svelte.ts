@@ -89,7 +89,7 @@ export class Layer {
   fillColor = $state('#000000')
   mask: HTMLCanvasElement | null = null
   filterKind = $state<string | null>(null)
-  filterParams = $state<Record<string, number | boolean>>({})
+  filterParams = $state<Record<string, number | boolean | string>>({})
   gradientValue = $state<GradientValue | null>(null)
   /**
    * A baked filter (author, 2026-11-05: "запечённый фильтр"): an effect,

@@ -79,7 +79,8 @@
   import GradientEditor from './GradientEditor.svelte'
   import RecolorGroups from './RecolorGroups.svelte'
   import CameraRawPanel from './CameraRawPanel.svelte'
-  import { RAW_ALL_OFF, RAW_OFF_KEY, rawAvailable, rawDefaults, RawDeveloper, rawEditing, rawEffective, rawHistogramCopy, rawHistogramRead, rawIsIdentity, rawOffMask, rawOffSet, rawRelease, setRawListener, type RawSectionId, type RawValues } from './core/cameraraw'
+  import { RAW_ALL_OFF, RAW_OFF_KEY, rawAvailable, rawDefaults, RawDeveloper, rawEditing, rawEffective, rawEffectiveCurves, rawHistogramCopy, rawHistogramRead, rawIsIdentity, rawOffMask, rawOffSet, rawRelease, setRawListener, type RawSectionId, type RawValues } from './core/cameraraw'
+  import { curveParams, curvesFrom, linearCurves, type CurveId, type CurvePoints, type RawCurves } from './core/rawcurve'
 
   type Tool =
     | 'move'
@@ -386,7 +387,7 @@
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
   /** Filter > Camera Raw is open on this effect layer: its panel takes the right column. */
-  let rawEdit = $state.raw<{ doc: EditorDoc; layer: Layer; created: boolean; original: Record<string, number | boolean> } | null>(null)
+  let rawEdit = $state.raw<{ doc: EditorDoc; layer: Layer; created: boolean; original: Record<string, number | boolean | string> } | null>(null)
   let rawPicking = $state(false)
   /** Image > Delete color waits for a click on the picture. */
   let deletePicking = $state(false)
@@ -545,7 +546,7 @@
   let filterDef = $state<FilterDef | null>(null)
   let filterValues = $state<Record<string, number | boolean>>({})
   let editingLayer = $state<Layer | null>(null)
-  let originalLayerParams: Record<string, number | boolean> = {}
+  let originalLayerParams: Record<string, number | boolean | string> = {}
   let createdLayer = false
   let fillLayer = $state<Layer | null>(null)
   let fillColorValue = $state<Rgb>([128, 128, 128])
@@ -1720,7 +1721,7 @@
       if (l.kind === 'fill' && typeof params.fillColor === 'string') l.fillColor = params.fillColor
       if ((l.kind === 'modifier' || l.kind === 'effect') && typeof params.filterKind === 'string') {
         l.filterKind = params.filterKind
-        l.filterParams = (params.filterParams as Record<string, number | boolean>) ?? {}
+        l.filterParams = (params.filterParams as Record<string, number | boolean | string>) ?? {}
       }
       if ((l.kind === 'gradient' || l.kind === 'gradientMap') && params.gradient && typeof params.style === 'string') {
         const { baked: _baked, ...value } = params
@@ -2560,19 +2561,27 @@
   // Filter > Camera Raw (core/cameraraw.ts): an effect layer. While it is edited
   // the panel replaces Color and Layers, and the view stays free: drag to pan,
   // the wheel, Alt+wheel, Space and the View menu all work.
+  interface RawState {
+    values: RawValues
+    curves: RawCurves
+    off: ReadonlySet<RawSectionId>
+  }
   let rawValues = $state.raw<RawValues>({})
+  let rawCurves = $state.raw<RawCurves>(linearCurves())
   let rawOff = $state.raw<ReadonlySet<RawSectionId>>(new Set())
   let rawHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
+  let rawCurveHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
   let rawBefore = $state(false)
   let rawHistTimer = 0
   let rawNonce = 0
-  let rawUndo: { values: RawValues; off: ReadonlySet<RawSectionId> }[] = []
-  let rawRedo: { values: RawValues; off: ReadonlySet<RawSectionId> }[] = []
-  let rawSettled: { values: RawValues; off: ReadonlySet<RawSectionId> } = { values: {}, off: new Set() }
+  let rawUndo: RawState[] = []
+  let rawRedo: RawState[] = []
+  let rawSettled: RawState = { values: {}, curves: linearCurves(), off: new Set() }
   const rawScratch = typeof document === 'undefined' ? null : document.createElement('canvas')
-  const rawChanged = $derived(!rawIsIdentity(rawEffective(rawValues, rawOff)))
+  const rawChanged = $derived(!rawIsIdentity(rawEffective(rawValues, rawOff), rawEffectiveCurves(rawCurves, rawOff)))
 
-  const rawParams = (): Record<string, number> => ({ ...rawValues, [RAW_OFF_KEY]: rawOffMask(rawOff) })
+  const rawState = (): RawState => ({ values: rawValues, curves: rawCurves, off: rawOff })
+  const rawParams = (): Record<string, number | string> => ({ ...rawValues, ...curveParams(rawCurves), [RAW_OFF_KEY]: rawOffMask(rawOff) })
 
   /** The sliders reach the layer; the compositor does the rest. */
   function showRaw(): void {
@@ -2590,7 +2599,9 @@
     if (rawHistTimer) return
     rawHistTimer = window.setTimeout(() => {
       rawHistTimer = 0
-      if (rawEdit) rawHist = rawHistogramRead(scratch)
+      if (!rawEdit) return
+      rawHist = rawHistogramRead(scratch)
+      rawCurveHist = rawEditing()?.curveInput(rawEffective(rawValues, rawOff)) ?? null
     }, 120)
   }
 
@@ -2618,12 +2629,14 @@
     for (const k of Object.keys(values)) if (typeof saved[k] === 'number') values[k] = saved[k] as number
     rawValues = values
     rawOff = rawOffSet(typeof saved[RAW_OFF_KEY] === 'number' ? (saved[RAW_OFF_KEY] as number) : 0)
-    rawSettled = { values: rawValues, off: rawOff }
+    rawCurves = curvesFrom(saved)
+    rawSettled = rawState()
     rawUndo = []
     rawRedo = []
     rawPicking = false
     rawBefore = false
     rawHist = null
+    rawCurveHist = null
     rawNonce = Date.now()
     setRawListener(rawOutput)
     rawEdit = { doc, layer, created: !existing, original: saved }
@@ -2635,12 +2648,18 @@
     showRaw()
   }
 
+  function setRawCurve(id: CurveId, points: CurvePoints): void {
+    rawCurves = { ...rawCurves, [id]: points }
+    showRaw()
+  }
+
   function settleRaw(): void {
-    if (rawSettled.values === rawValues && rawSettled.off === rawOff) return
-    if (JSON.stringify(rawSettled.values) === JSON.stringify(rawValues) && rawOffMask(rawSettled.off) === rawOffMask(rawOff)) return
-    rawUndo.push(rawSettled)
+    const s = rawSettled
+    if (s.values === rawValues && s.curves === rawCurves && s.off === rawOff) return
+    if (JSON.stringify([s.values, s.curves, rawOffMask(s.off)]) === JSON.stringify([rawValues, rawCurves, rawOffMask(rawOff)])) return
+    rawUndo.push(s)
     rawRedo = []
-    rawSettled = { values: rawValues, off: rawOff }
+    rawSettled = rawState()
   }
 
   function setRawMany(values: RawValues): void {
@@ -2657,6 +2676,7 @@
     if (!state) return
     to.push(rawSettled)
     rawValues = state.values
+    rawCurves = state.curves
     rawOff = state.off
     rawSettled = state
     showRaw()
@@ -2692,6 +2712,7 @@
     rawPicking = false
     rawBefore = false
     rawHist = null
+    rawCurveHist = null
     requestRender()
   }
 
@@ -2743,11 +2764,14 @@
   /** The keys while the panel is open: the view and its own steps, nothing that edits the picture. */
   function rawKey(e: KeyboardEvent, k: string, ctrl: boolean): void {
     if (e.key === 'Escape') {
-      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu')) return e.preventDefault()
+      if (document.querySelector('ul.menu[role="listbox"], .ctx-menu, .color-pop')) return e.preventDefault()
       e.preventDefault()
       e.stopPropagation()
       if (rawPicking) rawPicking = false
       else cancelRaw()
+    } else if (e.target instanceof Element && e.target.closest('.color-pop')) {
+      // The halftone's colours: the keys are the picker's own.
+      return
     } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
       applyRaw()
@@ -3215,7 +3239,7 @@
     createdLayer = created
     filterDef = def
     originalLayerParams = { ...layer.filterParams }
-    filterValues = Object.fromEntries(def.params.map((p) => [p.key, layer.filterParams[p.key] ?? p.value]))
+    filterValues = Object.fromEntries(def.params.map((p) => [p.key, (layer.filterParams[p.key] as number | boolean | undefined) ?? p.value]))
     if (def.kind === 'addNoise') filterValues.seed = typeof layer.filterParams.seed === 'number' ? layer.filterParams.seed : Math.floor(Math.random() * 0xffffffff)
     filterSettled = { ...filterValues }
     filterUndo = []
@@ -6075,19 +6099,22 @@
     {#if rawEdit}
       <CameraRawPanel
         values={rawValues}
+        curves={rawCurves}
         off={rawOff}
         histogram={rawHist}
+        curveHistogram={rawCurveHist}
         picking={rawPicking}
         before={rawBefore}
         canApply={!rawEdit.created || rawChanged}
         onSet={setRaw}
+        onCurve={setRawCurve}
         onSettle={settleRaw}
         onToggle={toggleRawSection}
         onAuto={() => { const engine = rawEditing(); if (engine) setRawMany(engine.autoTone()) }}
         onWhite={setRawWhite}
         onPick={() => (rawPicking = !rawPicking)}
         onBefore={(hold) => { rawBefore = hold; showRaw() }}
-        onReset={() => { rawOff = new Set(); rawValues = rawDefaults(); settleRaw(); showRaw() }}
+        onReset={() => { rawOff = new Set(); rawValues = rawDefaults(); rawCurves = linearCurves(); settleRaw(); showRaw() }}
         onCancel={cancelRaw}
         onApply={applyRaw}
       />

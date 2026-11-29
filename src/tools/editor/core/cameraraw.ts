@@ -5,9 +5,13 @@
 // the white balance gains, Contrast, Vibrance, the Color Mixer bands, the
 // vignette, the grain and the strengths of Clarity, Texture and Dehaze.
 // Shadows, Highlights, Whites, Blacks and the tone curve are simpler here.
+// The point curves (rawcurve.ts) and the halftone are our own.
 //
 // The slow part (edge-aware blurs, the haze map) is computed from the source
-// once per setting and cached, so a slider step is a single full-size pass.
+// once per setting and cached, so a slider step is a single full-size pass,
+// and one more while the halftone is on.
+
+import { CURVE_ZONES, curvesFrom, curvesLinear, curveTable, isLinear, linearCurves, parametricTable, type ParametricValues, type RawCurves } from './rawcurve'
 
 export type RawValues = Record<string, number>
 
@@ -20,9 +24,13 @@ export interface RawKnob {
   track?: string
   /** Shown only while this knob is not at its default. */
   parent?: string
+  /** Not a slider: the value is an index in this list. */
+  options?: readonly string[]
+  /** Not a slider: the value is a colour, 0xrrggbb. */
+  color?: boolean
 }
 
-export type RawSectionId = 'light' | 'curve' | 'color' | 'mixer' | 'grading' | 'effects' | 'detail'
+export type RawSectionId = 'light' | 'curve' | 'color' | 'mixer' | 'grading' | 'effects' | 'detail' | 'halftone'
 
 export interface RawSection {
   id: RawSectionId
@@ -32,9 +40,16 @@ export interface RawSection {
 export const RAW_BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const
 export const RAW_BAND_COLORS = ['#e8413c', '#ee8a2e', '#e9d63a', '#4cb84a', '#3fc4c4', '#3f6fe0', '#8a4fd8', '#d845b0']
 export const RAW_WHEELS = ['sh', 'mid', 'hi'] as const
+export const HALFTONE_SHAPES = ['dots', 'diamonds', 'squares', 'lines', 'rings'] as const
+export const HALFTONE_COLORS = ['cmyk', 'picture', 'two'] as const
+const RINGS = HALFTONE_SHAPES.indexOf('rings')
+const TWO_COLORS = HALFTONE_COLORS.indexOf('two')
 
 const knob = (key: string, min: number, max: number, step = 1, value = 0, track?: string, parent?: string): RawKnob => ({ key, min, max, step, value, track, parent })
 const pm = (key: string, track?: string): RawKnob => knob(key, -100, 100, 1, 0, track)
+
+const choice = (key: string, options: readonly string[], parent: string): RawKnob => ({ key, min: 0, max: options.length - 1, step: 1, value: 0, parent, options })
+const swatch = (key: string, value: number, parent: string): RawKnob => ({ key, min: 0, max: 0xffffff, step: 1, value, parent, color: true })
 
 const HUE_TRACK = 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)'
 const TEMP_TRACK = 'linear-gradient(to right, #2f55c8, #d8d8d0, #e3c52c)'
@@ -87,12 +102,43 @@ export const RAW_SECTIONS: RawSection[] = [
       knob('noiseColor', 0, 100),
     ],
   },
+  // New sections go last: a layer keeps its switched-off ones as bits in this order.
+  {
+    id: 'halftone',
+    knobs: [
+      knob('halftone', 0, 100),
+      choice('htShape', HALFTONE_SHAPES, 'halftone'),
+      choice('htColors', HALFTONE_COLORS, 'halftone'),
+      swatch('htInk', 0x000000, 'halftone'),
+      swatch('htPaper', 0xffffff, 'halftone'),
+      knob('htSize', 3, 100, 1, 10, undefined, 'halftone'),
+      knob('htAngle', -90, 90, 1, 45, undefined, 'halftone'),
+      knob('htDensity', -100, 100, 1, 0, undefined, 'halftone'),
+      knob('htSoft', 0, 100, 1, 0, undefined, 'halftone'),
+    ],
+  },
 ]
 
 const ALL_KNOBS = RAW_SECTIONS.flatMap((s) => s.knobs)
+const KNOB = new Map(ALL_KNOBS.map((k) => [k.key, k]))
 
 export function rawDefaults(): RawValues {
   return Object.fromEntries(ALL_KNOBS.map((k) => [k.key, k.value]))
+}
+
+/** Whether the panel shows this knob with these values. */
+export function rawKnobVisible(k: RawKnob, v: RawValues): boolean {
+  if (k.parent && v[k.parent] === KNOB.get(k.parent)!.value) return false
+  if (k.key === 'htInk') return v.htColors === TWO_COLORS
+  // Rings lie round the middle of the picture: turning them changes nothing.
+  if (k.key === 'htAngle') return v.htShape !== RINGS
+  return true
+}
+
+export const rawHex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
+
+export function rawInt(hex: string): number {
+  return /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : 0
 }
 
 /** The values with the switched-off sections back at their defaults. */
@@ -101,6 +147,11 @@ export function rawEffective(values: RawValues, off: ReadonlySet<RawSectionId>):
   const out = { ...values }
   for (const s of RAW_SECTIONS) if (off.has(s.id)) for (const k of s.knobs) out[k.key] = k.value
   return out
+}
+
+/** The curves, straight while their section is switched off. */
+export function rawEffectiveCurves(curves: RawCurves, off: ReadonlySet<RawSectionId>): RawCurves {
+  return off.has('curve') ? linearCurves() : curves
 }
 
 /** Switched-off sections as a number, so they are saved with the layer's values. */
@@ -115,9 +166,9 @@ export function rawOffSet(mask: number): Set<RawSectionId> {
   return new Set(RAW_SECTIONS.filter((_, i) => mask & (1 << i)).map((s) => s.id))
 }
 
-/** Whether these values change the picture at all (a sub-knob alone does not). */
-export function rawIsIdentity(v: RawValues): boolean {
-  return ALL_KNOBS.every((k) => {
+/** Whether these settings leave the picture as it is (a sub-knob alone does). */
+export function rawIsIdentity(v: RawValues, curves: RawCurves): boolean {
+  return curvesLinear(curves) && ALL_KNOBS.every((k) => {
     if (k.parent) return true
     if (/^(sh|mid|hi)Hue$/.test(k.key) || k.key === 'gradeBlend' || k.key === 'gradeBalance') return true
     return (v[k.key] ?? k.value) === k.value
@@ -204,7 +255,7 @@ const PASSES: Record<string, string> = {
 
 const DEVELOP_UNIFORMS = [
   'exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-  'curveHi', 'curveLights', 'curveDarks', 'curveSh',
+  'curveInput', 'curveZones', 'curvePoint', 'curveChannels',
   'vibrance', 'saturation',
   'textureAmt', 'clarity', 'dehaze',
   'vignette', 'vigInner', 'vigOuter', 'vigPower', 'vigHighlights',
@@ -220,6 +271,8 @@ precision highp sampler2D;
 in vec2 uv;
 out vec4 color;
 uniform sampler2D src, toneMap, clarityMap, hazeMap, textureBlur, sharpBlur, colorBlur, lumaMap;
+// Row 0: the parametric curve and the point curve; row 1: red, green, blue.
+uniform sampler2D curveLut;
 uniform vec2 size;
 uniform vec2 axes;
 uniform vec3 gains, air;
@@ -239,6 +292,7 @@ vec3 toGamma(vec3 v) {
   return mix(v * 12.92, 1.055 * pow(v, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v));
 }
 vec3 straight(vec4 c) { return c.a > 0.0 ? c.rgb / c.a : vec3(0.0); }
+vec4 curve(float x, int row) { return texture(curveLut, vec2((clamp(x, 0.0, 1.0) * 255.0 + 0.5) / 256.0, (float(row) + 0.5) / 2.0)); }
 float guided(sampler2D m, float i) { vec2 ab = texture(m, uv).rg; return ab.x * i + ab.y; }
 
 vec3 rgb2hsv(vec3 c) {
@@ -280,10 +334,6 @@ float valueNoise(vec2 p, float s) {
   vec2 f = p - i;
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i, s), hash(i + vec2(1, 0), s), u.x), mix(hash(i + vec2(0, 1), s), hash(i + vec2(1, 1), s), u.x), u.y);
-}
-float bump(float x, float c) {
-  float d = (x - c) / 0.17;
-  return exp(-d * d);
 }
 vec3 withLuma(vec3 c, float from, float to) {
   return from > 1e-5 ? c * (to / from) : c + vec3(to - from);
@@ -355,12 +405,27 @@ void main() {
     c = vec3(l) + (c - vec3(l)) * max(1.0 + saturation + vibrance * (1.0 - hsv.y) * (1.0 - skin), 0.0);
   }
 
-  // The tone curve: four zones.
-  if (curveHi != 0.0 || curveLights != 0.0 || curveDarks != 0.0 || curveSh != 0.0) {
+  // For the histogram behind the drawn curve.
+  if (curveInput > 0.0) { color = vec4(clamp(c, 0.0, 1.0), q.a); return; }
+
+  // The tone curves: four zones of the luminance, then the point curve (the
+  // lightest and the darkest channel go through it, the one between keeps its
+  // place, so the hue stays), then a curve for each channel.
+  if (curveZones > 0.0) {
     float y = clamp(luma(c), 0.0, 1.0);
-    float pin = min(1.0, 8.0 * y * (1.0 - y));
-    float y2 = y + pin * 0.22 * (curveHi * bump(y, 0.875) + curveLights * bump(y, 0.625) + curveDarks * bump(y, 0.375) + curveSh * bump(y, 0.125));
-    c = withLuma(c, y, max(y2, 0.0));
+    c = withLuma(c, y, curve(y, 0).r);
+  }
+  if (curvePoint > 0.0) {
+    vec3 x = clamp(c, 0.0, 1.0);
+    float mx = max(x.r, max(x.g, x.b));
+    float mn = min(x.r, min(x.g, x.b));
+    float a = curve(mn, 0).g;
+    float b = curve(mx, 0).g;
+    c += (mx - mn > 1e-5 ? a + (b - a) * (x - mn) / (mx - mn) : vec3(a)) - x;
+  }
+  if (curveChannels > 0.0) {
+    vec3 x = clamp(c, 0.0, 1.0);
+    c += vec3(curve(x.r, 1).r, curve(x.g, 1).g, curve(x.b, 1).b) - x;
   }
 
   // Color Mixer.
@@ -429,6 +494,119 @@ void main() {
   color = vec4(clamp(c, 0.0, 1.0) * q.a, q.a);
 }`
 
+// The halftone, over the developed picture `t` (with mips). A dot's area is the
+// tone it stands for, so the picture keeps its brightness seen from afar.
+const HALFTONE = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+in vec2 uv;
+out vec4 color;
+uniform sampler2D t;
+uniform vec2 size;
+uniform float amount, cell, angle, gain, soft, lod;
+uniform int shape, mode;
+uniform vec3 ink, paper;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const float PI = 3.14159265;
+
+vec3 at(vec2 pos) {
+  vec4 q = textureLod(t, pos / size, lod);
+  return q.a > 0.0 ? clamp(q.rgb / q.a, 0.0, 1.0) : vec3(1.0);
+}
+// How much of the paper this screen covers for a colour.
+float inkOf(vec3 c, int screen) {
+  float k = 1.0 - max(c.r, max(c.g, c.b));
+  float a;
+  if (mode == 2) a = 1.0 - dot(c, LUMA);
+  else if (mode == 1) a = 1.0 - min(c.r, min(c.g, c.b));
+  else if (screen == 3) a = k;
+  else a = k < 1.0 ? (1.0 - c[screen] - k) / (1.0 - k) : 0.0;
+  return a <= 0.0 ? 0.0 : pow(min(a, 1.0), gain);
+}
+// The size, in cells, of the dot that covers the share a of its cell.
+float reach(float a) {
+  if (shape == 0) {
+    if (a <= PI / 4.0) return sqrt(a / PI);
+    // Past there neighbours meet: a close fit of the circle-in-square area.
+    return 0.5 + 0.20711 * (1.0 - pow(1.0 - (a - PI / 4.0) / (1.0 - PI / 4.0), 0.44));
+  }
+  if (shape == 1) return a <= 0.5 ? sqrt(a * 0.5) : 1.0 - sqrt((1.0 - a) * 0.5);
+  if (shape == 2) return sqrt(a) * 0.5;
+  return a * 0.5;
+}
+// A band of half-width r, f away from its middle, seen through a window w wide.
+float band(float f, float r, float w) {
+  float s = 0.0;
+  for (int k = -1; k <= 1; k++) {
+    float d = f - float(k);
+    s += max(min(d + w * 0.5, r) - max(d - w * 0.5, -r), 0.0);
+  }
+  return min(s / w, 1.0);
+}
+// The colour the screen's dot stands for, and how much of this pixel it covers.
+vec4 printed(vec2 pos, int screen, float turn) {
+  float w = mix(1.0, max(cell * 0.8, 1.0), soft) / cell;
+  vec2 mid = size * 0.5;
+  if (shape == 4) {
+    vec2 d = pos - mid;
+    float len = max(length(d), 1e-3);
+    float shift = float(screen) * 0.25;
+    float r = len / cell + shift;
+    vec3 c = at(mid + d / len * max(floor(r) + 0.5 - shift, 0.0) * cell);
+    return vec4(c, band(fract(r) - 0.5, reach(inkOf(c, screen)), w));
+  }
+  float cs = cos(turn);
+  float sn = sin(turn);
+  mat2 toGrid = mat2(cs, -sn, sn, cs);
+  mat2 toPicture = mat2(cs, sn, -sn, cs);
+  vec2 p = toGrid * (pos - mid) / cell;
+  if (shape == 3) {
+    vec3 c = at(mid + toPicture * vec2(p.x, floor(p.y) + 0.5) * cell);
+    return vec4(c, band(fract(p.y) - 0.5, reach(inkOf(c, screen)), w));
+  }
+  // The four nearest dots: a big one reaches into the next cell.
+  vec2 base = floor(p - 0.5);
+  vec4 best = vec4(1.0, 1.0, 1.0, 0.0);
+  float bestIn = -1e9;
+  for (int j = 0; j < 4; j++) {
+    vec2 o = base + vec2(j & 1, j >> 1) + 0.5;
+    vec3 c = at(mid + toPicture * o * cell);
+    float a = inkOf(c, screen);
+    if (a <= 0.002) continue;
+    vec2 d = abs(p - o);
+    float dist = shape == 0 ? length(d) : shape == 1 ? d.x + d.y : max(d.x, d.y);
+    float r = reach(a);
+    float edge = w * (shape == 1 ? 1.41421 : 1.0);
+    float inside = r - dist;
+    if (inside <= bestIn) continue;
+    bestIn = inside;
+    best = vec4(c, a >= 0.998 ? 1.0 : clamp(0.5 + inside / max(min(edge, 2.0 * r), 1e-4), 0.0, 1.0));
+  }
+  return best;
+}
+
+void main() {
+  vec4 q = textureLod(t, uv, 0.0);
+  if (q.a <= 0.0) { color = vec4(0.0); return; }
+  vec2 pos = uv * size;
+  vec3 o;
+  if (mode == 0) {
+    // The press angles: 30 degrees apart, the faint yellow between.
+    float c = printed(pos, 0, angle - PI / 6.0).a;
+    float m = printed(pos, 1, angle + PI / 6.0).a;
+    float y = printed(pos, 2, angle - PI / 4.0).a;
+    float k = printed(pos, 3, angle).a;
+    o = paper * (1.0 - vec3(c, m, y)) * (1.0 - k);
+  } else {
+    vec4 p = printed(pos, 0, angle);
+    vec3 spot = mode == 2 ? ink : clamp(1.0 - (1.0 - p.rgb) / max(1.0 - min(p.r, min(p.g, p.b)), 1e-4), 0.0, 1.0);
+    o = mix(paper, spot, p.a);
+  }
+  vec3 s = q.rgb / q.a;
+  color = vec4(mix(s, o, amount) * q.a, q.a);
+}`
+
 interface Target {
   tex: WebGLTexture
   fb: WebGLFramebuffer
@@ -471,6 +649,7 @@ interface Shared {
   canvas: HTMLCanvasElement
   passes: Record<string, Program>
   develop: Program
+  halftone: Program
   max: number
 }
 
@@ -490,7 +669,7 @@ function context(): Shared | null {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.disable(gl.BLEND)
     const passes = Object.fromEntries(Object.entries(PASSES).map(([name, body]) => [name, compile(gl, HEAD + body)]))
-    shared = { gl, canvas, passes, develop: compile(gl, DEVELOP), max: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number }
+    shared = { gl, canvas, passes, develop: compile(gl, DEVELOP), halftone: compile(gl, HALFTONE), max: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number }
   } catch (err) {
     console.error('Camera Raw shaders failed', err)
     shared = null
@@ -547,18 +726,23 @@ export class RawDeveloper {
     for (const m of this.maps.values()) this.free(m)
     this.maps.clear()
     gl.deleteTexture(this.source)
-    if (this.black) gl.deleteTexture(this.black)
-    this.black = null
+    for (const tex of [this.black, this.lut]) if (tex) gl.deleteTexture(tex)
+    for (const m of [this.stage, this.probe]) if (m) this.free(m)
+    this.black = this.lut = this.stage = this.probe = null
   }
 
   private target(w: number, h: number): Target {
+    return this.textureTarget(this.s.gl.RGBA16F, 1, w, h, this.s.gl.LINEAR)
+  }
+
+  private textureTarget(format: number, levels: number, w: number, h: number, filter: number): Target {
     const gl = this.s.gl
     const tex = gl.createTexture()!
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     const fb = gl.createFramebuffer()!
@@ -673,9 +857,68 @@ export class RawDeveloper {
     return out
   }
 
-  /** Develops into `out` (the source's size, drawn over whatever it held). */
-  render(v: RawValues, out: HTMLCanvasElement): boolean {
-    const { gl, canvas, develop: p } = this.s
+  /** The curves as a texture, two rows of 256. */
+  private lut: WebGLTexture | null = null
+  private curveTexture(v: RawValues, curves: RawCurves): WebGLTexture {
+    const gl = this.s.gl
+    this.lut ??= gl.createTexture()!
+    const zones = parametricTable(v as ParametricValues)
+    const [rgb, r, g, b] = [curves.rgb, curves.red, curves.green, curves.blue].map(curveTable) as [Float32Array, Float32Array, Float32Array, Float32Array]
+    const data = new Float32Array(256 * 2 * 4)
+    for (let i = 0; i < 256; i++) {
+      data.set([zones[i]!, rgb[i]!], i * 4)
+      data.set([r[i]!, g[i]!, b[i]!], (256 + i) * 4)
+    }
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.lut)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 2, 0, gl.RGBA, gl.FLOAT, data)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    return this.lut
+  }
+
+  /** Where the developed picture waits for the halftone pass. */
+  private stage: Target | null = null
+  private stageTarget(): Target {
+    const gl = this.s.gl
+    this.stage ??= this.textureTarget(gl.RGBA8, Math.floor(Math.log2(Math.max(this.w, this.h))) + 1, this.w, this.h, gl.LINEAR)
+    return this.stage
+  }
+
+  private halftone(v: RawValues, from: Target): void {
+    const { gl, halftone: p } = this.s
+    const n = (key: string): number => v[key] ?? KNOB.get(key)!.value
+    const cell = n('htSize')
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, from.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, this.w, this.h)
+    gl.useProgram(p.prog)
+    gl.uniform1i(p.at('t'), 0)
+    gl.uniform1f(p.at('flip'), 1)
+    gl.uniform2f(p.at('size'), this.w, this.h)
+    gl.uniform1f(p.at('amount'), n('halftone') / 100)
+    gl.uniform1f(p.at('cell'), cell)
+    gl.uniform1f(p.at('angle'), (n('htAngle') * Math.PI) / 180)
+    gl.uniform1f(p.at('gain'), 2 ** (-1.5 * (n('htDensity') / 100)))
+    gl.uniform1f(p.at('soft'), n('htSoft') / 100)
+    // One sample stands for the cell: the mip about that big.
+    gl.uniform1f(p.at('lod'), Math.max(0, Math.log2(cell) - 0.5))
+    gl.uniform1i(p.at('shape'), n('htShape'))
+    gl.uniform1i(p.at('mode'), n('htColors'))
+    for (const [name, key] of [['ink', 'htInk'], ['paper', 'htPaper']] as const) {
+      const c = n(key)
+      gl.uniform3f(p.at(name), ((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255)
+    }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  /** The develop program with these settings, ready to draw. */
+  private prepare(v: RawValues, curves: RawCurves): void {
+    const { gl, develop: p } = this.s
     const long = Math.max(this.w, this.h)
     const n = (key: string): number => v[key] ?? 0
     const pct = (key: string): number => n(key) / 100
@@ -694,12 +937,9 @@ export class RawDeveloper {
       lumaTex = this.guided(`luma:${step}`, Math.round(1 + 3 * k), (k * 0.06) ** 2 + 1e-6)
     }
 
-    if (canvas.width !== this.w) canvas.width = this.w
-    if (canvas.height !== this.h) canvas.height = this.h
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, this.w, this.h)
+    const lut = this.curveTexture(v, curves)
+
     gl.useProgram(p.prog)
-    gl.uniform1f(p.at('flip'), 1)
     const bind = (name: string, unit: number, tex: WebGLTexture): void => {
       gl.activeTexture(gl.TEXTURE0 + unit)
       gl.bindTexture(gl.TEXTURE_2D, tex)
@@ -713,6 +953,7 @@ export class RawDeveloper {
     bind('sharpBlur', 5, sharpTex)
     bind('colorBlur', 6, colorTex)
     bind('lumaMap', 7, lumaTex)
+    bind('curveLut', 8, lut)
 
     const set = (name: (typeof DEVELOP_UNIFORMS)[number], value: number): void => gl.uniform1f(p.at(name), value)
     const ev = 2 ** n('exposure')
@@ -723,7 +964,11 @@ export class RawDeveloper {
     gl.uniform2f(p.at('size'), this.w, this.h)
     set('exposure', n('exposure'))
     set('contrast', pct('contrast') * 0.6)
-    for (const key of ['highlights', 'shadows', 'whites', 'blacks', 'curveHi', 'curveLights', 'curveDarks', 'curveSh', 'vibrance', 'saturation'] as const) set(key, pct(key))
+    for (const key of ['highlights', 'shadows', 'whites', 'blacks', 'vibrance', 'saturation'] as const) set(key, pct(key))
+    set('curveInput', 0)
+    set('curveZones', CURVE_ZONES.some((z) => n(z) !== 0) ? 1 : 0)
+    set('curvePoint', isLinear(curves.rgb) ? 0 : 1)
+    set('curveChannels', isLinear(curves.red) && isLinear(curves.green) && isLinear(curves.blue) ? 0 : 1)
     set('textureAmt', pct('texture') * 0.9)
     set('clarity', pct('clarity') * 0.8)
     set('dehaze', pct('dehaze'))
@@ -774,8 +1019,21 @@ export class RawDeveloper {
       tints[i * 4 + 3] = pct(`${w}Lum`)
     })
     gl.uniform4fv(p.at('tints'), tints)
+  }
 
+  /** Develops into `out` (the source's size, drawn over whatever it held). */
+  render(v: RawValues, curves: RawCurves, out: HTMLCanvasElement): boolean {
+    const { gl, canvas, develop: p } = this.s
+    // Before prepare(): making a texture takes the source's place on unit 0.
+    const stage = (v.halftone ?? 0) > 0 ? this.stageTarget() : null
+    this.prepare(v, curves)
+    if (canvas.width !== this.w) canvas.width = this.w
+    if (canvas.height !== this.h) canvas.height = this.h
+    gl.bindFramebuffer(gl.FRAMEBUFFER, stage?.fb ?? null)
+    gl.viewport(0, 0, this.w, this.h)
+    gl.uniform1f(p.at('flip'), stage ? 0 : 1)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    if (stage) this.halftone(v, stage)
     if (gl.getError() === gl.OUT_OF_MEMORY) return false
     const g = out.getContext('2d')!
     g.save()
@@ -785,6 +1043,25 @@ export class RawDeveloper {
     return true
   }
 
+  /** Histograms of what goes into the tone curves. */
+  curveInput(v: RawValues): [Uint32Array, Uint32Array, Uint32Array] {
+    const { gl, develop: p } = this.s
+    const k = Math.min(1, 256 / Math.max(this.w, this.h))
+    const w = Math.max(1, Math.round(this.w * k))
+    const h = Math.max(1, Math.round(this.h * k))
+    this.probe ??= this.textureTarget(gl.RGBA8, 1, w, h, gl.NEAREST)
+    this.prepare(v, linearCurves())
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.probe.fb)
+    gl.viewport(0, 0, w, h)
+    gl.uniform1f(p.at('flip'), 0)
+    gl.uniform1f(p.at('curveInput'), 1)
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    const d = new Uint8Array(w * h * 4)
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d)
+    return histograms(d)
+  }
+
+  private probe: Target | null = null
   private black: WebGLTexture | null = null
   private blackTexture(): WebGLTexture {
     if (this.black) return this.black
@@ -918,7 +1195,9 @@ function copyInto(out: HTMLCanvasElement, src: HTMLCanvasElement): void {
 export function rawDevelopInto(out: HTMLCanvasElement, src: HTMLCanvasElement, params: Record<string, unknown>, key?: string): boolean {
   const values: RawValues = rawDefaults()
   for (const k of Object.keys(values)) if (typeof params[k] === 'number') values[k] = params[k] as number
-  const v = rawEffective(values, rawOffSet(typeof params[RAW_OFF_KEY] === 'number' ? (params[RAW_OFF_KEY] as number) : 0))
+  const off = rawOffSet(typeof params[RAW_OFF_KEY] === 'number' ? (params[RAW_OFF_KEY] as number) : 0)
+  const v = rawEffective(values, off)
+  const curves = rawEffectiveCurves(curvesFrom(params), off)
   const editing = typeof params.nonce === 'number'
   const name = editing ? 'edit' : 'other'
   const id = key ? `${key}:${src.width}x${src.height}` : ''
@@ -929,7 +1208,7 @@ export function rawDevelopInto(out: HTMLCanvasElement, src: HTMLCanvasElement, p
     slot = dev ? { key: id, dev } : null
     slots[name] = slot
   }
-  if (!slot || rawIsIdentity(v) || !slot.dev.render(v, out)) copyInto(out, src)
+  if (!slot || rawIsIdentity(v, curves) || !slot.dev.render(v, curves, out)) copyInto(out, src)
   if (editing) outputListener?.(out)
   return true
 }
@@ -959,7 +1238,10 @@ export function rawHistogramCopy(src: HTMLCanvasElement, scratch: HTMLCanvasElem
 /** Red, green and blue histograms of that copy. */
 export function rawHistogramRead(scratch: HTMLCanvasElement): [Uint32Array, Uint32Array, Uint32Array] {
   const g = scratch.getContext('2d', { willReadFrequently: true })!
-  const d = g.getImageData(0, 0, scratch.width, scratch.height).data
+  return histograms(g.getImageData(0, 0, scratch.width, scratch.height).data)
+}
+
+function histograms(d: Uint8Array | Uint8ClampedArray): [Uint32Array, Uint32Array, Uint32Array] {
   const out: [Uint32Array, Uint32Array, Uint32Array] = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3]! < 16) continue
