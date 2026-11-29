@@ -25,6 +25,8 @@ export class Renderer {
 
   /** The document as last shown (effects, adjustments and blending applied), while it stays cached. */
   private shown: HTMLCanvasElement | null = null
+  /** The document `shown` is of: two open pictures can be the same size. */
+  private shownOf: EditorDoc | null = null
 
   constructor(
     private readonly screen: HTMLCanvasElement,
@@ -102,6 +104,7 @@ export class Renderer {
     g.drawImage(comp, x, y, dw, dh)
     g.filter = 'none'
     // A provisional picture (a stroke in progress) is made for this frame only.
+    this.shownOf = doc
     if (this.cache.store.holds(comp)) this.shown = comp
     else {
       this.shown = null
@@ -122,7 +125,7 @@ export class Renderer {
   /** The whole picture as last shown, while it stays cached (the Crop tool stretches it). */
   picture(doc: EditorDoc): HTMLCanvasElement | null {
     const c = this.shown
-    if (!c || c.width !== doc.width || c.height !== doc.height || !this.cache.store.holds(c)) return null
+    if (!c || this.shownOf !== doc || c.width !== doc.width || c.height !== doc.height || !this.cache.store.holds(c)) return null
     return c
   }
 

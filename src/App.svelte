@@ -55,7 +55,7 @@
       app.pending = req.files.length ? await ipc.probeFiles(req.files) : []
       navigate({ name: 'home' })
     } else {
-      await deliverPaths(req.files)
+      await deliverPaths(req.files, 'sent')
     }
   }
 
@@ -122,7 +122,7 @@
         } else if (p.type === 'drop') {
           dragging = false
           app.dragAt = null
-          void deliverPaths(p.paths, { x: p.position.x / dpr, y: p.position.y / dpr })
+          void deliverPaths(p.paths, 'drop', { x: p.position.x / dpr, y: p.position.y / dpr })
         }
       })
       addCleanup(unDrop)
@@ -138,7 +138,7 @@
     try {
       const paths = await ipc.pasteFromClipboard()
       if (paths.length === 0) toast(t('files.pasteEmpty'))
-      else await deliverPaths(paths, pointer)
+      else await deliverPaths(paths, 'paste', pointer)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     }

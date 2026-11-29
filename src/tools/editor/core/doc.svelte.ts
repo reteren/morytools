@@ -257,7 +257,7 @@ export class EditorDoc {
   /** Bumped by anything that changes what the view shows. */
   rev = $state(0)
   dirty = $state(false)
-  name: string
+  name = $state('')
   /** The file the document was opened from (Save names the result after it). */
   source: string | null
   /** Its colour space when not sRGB (a PSD in Adobe RGB …): shown and exported through it. */

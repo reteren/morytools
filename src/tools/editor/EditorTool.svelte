@@ -11,7 +11,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
-  import { confirm } from '../../lib/stores/confirm.svelte'
+  import { confirm, confirmState } from '../../lib/stores/confirm.svelte'
 
   import ColorField from '../../lib/components/ColorField.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
@@ -19,6 +19,7 @@
   import EmptyIntake from '../../lib/components/EmptyIntake.svelte'
   import Icon from '../../lib/components/Icon.svelte'
   import SawSpinner from '../../lib/components/SawSpinner.svelte'
+  import TabStrip from '../../lib/components/TabStrip.svelte'
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
@@ -133,6 +134,9 @@
   const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
     `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linejoin='round'><path d='${EYEDROPPER}' stroke='#000' stroke-width='3.4'/><path d='${EYEDROPPER}' stroke='#fff' stroke-width='1.6'/></svg>`,
   )}") 6 19, crosshair`
+  /** A picture, for the tabs of the open documents. */
+  const ICON_PICTURE = 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01'
+
   const ICON = {
     move: 'M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3',
     crop: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2',
@@ -285,6 +289,33 @@
     contents: SmartContents
   }
   let levels = $state.raw<Level[]>([])
+  /**
+   * An open document (D-104): a tab in the strip beside the menus. What
+   * belongs to the one on screen is in the variables above and below; a
+   * document behind it keeps its own in `parked`.
+   */
+  interface DocTab {
+    id: number
+    /** The picture itself, whichever smart object of it is open. */
+    root: EditorDoc
+    /** The file it was opened from or last saved to: the tab's tooltip. */
+    path: string | null
+    parked: Session
+  }
+  interface Session {
+    doc: EditorDoc
+    history: History
+    levels: Level[]
+    /** Null: not shown yet, fitted when it is. */
+    view: View | null
+    layeredPath: string | null
+    cloneSource: { x: number; y: number } | null
+    cloneOffset: { x: number; y: number } | null
+  }
+  let tabs = $state.raw<DocTab[]>([])
+  let tabId = $state<number | null>(null)
+  let lastTabId = 0
+  let tabStrip: HTMLDivElement | undefined = $state()
   /** Steps inside one free transform: Ctrl+Z / Ctrl+Y walk them before it is applied. */
   let xformUndo: TransformState[] = []
   let xformRedo: TransformState[] = []
@@ -584,8 +615,8 @@
   let raf = 0
   let antsPhase = 0
 
-  /** Where Ctrl+C took pixels from: a paste of the same size lands there again. */
-  let lastCopy: { x: number; y: number; width: number; height: number } | null = null
+  /** Where Ctrl+C took pixels from, and the size of that document: a paste of the same size into one like it lands there again. */
+  let lastCopy: { x: number; y: number; width: number; height: number; docWidth: number; docHeight: number } | null = null
 
   // Pointer gestures.
   type Gesture =
@@ -1241,26 +1272,194 @@
 
   // ---- documents ---------------------------------------------------------------
 
-  function setDoc(d: EditorDoc): void {
-    layeredPath = null
-    levels = []
-    showDoc(d, new History(HISTORY_LIMIT), null)
-  }
+  /** The document on screen is still to be fitted to the view: its first frame has not come. */
+  let unfitted = false
 
   /** Puts `d` with its History on screen; the view given, or fitted. */
   function showDoc(d: EditorDoc, h: History, at: View | null): void {
+    dropInProgress()
     doc = d
     history = h
     steps++
-    clipFor = null
-    outlineFor = null
-    polygon = null
-    textEdit = null
-    lastPaint = null
+    unfitted = !at
     if (at) {
       view = { ...at }
       requestRender()
-    } else requestAnimationFrame(fit)
+    } else
+      requestAnimationFrame(() => {
+        if (unfitted) fit()
+        unfitted = false
+      })
+  }
+
+  /** What was going on in the document on screen does not go on in the next one. */
+  function dropInProgress(): void {
+    xform = null
+    textEdit = null
+    polygon = null
+    magnetic = null
+    quick = null
+    liveShape = null
+    selPreview = null
+    filterPreview = null
+    snapGuides = null
+    moveSnap = null
+    rectSnap = null
+    xformSnap = null
+    lastPaint = null
+    clipFor = null
+    outlineFor = null
+    menu = null
+  }
+
+  // ---- open documents (D-104) ----------------------------------------------------
+
+  /** A dialog, a question, a pick on the picture or a drag holds the document on screen where it is. */
+  const docHeld = $derived(!!dialog || !!rawEdit || deletePicking || replacePicking || !!confirmState.current)
+  /** The same for what has no window of its own: a Save as dialog of Windows, a copy on its way. */
+  let keeping = 0
+
+  async function keep<T>(fn: () => Promise<T>): Promise<T> {
+    keeping++
+    try {
+      return await fn()
+    } finally {
+      keeping--
+    }
+  }
+
+  function canLeaveDoc(): boolean {
+    return !docHeld && !gesture && keeping === 0
+  }
+
+  function unsaved(tab: DocTab): boolean {
+    const at = tab.id === tabId ? { doc, levels } : tab.parked
+    return !!at.doc?.dirty || at.levels.some((l) => l.doc.dirty)
+  }
+
+  const docTabs = $derived(
+    tabs.map((tab) => ({ id: String(tab.id), name: tab.root.name, icon: ICON_PICTURE, hint: tab.path ?? undefined, dirty: unsaved(tab) })),
+  )
+
+  /** Untitled, Untitled 2 …: new pictures are told apart in the strip. */
+  function untitledName(): string {
+    const base = t('editor.untitled')
+    const taken = new Set(tabs.map((tab) => tab.root.name))
+    let name = base
+    for (let n = 2; taken.has(name); n++) name = `${base} ${n}`
+    return name
+  }
+
+  /** A document just made or opened: the last tab, and on screen unless something holds the one there. */
+  function openDoc(d: EditorDoc, path: string | null = null): void {
+    const parked: Session = { doc: d, history: new History(HISTORY_LIMIT), levels: [], view: null, layeredPath: null, cloneSource: null, cloneOffset: null }
+    const tab: DocTab = { id: ++lastTabId, root: d, path, parked }
+    tabs = [...tabs, tab]
+    if (doc && !canLeaveDoc()) return
+    parkDoc()
+    showTab(tab)
+  }
+
+  /** The state of the document on screen goes into its tab. */
+  function parkDoc(): void {
+    const tab = tabs.find((x) => x.id === tabId)
+    if (!tab || !doc) return
+    commitPending()
+    tab.parked = { doc, history, levels, view: unfitted ? null : { ...view }, layeredPath, cloneSource, cloneOffset }
+  }
+
+  function showTab(tab: DocTab): void {
+    const at = tab.parked
+    tabId = tab.id
+    levels = at.levels
+    layeredPath = at.layeredPath
+    cloneSource = at.cloneSource
+    cloneOffset = at.cloneOffset
+    showDoc(at.doc, at.history, at.view)
+  }
+
+  function pickDoc(id: number): void {
+    const tab = tabs.find((x) => x.id === id)
+    if (!tab || id === tabId || busy || !canLeaveDoc()) return
+    parkDoc()
+    showTab(tab)
+  }
+
+  /** Ctrl+F6 / Ctrl+Shift+F6: the next or previous open document, round the end. */
+  function cycleDoc(step: 1 | -1): void {
+    const i = tabs.findIndex((x) => x.id === tabId)
+    if (i >= 0) pickDoc(tabs[(i + step + tabs.length) % tabs.length]!.id)
+  }
+
+  /** A dragged tab: in front of `before`, or last. */
+  function moveDoc(id: number, before: number | null): void {
+    const tab = tabs.find((x) => x.id === id)
+    if (!tab || before === id) return
+    const order = tabs.filter((x) => x !== tab)
+    const at = before === null ? order.length : order.findIndex((x) => x.id === before)
+    if (at < 0) return
+    order.splice(at, 0, tab)
+    if (order.some((x, i) => x !== tabs[i])) tabs = order
+  }
+
+  /** × on a tab, a middle click, Ctrl+W: the right neighbour comes up, then the left one, then the empty Editor. */
+  async function closeDoc(id: number): Promise<void> {
+    if (busy || !canLeaveDoc()) return
+    const was = tabId
+    if (id === tabId) commitPending()
+    const tab = tabs.find((x) => x.id === id)
+    if (!tab) return
+    if (unsaved(tab)) {
+      // The question is about what is in that tab, so it is shown first.
+      pickDoc(id)
+      if (!(await confirm(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') }))) return
+    }
+    const i = tabs.findIndex((x) => x.id === id)
+    if (i < 0) return
+    tabs = tabs.filter((x) => x.id !== id)
+    if (tabId !== id) return
+    // A document closed from behind leaves you where you were.
+    const next = tabs.find((x) => x.id === was) ?? tabs[i] ?? tabs[i - 1]
+    if (next) showTab(next)
+    else showNoDoc()
+  }
+
+  function showNoDoc(): void {
+    dropInProgress()
+    tabId = null
+    doc = null
+    history = new History(HISTORY_LIMIT)
+    levels = []
+    layeredPath = null
+    cloneSource = null
+    cloneOffset = null
+    steps++
+    // The last picture's pixels are not kept for nothing.
+    quickAnalysis = null
+    filterSource = null
+    renderer?.cache.clear()
+  }
+
+  /** Before the Editor's own tab closes (D-070) or an update restarts the app: one question for every picture not saved. */
+  async function leaveDocs(): Promise<boolean> {
+    const lost = tabs.filter(unsaved)
+    if (lost.length === 0) return true
+    if (lost.length === 1) pickDoc(lost[0]!.id)
+    const message = lost.length === 1 ? t('editor.discard') : t('editor.discardMany', { names: lost.map((tab) => tab.root.name).join(', ') })
+    return confirm(message, { kind: 'warning', okLabel: t('editor.discardOk') })
+  }
+
+  /** The picture went to a file of its own: the tab takes that name. */
+  function savedAs(path: string): void {
+    if (!doc) return
+    doc.name = stem(path.split(/[\\/]/).pop() ?? doc.name)
+    tabs = tabs.map((tab) => (tab.id === tabId ? { ...tab, path } : tab))
+  }
+
+  /** Whether a drop landed on the strip of tabs: it opens there instead of becoming a layer, as in Photoshop. */
+  function onStrip(at: { x: number; y: number }): boolean {
+    const r = tabStrip?.getBoundingClientRect()
+    return !!r && at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom
   }
 
   // ---- layer styles (core/layerstyle.ts, D-093) -------------------------------------
@@ -1592,24 +1791,19 @@
     stepDone()
   }
 
-  async function confirmDiscard(): Promise<boolean> {
-    if (!doc?.dirty && !levels.some((l) => l.doc.dirty)) return true
-    return confirm(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') })
-  }
-
-  async function newDocument(): Promise<void> {
+  function newDocument(): void {
     dialog = null
-    if (!(await confirmDiscard())) return
     const w = Math.max(1, Math.min(30000, Math.round(dlgWidth)))
     const h = Math.max(1, Math.min(30000, Math.round(dlgHeight)))
-    const d = new EditorDoc(t('editor.untitled'), w, h)
+    const d = new EditorDoc(untitledName(), w, h)
     const bg = new Layer(t('editor.background'), w, h)
     if (dlgBackground !== 'transparent') {
       bg.ctx.fillStyle = dlgBackground === 'white' ? '#ffffff' : hex(secondary)
       bg.ctx.fillRect(0, 0, w, h)
     }
     d.layers = [bg]
-    setDoc(d)
+    d.active = 0
+    openDoc(d)
   }
 
   async function loadImageFile(path: string, ext: string): Promise<HTMLImageElement> {
@@ -1626,15 +1820,28 @@
     return name.replace(/\.[^.]+$/, '')
   }
 
-  /** Files in: the first one opens a document when there is none; the rest become layers. */
-  async function add(files: FileInfo[]): Promise<void> {
+  let intake: Promise<void> = Promise.resolve()
+
+  /**
+   * Files in, one batch after another. Dropped or pasted, the first one opens
+   * a document when there is none and the rest become layers; with `own` each
+   * is a document of its own. A project always is.
+   */
+  function add(files: FileInfo[], own = false): Promise<void> {
+    intake = intake.then(() => addNow(files, own)).catch((e) => toast(errorText(ipc.asMoryError(e))))
+    return intake
+  }
+
+  async function addNow(files: FileInfo[], own: boolean): Promise<void> {
     for (const info of files) {
+      // A job is about the document on screen: it must not get a new layer, or make way, meanwhile.
+      while (busy) await new Promise((done) => setTimeout(done, 60))
       if (info.ext.toLowerCase() === PROJECT_EXT) {
         await openProject(info.path)
         continue
       }
       if (info.ext.toLowerCase() === 'psd' || info.ext.toLowerCase() === 'psb') {
-        await openPsd(info.path)
+        await openPsd(info.path, own)
         continue
       }
       if (info.kind !== 'image' && info.kind !== 'animated') {
@@ -1646,14 +1853,15 @@
         const img = await loadImageFile(info.path, info.ext)
         const w = img.naturalWidth
         const h = img.naturalHeight
-        if (!doc) {
+        if (own || !doc) {
           const d = new EditorDoc(stem(info.name), w, h, info.path)
           const l = new Layer(t('editor.background'), w, h)
           l.ctx.drawImage(img, 0, 0)
           d.layers = [l]
-          setDoc(d)
+          d.active = 0
+          openDoc(d, info.path)
         } else {
-          const same = lastCopy && lastCopy.width === w && lastCopy.height === h
+          const same = lastCopy && lastCopy.width === w && lastCopy.height === h && lastCopy.docWidth === doc.width && lastCopy.docHeight === doc.height
           const x = same ? lastCopy!.x : Math.round((doc.width - w) / 2)
           const y = same ? lastCopy!.y : Math.round((doc.height - h) / 2)
           const l = new Layer(stem(info.name), w, h, x, y)
@@ -1673,20 +1881,18 @@
   }
 
   async function openFile(): Promise<void> {
-    if (!(await confirmDiscard())) return
     const picked = await openDialog({
-      multiple: false,
+      multiple: true,
       filters: [
         { name: t('editor.filesAll'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'tga', 'ico', 'avif', 'heic', 'qoi', 'dds', 'hdr', 'psd', 'psb', PROJECT_EXT] },
       ],
     })
-    if (typeof picked !== 'string') return
-    doc = null
-    levels = []
-    const [info] = await ipc.probeFiles([picked])
-    if (picked.toLowerCase().endsWith('.' + PROJECT_EXT)) await openProject(picked)
-    else if (/\.ps[db]$/i.test(picked)) await openPsd(picked)
-    else if (info) await add([info])
+    if (!picked || picked.length === 0) return
+    try {
+      await add(await ipc.probeFiles(picked), true)
+    } catch (e) {
+      toast(errorText(ipc.asMoryError(e)))
+    }
   }
 
   /** Layers from a manifest and its PNGs (a project or a PSD), bottom first. */
@@ -1761,8 +1967,7 @@
       if (m.light && Number.isFinite(m.light.angle) && Number.isFinite(m.light.altitude)) d.light = { angle: m.light.angle, altitude: m.light.altitude }
       d.layers = await loadLayers(m, opened.layers)
       d.active = d.layers.length - 1
-      setDoc(d)
-      projectPath = path
+      openDoc(d, path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
@@ -1770,8 +1975,8 @@
     }
   }
 
-  /** A PSD opens as a document; dropped onto an open one, its layers go on top of the active layer. */
-  async function openPsd(path: string): Promise<void> {
+  /** A PSD opens as a document; dropped onto an open one (not `own`), its layers go on top of the active layer. */
+  async function openPsd(path: string, own: boolean): Promise<void> {
     busy = t('editor.opening')
     const id = ipc.newJobId('editor')
     jobId = id
@@ -1783,12 +1988,12 @@
         return
       }
       const name = stem(path.split(/[\\/]/).pop() ?? 'psd')
-      if (!doc) {
+      if (own || !doc) {
         const d = new EditorDoc(name, r.manifest.width, r.manifest.height, path)
         d.color = r.manifest.color ?? null
         d.layers = layers
         d.active = layers.length - 1
-        setDoc(d)
+        openDoc(d, path)
       } else {
         const d = doc
         history.label = t('editor.history.addPicture')
@@ -1818,7 +2023,6 @@
     }
   }
 
-  let projectPath: string | null = null
   /** Where Save with layers last wrote (PSD, PSB or a project); asked again for a new document. */
   let layeredPath: string | null = null
 
@@ -1922,15 +2126,18 @@
 
   async function saveAs(): Promise<void> {
     if (!doc || busy) return
-    const dest = await saveDialog({
-      defaultPath: `${doc.name}.png`,
-      filters: [
-        ...SAVE_FORMATS.map((f) => ({ name: f.toUpperCase(), extensions: f === 'jpg' ? ['jpg', 'jpeg'] : f === 'tiff' ? ['tiff', 'tif'] : [f] })),
-        { name: 'PSD', extensions: ['psd'] },
-        { name: 'PSB', extensions: ['psb'] },
-        { name: t('editor.project'), extensions: [PROJECT_EXT] },
-      ],
-    })
+    const defaultPath = `${doc.name}.png`
+    const dest = await keep(() =>
+      saveDialog({
+        defaultPath,
+        filters: [
+          ...SAVE_FORMATS.map((f) => ({ name: f.toUpperCase(), extensions: f === 'jpg' ? ['jpg', 'jpeg'] : f === 'tiff' ? ['tiff', 'tif'] : [f] })),
+          { name: 'PSD', extensions: ['psd'] },
+          { name: 'PSB', extensions: ['psb'] },
+          { name: t('editor.project'), extensions: [PROJECT_EXT] },
+        ],
+      }),
+    )
     if (!dest) return
     const ext = dest.split('.').pop()?.toLowerCase() ?? 'png'
     if (ext === PROJECT_EXT) return saveProject(dest)
@@ -1947,6 +2154,7 @@
       }
       const path = await ipc.saveResultTo(file, dest)
       doc.dirty = false
+      savedAs(path)
       toastSaved(path)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -2025,6 +2233,7 @@
       const saved = await ipc.editorSavePsd(id, dest, manifest, empty ? [merged] : staged.files, empty ? [null] : staged.masks, merged)
       if (saved.skipped > 0) toast(t('editor.psdExportSkipped', { count: saved.skipped }))
       doc.dirty = false
+      savedAs(dest)
       toastSaved(dest)
     } catch (e) {
       const err = ipc.asMoryError(e)
@@ -2044,36 +2253,34 @@
     if (!doc || busy) return
     const known = layeredPath && /\.(psd|psb|mtproj)$/i.test(layeredPath) ? layeredPath : null
     const fromPsd = doc.source && /\.ps[db]$/i.test(doc.source) ? doc.source : null
+    const defaultPath = fromPsd ?? `${doc.name}.psd`
     const path =
       known ??
-      (await saveDialog({
-        defaultPath: fromPsd ?? `${doc.name}.psd`,
-        filters: [
-          { name: 'PSD', extensions: ['psd'] },
-          { name: 'PSB', extensions: ['psb'] },
-          { name: t('editor.project'), extensions: [PROJECT_EXT] },
-        ],
-      }))
+      (await keep(() =>
+        saveDialog({
+          defaultPath,
+          filters: [
+            { name: 'PSD', extensions: ['psd'] },
+            { name: 'PSB', extensions: ['psb'] },
+            { name: t('editor.project'), extensions: [PROJECT_EXT] },
+          ],
+        }),
+      ))
     if (!path) return
     layeredPath = path
     if (path.toLowerCase().endsWith('.' + PROJECT_EXT)) return saveProject(path)
     return savePsd(path)
   }
 
-  async function saveProject(dest?: string): Promise<void> {
+  async function saveProject(dest: string): Promise<void> {
     if (!doc || busy) return
-    const path =
-      dest ??
-      projectPath ??
-      (await saveDialog({ defaultPath: `${doc.name}.${PROJECT_EXT}`, filters: [{ name: t('editor.project'), extensions: [PROJECT_EXT] }] }))
-    if (!path) return
     busy = t('editor.saving')
     try {
       const { manifest, files, masks } = await stageLayers(doc)
-      await ipc.editorSaveProject(path, manifest, files, masks)
-      projectPath = path
+      await ipc.editorSaveProject(dest, manifest, files, masks)
       doc.dirty = false
-      toastSaved(path)
+      savedAs(dest)
+      toastSaved(dest)
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
     } finally {
@@ -2187,7 +2394,11 @@
     return { canvas: c, rect }
   }
 
-  async function copy(merged: boolean): Promise<void> {
+  function copy(merged: boolean): Promise<void> {
+    return keep(() => copyNow(merged))
+  }
+
+  async function copyNow(merged: boolean): Promise<void> {
     if (!doc) return
     // The merged picture has no free transform in it until it is applied.
     if (merged) commitPending()
@@ -2202,7 +2413,7 @@
     try {
       const path = await stageCanvas(cut.canvas, `${doc.name}_copy`)
       await ipc.copyImageToClipboard(path)
-      lastCopy = cut.rect
+      lastCopy = { ...cut.rect, docWidth: doc.width, docHeight: doc.height }
       toast(t('result.copied'))
     } catch (e) {
       toast(errorText(ipc.asMoryError(e)))
@@ -5310,6 +5521,20 @@
       e.preventDefault()
       return
     }
+    if (doc && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      // Ctrl+W closes the document; with none open it is the tool's tab (App.svelte).
+      if (!e.shiftKey && shortcutKey(e) === 'w') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat && tabId !== null) void closeDoc(tabId)
+        return
+      }
+      if (e.key === 'F6') {
+        e.preventDefault()
+        cycleDoc(e.shiftKey ? -1 : 1)
+        return
+      }
+    }
     // The gradient dialog owns Delete (a stop) and Ctrl+Z / Ctrl+Y (its own steps).
     if (dialog === 'gradient' && (e.key === 'Delete' || e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(shortcutKey(e))))) return
     // The Layer Style dialog owns Delete (the chosen effect): it must not reach the layers or
@@ -5415,7 +5640,7 @@
       else if (k === 's') void outermost(save)
       else if (k === 'o') void openFile()
       else if (k === 'n' && e.shiftKey) newLayer()
-      else if (k === 'n') dialog = 'new'
+      else if (k === 'n') dialog ??= 'new'
       else if (k === 'a') select(selectAll(doc.width, doc.height))
       else if (k === 'd') select(null)
       else if (k === 'i' && e.shiftKey) {
@@ -5476,16 +5701,17 @@
   // ---- lifecycle -------------------------------------------------------------------
 
   onMount(() => {
-    void add(takePending())
+    void add(takePending(), true)
     ipc
       .editorFonts()
       .then((list) => {
         if (list.length > 0) fonts = list
       })
       .catch(() => {})
-    const off = onFiles((files) => void add(files))
-    // Closing the tab drops the picture (D-070): ask, as File › New does.
-    const offClose = onCloseTool(confirmDiscard)
+    // Opened (Ctrl+O, Home, Explorer) or dropped on the tabs: documents. Dropped or pasted on the picture: layers.
+    const off = onFiles((files, at, how) => void add(files, how === 'pick' || how === 'sent' || (how === 'drop' && !!at && onStrip(at))))
+    // Closing the Editor's tab drops every picture (D-070): ask.
+    const offClose = onCloseTool(leaveDocs)
     const ants = setInterval(() => {
       if (doc?.selection && onScreen()) {
         antsPhase = (antsPhase + 1) % 8
@@ -5701,7 +5927,7 @@
     class="top plate beam-b"
     use:rustField={{
       seed: 5101,
-      targets: '.menubar, .options .btn, .options .led-key, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
+      targets: '.menubar, .doc-tabs .tab, .options .btn, .options .led-key, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
       clean: '.options .label, .options .hint, .options .muted, .options .check',
       edges: [0.6, 0.85, 1, 0.9],
       edgeReach: 9,
@@ -5717,30 +5943,47 @@
       smooth: 3,
     }}
   >
-    <nav class="menubar">
-      {#each menus as m (m.id)}
-        <div class="menu-root">
-          <button class="led-key wide menu-btn" disabled={!!rawEdit && m.id !== 'view'} aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
-            {t(`editor.menu.${m.id}`)}
-          </button>
-          {#if menu === m.id}
-            <div class="menu girder-frame"><ul class="plate menu-list" use:rustField={{ seed: seedOf(m.id) + 77, edges: [1, 0.9, 0.95, 0.9], edgeReach: 11, stains: 0.45, clean: '.item > span' }}>
-              {#each m.items as item (item.label)}
-                <li class:sep={item.sep}>
-                  <button class="item plate-item" disabled={item.disabled} onclick={() => {
-                    menu = null
-                    history.label = stepName(item.label)
-                    item.run()
-                  }}>
-                    <span>{item.label}</span>{#if item.key}<span class="muted key">{item.key}</span>{/if}
-                  </button>
-                </li>
-              {/each}
-            </ul></div>
-          {/if}
+    <div class="menu-row">
+      <nav class="menubar">
+        {#each menus as m (m.id)}
+          <div class="menu-root">
+            <button class="led-key wide menu-btn" disabled={!!rawEdit && m.id !== 'view'} aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
+              {t(`editor.menu.${m.id}`)}
+            </button>
+            {#if menu === m.id}
+              <div class="menu girder-frame"><ul class="plate menu-list" use:rustField={{ seed: seedOf(m.id) + 77, edges: [1, 0.9, 0.95, 0.9], edgeReach: 11, stains: 0.45, clean: '.item > span' }}>
+                {#each m.items as item (item.label)}
+                  <li class:sep={item.sep}>
+                    <button class="item plate-item" disabled={item.disabled} onclick={() => {
+                      menu = null
+                      history.label = stepName(item.label)
+                      item.run()
+                    }}>
+                      <span>{item.label}</span>{#if item.key}<span class="muted key">{item.key}</span>{/if}
+                    </button>
+                  </li>
+                {/each}
+              </ul></div>
+            {/if}
+          </div>
+        {/each}
+      </nav>
+      {#if tabs.length > 0}
+        <!-- The open pictures (D-104), in the same strip as the open tools above. -->
+        <div class="doc-tabs" bind:this={tabStrip}>
+          <TabStrip
+            items={docTabs}
+            current={tabId === null ? undefined : String(tabId)}
+            label={t('editor.tabs')}
+            closeLabel={t('tabs.close')}
+            waiting={docHeld}
+            onPick={(id) => pickDoc(Number(id))}
+            onClose={(id) => void closeDoc(Number(id))}
+            onMove={(id, before) => moveDoc(Number(id), before === null ? null : Number(before))}
+          />
         </div>
-      {/each}
-    </nav>
+      {/if}
+    </div>
     <div class="options" inert={!!rawEdit} class:waiting={!!rawEdit}>
       {#if tool === 'crop'}
         <span class="muted hint">{t('editor.cropHint')}</span>
@@ -6233,7 +6476,7 @@
               { value: 'secondary', label: t('editor.bg.secondary') },
             ]} onChange={(v) => (dlgBackground = v)} />
           </div>
-          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={() => void newDocument()}>{t('editor.create')}</button></div>
+          <div class="actions"><button class="btn" onclick={() => (dialog = null)}>{t('action.cancel')}</button><button class="btn primary" onclick={newDocument}>{t('editor.create')}</button></div>
         {:else if dialog === 'imageSize' || dialog === 'canvasSize'}
           <h3 class="stamp">{t(`editor.menu.${dialog}`)}</h3>
           <label class="row"><span class="label">{t('editor.width')}</span><input class="field" type="number" min="1" max="30000" value={dlgWidth} oninput={(e) => setDlgWidth(Number(e.currentTarget.value))} /></label>
@@ -6363,13 +6606,26 @@
     padding: 4px 8px 6px;
   }
 
+  .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .doc-tabs {
+    flex: 1;
+    align-self: stretch;
+    min-width: 0;
+  }
+
   /* The menus are a bank of steel keys sunk in a groove along the plate
      (2.5.6, author: "style these buttons better, in the program's style").
      A key brightens and its lamp glows under the pointer; the open menu's
      key stays pressed in with its lamp on. */
   .menubar {
     display: flex;
-    align-self: flex-start;
+    flex: none;
     gap: 3px;
     padding: 3px;
     background: var(--well-0);

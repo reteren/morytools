@@ -194,8 +194,14 @@ export function saveSettingsSoon(): void {
 // to the handler of the screen that is up. Tools stay mounted while hidden
 // (D-053), so a handler belongs to the screen it was registered on.
 
-/** `at`: where a drag & drop landed, in CSS pixels of the window. */
-type FileHandler = (files: FileInfo[], at?: { x: number; y: number }) => void
+/**
+ * How files came: dropped on the window, pasted, picked in the Open dialog, or
+ * sent to the tool from elsewhere (Home, Explorer).
+ */
+export type Intake = 'drop' | 'paste' | 'pick' | 'sent'
+
+/** `at`: where a drag & drop or a paste landed, in CSS pixels of the window. */
+type FileHandler = (files: FileInfo[], at: { x: number; y: number } | undefined, how: Intake) => void
 const handlers: { screen: string; handler: FileHandler }[] = []
 
 export function onFiles(handler: FileHandler): () => void {
@@ -213,20 +219,20 @@ function handlerOf(screen: string): FileHandler | undefined {
   return undefined
 }
 
-export async function deliverPaths(paths: string[], at?: { x: number; y: number }): Promise<void> {
+export async function deliverPaths(paths: string[], how: Intake, at?: { x: number; y: number }): Promise<void> {
   if (paths.length === 0) return
   const files = await ipc.probeFiles(paths)
   if (files.length === 0) return
   const here = handlerOf(screenKey())
-  if (here) here(files, at)
+  if (here) here(files, at, how)
   else app.pending = [...app.pending, ...files]
 }
 
 /** Ctrl+O and the "Open file" buttons: the system file picker into the intake. */
 export async function openFilesDialog(): Promise<void> {
   const picked = await open({ multiple: true })
-  if (Array.isArray(picked)) await deliverPaths(picked)
-  else if (typeof picked === 'string') await deliverPaths([picked])
+  if (Array.isArray(picked)) await deliverPaths(picked, 'pick')
+  else if (typeof picked === 'string') await deliverPaths([picked], 'pick')
 }
 
 /** Opens a tool. Files given here are delivered once the tool registered its handler. */
@@ -237,7 +243,7 @@ export function openTool(tool: ToolId, files: FileInfo[] = []): void {
   const alive = handlerOf(screenKey({ name: 'tool', tool }))
   if (alive) {
     navigate({ name: 'tool', tool })
-    if (files.length > 0) alive(files)
+    if (files.length > 0) alive(files, undefined, 'sent')
     return
   }
   app.pending = files
