@@ -17,6 +17,7 @@ mod shell;
 mod staging;
 mod state;
 mod system_language;
+mod ui_scale;
 mod win11_menu;
 
 use std::path::PathBuf;
@@ -91,6 +92,11 @@ pub fn run() {
         .setup(move |app| {
             clipboard::cleanup_old_files();
             set_taskbar_icon(app.handle());
+            // Before the first show: a small screen gets the page zoomed out
+            // and the window sized to it (D-098).
+            if let Some(w) = app.get_webview_window("main") {
+                ui_scale::install(&w);
+            }
             // The window starts hidden (tauri.conf.json) so a quick action
             // from Explorer never flashes it.
             if !request.quick {

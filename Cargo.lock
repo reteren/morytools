@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "mory-cli"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "mory-core",
  "mory-shell",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "mory-core"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "mory-mcp"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "image 0.25.10",
  "mory-core",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "mory-setup"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "rfd",
  "serde",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "mory-shell"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "mory-core",
  "serde",
@@ -3071,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "mory-shell-ext"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "windows 0.61.3",
  "windows-core 0.61.2",
@@ -3080,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "mory-sidecar"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "mory-core",
  "ruzstd",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "mory-tools"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "djvu-rs",
  "gif 0.14.2",
@@ -3134,7 +3134,7 @@ dependencies = [
 
 [[package]]
 name = "morytools"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "arboard",
  "mory-core",
