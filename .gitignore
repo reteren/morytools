@@ -39,3 +39,5 @@ __pycache__/
 
 # Keys that sign updates live outside the repository (docs/UPDATES.md)
 *.key
+# Finished installers for publishing (docs/UPDATES.md)
+/release/
