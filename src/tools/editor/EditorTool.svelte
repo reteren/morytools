@@ -5892,8 +5892,13 @@
     return { left, top }
   })
   const textScreen = $derived(textEdit ? { left: view.panX + textEdit.x * view.zoom, top: view.panY + textEdit.y * view.zoom } : null)
-  /** The font the text box shows: the one under the pointer in a font list, else its own. */
-  const textFace = $derived(textEdit ? fontSpec(fontPreview ?? textEdit.font, textEdit.size * view.zoom) : '')
+  /**
+   * The font the text box shows: the one under the pointer in a font list, else its own.
+   * The shorthand carries the line height of renderText: without it the inline `font`
+   * resets it to the font's own, so the box grew and shrank with every font hovered
+   * and pushed the options bar (and the open list) under the pointer (3.4.3, author).
+   */
+  const textFace = $derived(textEdit ? `${textEdit.size * view.zoom}px/1.25 "${fontPreview ?? textEdit.font}"` : '')
 </script>
 
 <svelte:window onkeydowncapture={onKey} onkeyup={onKeyUp} onblur={() => (liveShape = null)} onpointerdowncapture={(e) => ((history.label = null), closeLiveShape(e.target))} onpointerdown={(e) => {
