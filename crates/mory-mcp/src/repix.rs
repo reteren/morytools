@@ -166,7 +166,8 @@ fn model(gpu: bool) -> Result<mory_tools::remove_bg::Model, ToolError> {
     if !file.is_file() {
         return Err(MoryError::PackMissing(id.into()).into());
     }
-    Ok(mory_tools::remove_bg::Model { runtime: packs.onnxruntime()?, file, gpu })
+    let brush = packs.dir(mory_sidecar::packs::SAM2).join("models");
+    Ok(mory_tools::remove_bg::Model { runtime: packs.onnxruntime()?, file, brush, gpu })
 }
 
 /// The BiRefNet mask of `input` at full resolution, from the cache when it

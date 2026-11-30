@@ -318,8 +318,12 @@ fn cmd_nobg(args: &[String]) -> Result<(), MoryError> {
     let packs = packs();
     let id = mory_sidecar::packs::BIREFNET;
     let file = packs.dir(id).join("models").join(format!("{id}.onnx"));
-    let model =
-        remove_bg::Model { runtime: packs.onnxruntime()?, file, gpu: !args.iter().any(|a| a == "--cpu") };
+    let model = remove_bg::Model {
+        runtime: packs.onnxruntime()?,
+        file,
+        brush: packs.dir(mory_sidecar::packs::SAM2).join("models"),
+        gpu: !args.iter().any(|a| a == "--cpu"),
+    };
     let params = RemoveBgParams {
         decontaminate: !args.iter().any(|a| a == "--no-clean"),
         hard_edges: args.iter().any(|a| a == "--hard"),

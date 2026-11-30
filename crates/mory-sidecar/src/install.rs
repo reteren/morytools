@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::packs::{
     Packs, BIREFNET, CALIBRE, DENO, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, PANDOC,
-    REALESRGAN, UNICONVERTOR, YTDLP,
+    REALESRGAN, SAM2, UNICONVERTOR, YTDLP,
 };
 
 pub const MANIFEST: &str = "pack.json";
@@ -184,6 +184,15 @@ fn onnxruntime_map(entry: &str) -> Option<String> {
         }
         "LICENSE" => Some("LICENSE-onnxruntime.txt".into()),
         "ThirdPartyNotices.txt" => Some("ThirdPartyNotices-onnxruntime.txt".into()),
+        _ => None,
+    }
+}
+
+/// SAM 2's zip: the encoder and the decoder.
+fn sam2_map(entry: &str) -> Option<String> {
+    match entry {
+        "sam2_hiera_small.encoder.onnx" => Some("models/encoder.onnx".into()),
+        "sam2_hiera_small.decoder.onnx" => Some("models/decoder.onnx".into()),
         _ => None,
     }
 }
@@ -448,6 +457,16 @@ pub const SOURCES: &[Source] = &[
         size: 489_666_272,
         layout: Layout::File("models/birefnet.onnx"),
         licenses: &[("LICENSE-BiRefNet.txt", include_str!("../licenses/BiRefNet-MIT.txt"))],
+    },
+    // SAM 2 Hiera-small (Apache-2.0) as converted by vietanhdev, pinned to a commit.
+    Source {
+        id: SAM2,
+        version: "hiera-small-071f580",
+        url: "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models/resolve/071f58077599431edd0e5d2ac52ecca4c78f1cab/sam2_hiera_small.zip",
+        sha256: "4ef9047eb7fc7e36041c88a9f968c3c0b1d1640b88ef66d754b7d558a10cee38",
+        size: 183_345_019,
+        layout: Layout::Zip(sam2_map),
+        licenses: &[("LICENSE-SAM2.txt", include_str!("../licenses/SAM2-Apache-2.0.txt"))],
     },
 ];
 

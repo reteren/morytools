@@ -1,38 +1,24 @@
-//! The Keep / Remove brush works on what the model sees, not on a disc.
+//! The Keep / Remove brush takes the *thing* under the stroke (D-106).
 //!
-//! For each stroke the model runs again on a crop around it: closer up it
-//! finds objects and edges it missed in the whole photo. The crop's mask is
-//! split into connected pieces of subject and of background; the stroke
-//! takes the pieces it mostly covers, with the model's soft edges, as far as
-//! [`REACH`] brush radii from the stroke. So a dab on a missed object brings
-//! it back up to its outline, and a stroke along the subject that wipes the
-//! wall next to it stops at the subject's edge instead of cutting into it.
-//! Where the model sees nothing to tell apart, the brush acts as a plain
-//! hard brush.
+//! A stroke is a set of points on something. SAM 2 is asked what is there and
+//! offers up to three things (a part, a bigger part, the whole); the one the
+//! stroke fits best is taken with its whole outline, however far it goes.
+//! The brush size says how close to look: the model sees about what is on
+//! screen around the brush, so a small brush zoomed in picks small things.
 //!
-//! Remove works by colour instead (like a magic wand seeded by the stroke),
-//! on what is still the subject: the main colours of the subject under the
-//! brush are taken, and the selection grows from the stroke over connected
-//! subject pixels of those colours, stopping at sharp edges, at the
-//! background (it never runs across it to another object) and at
-//! [`REMOVE_REACH`] brush radii. A rough stroke over the wheel
-//! of a car so takes the tyre and the rim, and not the body next to them,
-//! which the model sees as one object with the wheel.
+//! Only what the stroke can change counts. Remove points at what is still
+//! the subject, Keep at what is gone, so spilling over the edge does no harm.
 //!
-//! A zone depends only on the photo and the stroke, so it is computed once
-//! and kept in a small cache: re-renders (undo, other options) are instant.
+//! The thing is then looked at again in a crop of its own, its edge follows
+//! the photo (guided filter), and the thin slivers between it and what was
+//! there before go with it.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use image::RgbImage;
-use mory_core::{JobContext, MoryResult};
+use image::{GrayImage, RgbImage};
+use mory_core::MoryResult;
 use serde::{Deserialize, Serialize};
 
 use super::refine::{self, Plane};
-use super::{engine, Model};
+use super::sam::{Candidate, CELLS, POINTS};
 
 /// One brush stroke, in source-image pixels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,42 +31,54 @@ pub struct Stroke {
     pub points: Vec<[f32; 2]>,
 }
 
-/// How far a zone may spread from the stroke, in brush radii.
-pub const REACH: f32 = 4.0;
-/// The crop the model sees is at least this many pixels a side: it needs
-/// some context to tell an object from its surroundings.
-const MIN_CROP: f32 = 320.0;
-/// Longest side the zone is worked out at; the model's own output is 1024².
-const WORK_MAX: u32 = 1024;
-/// A piece is taken when it holds this share of what the brush covered
-/// (what is mostly under the brush)…
-const STROKE_SHARE: f32 = 0.5;
-/// …or the brush covered this share of the piece (small pieces).
-const PIECE_SHARE: f32 = 0.3;
-/// The outer part of the reach (as a share of it) fades out.
-const FEATHER: f32 = 0.15;
-/// How far Remove may grow from the stroke, in brush radii (the brush is
-/// sized on screen, so this follows the zoom like Keep's reach).
-pub const REMOVE_REACH: f32 = 4.0;
-/// Half-transparent pixels this close (working pixels) to what Remove
-/// takes go with it.
-const RIM: f32 = 3.0;
-/// Highlights and shading may differ from the stroke's colours in
-/// lightness, but their hue stays: OKLab a/b distance at most this.
-const SHADE_TOLERANCE: f32 = 0.08;
-/// A pixel joins when its OKLab distance to one of the stroke's colours is
-/// at most this...
-const COLOUR_TOLERANCE: f32 = 0.09;
-/// ...and the step to it from a selected neighbour is no sharper than this.
-const EDGE_TOLERANCE: f32 = 0.07;
-/// Colours under the stroke: at most this many, each at least this share of
-/// what the brush covered.
-const STROKE_COLOURS: usize = 4;
-const STROKE_COLOUR_SHARE: f32 = 0.12;
-/// A colour region goes when the brush covered this share of it.
-const REMOVE_PIECE_SHARE: f32 = 0.2;
-/// Zones kept for re-renders.
-const CACHE: usize = 64;
+/// The model sees this many brush diameters around the stroke.
+const VIEW: f32 = 32.0;
+/// …but at least this many pixels.
+const MIN_VIEW: f32 = 256.0;
+/// Views larger than this share of the picture are the whole picture. A slow
+/// encoder (CPU) looks closer only when the thing would be tiny otherwise.
+const WHOLE: f32 = 0.7;
+const WHOLE_SLOW: f32 = 0.25;
+/// Longest side of the grid a thing is picked on.
+const GRID: u32 = 512;
+/// Longest side its edge is worked out on.
+const EDGE: u32 = 1536;
+/// Less sure than this, the zone stays within [`UNSURE_REACH`] brush radii.
+const UNSURE: f32 = 0.35;
+const UNSURE_REACH: f32 = 3.0;
+/// A thing that is this share of all there is to change is passed over for a
+/// smaller one, unless the smaller ones are much worse.
+const SWALLOWS: f32 = 0.9;
+const SWALLOWS_WORSE: f32 = 0.45;
+/// This much of the brush's radius says what the stroke is on.
+const CORE: f32 = 0.4;
+/// Where on the brush's radius its breadth is asked about.
+const BREADTH: f32 = 0.6;
+/// A second look must agree with the first this well (IoU).
+const AGREES: f32 = 0.8;
+
+/// A window of the picture, in source pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Rect {
+    pub fn whole(width: u32, height: u32) -> Self {
+        Self { x: 0, y: 0, w: width, h: height }
+    }
+}
+
+/// The model, looking at windows of one picture.
+pub trait Eyes {
+    /// What is at `points` (source pixels) in `view`.
+    fn ask(&mut self, view: Rect, points: &[[f32; 2]], prior: Option<&Plane>) -> MoryResult<Vec<Candidate>>;
+    /// Looking at a new window is cheap (the encoder is on the graphics card).
+    fn fast(&self) -> bool;
+}
 
 /// How strongly one stroke applies, 0–1, inside the window at `(x, y)`.
 #[derive(Debug, Clone)]
@@ -88,42 +86,6 @@ pub struct Zone {
     pub x: u32,
     pub y: u32,
     pub cover: Plane,
-}
-
-static ZONES: Mutex<Vec<(u64, Arc<Zone>)>> = Mutex::new(Vec::new());
-/// One zone is worked out at a time: a render that replaces another waits
-/// for the stroke the first one is on and then takes it from the cache.
-static WORK: Mutex<()> = Mutex::new(());
-
-fn cached(key: u64) -> Option<Arc<Zone>> {
-    ZONES.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(k, _)| *k == key).map(|(_, z)| z.clone())
-}
-
-fn radius(stroke: &Stroke) -> f32 {
-    (stroke.size / 2.0).max(1.0)
-}
-
-/// The window around a stroke: its bounding box grown by the reach, at
-/// least [`MIN_CROP`] a side, inside the image.
-fn window(stroke: &Stroke, reach: f32, width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
-    let first = stroke.points.first()?;
-    let reach = radius(stroke) * reach;
-    let (mut x0, mut y0, mut x1, mut y1) = (first[0], first[1], first[0], first[1]);
-    for p in &stroke.points {
-        x0 = x0.min(p[0]);
-        y0 = y0.min(p[1]);
-        x1 = x1.max(p[0]);
-        y1 = y1.max(p[1]);
-    }
-    let span = |lo: f32, hi: f32, limit: u32| {
-        let grow = (reach + 2.0).max((MIN_CROP - (hi - lo)) / 2.0);
-        let a = (lo - grow).floor().clamp(0.0, limit as f32) as u32;
-        let b = (hi + grow).ceil().clamp(0.0, limit as f32) as u32;
-        (b > a).then_some((a, b - a))
-    };
-    let (x, w) = span(x0, x1, width)?;
-    let (y, h) = span(y0, y1, height)?;
-    Some((x, y, w, h))
 }
 
 /// Distance (pixels, 3-4 chamfer) from every pixel to the nearest seed.
@@ -196,25 +158,26 @@ fn stroke_distance(stroke: &Stroke, origin: (f32, f32), scale: f32, width: usize
     distance(width, height, |i| seeds[i])
 }
 
-/// Connected pieces (4-neighbours) of subject (`local ≥ 0.5`) and of
-/// background; returns each pixel's piece id.
-fn pieces(local: &Plane) -> Vec<u32> {
-    let (w, h) = (local.width as usize, local.height as usize);
-    let fg: Vec<bool> = local.data.iter().map(|v| *v >= 0.5).collect();
-    let mut id = vec![u32::MAX; w * h];
-    let mut next = 0;
+/// Connected pieces (4-neighbours) of `on`: each pixel's piece (`u32::MAX`
+/// off it) and the pieces' sizes.
+fn pieces(on: &[bool], w: usize) -> (Vec<u32>, Vec<usize>) {
+    let mut id = vec![u32::MAX; on.len()];
+    let mut sizes = Vec::new();
     let mut stack = Vec::new();
-    for start in 0..w * h {
-        if id[start] != u32::MAX {
+    for start in 0..on.len() {
+        if !on[start] || id[start] != u32::MAX {
             continue;
         }
-        id[start] = next;
+        let piece = sizes.len() as u32;
+        let mut size = 0;
+        id[start] = piece;
         stack.push(start);
         while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
+            size += 1;
+            let x = i % w;
             let mut visit = |j: usize| {
-                if id[j] == u32::MAX && fg[j] == fg[i] {
-                    id[j] = next;
+                if on[j] && id[j] == u32::MAX {
+                    id[j] = piece;
                     stack.push(j);
                 }
             };
@@ -224,390 +187,439 @@ fn pieces(local: &Plane) -> Vec<u32> {
             if x + 1 < w {
                 visit(i + 1);
             }
-            if y > 0 {
+            if i >= w {
                 visit(i - w);
             }
-            if y + 1 < h {
+            if i + w < on.len() {
                 visit(i + w);
             }
         }
-        next += 1;
+        sizes.push(size);
     }
-    id
+    (id, sizes)
 }
 
-/// How strongly the stroke applies at each pixel of `local`, the model's
-/// mask of the window (`origin` and `scale` place it in the source).
-pub(crate) fn select(local: &Plane, stroke: &Stroke, origin: (f32, f32), scale: f32) -> Plane {
-    let (w, h) = (local.width as usize, local.height as usize);
-    let dist = stroke_distance(stroke, origin, scale, w, h);
-    let r = radius(stroke) * scale;
-    let reach = r * REACH;
-    let id = pieces(local);
-    // Brush coverage of each piece, counting only what lies within reach.
-    let count = id.iter().max().map_or(0, |m| *m as usize + 1);
-    let (mut covered, mut size) = (vec![0u32; count], vec![0u32; count]);
-    for (p, d) in id.iter().zip(&dist) {
-        if *d <= reach {
-            size[*p as usize] += 1;
-            if *d <= r {
-                covered[*p as usize] += 1;
-            }
+/// Drops the pieces of `on` the stroke does not touch (small ones: a thing
+/// split by what stands in front of it stays whole) and fills small holes.
+fn tidy(on: &mut [bool], w: usize, touched: &[bool]) {
+    let (id, sizes) = pieces(on, w);
+    let mut hit = vec![false; sizes.len()];
+    for (i, p) in id.iter().enumerate() {
+        if *p != u32::MAX && touched[i] {
+            hit[*p as usize] = true;
         }
     }
-    let total = covered.iter().sum::<u32>().max(1) as f32;
-    let mut taken: Vec<bool> = covered
-        .iter()
-        .zip(&size)
-        .map(|(c, n)| *c > 0 && (*c as f32 >= STROKE_SHARE * total || *c as f32 >= PIECE_SHARE * *n as f32))
-        .collect();
-    // Split evenly between several pieces: the one the brush covered most.
-    if !taken.contains(&true) {
-        if let Some((most, _)) = covered.iter().enumerate().max_by_key(|(_, c)| **c) {
-            taken[most] = true;
+    let main = sizes.iter().zip(&hit).filter(|(_, h)| **h).map(|(s, _)| *s).max();
+    // The stroke missed all of it: the biggest piece stands for the thing.
+    let main = main.or_else(|| sizes.iter().copied().max()).unwrap_or(0);
+    for (i, p) in id.iter().enumerate() {
+        if *p != u32::MAX && !hit[*p as usize] && (sizes[*p as usize] as f32) < 0.15 * main as f32 {
+            on[i] = false;
         }
     }
-    // Each taken side carries its edge a few pixels over the 0.5 line, so
-    // the result does not step where the pieces meet. Erasing an object or
-    // restoring background takes the whole soft rim (no faint outline left
-    // behind); restoring an object or erasing the background next to one
-    // keeps the model's soft edge, so what stays is not cut into.
-    let fg = |i: usize| local.data[i] >= 0.5;
-    let near_fg = distance(w, h, |i| fg(i) && taken[id[i] as usize]);
-    let near_bg = distance(w, h, |i| !fg(i) && taken[id[i] as usize]);
-    let edge = 3.0;
-    let data = (0..w * h)
+    let total = on.iter().filter(|v| **v).count();
+    let off: Vec<bool> = on.iter().map(|v| !v).collect();
+    let (id, sizes) = pieces(&off, w);
+    for (i, p) in id.iter().enumerate() {
+        if *p != u32::MAX && (sizes[*p as usize] as f32) < 0.004 * total as f32 {
+            on[i] = true;
+        }
+    }
+}
+
+/// `plane` (values over `from`) sampled over `to`, `w`×`h`.
+fn resample(plane: &Plane, from: Rect, to: Rect, w: u32, h: u32) -> Plane {
+    let (pw, ph) = (plane.width as f32, plane.height as f32);
+    let axis = |n: u32, t0: u32, tn: u32, f0: u32, fn_: u32, cells: f32| -> Vec<(usize, usize, f32)> {
+        (0..n)
+            .map(|k| {
+                let at = t0 as f32 + (k as f32 + 0.5) * tn as f32 / n as f32 - f0 as f32;
+                let s = (at * cells / fn_ as f32 - 0.5).clamp(0.0, cells - 1.0);
+                (s as usize, (s as usize + 1).min(cells as usize - 1), s.fract())
+            })
+            .collect()
+    };
+    let xs = axis(w, to.x, to.w, from.x, from.w, pw);
+    let ys = axis(h, to.y, to.h, from.y, from.h, ph);
+    let pw = plane.width as usize;
+    let mut data = Vec::with_capacity(w as usize * h as usize);
+    for &(y0, y1, ty) in &ys {
+        let (r0, r1) = (&plane.data[y0 * pw..(y0 + 1) * pw], &plane.data[y1 * pw..(y1 + 1) * pw]);
+        for &(x0, x1, tx) in &xs {
+            let top = r0[x0] + (r0[x1] - r0[x0]) * tx;
+            let bottom = r1[x0] + (r1[x1] - r1[x0]) * tx;
+            data.push(top + (bottom - top) * ty);
+        }
+    }
+    Plane::new(w, h, data)
+}
+
+/// `rect` of the mask, scaled down to `w`×`h` (nearest).
+fn mask_at(alpha: &GrayImage, rect: Rect, w: u32, h: u32) -> Vec<u8> {
+    let raw = alpha.as_raw();
+    let aw = alpha.width() as usize;
+    let xs: Vec<usize> = (0..w).map(|x| (rect.x + (2 * x + 1) * rect.w / (2 * w)) as usize).collect();
+    let mut out = Vec::with_capacity(w as usize * h as usize);
+    for y in 0..h {
+        let row = (rect.y + (2 * y + 1) * rect.h / (2 * h)) as usize * aw;
+        out.extend(xs.iter().map(|x| raw[row + x]));
+    }
+    out
+}
+
+/// `rect` fitted into `longest`: width, height and scale.
+fn fit(rect: Rect, longest: u32) -> (u32, u32, f32) {
+    let scale = (longest as f32 / rect.w.max(rect.h) as f32).min(1.0);
+    let side = |n: u32| ((n as f32 * scale).round() as u32).max(1);
+    (side(rect.w), side(rect.h), scale)
+}
+
+/// Up to [`POINTS`] points spread evenly along the stroke, those `wanted`
+/// when there are any.
+fn samples(stroke: &Stroke, wanted: impl Fn([f32; 2]) -> bool) -> Vec<[f32; 2]> {
+    let step = (stroke.size / 8.0).max(1.0);
+    let mut line = vec![stroke.points[0]];
+    for pair in stroke.points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / step).ceil().clamp(1.0, 512.0) as usize;
+        line.extend((1..=n).map(|k| {
+            let t = k as f32 / n as f32;
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        }));
+    }
+    let good: Vec<[f32; 2]> = line.iter().copied().filter(|p| wanted(*p)).collect();
+    let line = if good.is_empty() { line } else { good };
+    // A dab or a short stroke needs no crowd of points on one spot.
+    let first = line[0];
+    let spread = line.iter().map(|p| (p[0] - first[0]).hypot(p[1] - first[1])).fold(0.0, f32::max);
+    let count = ((spread / stroke.size.max(1.0) * 2.0) as usize + 1).clamp(1, POINTS).min(line.len());
+    (0..count).map(|k| line[(2 * k + 1) * line.len() / (2 * count)]).collect()
+}
+
+/// The window the model looks at first: about what the brush's user sees.
+/// Sizes and places are snapped, so neighbouring strokes share one look.
+fn first_view(stroke: &Stroke, width: u32, height: u32, fast: bool) -> Rect {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &stroke.points {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    let span = (x1 - x0).max(y1 - y0);
+    let wanted = (stroke.size * VIEW).max(span * 2.0).max(MIN_VIEW);
+    view_around([(x0 + x1) / 2.0, (y0 + y1) / 2.0], wanted, width, height, fast)
+}
+
+fn view_around(centre: [f32; 2], wanted: f32, width: u32, height: u32, fast: bool) -> Rect {
+    let side = 2f32.powf((wanted.log2() * 2.0).ceil() / 2.0);
+    let whole = if fast { WHOLE } else { WHOLE_SLOW };
+    if side >= whole * width.max(height) as f32 {
+        return Rect::whole(width, height);
+    }
+    let place = |c: f32, limit: u32| {
+        let len = (side as u32).min(limit);
+        let grid = side / 4.0;
+        let at = ((c - len as f32 / 2.0) / grid).round() * grid;
+        (at.clamp(0.0, (limit - len) as f32) as u32, len)
+    };
+    let (x, w) = place(centre[0], width);
+    let (y, h) = place(centre[1], height);
+    Rect { x, y, w, h }
+}
+
+/// The thing a stroke is on, as the model drew it over `view`.
+struct Thing {
+    view: Rect,
+    logits: Plane,
+    quality: f32,
+}
+
+/// Where the thing is on the `w`×`h` grid over `view`.
+fn region(logits: &Plane, w: u32, h: u32, foot: &[bool]) -> Vec<bool> {
+    let mut on: Vec<bool> = refine::resize(logits, w, h).data.iter().map(|v| *v > 0.0).collect();
+    tidy(&mut on, w as usize, foot);
+    on
+}
+
+/// Asks for the thing under `stroke`, growing the view while it is cut off.
+fn find(eyes: &mut dyn Eyes, alpha: &GrayImage, stroke: &Stroke) -> MoryResult<Option<Thing>> {
+    let (width, height) = alpha.dimensions();
+    let changes = |a: u8| if stroke.keep { a < 128 } else { a >= 128 };
+    let inside = |p: [f32; 2]| p[0] >= 0.0 && p[1] >= 0.0 && p[0] < width as f32 && p[1] < height as f32;
+    let points = samples(stroke, |p| inside(p) && changes(alpha.get_pixel(p[0] as u32, p[1] as u32)[0]));
+    let mut points: Vec<[f32; 2]> = points.into_iter().filter(|p| inside(*p)).collect();
+    if points.is_empty() {
+        return Ok(None);
+    }
+    let mut spread = false;
+    let mut view = first_view(stroke, width, height, eyes.fast());
+    for attempt in 0.. {
+        let (w, h, scale) = fit(view, GRID);
+        let dist = stroke_distance(stroke, (view.x as f32, view.y as f32), scale, w as usize, h as usize);
+        let open: Vec<bool> = mask_at(alpha, view, w, h).into_iter().map(changes).collect();
+        let r = (stroke.size / 2.0 * scale).max(0.7);
+        let brushed: Vec<bool> = dist.iter().map(|d| *d <= r).collect();
+        let mut foot: Vec<bool> = brushed.iter().zip(&open).map(|(b, o)| *b && *o).collect();
+        if !foot.contains(&true) {
+            foot = brushed;
+        }
+        // Only the middle of the brush votes: its rim spills over edges.
+        let core: Vec<bool> = foot.iter().zip(&dist).map(|(f, d)| *f && *d <= (r * CORE).max(0.7)).collect();
+        let core = if core.contains(&true) { core } else { foot.clone() };
+        let footprint = core.iter().filter(|v| **v).count().max(1) as f32;
+        let all = open.iter().filter(|v| **v).count().max(1) as f32;
+
+        let rated: Vec<(f32, bool, f32, Vec<bool>, Candidate)> = eyes
+            .ask(view, &points, None)?
+            .into_iter()
+            .map(|c| {
+                let on = region(&c.logits, w, h, &foot);
+                let at = |p: &[f32; 2]| {
+                    let gx = (((p[0] - view.x as f32) * scale) as usize).min(w as usize - 1);
+                    let gy = (((p[1] - view.y as f32) * scale) as usize).min(h as usize - 1);
+                    on[gy * w as usize + gx]
+                };
+                let hits = points.iter().filter(|p| at(p)).count() as f32 / points.len() as f32;
+                let covered = on.iter().zip(&core).filter(|(o, f)| **o && **f).count() as f32 / footprint;
+                let taken = on.iter().zip(&open).filter(|(o, f)| **o && **f).count() as f32 / all;
+                let score = c.quality.max(0.01) * (0.2 + 0.8 * hits) * (0.5 + 0.5 * covered);
+                (score, taken > SWALLOWS, covered, on, c)
+            })
+            .filter(|r| r.3.contains(&true))
+            .collect();
+        let Some(top) = rated.iter().map(|r| r.0).reduce(f32::max) else { return Ok(None) };
+        let smaller =
+            rated.iter().filter(|r| !r.1 && r.0 >= top * SWALLOWS_WORSE).map(|r| r.0).reduce(f32::max);
+        let want = smaller.unwrap_or(top);
+        let (_, _, covered, on, best) = rated.into_iter().find(|r| r.0 == want).expect("rated");
+
+        // A speck in the middle of a big brush: ask with the brush's breadth.
+        if covered < 0.5 && !spread && points.len() <= POINTS - 4 {
+            spread = true;
+            let reach = stroke.size / 2.0 * BREADTH;
+            let middle = points[points.len() / 2];
+            let ring = [(reach, 0.0), (-reach, 0.0), (0.0, reach), (0.0, -reach)];
+            points.extend(
+                ring.iter()
+                    .map(|o| [middle[0] + o.0, middle[1] + o.1])
+                    .filter(|p| inside(*p) && changes(alpha.get_pixel(p[0] as u32, p[1] as u32)[0])),
+            );
+            continue;
+        }
+
+        // Cut off by the view's own border: look at more of the picture.
+        let (w, h) = (w as usize, h as usize);
+        let cut = (0..h)
+            .filter(|y| (view.x > 0 && on[y * w]) || (view.x + view.w < width && on[y * w + w - 1]))
+            .count()
+            + (0..w)
+                .filter(|x| (view.y > 0 && on[*x]) || (view.y + view.h < height && on[(h - 1) * w + x]))
+                .count();
+        if cut > (w + h) / 50 && attempt < 3 && view != Rect::whole(width, height) {
+            let centre = [view.x as f32 + view.w as f32 / 2.0, view.y as f32 + view.h as f32 / 2.0];
+            let wanted = if attempt == 2 { f32::MAX / 4.0 } else { view.w.max(view.h) as f32 * 2.0 };
+            view = view_around(centre, wanted, width, height, eyes.fast());
+            continue;
+        }
+        return Ok(Some(Thing { view, logits: best.logits, quality: best.quality }));
+    }
+    Ok(None)
+}
+
+/// The window around a thing, with a margin for its edge.
+fn bounds(thing: &Thing, stroke: &Stroke, margin: f32, width: u32, height: u32) -> Option<Rect> {
+    let (w, h, scale) = fit(thing.view, GRID);
+    let origin = (thing.view.x as f32, thing.view.y as f32);
+    let r = (stroke.size / 2.0 * scale).max(0.7);
+    let foot: Vec<bool> =
+        stroke_distance(stroke, origin, scale, w as usize, h as usize).iter().map(|d| *d <= r).collect();
+    let on = region(&thing.logits, w, h, &foot);
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (i, _) in on.iter().enumerate().filter(|(_, o)| **o) {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+    }
+    if x0 == u32::MAX {
+        return None;
+    }
+    let grow = (x1 - x0).max(y1 - y0) as f32 * margin + 6.0;
+    let lo = |v: u32, o: f32| (o + (v as f32 - grow) / scale).max(0.0) as u32;
+    let hi = |v: u32, o: f32, limit: u32| ((o + (v as f32 + grow) / scale).ceil() as u32).min(limit);
+    let (x, y) = (lo(x0, origin.0), lo(y0, origin.1));
+    Some(Rect { x, y, w: hi(x1, origin.0, width).max(x + 1) - x, h: hi(y1, origin.1, height).max(y + 1) - y })
+}
+
+/// `rect` grown to a coarse grid, so a stroke that goes on over the same
+/// thing is answered from the same look.
+fn snapped(rect: Rect, width: u32, height: u32) -> Rect {
+    let grid = (rect.w.max(rect.h).next_power_of_two() / 16).max(8);
+    let (x, y) = (rect.x / grid * grid, rect.y / grid * grid);
+    let end = |v: u32, limit: u32| (v.div_ceil(grid) * grid).min(limit);
+    Rect { x, y, w: end(rect.x + rect.w, width) - x, h: end(rect.y + rect.h, height) - y }
+}
+
+/// Looks at the thing again in a crop of its own: the mask has four times
+/// the detail, or ten, when the thing is small in the first view.
+fn look_closer(
+    eyes: &mut dyn Eyes,
+    thing: Thing,
+    stroke: &Stroke,
+    width: u32,
+    height: u32,
+) -> MoryResult<Thing> {
+    let Some(crop) = bounds(&thing, stroke, 0.15, width, height) else { return Ok(thing) };
+    let crop = snapped(crop, width, height);
+    if crop.w.max(crop.h) as f32 > 0.75 * thing.view.w.max(thing.view.h) as f32 {
+        return Ok(thing);
+    }
+    let cells = CELLS as u32;
+    let prior = resample(&thing.logits, thing.view, crop, cells, cells);
+    let within = |p: [f32; 2]| {
+        let (x, y) = (p[0] - crop.x as f32, p[1] - crop.y as f32);
+        x >= 0.0 && y >= 0.0 && x < crop.w as f32 && y < crop.h as f32 && {
+            let cx = (x * CELLS as f32 / crop.w as f32) as usize;
+            let cy = (y * CELLS as f32 / crop.h as f32) as usize;
+            prior.data[cy.min(CELLS - 1) * CELLS + cx.min(CELLS - 1)] > 0.0
+        }
+    };
+    let points: Vec<[f32; 2]> = samples(stroke, within).into_iter().filter(|p| within(*p)).collect();
+    if points.is_empty() {
+        return Ok(thing);
+    }
+    let agreement = |c: &Candidate| {
+        let (mut both, mut any) = (0u32, 0u32);
+        for (a, b) in c.logits.data.iter().zip(&prior.data) {
+            both += (*a > 0.0 && *b > 0.0) as u32;
+            any += (*a > 0.0 || *b > 0.0) as u32;
+        }
+        both as f32 / any.max(1) as f32
+    };
+    let best = eyes
+        .ask(crop, &points, Some(&prior))?
+        .into_iter()
+        .map(|c| (agreement(&c), c))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(match best {
+        Some((agrees, c)) if agrees >= AGREES => {
+            Thing { view: crop, logits: c.logits, quality: thing.quality }
+        }
+        _ => thing,
+    })
+}
+
+/// The part of `on` no wider than `2 * r` that lies within `near` of the
+/// zone: what an edge a pixel or two off leaves behind.
+fn slivers(on: &[bool], zone: &[f32], w: usize, h: usize, r: f32, near: f32) -> Vec<bool> {
+    let depth = distance(w, h, |i| !on[i]);
+    let core = distance(w, h, |i| depth[i] > r);
+    let from_zone = distance(w, h, |i| zone[i] >= 0.5);
+    (0..w * h).map(|i| on[i] && core[i] > r + 1.0 && from_zone[i] <= near).collect()
+}
+
+/// The zone's soft edge at (up to) full detail.
+fn finish(thing: &Thing, rgb: &RgbImage, alpha: &GrayImage, stroke: &Stroke) -> Option<Zone> {
+    let (width, height) = alpha.dimensions();
+    let rect = bounds(thing, stroke, 0.04, width, height)?;
+    let (w, h, scale) = fit(rect, EDGE);
+    let (gw, gh) = (w as usize, h as usize);
+    let dist = stroke_distance(stroke, (rect.x as f32, rect.y as f32), scale, gw, gh);
+    let r = (stroke.size / 2.0 * scale).max(0.7);
+    let touched: Vec<bool> = dist.iter().map(|d| *d <= r).collect();
+    let mut on: Vec<bool> =
+        resample(&thing.logits, thing.view, rect, w, h).data.iter().map(|v| *v > 0.0).collect();
+    tidy(&mut on, gw, &touched);
+
+    // One cell of the model's mask, in working pixels: how far off it may be.
+    let cell = (thing.view.w.max(thing.view.h) as f32 / CELLS as f32 * scale).max(1.0);
+    let crop = image::imageops::crop_imm(rgb, rect.x, rect.y, rect.w, rect.h).to_image();
+    let crop = if (w, h) == (rect.w, rect.h) {
+        crop
+    } else {
+        image::imageops::resize(&crop, w, h, image::imageops::FilterType::Triangle)
+    };
+    let hard = Plane::new(w, h, on.iter().map(|v| *v as u8 as f32).collect());
+    let radius = (cell * 1.5).round().clamp(2.0, 16.0) as u32;
+    let guided = refine::guided_filter(&refine::luma(&crop), &hard, radius, 5e-4);
+    let inner = distance(gw, gh, |i| !on[i]);
+    let outer = distance(gw, gh, |i| on[i]);
+    // Remove leans outwards and Keep stays even: no faint rim is left behind.
+    let (lo, hi) = if stroke.keep { (0.2, 0.8) } else { (0.1, 0.6) };
+    let band = cell * 1.5 + 1.0;
+    let mut zone: Vec<f32> = (0..gw * gh)
         .map(|i| {
-            let fade = ((reach - dist[i]) / (FEATHER * reach)).clamp(0.0, 1.0);
-            if fade == 0.0 {
+            if inner[i] > band {
+                return 1.0;
+            }
+            if outer[i] > band {
                 return 0.0;
             }
-            let m = local.data[i];
-            let soft_fg = if stroke.keep { m } else { 1.0 };
-            let soft_bg = if stroke.keep { 1.0 } else { 1.0 - m };
-            let from_fg = if near_fg[i] <= edge { soft_fg } else { 0.0 };
-            let from_bg = if near_bg[i] <= edge { soft_bg } else { 0.0 };
-            from_fg.max(from_bg) * fade
+            ((guided.data[i] - lo) / (hi - lo)).clamp(0.0, 1.0)
         })
         .collect();
-    Plane::new(local.width, local.height, data)
-}
-
-fn lab(p: &image::Rgb<u8>) -> [f32; 3] {
-    let [l, a, b] = crate::color_picker::oklab(p.0);
-    [l as f32, a as f32, b as f32]
-}
-
-fn lab_dist(a: &[f32; 3], b: &[f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
-/// The main colours of `points` (k-means, k up to [`STROKE_COLOURS`]),
-/// leaving out the ones that hold less than [`STROKE_COLOUR_SHARE`] of them.
-fn stroke_colours(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
-    if points.is_empty() {
-        return Vec::new();
-    }
-    // Seeds spread over the points by lightness, then a few rounds.
-    let mut sorted: Vec<usize> = (0..points.len()).collect();
-    sorted.sort_by(|a, b| points[*a][0].total_cmp(&points[*b][0]));
-    let k = STROKE_COLOURS.min(points.len());
-    let mut centres: Vec<[f32; 3]> =
-        (0..k).map(|i| points[sorted[(2 * i + 1) * points.len() / (2 * k)]]).collect();
-    let mut assign = vec![0usize; points.len()];
-    for _ in 0..12 {
-        for (a, p) in assign.iter_mut().zip(points) {
-            *a = (0..centres.len())
-                .min_by(|x, y| lab_dist(p, &centres[*x]).total_cmp(&lab_dist(p, &centres[*y])))
-                .unwrap_or(0);
-        }
-        let mut sums = vec![([0.0f32; 3], 0usize); centres.len()];
-        for (p, &c) in points.iter().zip(&assign) {
-            for (s, v) in sums[c].0.iter_mut().zip(p) {
-                *s += v;
-            }
-            sums[c].1 += 1;
-        }
-        for (c, (s, n)) in centres.iter_mut().zip(&sums) {
-            if *n > 0 {
-                *c = [s[0] / *n as f32, s[1] / *n as f32, s[2] / *n as f32];
-            }
+    if thing.quality < UNSURE {
+        let reach = r * UNSURE_REACH;
+        for (z, d) in zone.iter_mut().zip(&dist) {
+            *z *= ((reach - d) / (0.15 * reach).max(1.0)).clamp(0.0, 1.0);
         }
     }
-    let mut counts = vec![0usize; centres.len()];
-    for &a in &assign {
-        counts[a] += 1;
-    }
-    let total = points.len() as f32;
-    centres
-        .into_iter()
-        .zip(counts)
-        .filter(|(_, n)| *n as f32 >= STROKE_COLOUR_SHARE * total)
-        .map(|(c, _)| c)
-        .collect()
-}
-
-/// The zone of a Remove stroke on `lab` (the colours of the window,
-/// `width` x `height`, placed in the source by `origin` and `scale`;
-/// `subject` is the mask there): connected subject pixels of the colours
-/// of the subject under the brush, grown from the stroke.
-pub(crate) fn select_by_colour(
-    lab: &[[f32; 3]],
-    subject: &[f32],
-    width: usize,
-    height: usize,
-    stroke: &Stroke,
-    origin: (f32, f32),
-    scale: f32,
-) -> Plane {
-    let dist = stroke_distance(stroke, origin, scale, width, height);
-    let r = radius(stroke) * scale;
-    let reach = r * REMOVE_REACH;
-    // Already removed pixels neither give colours nor carry the selection.
-    let open = |i: usize| subject[i] >= 0.25;
-    let under: Vec<usize> = (0..width * height).filter(|&i| dist[i] <= r && subject[i] >= 0.5).collect();
-    let candidates = stroke_colours(&under.iter().map(|&i| lab[i]).collect::<Vec<_>>());
-    let flood = |seeds: Vec<usize>, joins: &dyn Fn(usize, usize) -> bool| {
-        let mut region = vec![false; width * height];
-        for &i in &seeds {
-            region[i] = true;
-        }
-        let mut stack = seeds;
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % width, i / width);
-            let mut visit = |j: usize| {
-                if !region[j] && open(j) && dist[j] <= reach && joins(i, j) {
-                    region[j] = true;
-                    stack.push(j);
-                }
-            };
-            if x > 0 {
-                visit(i - 1);
+    let before = mask_at(alpha, rect, w, h);
+    let left: Vec<bool> = zone
+        .iter()
+        .zip(&before)
+        .map(|(z, a)| {
+            let a = *a as f32 / 255.0;
+            if stroke.keep {
+                (1.0 - a) * (1.0 - z) > 0.1
+            } else {
+                a * (1.0 - z) > 0.1
             }
-            if x + 1 < width {
-                visit(i + 1);
-            }
-            if y > 0 {
-                visit(i - width);
-            }
-            if y + 1 < height {
-                visit(i + width);
-            }
-        }
-        region
-    };
-    let smooth = |i: usize, j: usize| lab_dist(&lab[i], &lab[j]) <= EDGE_TOLERANCE;
-    let part = |region: &[bool]| {
-        let size = region.iter().filter(|t| **t).count().max(1);
-        under.iter().filter(|&&i| region[i]).count() as f32 / size as f32
-    };
-    // Each colour under the brush stands for the thing it is on: what joins
-    // it without a sharp edge (shading and highlights included). The thing
-    // goes when the brush covered a good part of it: the wheel under a rough
-    // stroke goes, the big body (or tube) the brush spilled onto does not,
-    // even when the brush lies mostly on it.
-    let mut taken = vec![false; width * height];
-    let mut colours = Vec::new();
-    let mut best: Option<(f32, [f32; 3])> = None;
-    for c in &candidates {
-        let seeds: Vec<usize> =
-            under.iter().copied().filter(|&i| lab_dist(&lab[i], c) <= COLOUR_TOLERANCE).collect();
-        let thing = flood(seeds, &smooth);
-        let covered = part(&thing);
-        if covered >= REMOVE_PIECE_SHARE {
-            colours.push(*c);
-            for (t, r) in taken.iter_mut().zip(&thing) {
-                *t |= *r;
-            }
-        } else if best.is_none_or(|(p, _)| covered > p) {
-            best = Some((covered, *c));
-        }
-    }
-    // Nothing stands out: the pixels of the best covered colour, as far as
-    // that colour goes.
-    if colours.is_empty() {
-        if let Some((_, c)) = best {
-            let near = |i: usize| lab_dist(&lab[i], &c) <= COLOUR_TOLERANCE;
-            let seeds: Vec<usize> = under.iter().copied().filter(|&i| near(i)).collect();
-            let region = flood(seeds, &|i, j| smooth(i, j) && near(j));
-            colours.push(c);
-            taken = region;
-        }
-    }
-    // Highlights and shading on the edge of what was taken (the light rim of
-    // a glossy object) are not among the stroke's colours but run on from
-    // it smoothly in the same hue: follow those, up to a brush radius further.
-    let shade = |j: usize| {
-        colours
-            .iter()
-            .any(|c| ((lab[j][1] - c[1]).powi(2) + (lab[j][2] - c[2]).powi(2)).sqrt() <= SHADE_TOLERANCE)
-    };
-    let extra = r.max(4.0) as u32;
-    let mut depth: Vec<u32> = taken.iter().map(|t| if *t { 0 } else { u32::MAX }).collect();
-    let mut queue: std::collections::VecDeque<usize> = (0..width * height).filter(|&i| taken[i]).collect();
-    while let Some(i) = queue.pop_front() {
-        let next = depth[i] + 1;
-        if next > extra {
-            continue;
-        }
-        let (x, y) = (i % width, i / width);
-        let mut visit = |j: usize| {
-            if depth[j] == u32::MAX
-                && open(j)
-                && dist[j] <= reach
-                && lab_dist(&lab[i], &lab[j]) <= EDGE_TOLERANCE
-                && shade(j)
-            {
-                depth[j] = next;
-                taken[j] = true;
-                queue.push_back(j);
-            }
-        };
-        if x > 0 {
-            visit(i - 1);
-        }
-        if x + 1 < width {
-            visit(i + 1);
-        }
-        if y > 0 {
-            visit(i - width);
-        }
-        if y + 1 < height {
-            visit(i + width);
-        }
-    }
-    // Close specks and seams (a highlight on a rim, the line between two
-    // colours): grow by two pixels, then shrink back.
-    let grown = distance(width, height, |i| taken[i]);
-    let closed: Vec<bool> = grown.iter().map(|d| *d <= 2.0).collect();
-    let outside = distance(width, height, |i| !closed[i]);
-    let data = (0..width * height)
-        .map(|i| {
-            let fade = ((reach - dist[i]) / (FEATHER * reach)).clamp(0.0, 1.0);
-            // The half-transparent rim of what goes, whatever its colour,
-            // goes with it: no faint outline is left behind.
-            if grown[i] <= RIM && subject[i] < 0.95 {
-                return fade;
-            }
-            // About a pixel of soft edge on each side of the outline.
-            let inside = outside[i] - 2.0;
-            ((inside + 1.0) / 2.0).clamp(0.0, 1.0) * fade
         })
         .collect();
-    Plane::new(width as u32, height as u32, data)
+    // Keep may bridge more: between two kept things there is rarely a real gap.
+    let thin = if stroke.keep { (cell * 1.5).clamp(2.0, 6.0) } else { cell.clamp(1.5, 4.0) };
+    let rim = slivers(&left, &zone, gw, gh, thin, thin * 3.0 + 1.0);
+    for (z, s) in zone.iter_mut().zip(rim) {
+        if s {
+            *z = 1.0;
+        }
+    }
+    let cover = refine::resize(&Plane::new(w, h, zone), rect.w, rect.h);
+    Some(Zone { x: rect.x, y: rect.y, cover })
 }
 
-/// `prior` stands for the mask the stroke works on (Remove depends on it).
-fn cache_key(input: &Path, stroke: &Stroke, prior: u64) -> u64 {
-    let mut h = DefaultHasher::new();
-    input.hash(&mut h);
-    prior.hash(&mut h);
-    stroke.keep.hash(&mut h);
-    if let Ok(modified) = std::fs::metadata(input).and_then(|m| m.modified()) {
-        modified.hash(&mut h);
-    }
-    stroke.size.to_bits().hash(&mut h);
-    for p in &stroke.points {
-        p[0].to_bits().hash(&mut h);
-        p[1].to_bits().hash(&mut h);
-    }
-    h.finish()
-}
-
-/// The zone `stroke` selects in `rgb` (the photo at `input`) over `mask`
-/// (the alpha so far, which `prior` identifies), from the cache or worked
-/// out; `None` when the stroke misses the image.
+/// What `stroke` takes from the picture `rgb` with the mask `alpha`; `None`
+/// when it misses. The same answer while the stroke is drawn and when it is
+/// done: what is shown is what is taken.
 pub fn zone(
-    model: &Model,
-    input: &Path,
+    eyes: &mut dyn Eyes,
     rgb: &RgbImage,
+    alpha: &GrayImage,
     stroke: &Stroke,
-    mask: &Plane,
-    prior: u64,
-) -> MoryResult<Option<Arc<Zone>>> {
-    let key = cache_key(input, stroke, prior);
-    if let Some(z) = cached(key) {
-        return Ok(Some(z));
+) -> MoryResult<Option<Zone>> {
+    if stroke.points.is_empty() {
+        return Ok(None);
     }
-    let _work = WORK.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(z) = cached(key) {
-        return Ok(Some(z));
+    let Some(mut thing) = find(eyes, alpha, stroke)? else { return Ok(None) };
+    if eyes.fast() {
+        thing = look_closer(eyes, thing, stroke, alpha.width(), alpha.height())?;
     }
-    let reach = if stroke.keep { REACH } else { REMOVE_REACH };
-    let Some((x, y, ww, wh)) = window(stroke, reach, rgb.width(), rgb.height()) else { return Ok(None) };
-    let crop = image::imageops::crop_imm(rgb, x, y, ww, wh).to_image();
-    let scale = (WORK_MAX as f32 / ww.max(wh) as f32).min(1.0);
-    let (sw, sh) = (((ww as f32 * scale).round() as u32).max(1), ((wh as f32 * scale).round() as u32).max(1));
-    let selected = if stroke.keep {
-        let small = engine::infer(&model.runtime, &model.file, &engine::MODEL, &crop, model.gpu)?;
-        let local = refine::resize(&Plane::new(small.width, small.height, small.values), sw, sh);
-        select(&local, stroke, (x as f32, y as f32), scale)
-    } else {
-        let small = if (sw, sh) == (ww, wh) {
-            crop
-        } else {
-            image::imageops::resize(&crop, sw, sh, image::imageops::FilterType::Triangle)
-        };
-        let lab: Vec<[f32; 3]> = small.pixels().map(lab).collect();
-        let window_mask = Plane::new(
-            ww,
-            wh,
-            (y..y + wh)
-                .flat_map(|row| {
-                    let start = (row * mask.width + x) as usize;
-                    mask.data[start..start + ww as usize].iter().copied()
-                })
-                .collect(),
-        );
-        let subject = refine::resize(&window_mask, sw, sh);
-        select_by_colour(&lab, &subject.data, sw as usize, sh as usize, stroke, (x as f32, y as f32), scale)
-    };
-    let cover = refine::resize(&selected, ww, wh);
-    let zone = Arc::new(Zone { x, y, cover });
-    let mut cache = ZONES.lock().unwrap_or_else(|p| p.into_inner());
-    if cache.len() >= CACHE {
-        cache.remove(0);
-    }
-    cache.push((key, zone.clone()));
-    Ok(Some(zone))
+    Ok(finish(&thing, rgb, alpha, stroke))
 }
 
-/// Paints `strokes` over `mask` in order. Progress runs from `from` to `to`
-/// as zones are found (a new stroke costs one model run).
-#[allow(clippy::too_many_arguments)]
-pub fn apply_strokes(
-    mask: &mut Plane,
-    model: &Model,
-    input: &Path,
-    rgb: &RgbImage,
-    strokes: &[Stroke],
-    ctx: &JobContext,
-    from: f32,
-    to: f32,
-) -> MoryResult<()> {
-    let w = mask.width as usize;
-    // Strokes so far, for Remove's cache key: they made the mask it sees.
-    let mut prior = 0u64;
-    for (n, stroke) in strokes.iter().enumerate() {
-        ctx.check()?;
-        let key_prior = if stroke.keep { 0 } else { prior };
-        let found = zone(model, input, rgb, stroke, mask, key_prior)?;
-        prior = cache_key(input, stroke, prior);
-        let Some(zone) = found else { continue };
-        paint(mask, w, &zone, stroke.keep);
-        ctx.progress(from + (to - from) * (n + 1) as f32 / strokes.len() as f32);
-    }
-    Ok(())
-}
-
-fn paint(mask: &mut Plane, w: usize, zone: &Zone, keep: bool) {
+/// Paints `zone` into `mask`.
+pub fn paint(mask: &mut GrayImage, zone: &Zone, keep: bool) {
+    let w = mask.width() as usize;
     let zw = zone.cover.width as usize;
-    for (k, a) in zone.cover.data.iter().enumerate() {
-        if *a <= 0.0 {
-            continue;
+    let raw: &mut [u8] = mask;
+    for (row, line) in zone.cover.data.chunks_exact(zw).enumerate() {
+        let start = (zone.y as usize + row) * w + zone.x as usize;
+        for (m, z) in raw[start..start + zw].iter_mut().zip(line) {
+            if *z > 0.0 {
+                let a = *m as f32;
+                *m = if keep { a.max(z * 255.0) } else { a * (1.0 - z) }.round() as u8;
+            }
         }
-        let m = &mut mask.data[(zone.y as usize + k / zw) * w + zone.x as usize + k % zw];
-        *m = if keep { a + *m * (1.0 - a) } else { *m * (1.0 - a) };
     }
 }
 
@@ -615,287 +627,200 @@ fn paint(mask: &mut Plane, w: usize, zone: &Zone, keep: bool) {
 mod tests {
     use super::*;
 
-    /// What the model saw in a 160×120 crop: a subject square from (40, 40) to (80, 80).
-    fn square() -> Plane {
-        let data = (0..160 * 120)
-            .map(|i| if (40..80).contains(&(i % 160)) && (40..80).contains(&(i / 160)) { 1.0 } else { 0.0 })
-            .collect();
-        Plane::new(160, 120, data)
+    /// A picture of rectangles: each ask answers with the ones under the
+    /// first point, smallest first, as the model does.
+    struct Fake {
+        size: (u32, u32),
+        things: Vec<(Rect, f32)>,
+        views: Vec<Rect>,
+        fast: bool,
     }
 
-    fn at(m: &Plane, x: u32, y: u32) -> f32 {
-        m.data[(y * m.width + x) as usize]
-    }
-
-    #[test]
-    fn a_dab_inside_takes_the_object() {
-        let z = select(
-            &square(),
-            &Stroke { keep: true, size: 20.0, points: vec![[60.0, 60.0]] },
-            (0.0, 0.0),
-            1.0,
-        );
-        // Corner to corner, though the brush only touched the middle.
-        assert!(at(&z, 41, 41) > 0.99 && at(&z, 78, 78) > 0.99);
-        // The background around it stays out.
-        assert!(at(&z, 36, 60) < 0.01 && at(&z, 84, 60) < 0.01);
-    }
-
-    #[test]
-    fn a_stroke_that_grazes_the_subject_does_not_cut_it() {
-        // Erasing the wall along the square's left side, overlapping it by 3 px.
-        let stroke = Stroke { keep: false, size: 16.0, points: vec![[35.0, 45.0], [35.0, 75.0]] };
-        let z = select(&square(), &stroke, (0.0, 0.0), 1.0);
-        assert!(at(&z, 30, 60) > 0.99 && at(&z, 39, 60) > 0.99, "wall: {}", at(&z, 39, 60));
-        assert!(at(&z, 41, 60) < 0.01, "subject edge cut: {}", at(&z, 41, 60));
-    }
-
-    #[test]
-    fn erasing_an_object_takes_its_soft_rim() {
-        // The square with a one-pixel half-transparent rim around it.
-        let mut soft = square();
-        for y in 39..81 {
-            for x in 39..81 {
-                if !(40..80).contains(&x) || !(40..80).contains(&y) {
-                    soft.data[y * 160 + x] = 0.3;
-                }
-            }
+    impl Fake {
+        fn new(things: &[(u32, u32, u32, u32, f32)]) -> Self {
+            let things = things.iter().map(|&(x, y, w, h, q)| (Rect { x, y, w, h }, q)).collect();
+            Self { size: (400, 300), things, views: Vec::new(), fast: true }
         }
-        let erase =
-            select(&soft, &Stroke { keep: false, size: 20.0, points: vec![[60.0, 60.0]] }, (0.0, 0.0), 1.0);
-        assert!(at(&erase, 39, 60) > 0.99, "rim left: {}", at(&erase, 39, 60));
-        let keep =
-            select(&soft, &Stroke { keep: true, size: 20.0, points: vec![[60.0, 60.0]] }, (0.0, 0.0), 1.0);
-        assert!((at(&keep, 39, 60) - 0.3).abs() < 0.01, "rim restored as {}", at(&keep, 39, 60));
-    }
 
-    #[test]
-    fn the_brush_takes_what_is_mostly_under_it() {
-        // 40 % of the dab on the subject: only the wall is erased.
-        let z = select(
-            &square(),
-            &Stroke { keep: false, size: 20.0, points: vec![[38.0, 60.0]] },
-            (0.0, 0.0),
-            1.0,
-        );
-        assert!(at(&z, 32, 60) > 0.99 && at(&z, 42, 60) < 0.01, "{} {}", at(&z, 32, 60), at(&z, 42, 60));
-        // 60 % on it: the subject is.
-        let z = select(
-            &square(),
-            &Stroke { keep: false, size: 20.0, points: vec![[42.0, 60.0]] },
-            (0.0, 0.0),
-            1.0,
-        );
-        assert!(at(&z, 50, 60) > 0.99 && at(&z, 30, 60) < 0.01, "{} {}", at(&z, 50, 60), at(&z, 30, 60));
-    }
-
-    #[test]
-    fn the_zone_stops_at_its_reach() {
-        // Nothing to tell apart: the brush spreads over the background as far as REACH.
-        let flat = Plane::new(300, 100, vec![0.0; 300 * 100]);
-        let z =
-            select(&flat, &Stroke { keep: false, size: 10.0, points: vec![[150.0, 50.0]] }, (0.0, 0.0), 1.0);
-        assert!(at(&z, 150, 50) > 0.99);
-        assert!(at(&z, 165, 50) > 0.99, "inside the reach: {}", at(&z, 165, 50));
-        assert!(at(&z, 171, 50) < 0.01, "past the reach: {}", at(&z, 171, 50));
-    }
-
-    #[test]
-    fn the_zone_follows_the_scale_of_the_working_grid() {
-        // The same square at half size, the window starting at (20, 20) in the source.
-        let half = refine::resize(&square(), 80, 60);
-        let stroke = Stroke { keep: true, size: 20.0, points: vec![[80.0, 80.0]] };
-        let z = select(&half, &stroke, (20.0, 20.0), 0.5);
-        assert!(at(&z, 30, 30) > 0.99, "{}", at(&z, 30, 30));
-        assert!(at(&z, 15, 30) < 0.01);
-    }
-
-    /// A red body with a wheel on it: a dark tyre ring round a grey rim.
-    fn car() -> (Vec<[f32; 3]>, usize, usize) {
-        let (w, h) = (200usize, 120usize);
-        let red = lab(&image::Rgb([200, 30, 30]));
-        let (tyre, rim) = (lab(&image::Rgb([25, 25, 28])), lab(&image::Rgb([170, 170, 175])));
-        let px = (0..w * h)
-            .map(|i| {
-                let (x, y) = ((i % w) as f32 - 100.0, (i / w) as f32 - 60.0);
-                match x.hypot(y) {
-                    d if d <= 15.0 => rim,
-                    d if d <= 30.0 => tyre,
-                    _ => red,
-                }
+        fn rgb(&self) -> RgbImage {
+            RgbImage::from_fn(self.size.0, self.size.1, |x, y| {
+                let n =
+                    self.things.iter().rposition(|(r, _)| has(r, x as f32, y as f32)).map_or(0, |n| n + 1);
+                image::Rgb([(n * 60) as u8, 255 - (n * 70) as u8, 90])
             })
-            .collect();
-        (px, w, h)
+        }
     }
 
-    #[test]
-    fn remove_takes_the_wheel_by_its_colours_and_not_the_body() {
-        let (lab, w, h) = car();
-        // A rough stroke across the wheel that spills onto the body.
-        let stroke = Stroke { keep: false, size: 24.0, points: vec![[84.0, 60.0], [116.0, 60.0]] };
-        let z = select_by_colour(&lab, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
-        let at = |x: usize, y: usize| z.data[y * w + x];
-        // Tyre and rim, also where the brush never went.
-        assert!(at(100, 35) > 0.99 && at(100, 85) > 0.99, "tyre {} {}", at(100, 35), at(100, 85));
-        assert!(at(100, 50) > 0.99, "rim {}", at(100, 50));
-        // The body stays, right next to the wheel and where the stroke spilled over.
-        assert!(at(100, 27) < 0.01, "body above {}", at(100, 27));
-        assert!(at(60, 60) < 0.01 && at(140, 60) < 0.01, "{} {}", at(60, 60), at(140, 60));
+    fn has(r: &Rect, x: f32, y: f32) -> bool {
+        x >= r.x as f32 && y >= r.y as f32 && x < (r.x + r.w) as f32 && y < (r.y + r.h) as f32
     }
 
-    #[test]
-    fn remove_takes_a_smooth_highlight_on_the_rim() {
-        // An orange disc whose rim brightens smoothly to a pale highlight,
-        // on a dark background.
-        let (w, h) = (160usize, 160usize);
-        let px: Vec<[f32; 3]> = (0..w * h)
-            .map(|i| {
-                let d = ((i % w) as f32 - 80.0).hypot((i / w) as f32 - 80.0);
-                if d > 50.0 {
-                    lab(&image::Rgb([20, 22, 28]))
-                } else {
-                    let t = ((d - 30.0) / 20.0).clamp(0.0, 1.0);
-                    let mix = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
-                    lab(&image::Rgb([mix(200.0, 255.0), mix(90.0, 200.0), mix(30.0, 150.0)]))
-                }
-            })
-            .collect();
-        let stroke = Stroke { keep: false, size: 30.0, points: vec![[75.0, 80.0], [85.0, 80.0]] };
-        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[80 * w + 128] > 0.99, "rim highlight left: {}", z.data[80 * w + 128]);
-    }
-
-    #[test]
-    fn remove_does_not_run_through_a_smooth_background_into_other_objects() {
-        // Two orange discs on a dark background with soft (blurred) edges.
-        let (w, h) = (300usize, 120usize);
-        let px: Vec<[f32; 3]> = (0..w * h)
-            .map(|i| {
-                let (x, y) = ((i % w) as f32, (i / w) as f32);
-                let d = (x - 60.0).hypot(y - 60.0).min((x - 240.0).hypot(y - 60.0));
-                let t = ((d - 30.0) / 12.0).clamp(0.0, 1.0);
-                let mix = |a: f32, b: f32| (a + (b - a) * t).round() as u8;
-                lab(&image::Rgb([mix(210.0, 20.0), mix(100.0, 22.0), mix(30.0, 28.0)]))
-            })
-            .collect();
-        let stroke = Stroke { keep: false, size: 40.0, points: vec![[60.0, 60.0]] };
-        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[60 * w + 60] > 0.99);
-        assert!(z.data[60 * w + 240] < 0.01, "the other disc: {}", z.data[60 * w + 240]);
-    }
-
-    #[test]
-    fn remove_never_crosses_the_removed_background() {
-        // Two orange squares; the gap between them is dark and already
-        // removed. A brush wider than the left square covers some of it.
-        let (w, h) = (200usize, 80usize);
-        let inside =
-            |x: usize, y: usize| (20..50).contains(&y) && ((20..60).contains(&x) || (100..140).contains(&x));
-        let orange = lab(&image::Rgb([210, 100, 30]));
-        let dark = lab(&image::Rgb([20, 22, 28]));
-        let px: Vec<[f32; 3]> =
-            (0..w * h).map(|i| if inside(i % w, i / w) { orange } else { dark }).collect();
-        let subject: Vec<f32> = (0..w * h).map(|i| if inside(i % w, i / w) { 1.0 } else { 0.0 }).collect();
-        let stroke = Stroke { keep: false, size: 60.0, points: vec![[40.0, 35.0]] };
-        let z = select_by_colour(&px, &subject, w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[35 * w + 40] > 0.99);
-        assert!(z.data[35 * w + 120] < 0.01, "the other square: {}", z.data[35 * w + 120]);
-    }
-
-    #[test]
-    fn remove_takes_the_soft_rim_of_what_goes() {
-        // An orange square with a two-pixel half-transparent dark rim.
-        let (w, h) = (80usize, 80usize);
-        let core = |x: usize, y: usize| (20..60).contains(&x) && (20..60).contains(&y);
-        let rim = |x: usize, y: usize| (18..62).contains(&x) && (18..62).contains(&y) && !core(x, y);
-        let px: Vec<[f32; 3]> = (0..w * h)
-            .map(|i| {
-                lab(&if core(i % w, i / w) { image::Rgb([210, 100, 30]) } else { image::Rgb([40, 30, 30]) })
-            })
-            .collect();
-        let subject: Vec<f32> = (0..w * h)
-            .map(|i| match (core(i % w, i / w), rim(i % w, i / w)) {
-                (true, _) => 1.0,
-                (_, true) => 0.4,
-                _ => 0.0,
-            })
-            .collect();
-        let stroke = Stroke { keep: false, size: 30.0, points: vec![[40.0, 40.0]] };
-        let z = select_by_colour(&px, &subject, w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(
-            z.data[40 * w + 18] > 0.99 && z.data[40 * w + 61] > 0.99,
-            "{} {}",
-            z.data[40 * w + 18],
-            z.data[40 * w + 61]
-        );
-    }
-
-    #[test]
-    fn a_brush_wider_than_the_object_takes_only_the_object() {
-        // An orange drop on a magenta tube; the brush is twice the drop.
-        let (w, h) = (200usize, 120usize);
-        let magenta = lab(&image::Rgb([150, 20, 120]));
-        let orange = lab(&image::Rgb([220, 120, 30]));
-        let px: Vec<[f32; 3]> =
-            (0..w * h)
-                .map(|i| {
-                    if ((i % w) as f32 - 100.0).hypot((i / w) as f32 - 60.0) <= 15.0 {
-                        orange
-                    } else {
-                        magenta
-                    }
+    impl Eyes for Fake {
+        fn ask(&mut self, view: Rect, points: &[[f32; 2]], _: Option<&Plane>) -> MoryResult<Vec<Candidate>> {
+            self.views.push(view);
+            let p = points[0];
+            Ok(self
+                .things
+                .iter()
+                .filter(|(r, _)| has(r, p[0], p[1]))
+                .map(|(r, q)| Candidate {
+                    logits: refine::plane(256, 256, |x, y| {
+                        let sx = view.x as f32 + (x as f32 + 0.5) * view.w as f32 / 256.0;
+                        let sy = view.y as f32 + (y as f32 + 0.5) * view.h as f32 / 256.0;
+                        if has(r, sx, sy) {
+                            8.0
+                        } else {
+                            -8.0
+                        }
+                    }),
+                    quality: *q,
                 })
-                .collect();
-        let stroke = Stroke { keep: false, size: 60.0, points: vec![[96.0, 56.0], [104.0, 64.0]] };
-        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[60 * w + 100] > 0.99 && z.data[60 * w + 113] > 0.99);
-        assert!(z.data[60 * w + 125] < 0.01, "the tube: {}", z.data[60 * w + 125]);
+                .collect())
+        }
+
+        fn fast(&self) -> bool {
+            self.fast
+        }
+    }
+
+    fn stroke(keep: bool, size: f32, points: &[[f32; 2]]) -> Stroke {
+        Stroke { keep, size, points: points.to_vec() }
+    }
+
+    fn apply(eyes: &mut Fake, mask: &mut GrayImage, s: &Stroke) {
+        let rgb = eyes.rgb();
+        if let Some(z) = zone(eyes, &rgb, mask, s).unwrap() {
+            paint(mask, &z, s.keep);
+        }
+    }
+
+    fn full(v: u8) -> GrayImage {
+        GrayImage::from_pixel(400, 300, image::Luma([v]))
     }
 
     #[test]
-    fn a_drop_on_a_shaded_tube_goes_and_the_tube_stays() {
-        // The tube is shaded top to bottom; the drop on it is a flat orange.
-        let (w, h) = (240usize, 120usize);
-        let px: Vec<[f32; 3]> = (0..w * h)
-            .map(|i| {
-                let (x, y) = ((i % w) as f32, (i / w) as f32);
-                if (x - 120.0).hypot(y - 60.0) <= 15.0 {
-                    lab(&image::Rgb([220, 120, 30]))
-                } else {
-                    let t = y / h as f32;
-                    lab(&image::Rgb([(90.0 + 120.0 * t) as u8, 10, (70.0 + 100.0 * t) as u8]))
-                }
-            })
-            .collect();
-        let stroke = Stroke { keep: false, size: 50.0, points: vec![[116.0, 56.0], [124.0, 64.0]] };
-        let z = select_by_colour(&px, &vec![1.0; w * h], w, h, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[60 * w + 120] > 0.99 && z.data[60 * w + 133] > 0.99, "drop");
-        assert!(z.data[60 * w + 140] < 0.01, "the tube: {}", z.data[60 * w + 140]);
-        assert!(z.data[30 * w + 120] < 0.01, "the tube above: {}", z.data[30 * w + 120]);
+    fn a_dab_takes_the_whole_thing_and_nothing_else() {
+        let mut eyes = Fake::new(&[(60, 40, 220, 200, 0.95)]);
+        let mut mask = full(255);
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[100.0, 100.0]]));
+        // Corner to corner, far beyond the brush.
+        for (x, y) in [(62, 42), (277, 42), (62, 237), (277, 237)] {
+            assert_eq!(mask.get_pixel(x, y)[0], 0, "{x},{y}");
+        }
+        for (x, y) in [(50, 100), (290, 100), (100, 30), (100, 250)] {
+            assert_eq!(mask.get_pixel(x, y)[0], 255, "{x},{y}");
+        }
     }
 
     #[test]
-    fn remove_stops_at_its_reach_on_a_flat_colour() {
-        let flat = vec![lab(&image::Rgb([90, 140, 200])); 400 * 100];
-        let stroke = Stroke { keep: false, size: 10.0, points: vec![[200.0, 50.0]] };
-        let z = select_by_colour(&flat, &vec![1.0; 400 * 100], 400, 100, &stroke, (0.0, 0.0), 1.0);
-        assert!(z.data[50 * 400 + 215] > 0.99, "{}", z.data[50 * 400 + 215]);
-        assert!(z.data[50 * 400 + 225] < 0.01, "{}", z.data[50 * 400 + 225]);
+    fn keep_brings_a_thing_back() {
+        let mut eyes = Fake::new(&[(60, 40, 120, 100, 0.95)]);
+        let mut mask = full(0);
+        apply(&mut eyes, &mut mask, &stroke(true, 10.0, &[[100.0, 100.0]]));
+        assert_eq!(mask.get_pixel(64, 44)[0], 255);
+        assert_eq!(mask.get_pixel(300, 200)[0], 0);
     }
 
     #[test]
-    fn painting_keeps_and_erases() {
-        let mut mask = Plane::new(4, 1, vec![0.0, 0.5, 1.0, 1.0]);
-        let zone = Zone { x: 1, y: 0, cover: Plane::new(2, 1, vec![1.0, 0.5]) };
-        paint(&mut mask, 4, &zone, false);
-        assert_eq!(mask.data, vec![0.0, 0.0, 0.5, 1.0]);
-        paint(&mut mask, 4, &zone, true);
-        assert_eq!(mask.data, vec![0.0, 1.0, 0.75, 1.0]);
+    fn the_candidate_under_the_whole_stroke_wins() {
+        // A wheel on a car: the stroke runs over the car, starting on the wheel.
+        let mut eyes = Fake::new(&[(60, 40, 40, 40, 0.8), (40, 30, 200, 120, 0.8)]);
+        let mut mask = full(255);
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[80.0, 60.0], [220.0, 60.0]]));
+        assert_eq!(mask.get_pixel(200, 120)[0], 0);
+        // A dab on the wheel takes the better rated one.
+        let mut eyes = Fake::new(&[(60, 40, 40, 40, 0.9), (40, 30, 200, 120, 0.5)]);
+        let mut mask = full(255);
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[80.0, 60.0]]));
+        assert_eq!(mask.get_pixel(80, 60)[0], 0);
+        assert_eq!(mask.get_pixel(200, 120)[0], 255);
+    }
+
+    #[test]
+    fn remove_passes_over_a_thing_that_is_all_of_the_subject() {
+        let mut eyes = Fake::new(&[(60, 40, 40, 40, 0.6), (40, 30, 200, 120, 0.95)]);
+        let mut mask = GrayImage::from_fn(400, 300, |x, y| {
+            image::Luma([if has(&Rect { x: 40, y: 30, w: 200, h: 120 }, x as f32, y as f32) {
+                255
+            } else {
+                0
+            }])
+        });
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[80.0, 60.0]]));
+        assert_eq!(mask.get_pixel(80, 60)[0], 0);
+        assert_eq!(mask.get_pixel(200, 120)[0], 255);
+    }
+
+    #[test]
+    fn points_stand_on_what_the_stroke_can_change() {
+        // Most of the stroke lies on removed background left of the subject.
+        let mut eyes = Fake::new(&[(0, 0, 200, 300, 0.95), (200, 100, 60, 60, 0.95)]);
+        let mut mask = GrayImage::from_fn(400, 300, |x, _| image::Luma([if x >= 200 { 255 } else { 0 }]));
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[100.0, 130.0], [230.0, 130.0]]));
+        assert_eq!(mask.get_pixel(255, 155)[0], 0);
+        assert_eq!(mask.get_pixel(300, 130)[0], 255);
+    }
+
+    #[test]
+    fn an_unsure_answer_stays_near_the_brush() {
+        let mut eyes = Fake::new(&[(20, 20, 360, 260, 0.2)]);
+        let mut mask = full(255);
+        apply(&mut eyes, &mut mask, &stroke(false, 20.0, &[[200.0, 150.0]]));
+        assert_eq!(mask.get_pixel(200, 150)[0], 0);
+        assert_eq!(mask.get_pixel(240, 150)[0], 255);
+    }
+
+    #[test]
+    fn a_thin_rim_left_around_the_thing_goes_with_it() {
+        // The subject is two pixels larger than what the model drew.
+        let mut eyes = Fake::new(&[(60, 40, 120, 100, 0.95)]);
+        let mut mask = GrayImage::from_fn(400, 300, |x, y| {
+            let rim = has(&Rect { x: 58, y: 38, w: 124, h: 104 }, x as f32, y as f32);
+            image::Luma([if rim || x >= 300 { 255 } else { 0 }])
+        });
+        apply(&mut eyes, &mut mask, &stroke(false, 10.0, &[[100.0, 100.0]]));
+        for (x, y) in (50..190).flat_map(|x| (30..150).map(move |y| (x, y))) {
+            assert!(mask.get_pixel(x, y)[0] == 0, "{x},{y}: {}", mask.get_pixel(x, y)[0]);
+        }
+        assert_eq!(mask.get_pixel(350, 100)[0], 255);
+    }
+
+    #[test]
+    fn a_small_brush_looks_closer_and_the_view_grows_with_the_thing() {
+        let mut eyes = Fake::new(&[(100, 100, 1500, 1200, 0.95)]);
+        eyes.size = (3000, 2000);
+        let rgb = eyes.rgb();
+        let mask = GrayImage::from_pixel(3000, 2000, image::Luma([255]));
+        let s = stroke(false, 10.0, &[[400.0, 400.0]]);
+        let z = zone(&mut eyes, &rgb, &mask, &s).unwrap().unwrap();
+        assert!(eyes.views[0].w < 600, "{:?}", eyes.views);
+        assert_eq!(*eyes.views.get(1).unwrap(), eyes.views[1]);
+        assert!(z.cover.width >= 1500 && z.cover.height >= 1200);
+        // A slow encoder does not zoom in for that.
+        eyes.views.clear();
+        eyes.fast = false;
+        zone(&mut eyes, &rgb, &mask, &stroke(false, 40.0, &[[400.0, 400.0]])).unwrap();
+        assert_eq!(eyes.views, [Rect::whole(3000, 2000)]);
+    }
+
+    #[test]
+    fn neighbouring_strokes_share_a_view() {
+        let a = first_view(&stroke(false, 20.0, &[[1040.0, 1040.0]]), 6000, 4000, true);
+        let b = first_view(&stroke(false, 21.0, &[[1052.0, 1030.0]]), 6000, 4000, true);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_stroke_outside_the_picture_takes_nothing() {
+        let mut eyes = Fake::new(&[(60, 40, 120, 100, 0.95)]);
+        let rgb = eyes.rgb();
+        assert!(zone(&mut eyes, &rgb, &full(255), &stroke(false, 10.0, &[[-50.0, 10.0]])).unwrap().is_none());
+        assert!(zone(&mut eyes, &rgb, &full(255), &stroke(false, 10.0, &[])).unwrap().is_none());
     }
 
     #[test]
     fn stroke_json_matches_the_frontend() {
-        let s: Stroke = serde_json::from_str(r#"{"keep":false,"size":12,"points":[[1,2],[3,4]]}"#).unwrap();
-        assert_eq!((s.keep, s.size, s.points[1]), (false, 12.0, [3.0, 4.0]));
+        let s: Stroke = serde_json::from_str(r#"{"keep":true,"size":40,"points":[[1.5,2]]}"#).unwrap();
+        assert_eq!(s, stroke(true, 40.0, &[[1.5, 2.0]]));
     }
 }

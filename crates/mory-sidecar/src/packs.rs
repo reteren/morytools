@@ -8,6 +8,7 @@
 //!   realesrgan\    pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin
 //!   onnxruntime\   pack.json  bin\onnxruntime.dll  bin\DirectML.dll
 //!   birefnet\      pack.json  models\birefnet.onnx      (one pack per model)
+//!   sam2\          pack.json  models\encoder.onnx  models\decoder.onnx
 //!   libreoffice\   pack.json  program\soffice.com  share\…  (LibreOffice as installed)
 //!   mupdf\         pack.json  bin\mutool.exe
 //!   calibre\       pack.json  ebook-convert.exe  app\…   (Calibre as installed)
@@ -35,6 +36,8 @@ pub const GIFSICLE: &str = "gifsicle";
 pub const ONNXRUNTIME: &str = "onnxruntime";
 /// Remove-background models, one pack each (they are hundreds of MB).
 pub const BIREFNET: &str = "birefnet";
+/// SAM 2: what the Keep / Remove brush asks for the thing under it (D-106).
+pub const SAM2: &str = "sam2";
 /// Documents: LibreOffice headless (Converter 10c).
 pub const LIBREOFFICE: &str = "libreoffice";
 /// PDF / XPS rendering and pictures → PDF: MuPDF's mutool (Converter 10c).

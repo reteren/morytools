@@ -30,8 +30,8 @@ pub struct ModelSpec {
     pub min_max: bool,
 }
 
-const IMAGENET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-const IMAGENET_STD: [f32; 3] = [0.229, 0.224, 0.225];
+pub(super) const IMAGENET_MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+pub(super) const IMAGENET_STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// BiRefNet, the one model the tool uses (D-030).
 pub const MODEL: ModelSpec =
@@ -59,7 +59,7 @@ struct Loaded {
 static RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
 static SESSION: Mutex<Option<Loaded>> = Mutex::new(None);
 
-fn ort_err(e: impl std::fmt::Display) -> MoryError {
+pub(super) fn ort_err(e: impl std::fmt::Display) -> MoryError {
     MoryError::Other(format!("onnxruntime: {e}"))
 }
 
@@ -68,7 +68,7 @@ fn ort_err(e: impl std::fmt::Display) -> MoryError {
 /// DirectML.dll is loaded first by full path: Windows resolves a DLL's
 /// imports from the exe's folder and System32, not from the DLL's own folder,
 /// and System32 carries an older DirectML that ONNX Runtime refuses.
-fn init_runtime(dll: &Path) -> MoryResult<()> {
+pub(super) fn init_runtime(dll: &Path) -> MoryResult<()> {
     RUNTIME
         .get_or_init(|| {
             let dir = dll.parent().unwrap_or(Path::new("."));
@@ -88,7 +88,7 @@ fn init_runtime(dll: &Path) -> MoryResult<()> {
         .map_err(ort_err)
 }
 
-fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
+pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
     let mut builder = Session::builder()?;
     if provider == Provider::DirectMl {
         // DirectML wants a fixed memory plan and one stream of execution.
@@ -100,18 +100,23 @@ fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
     builder.commit_from_file(model)
 }
 
-fn load(dll: &Path, model: &Path, prefer_gpu: bool) -> MoryResult<Loaded> {
-    init_runtime(dll)?;
-    let started = Instant::now();
-    let (session, provider) = match prefer_gpu.then(|| build(model, Provider::DirectMl)) {
-        Some(Ok(session)) => (session, Provider::DirectMl),
+/// DirectML when wanted and possible, the CPU otherwise.
+pub(super) fn build_best(model: &Path, prefer_gpu: bool) -> MoryResult<(Session, Provider)> {
+    match prefer_gpu.then(|| build(model, Provider::DirectMl)) {
+        Some(Ok(session)) => Ok((session, Provider::DirectMl)),
         other => {
             if let Some(Err(e)) = other {
                 tracing::warn!("DirectML unavailable, using the CPU: {e}");
             }
-            (build(model, Provider::Cpu).map_err(ort_err)?, Provider::Cpu)
+            Ok((build(model, Provider::Cpu).map_err(ort_err)?, Provider::Cpu))
         }
-    };
+    }
+}
+
+fn load(dll: &Path, model: &Path, prefer_gpu: bool) -> MoryResult<Loaded> {
+    init_runtime(dll)?;
+    let started = Instant::now();
+    let (session, provider) = build_best(model, prefer_gpu)?;
     let input = session.inputs().first().ok_or_else(|| ort_err("the model has no input"))?;
     let shape = input.dtype().tensor_shape().map(|s| s.to_vec()).unwrap_or_default();
     let dim = |i: usize| shape.get(i).copied().filter(|d| *d > 0).map_or(DEFAULT_SIDE, |d| d as u32);

@@ -56,6 +56,7 @@
 | `onnxruntime` | ONNX Runtime 1.24.4 с DirectML — колесо `onnxruntime-directml` с PyPI (Microsoft) | MIT (+ ThirdPartyNotices из колеса) |
 | `onnxruntime` (DirectML) | `DirectML.dll` из того же колеса | лицензия Microsoft DirectML (распространяемый компонент) |
 | `birefnet` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet, ONNX от onnx-community (Hugging Face) | MIT |
+| `sam2` | SAM 2 hiera-small — https://github.com/facebookresearch/sam2 (Meta), ONNX от vietanhdev (samexporter) | Apache-2.0 |
 | `onnx-cuda` | CUDA / cuDNN для ONNX Runtime | NVIDIA EULA (проверить условия распространения) |
 | `gifsicle` | оптимизация GIF | GPL-2.0 |
 | `libreoffice` | документы | MPL-2.0 |

@@ -14,7 +14,7 @@ use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_sidecar::install::{self, Manifest};
-use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN};
+use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN, SAM2};
 use mory_tools::av::{self, MediaInfo};
 use mory_tools::color_picker::{self, PaletteColor, PaletteParams};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
@@ -1220,7 +1220,12 @@ pub(crate) fn remove_bg_model() -> Result<remove_bg::Model, MoryError> {
     if !file.is_file() {
         return Err(MoryError::PackMissing(BIREFNET.to_string()));
     }
-    Ok(remove_bg::Model { runtime: packs.onnxruntime()?, file, gpu: true })
+    Ok(remove_bg::Model {
+        runtime: packs.onnxruntime()?,
+        file,
+        brush: packs.dir(SAM2).join("models"),
+        gpu: true,
+    })
 }
 
 /// Both packs Remove background needs are installed.
@@ -1279,6 +1284,63 @@ pub async fn remove_bg_render(
         width: Some(outcome.width),
         height: Some(outcome.height),
     })
+}
+
+/// The quick preview right after a stroke (D-106), in staging.
+#[tauri::command]
+pub async fn remove_bg_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    mask: String,
+    params: RemoveBgParams,
+) -> Result<String, MoryError> {
+    let model = remove_bg_model()?;
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&format!("{}_preview", stem_of(&input)), "png");
+    let out = output.clone();
+    run_job(&app, &state, &job_id, move |ctx| {
+        remove_bg::preview(&model, &input, Path::new(&mask), &out, &params, ctx)
+    })
+    .await?;
+    Ok(output.to_string_lossy().into_owned())
+}
+
+/// What a stroke that is still being drawn would change: a tinted picture in
+/// staging, `None` when nothing.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn remove_bg_zone(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    mask: String,
+    strokes: Vec<remove_bg::Stroke>,
+    stroke: remove_bg::Stroke,
+    colour: [u8; 3],
+) -> Result<Option<String>, MoryError> {
+    let model = remove_bg_model()?;
+    let input = PathBuf::from(input);
+    let output = state.staging.new_file(&format!("{}_zone", stem_of(&input)), "png");
+    let out = output.clone();
+    let found = run_job(&app, &state, &job_id, move |ctx| {
+        remove_bg::stroke_zone(&model, &input, Path::new(&mask), &out, &strokes, &stroke, colour, ctx)
+    })
+    .await?;
+    Ok(found.then(|| output.to_string_lossy().into_owned()))
+}
+
+/// Opens the picture for brushing: the first stroke then starts at once.
+#[tauri::command]
+pub async fn remove_bg_prepare(input: String, mask: String) -> Result<(), MoryError> {
+    let model = remove_bg_model()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        remove_bg::prepare(&model, Path::new(&input), Path::new(&mask))
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 // ---------------------------------------------------------------------------

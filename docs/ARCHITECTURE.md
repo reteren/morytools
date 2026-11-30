@@ -97,6 +97,7 @@ Save / Save as / Save all → копия в папку выгрузки по ш�
   realesrgan\        pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin  LICENSE*
   onnxruntime\       pack.json  bin\onnxruntime.dll  bin\DirectML.dll  LICENSE*
   birefnet\          pack.json  models\birefnet.onnx  LICENSE-BiRefNet.txt
+  sam2\              pack.json  models\encoder.onnx|decoder.onnx  LICENSE-SAM2.txt
   libreoffice\  calibre\  inkscape\  ghostscript\  mupdf\  uniconvertor\  pandoc\
   ocr-eng\  ocr-rus\ …  pack.json  tessdata\<код>.traineddata   (языки OCR, по пакету на язык)
 ```

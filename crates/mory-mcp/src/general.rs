@@ -357,7 +357,12 @@ pub fn remove_background(a: &Args, ctx: &JobContext) -> ToolResult {
     if !file.is_file() {
         return Err(MoryError::PackMissing(id.into()).into());
     }
-    let model = remove_bg::Model { runtime: packs.onnxruntime()?, file, gpu: a.bool("gpu").unwrap_or(true) };
+    let model = remove_bg::Model {
+        runtime: packs.onnxruntime()?,
+        file,
+        brush: packs.dir(pk::SAM2).join("models"),
+        gpu: a.bool("gpu").unwrap_or(true),
+    };
     let params = RemoveBgParams {
         decontaminate: a.bool("cleanEdges").unwrap_or(true),
         hard_edges: a.bool("hardEdges").unwrap_or(false),

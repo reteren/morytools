@@ -5,6 +5,7 @@
 //! Masks are `f32` planes, 0 = background, 1 = subject.
 
 use image::RgbImage;
+use rayon::prelude::*;
 
 /// A plane of `f32`, row-major.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,11 @@ impl Plane {
     fn filled(width: u32, height: u32, value: f32) -> Self {
         Self::new(width, height, vec![value; (width * height) as usize])
     }
+}
+
+/// An 8-bit mask as 0–1.
+pub fn from_gray(gray: &image::GrayImage) -> Plane {
+    Plane::new(gray.width(), gray.height(), gray.as_raw().iter().map(|v| *v as f32 / 255.0).collect())
 }
 
 /// Bilinear scale with pixel centres aligned (no half-pixel shift).
@@ -64,9 +70,7 @@ fn box_mean(src: &Plane, r: usize) -> Plane {
     let (w, h) = (src.width as usize, src.height as usize);
     let mut tmp = vec![0f32; w * h];
     // Horizontal running sums.
-    for y in 0..h {
-        let row = &src.data[y * w..(y + 1) * w];
-        let out = &mut tmp[y * w..(y + 1) * w];
+    tmp.par_chunks_exact_mut(w).zip(src.data.par_chunks_exact(w)).for_each(|(out, row)| {
         let mut sum = 0f64;
         let mut count = 0usize;
         for v in row.iter().take(r.min(w - 1) + 1) {
@@ -84,27 +88,33 @@ fn box_mean(src: &Plane, r: usize) -> Plane {
                 count -= 1;
             }
         }
-    }
-    // Vertical running sums, a row of accumulators at a time.
+    });
+    // Vertical running sums, a row of accumulators at a time; bands of rows
+    // in parallel, each starting with sums of its own.
     let mut out = vec![0f32; w * h];
-    let mut sums = vec![0f64; w];
-    let mut count = 0usize;
-    for row in tmp.chunks_exact(w).take(r.min(h - 1) + 1) {
-        sums.iter_mut().zip(row).for_each(|(s, v)| *s += *v as f64);
-        count += 1;
-    }
-    for y in 0..h {
-        let line = &mut out[y * w..(y + 1) * w];
-        line.iter_mut().zip(&sums).for_each(|(o, s)| *o = (*s / count as f64) as f32);
-        if y + r + 1 < h {
-            sums.iter_mut().zip(&tmp[(y + r + 1) * w..(y + r + 2) * w]).for_each(|(s, v)| *s += *v as f64);
+    let band = h.div_ceil(rayon::current_num_threads().max(1)).max(2 * r + 1);
+    out.par_chunks_mut(band * w).enumerate().for_each(|(n, lines)| {
+        let first = n * band;
+        let mut sums = vec![0f64; w];
+        let mut count = 0usize;
+        for row in tmp.chunks_exact(w).take((first + r).min(h - 1) + 1).skip(first.saturating_sub(r)) {
+            sums.iter_mut().zip(row).for_each(|(s, v)| *s += *v as f64);
             count += 1;
         }
-        if y >= r {
-            sums.iter_mut().zip(&tmp[(y - r) * w..(y - r + 1) * w]).for_each(|(s, v)| *s -= *v as f64);
-            count -= 1;
+        for (k, line) in lines.chunks_exact_mut(w).enumerate() {
+            let y = first + k;
+            line.iter_mut().zip(&sums).for_each(|(o, s)| *o = (*s / count as f64) as f32);
+            if y + r + 1 < h {
+                let row = &tmp[(y + r + 1) * w..(y + r + 2) * w];
+                sums.iter_mut().zip(row).for_each(|(s, v)| *s += *v as f64);
+                count += 1;
+            }
+            if y >= r {
+                sums.iter_mut().zip(&tmp[(y - r) * w..(y - r + 1) * w]).for_each(|(s, v)| *s -= *v as f64);
+                count -= 1;
+            }
         }
-    }
+    });
     Plane::new(src.width, src.height, out)
 }
 

@@ -30,6 +30,7 @@ import {
   type UpscaleParams,
   type NobgMask,
   type NobgParams,
+  type NobgStroke,
   type RepixEdit,
   type RepixParams,
   type RepixResult,
@@ -245,6 +246,23 @@ export const removeBgMask = (jobId: string, input: string) =>
 
 export const removeBgRender = (jobId: string, input: string, mask: string, params: NobgParams) =>
   invoke<StagedResult>('remove_bg_render', { jobId, input, mask, params })
+
+/** Quick preview right after a stroke: a small picture in staging. */
+export const removeBgPreview = (jobId: string, input: string, mask: string, params: NobgParams) =>
+  invoke<string>('remove_bg_preview', { jobId, input, mask, params })
+
+/** What a stroke still being drawn would change, tinted `colour`; null: nothing. */
+export const removeBgZone = (
+  jobId: string,
+  input: string,
+  mask: string,
+  strokes: NobgStroke[],
+  stroke: NobgStroke,
+  colour: [number, number, number],
+) => invoke<string | null>('remove_bg_zone', { jobId, input, mask, strokes, stroke, colour })
+
+/** Opens the picture for brushing ahead of the first stroke. */
+export const removeBgPrepare = (input: string, mask: string) => invoke<void>('remove_bg_prepare', { input, mask })
 
 export const repixRender = (jobId: string, input: string, mask: string | null, params: RepixParams) =>
   invoke<RepixResult>('repix_render', { jobId, input, mask, params })

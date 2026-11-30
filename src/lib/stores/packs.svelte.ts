@@ -162,7 +162,7 @@ export type BundleId = 'video' | 'upscale' | 'cutout' | 'office' | 'ebooks' | 'v
 const BUNDLE_PACKS: Record<Exclude<BundleId, 'ocr'>, string[]> = {
   video: ['ffmpeg'],
   upscale: ['realesrgan'],
-  cutout: ['onnxruntime', 'birefnet'],
+  cutout: ['onnxruntime', 'birefnet', 'sam2'],
   office: ['libreoffice', 'pandoc'],
   ebooks: ['calibre'],
   // Before `pdf`: a converter that needs Ghostscript is turning vector files.
