@@ -745,7 +745,6 @@
         <p class="muted small">{t('rip.empty')}</p>
       {/if}
     </div>
-    <p class="muted small hint">{t('rip.hint')}</p>
     <button class="rip btn primary" class:done={!!current?.result} disabled={!current || busy || current.regions.length === 0} onclick={() => current && rip(current)}>
       {#if busy}<SawSpinner size={16} spill={8} throwAngle={205} />{/if}
       {busy ? t('rip.ripping') : t('rip.run')}
@@ -1003,10 +1002,6 @@
   .small {
     margin: 0;
     font-size: var(--fs-sm);
-  }
-
-  .hint {
-    flex: none;
   }
 
   .rip {
