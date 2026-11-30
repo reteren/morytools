@@ -67,11 +67,13 @@
   import { deleteColorInto, filterInto, gpuKind } from './core/gpufilters'
   import { liquifyDab } from './core/liquify'
   import { blurDab, burnDab, cloneDab, createSmudge, dodgeDab, sharpenDab, smudgeDab, spongeDab, type SmudgeState, type SpongeMode, type ToneRange } from './core/retouch'
-  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, resizeCursor, squareToQuad, transformedBounds, type Handle, type Quad, type TransformState } from './core/transform'
+  import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, resizeCursor, squareToQuad, transformedBounds, type Affine, type Handle, type Quad, type TransformState } from './core/transform'
   import { drawWarped, warpCanvas } from './core/distort'
   import { toSrgb } from './core/colorspace'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import { boxQuad, docQuadOf, isParallelogram, makeContents, placedLayer, quadAffine, type SmartContents } from './core/smart'
+  import { carryProps, paintText, renderText, textBox, textLayer } from './core/text'
+  import { barShift, docAffine, insideText, linearCss, readTextPlacement, sameAffine, textParams, type TextAlign, type TextData } from './core/textplace'
   import { ensureFont } from './core/fontload'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
@@ -113,15 +115,6 @@
     | 'zoom'
   type Rgb = [number, number, number]
   type ShapeKind = 'rect' | 'triangle' | 'ellipse' | 'line' | 'hexagon'
-  type TextAlign = 'left' | 'center' | 'right'
-  /** What a text layer was typed from: a click on it opens it for editing again. */
-  interface TextData {
-    value: string
-    font: string
-    size: number
-    color: Rgb
-    align: TextAlign
-  }
   type Dialog = 'new' | 'imageSize' | 'canvasSize' | 'filter' | 'fill' | 'gradient' | 'feather' | 'grow' | 'shrink' | 'deleteColor' | 'replaceColor' | 'recolor' | 'semiAlpha' | 'layerStyle' | null
 
   // Icons: 24×24 stroked paths (placeholder art, the author draws the skin).
@@ -600,9 +593,15 @@
     requestRender()
   })
 
-  /** The text being typed: a new one, or `layer` opened again (that layer is hidden meanwhile). */
-  let textEdit = $state<(TextData & { x: number; y: number; layer: Layer | null }) | null>(null)
-  const textOf = new WeakMap<Layer, TextData>()
+  /**
+   * The text being typed: a new one, or the text layer `layer` opened again
+   * (that layer is hidden meanwhile). `m` maps the text's own pixels to the
+   * document (D-105): a text scaled or turned before is typed scaled or turned.
+   */
+  let textEdit = $state<(TextData & { m: Affine; layer: Layer | null }) | null>(null)
+  /** The text box's own size on screen, before its turn: where the options bar goes under a turned text. */
+  let textBoxW = $state(0)
+  let textBoxH = $state(0)
   /** Stands in for a text layer while it is open for editing. */
   const EMPTY = newCanvas(1, 1)
   /** The text tool is over a text layer (the pointer becomes a text cursor). */
@@ -908,6 +907,10 @@
       toast(t('editor.smart.paint'))
       return null
     }
+    if (l.kind === 'text') {
+      toast(t('editor.text.paint'))
+      return null
+    }
     // A baked filter is a picture of where it acts; fills and gradients are
     // objects the eraser can cut; a live filter has to be baked first (author).
     if (l.kind !== 'raster' && !l.baked && !((l.kind === 'fill' || l.kind === 'gradient') && tool === 'eraser')) {
@@ -970,6 +973,11 @@
           }
           if (x.state.quad) {
             drawWarped(c, x.source, x.state.box, x.state.quad)
+            return { canvas: s, x: 0, y: 0 }
+          }
+          // A text is shown drawn from its words while it scales, as it will be applied.
+          if (x.layer.text) {
+            paintText(c, x.layer.text.data, x.state.m)
             return { canvas: s, x: 0, y: 0 }
           }
           const m = x.state.m
@@ -1466,7 +1474,7 @@
 
   /** Kinds a style can go on (Photoshop's, less groups and live filters). */
   function styleable(l: Layer | undefined | null): l is Layer {
-    return !!l && (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'fill' || l.kind === 'gradient')
+    return !!l && (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.kind === 'fill' || l.kind === 'gradient')
   }
 
   interface StyleState {
@@ -1781,13 +1789,14 @@
     if (await leaveTo(0)) await fn()
   }
 
-  /** Layer › Rasterize: the smart object becomes a plain picture. */
+  /** Layer › Rasterize, Text to Layer: the smart object or the text becomes a plain picture. */
   function rasterize(): void {
-    const l = doc?.layer
-    if (!doc || !l || l.kind !== 'smart') return
+    // A text being typed goes in first: it is the layer that becomes a picture.
     commitPending()
-    history.label = t('editor.smart.rasterize')
-    ops.rasterizeSmart(doc, history, l)
+    const l = doc?.layer
+    if (!doc || !l || (l.kind !== 'smart' && l.kind !== 'text')) return
+    history.label = t(l.kind === 'text' ? 'editor.text.toLayer' : 'editor.smart.rasterize')
+    ops.rasterizeLayer(doc, history, l)
     stepDone()
   }
 
@@ -1949,6 +1958,10 @@
         const quad = Array.isArray(q) && q.length === 4 && q.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)) ? (q.map((p) => ({ x: Number(p.x), y: Number(p.y) })) as Quad) : null
         if (contents) l.smart = { contents, quad: quad ?? boxQuad(l.width, l.height) }
         else l.kind = 'raster'
+      } else if (l.kind === 'text') {
+        // The saved pixels stay as they are; the words come back for editing.
+        l.text = readTextPlacement(params)
+        if (!l.text) l.kind = 'raster'
       } else l.children = children
       layers.push(l)
       }
@@ -2203,11 +2216,13 @@
         y: l.y,
         locked: l.locked,
         file: '',
-        kind: l.kind === 'smart' && !smart ? 'raster' : l.kind,
+        // PSD keeps a text as its pixels (D-105); the project keeps the words.
+        kind: (l.kind === 'smart' && !smart) || (l.kind === 'text' && psd) ? 'raster' : l.kind,
         params: {
           ...(smart ? { smartId: smart.contents.id, width: smart.contents.width, height: smart.contents.height, quad: smart.quad } : {}),
           ...(l.kind === 'fill' ? { fillColor: l.fillColor } : l.kind === 'gradient' || l.kind === 'gradientMap' ? { ...($state.snapshot(l.gradientValue) ?? {}) } : l.kind === 'modifier' || l.kind === 'effect' ? { filterKind: l.filterKind, filterParams: $state.snapshot(l.filterParams) } : {}),
           ...(l.baked ? { baked: true } : {}),
+          ...(!psd && l.text ? textParams(l.text) : {}),
           ...(!psd && l.style ? { style: $state.snapshot(l.style) } : {}),
         },
         children,
@@ -3282,11 +3297,8 @@
     const d = doc
     const keep = new Set(all.map((l) => l.id))
     ops.docEdit(d, history, () => {
-      for (const [l, n] of pairs) {
-        const siblings = d.siblings(l)
-        const i = siblings.indexOf(l)
-        if (i >= 0) siblings.splice(i, 1, n)
-      }
+      // swapLayer moves the active mark to the new layer as well.
+      for (const [l, n] of pairs) ops.swapLayer(d, l, n)
       d.picked = [...pairs.map(([, n]) => n.id), ...d.picked.filter((id) => keep.has(id))]
     })
     stepDone()
@@ -3425,8 +3437,8 @@
   function openFilter(def: FilterDef): void {
     menu = null
     if (!doc?.layer || busy) return
-    if (doc.layer.kind === 'smart') {
-      toast(t('editor.smart.paint'))
+    if (doc.layer.kind === 'smart' || doc.layer.kind === 'text') {
+      toast(t(doc.layer.kind === 'text' ? 'editor.text.paint' : 'editor.smart.paint'))
       return
     }
     filterDef = def
@@ -3511,6 +3523,13 @@
 
   function editLayer(layer: Layer): void {
     if (layer.kind === 'smart') return enterContents(layer)
+    if (layer.kind === 'text') {
+      commitPending()
+      const l = doc?.find(layer.id)
+      if (!l?.text) return
+      setTool('text')
+      return beginText({ x: l.x, y: l.y }, l)
+    }
     if (layer.kind === 'fill') return openFill(layer)
     if ((layer.kind === 'gradient' || layer.kind === 'gradientMap') && layer.gradientValue) return openGradient(layer)
     if (layer.filterKind === 'cameraRaw') return startCameraRaw(layer)
@@ -3977,7 +3996,7 @@
     const d = doc
     // The other picked layers get the same filter (the preview showed the active one).
     const results = new Map<Layer, { canvas: HTMLCanvasElement; x: number; y: number }>([[l, result]])
-    const others = d.pickedLayers().filter((x) => x !== l && !x.locked && x.visible && x.kind !== 'smart')
+    const others = d.pickedLayers().filter((x) => x !== l && !x.locked && x.visible && x.kind !== 'smart' && x.kind !== 'text')
     if (others.length > 0) {
       busy = t(`editor.filter.${def.kind}`)
       try {
@@ -4017,37 +4036,17 @@
   }
 
   // ---- text ----------------------------------------------------------------------
+  // A text is a layer of its own kind (D-105): the words and where they land,
+  // drawn again from the words whenever they change, move or scale.
 
-  function fontSpec(font: string, size: number): string {
-    return `${size}px "${font}"`
-  }
-
-  /** The text drawn as it will sit in its layer: lines aligned inside the width of the longest one. */
-  function renderText(d: TextData): HTMLCanvasElement {
-    const lines = d.value.split('\n')
-    const probe = ctx2d(newCanvas(1, 1))
-    probe.font = fontSpec(d.font, d.size)
-    const lineH = Math.ceil(d.size * 1.25)
-    const width = Math.ceil(Math.max(...lines.map((s) => probe.measureText(s).width))) + 4
-    const c = newCanvas(width, lineH * lines.length + 4)
-    const g = ctx2d(c)
-    g.font = fontSpec(d.font, d.size)
-    g.fillStyle = css(d.color)
-    g.textBaseline = 'top'
-    g.textAlign = d.align
-    const x = d.align === 'left' ? 2 : d.align === 'center' ? width / 2 : width - 2
-    // Half the leading above each line, as the text box lays it out.
-    const lead = (lineH - d.size) / 2
-    lines.forEach((s, i) => g.fillText(s, x, 2 + lead + i * lineH))
-    return c
-  }
-
-  /** The topmost visible text layer under a document point. */
+  /** The topmost visible text layer under a document point (on its turned box, not just its bounds). */
   function textLayerAt(p: { x: number; y: number }): Layer | null {
     if (!doc) return null
     for (const l of doc.walk().reverse()) {
-      if (!l.visible || !textOf.has(l)) continue
-      if (p.x >= l.x && p.y >= l.y && p.x < l.x + l.width && p.y < l.y + l.height) return l
+      if (!l.visible || !l.text) continue
+      if (p.x < l.x || p.y < l.y || p.x >= l.x + l.width || p.y >= l.y + l.height) continue
+      const box = textBox(l.text.data)
+      if (insideText(docAffine(l.text, l.x, l.y), box.width, box.height, p)) return l
     }
     return null
   }
@@ -4055,16 +4054,17 @@
   /** Opens the text box: on a text layer to edit it again, or at `p` for a new text. */
   function beginText(p: { x: number; y: number }, layer: Layer | null): void {
     if (!doc) return
-    const d = layer ? textOf.get(layer) : undefined
-    if (layer && d) {
+    const placed = layer?.text
+    if (layer && placed) {
       if (layer.locked) {
         toast(t('editor.layerLocked'))
         return
       }
-      textEdit = { ...d, color: [...d.color], x: layer.x, y: layer.y, layer }
+      textEdit = { ...placed.data, color: [...placed.data.color], m: docAffine(placed, layer.x, layer.y), layer }
       doc.activeId = layer.id
     } else {
-      textEdit = { value: '', font: textFont, size: textSize, color: [...primary], align: textAlign, x: p.x, y: p.y, layer: null }
+      const m = { a: 1, b: 0, c: 0, d: 1, e: Math.round(p.x), f: Math.round(p.y) }
+      textEdit = { value: '', font: textFont, size: textSize, color: [...primary], align: textAlign, m, layer: null }
     }
     textColorOpen = false
     fontPreview = null
@@ -4080,6 +4080,15 @@
 
   function commitText(): void {
     labeled(t('editor.tool.text'), commitTextNow)
+  }
+
+  /** `to` gets a copy of the mask of `from` (a text drawn again keeps its mask). */
+  function withMask(from: Layer, to: Layer): Layer {
+    if (from.mask) {
+      to.mask = newCanvas(from.mask.width, from.mask.height)
+      ctx2d(to.mask).drawImage(from.mask, 0, 0)
+    }
+    return to
   }
 
   function commitTextNow(): void {
@@ -4099,26 +4108,16 @@
       }
       return
     }
-    if (old) {
-      const was = textOf.get(old)
-      if (was && JSON.stringify(was) === JSON.stringify(data) && old.x === Math.round(te.x) && old.y === Math.round(te.y)) return
-    }
-    const c = renderText(data)
+    const was = old?.text ?? null
+    if (old && was && JSON.stringify(was.data) === JSON.stringify(data) && sameAffine(docAffine(was, old.x, old.y), te.m)) return
     const auto = (v: string) => v.slice(0, 24).replace(/\s+/g, ' ')
-    const wasAuto = old !== null && auto(textOf.get(old)?.value ?? '') === old.name
-    const l = new Layer(old && !wasAuto ? old.name : auto(data.value), c.width, c.height, Math.round(te.x), Math.round(te.y))
-    l.ctx.drawImage(c, 0, 0)
-    textOf.set(l, data)
+    const wasAuto = old !== null && auto(was?.data.value ?? '') === old.name
+    const l = textLayer(old && !wasAuto ? old.name : auto(data.value), data, te.m)
     if (old) {
-      l.visible = old.visible
-      l.opacity = old.opacity
-      l.blend = old.blend
-      // Editing the words keeps the layer's style, as in Photoshop.
-      l.style = old.style
+      // Editing the words keeps the layer's look, style and mask, as in Photoshop.
+      withMask(old, carryProps(old, l))
       ops.docEdit(d, history, () => {
-        const siblings = d.siblings(old)
-        const i = siblings.indexOf(old)
-        siblings.splice(i, 1, l)
+        ops.swapLayer(d, old, l)
         d.activeId = l.id
       })
     } else {
@@ -4216,6 +4215,7 @@
       // own thing: a new selection, a stroke (author, 2026-11-11).
       const at = xformAt(p)
       if (at) {
+        if (xform.layer.text && (e.ctrlKey || e.metaKey) && at !== 'move' && at !== 'rotate') toast(t('editor.text.noDistort'))
         gesture = { kind: 'xform', id, handle: at, from: p, start: xform.state, outside: hitHandle(xform.state, p, view.zoom) === null, dragged: false }
         return
       }
@@ -4434,8 +4434,8 @@
           return
         }
         let float: HTMLCanvasElement | null = null
-        // A smart object moves whole: its pixels are not cut out of it.
-        const clip = l.kind === 'smart' ? null : selectionClip()
+        // A smart object or a text moves whole: its pixels are not cut out of it.
+        const clip = l.kind === 'smart' || l.kind === 'text' ? null : selectionClip()
         if (clip) {
           float = newCanvas(doc.width, doc.height)
           const g = ctx2d(float)
@@ -4571,7 +4571,8 @@
         if (!g.dragged && Math.hypot((p.x - g.from.x) * view.zoom, (p.y - g.from.y) * view.zoom) < 3) break
         g.dragged = true
         if (xform) {
-          const mods = { shift: e.shiftKey, alt: e.altKey, ctrl: (e.ctrlKey || e.metaKey) && !xform.gradient }
+          // A text is scaled, turned and skewed but never distorted, as in Photoshop (D-105).
+          const mods = { shift: e.shiftKey, alt: e.altKey, ctrl: (e.ctrlKey || e.metaKey) && !xform.gradient && !xform.layer.text }
           let state = dragTransform(g.start, g.handle, g.from, p, mods)
           snapGuides = null
           if (!e.ctrlKey && snapOn && !xform.gradient && !state.quad) state = snapTransform(g, p, state, mods)
@@ -4779,6 +4780,20 @@
       requestRender()
       return
     }
+    if (active?.kind === 'text' && active.text) {
+      if (active.locked) {
+        toast(t('editor.layerLocked'))
+        return
+      }
+      // The whole text, drawn again from its words when applied (D-105).
+      const source = renderText(active.text.data)
+      const box = { x: 0, y: 0, width: source.width, height: source.height }
+      xform = { layer: active, source, clip: null, gradient: false, gradientBase: null, state: { box, m: docAffine(active.text, active.x, active.y) } }
+      xformUndo = []
+      xformRedo = []
+      requestRender()
+      return
+    }
     if (active?.kind === 'smart' && active.smart) {
       if (active.locked) {
         toast(t('editor.layerLocked'))
@@ -4867,6 +4882,12 @@
       layer.gradientValue = $state.snapshot(x.gradientBase)
       layer.touch()
       ops.docEdit(doc, history, () => { layer.gradientValue = value; layer.touch() })
+      stepDone()
+      return
+    }
+    if (x.layer.text) {
+      const n = withMask(x.layer, carryProps(x.layer, textLayer(x.layer.name, x.layer.text.data, x.state.m)))
+      ops.docEdit(doc, history, () => ops.swapLayer(doc!, x.layer, n))
       stepDone()
       return
     }
@@ -5839,6 +5860,7 @@
         { sep: true, label: t('editor.smart.convert'), run: () => void convertSmart(), disabled: !doc },
         { label: t('editor.smart.edit'), run: () => doc?.layer && enterContents(doc.layer), disabled: doc?.layer?.kind !== 'smart' },
         { label: t('editor.smart.rasterize'), run: rasterize, disabled: doc?.layer?.kind !== 'smart' },
+        { label: t('editor.text.toLayer'), run: rasterize, disabled: doc?.layer?.kind !== 'text' && !textEdit },
       ],
     },
     {
@@ -5891,7 +5913,10 @@
     left = Math.max(4, Math.min(viewW - BAR_W - 4, left))
     return { left, top }
   })
-  const textScreen = $derived(textEdit ? { left: view.panX + textEdit.x * view.zoom, top: view.panY + textEdit.y * view.zoom } : null)
+  const textScreen = $derived(textEdit ? { left: view.panX + textEdit.m.e * view.zoom, top: view.panY + textEdit.m.f * view.zoom } : null)
+  /** A text scaled or turned before is typed scaled or turned (D-105); its options bar stays upright under it. */
+  const textTurn = $derived(textEdit ? linearCss(textEdit.m) : 'none')
+  const textBar = $derived(textEdit ? barShift(textEdit.m, textBoxW, textBoxH) : { x: 0, y: 0 })
   /**
    * The font the text box shows: the one under the pointer in a font list, else its own.
    * The shorthand carries the line height of renderText: without it the inline `font`
@@ -6089,6 +6114,7 @@
       {:else if tool === 'text'}
         <FontPicker value={textEdit?.font ?? textFont} {fonts} floating onPick={setTextFont} onPreview={(f) => (fontPreview = f)} />
         {@render range(t('editor.opt.size'), textEdit?.size ?? textSize, 4, 500, 1, setTextSize, 'px')}
+        <button class="btn" disabled={doc?.layer?.kind !== 'text' && !textEdit} title={t('editor.text.toLayerTip')} onclick={rasterize}>{t('editor.text.toLayer')}</button>
       {:else if tool === 'shape'}
         <div class="segments" role="group" aria-label={t('editor.opt.shape')}>
           {#each ['rect', 'triangle', 'ellipse', 'line', 'hexagon'] as const as s (s)}
@@ -6238,6 +6264,9 @@
         <textarea
           bind:this={textArea}
           class="text-edit"
+          bind:offsetWidth={textBoxW}
+          bind:offsetHeight={textBoxH}
+          style:transform={textTurn}
           style:font={textFace}
           style:color={hex(textEdit.color)}
           style:text-align={textEdit.align}
@@ -6247,6 +6276,7 @@
         <!-- Pressing a control here must not take the caret out of the text. -->
         <div
           class="text-pop iron-frame"
+          style:translate="{textBar.x}px {textBar.y}px"
           role="toolbar"
           tabindex="-1"
           aria-label={t('editor.text.options')}
@@ -6941,7 +6971,9 @@
     position: relative;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    /* clip, not hidden: a hidden box still scrolls to a text caret typed past
+       its edge, and the whole picture would slide away under the text. */
+    overflow: clip;
   }
 
   .contents-path {
@@ -7105,6 +7137,7 @@
     resize: none;
     outline: none;
     field-sizing: content;
+    transform-origin: 0 0;
   }
 
   .text-pop {

@@ -8,6 +8,7 @@ import { compositeComplete, type Runners } from './composite'
 import { ctx2d, EditorDoc, Layer, newCanvas, restore, snapshot, type Blend, type PixelSnapshot } from './doc.svelte'
 import type { Mask } from './mask'
 import { boxQuad, docQuadOf, instances, layersBounds, makeContents, mapSmart, placedLayer, relocated, remapQuad, type SmartContents } from './smart'
+import { mapText } from './text'
 
 interface DocState {
   width: number
@@ -479,10 +480,13 @@ function transformAll(
   const old = [...doc.layers]
   const next = old.map(transform)
   const picked = new Set(doc.picked)
+  const active = old.findIndex((layer) => layer.id === doc.activeId)
   docEdit(doc, history, () => {
     doc.width = width
     doc.height = height
     doc.layers = next
+    // The new layers have new ids: the active one stays active.
+    if (active >= 0) doc.activeId = next[active]!.id
     doc.picked = next.filter((_, index) => picked.has(old[index]!.id)).map((layer) => layer.id)
     doc.selection = selection
   })
@@ -543,6 +547,7 @@ export function resizeImage(doc: EditorDoc, history: History, width: number, hei
   const sy = height / doc.height
   transformAll(doc, history, width, height, (l) => {
     if (l.smart) return mapSmart(l, { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 })
+    if (l.text) return mapText(l, { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 })
     const c = newCanvas(Math.max(1, Math.round(l.width * sx)), Math.max(1, Math.round(l.height * sy)))
     const g = ctx2d(c)
     g.imageSmoothingEnabled = smooth
@@ -555,7 +560,7 @@ export function resizeImage(doc: EditorDoc, history: History, width: number, hei
 /** Canvas size / crop: the document grows or shrinks around `anchor`; layers keep their pixels. */
 export function resizeCanvas(doc: EditorDoc, history: History, width: number, height: number, offsetX: number, offsetY: number): void {
   transformAll(doc, history, width, height, (l) => {
-    if (!l.smart) return rebuilt(l, l.canvas, l.x + offsetX, l.y + offsetY)
+    if (!l.smart && !l.text) return rebuilt(l, l.canvas, l.x + offsetX, l.y + offsetY)
     // The placement is relative to the layer: moving the layer moves it.
     const n = l.clone(l.name)
     n.x += offsetX
@@ -659,9 +664,12 @@ export async function convertToSmart(doc: EditorDoc, history: History, runners: 
   return n
 }
 
-/** Layer › Rasterize: the smart object becomes a plain picture of what it shows. */
-export function rasterizeSmart(doc: EditorDoc, history: History, layer: Layer): void {
-  if (layer.kind !== 'smart') return
+/**
+ * Layer › Rasterize, Text to Layer: a smart object or a text becomes a plain
+ * picture of what it shows (its mask stays).
+ */
+export function rasterizeLayer(doc: EditorDoc, history: History, layer: Layer): void {
+  if (layer.kind !== 'smart' && layer.kind !== 'text') return
   const n = new Layer(layer.name, layer.width, layer.height, layer.x, layer.y)
   n.ctx.drawImage(layer.canvas, 0, 0)
   n.visible = layer.visible
@@ -669,6 +677,10 @@ export function rasterizeSmart(doc: EditorDoc, history: History, layer: Layer): 
   n.blend = layer.blend
   n.locked = layer.locked
   n.style = layer.style
+  if (layer.mask) {
+    n.mask = newCanvas(layer.mask.width, layer.mask.height)
+    ctx2d(n.mask).drawImage(layer.mask, 0, 0)
+  }
   docEdit(doc, history, () => swapLayer(doc, layer, n))
 }
 

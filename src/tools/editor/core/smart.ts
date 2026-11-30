@@ -185,7 +185,7 @@ export function layersBounds(layers: Layer[], width: number, height: number): Re
   const visit = (nodes: Layer[]): void => {
     for (const l of nodes) {
       if (l.kind === 'group') visit(l.children)
-      else if (l.kind === 'raster' || l.kind === 'smart' || l.baked) add(contentBounds(l))
+      else if (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.baked) add(contentBounds(l))
       else add({ x: 0, y: 0, width, height })
     }
   }

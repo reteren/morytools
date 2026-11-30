@@ -11,6 +11,7 @@ import type { Mask, Rect } from './mask'
 import { composite as compositeLayers } from './composite'
 import type { GradientValue } from './gradient'
 import type { SmartPlacement } from './smart'
+import type { TextPlacement } from './textplace'
 import { cloneStyle, DEFAULT_LIGHT, type GlobalLight, type LayerStyle } from './layerstyle'
 
 /** Modes the 2D canvas draws itself (its globalCompositeOperation names). */
@@ -60,7 +61,7 @@ export const BLEND_GROUPS: Blend[][] = [
 
 export const BLENDS: Blend[] = BLEND_GROUPS.flat()
 
-export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect' | 'smart'
+export type LayerKind = 'raster' | 'group' | 'fill' | 'gradient' | 'gradientMap' | 'modifier' | 'effect' | 'smart' | 'text'
 
 export function newCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas')
@@ -100,6 +101,8 @@ export class Layer {
   baked = $state(false)
   /** A smart object's contents and where they land (core/smart.ts); null for every other kind. */
   smart = $state.raw<SmartPlacement | null>(null)
+  /** A text layer's words and placement (core/textplace.ts, D-105); null for every other kind. */
+  text = $state.raw<TextPlacement | null>(null)
   /**
    * Blending Options and effects (core/layerstyle.ts, D-093). Never edited in
    * place: a change sets a new object, so undo swaps objects.
@@ -209,6 +212,7 @@ export class Layer {
     l.baked = this.baked
     // Copies share the contents, as Ctrl+J does in Photoshop.
     l.smart = this.smart
+    l.text = this.text
     l.style = this.style ? cloneStyle(this.style) : null
     l.children = this.children.map((child) => child.clone(child.name))
     if (this.mask) {

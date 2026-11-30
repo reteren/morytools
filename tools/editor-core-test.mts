@@ -57,6 +57,9 @@ registerHooks({
   },
 })
 const { floodFill, gradientFill } = await import('../src/tools/editor/core/fill.ts')
+const { docAffine, placedBounds, relativeTo, sameAffine, insideText, linearCss, barShift, textParams, readTextPlacement } = await import(
+  '../src/tools/editor/core/textplace.ts'
+)
 
 function area(m: Mask): number {
   return m.data.reduce((sum, v) => sum + v, 0) / 255
@@ -520,6 +523,63 @@ for (const operation of dabChecks) {
   assert.deepEqual(operation(img, createMask(9, 9)), { x: 0, y: 0, width: 0, height: 0 })
   assert.deepEqual(img.data, snapshot)
 }
+// ---- text layers (D-105): placement by an affine, kept in the project ------------
+{
+  const data = { value: 'Hi\nthere', font: 'Arial', size: 32, color: [10, 20, 30] as [number, number, number], align: 'center' as const }
+  const turned = { a: 0, b: 1, c: -1, d: 0, e: 5, f: 7 }
+  const p = { data, m: turned }
+  // The placement is relative to the layer: the document map adds its x, y.
+  assert.deepEqual(docAffine(p, 100, 200), { a: 0, b: 1, c: -1, d: 0, e: 105, f: 207 })
+  assert.deepEqual(relativeTo(docAffine(p, 100, 200), 100, 200), turned)
+  // Bounds: whole pixels round the turned box, corners a hair off an integer snap to it.
+  assert.deepEqual(placedBounds({ a: 1, b: 0, c: 0, d: 1, e: 10, f: 20 }, 50, 30), { x: 10, y: 20, width: 50, height: 30 })
+  assert.deepEqual(placedBounds({ a: 1, b: 0, c: 0, d: 1, e: 10 + 1e-9, f: 20 - 1e-9 }, 50, 30), { x: 10, y: 20, width: 50, height: 30 })
+  assert.deepEqual(placedBounds(turned, 50, 30), { x: -25, y: 7, width: 30, height: 50 })
+  assert.deepEqual(placedBounds({ a: 2, b: 0, c: 0, d: 0.5, e: 0.5, f: 0 }, 10, 10), { x: 0, y: 0, width: 21, height: 5 })
+  const r45 = Math.SQRT1_2
+  const b45 = placedBounds({ a: r45, b: r45, c: -r45, d: r45, e: 0, f: 0 }, 100, 100)
+  assert.deepEqual(b45, { x: -71, y: 0, width: 142, height: 142 })
+  // Mirrored still has a box of positive size.
+  assert.deepEqual(placedBounds({ a: -1, b: 0, c: 0, d: 1, e: 60, f: 0 }, 50, 30), { x: 10, y: 0, width: 50, height: 30 })
+  assert.ok(sameAffine(turned, { ...turned, e: 5 + 1e-12 }))
+  assert.ok(!sameAffine(turned, { ...turned, a: 0.001 }))
+  // Hit test inside the turned box, not its bounds.
+  const rot = { a: r45, b: r45, c: -r45, d: r45, e: 0, f: 0 }
+  assert.ok(insideText(rot, 100, 100, { x: 0, y: 70 }))
+  assert.ok(!insideText(rot, 100, 100, { x: -60, y: 10 }))
+  assert.ok(!insideText({ a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }, 100, 100, { x: 0, y: 0 }))
+  // The text box on screen: no CSS transform for a plain position, the linear part otherwise.
+  assert.equal(linearCss({ a: 1, b: 0, c: 0, d: 1, e: 33, f: 44 }), 'none')
+  assert.equal(linearCss(turned), 'matrix(0, 1, -1, 0, 0, 0)')
+  // The options bar sits under the turned box: shifted from under the plain one.
+  assert.deepEqual(barShift({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, 80, 20), { x: 0, y: 0 })
+  assert.deepEqual(barShift(turned, 80, 20), { x: -20, y: 60 })
+  assert.deepEqual(barShift({ a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 }, 80, 20), { x: 0, y: 20 })
+  // Into the project and back.
+  const params = textParams(p)
+  assert.deepEqual(JSON.parse(JSON.stringify(params)), { text: { ...data, color: [10, 20, 30] }, textMatrix: [0, 1, -1, 0, 5, 7] })
+  assert.deepEqual(readTextPlacement(JSON.parse(JSON.stringify(params))), p)
+  // Anything off is not text (the layer then opens as its saved pixels).
+  const bad = (change: (q: any) => void): void => {
+    const q = JSON.parse(JSON.stringify(params))
+    change(q)
+    assert.equal(readTextPlacement(q), null, JSON.stringify(q))
+  }
+  bad((q) => delete q.text)
+  bad((q) => (q.text.value = 5))
+  bad((q) => (q.text.font = ''))
+  bad((q) => (q.text.size = 0))
+  bad((q) => (q.text.size = 'big'))
+  bad((q) => (q.text.color = [1, 2]))
+  bad((q) => (q.text.color = [1, 2, 300]))
+  bad((q) => (q.text.align = 'justify'))
+  bad((q) => (q.textMatrix = [1, 0, 0, 1, 0]))
+  bad((q) => (q.textMatrix = [1, 0, 0, 1, 0, 'x']))
+  bad((q) => (q.textMatrix = [1, 2, 2, 4, 0, 0]))
+  assert.equal(readTextPlacement(null), null)
+  assert.equal(readTextPlacement('text'), null)
+}
+
 console.log('Editor core correctness checks passed.')
 
 function timed<T>(name: string, operation: () => T): T {

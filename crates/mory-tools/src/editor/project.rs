@@ -79,7 +79,15 @@ fn validate(manifest: &ProjectManifest) -> MoryResult<()> {
         }
         if !matches!(
             layer.kind.as_str(),
-            "" | "raster" | "group" | "fill" | "gradient" | "gradientMap" | "modifier" | "effect" | "smart"
+            "" | "raster"
+                | "group"
+                | "fill"
+                | "gradient"
+                | "gradientMap"
+                | "modifier"
+                | "effect"
+                | "smart"
+                | "text"
         ) {
             return Err(invalid("unknown project layer kind"));
         }
@@ -472,6 +480,26 @@ mod tests {
         assert_eq!(opened.layers[0].children[0].children[0].name, "Leaf");
         assert_eq!(opened.layers[0].children[0].params["fillColor"], "#112233");
         assert_eq!(opened.layers[0].children[0].children[0].blend, "multiply");
+    }
+
+    #[test]
+    fn text_layer_keeps_its_words_and_placement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("0.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+        let text = serde_json::json!({
+            "text": {"value": "Hi\nthere", "font": "Arial", "size": 32, "color": [10, 20, 30], "align": "center"},
+            "textMatrix": [0, 1, -1, 0, 5, 7]
+        });
+        let mut manifest = manifest();
+        manifest.version = 2;
+        manifest.layers[0].kind = "text".into();
+        manifest.layers[0].params = text.clone();
+        let archive = dir.path().join("text.mtproj");
+        save(&archive, &manifest, &[path]).unwrap();
+        let (opened, _) = open(&archive, &dir.path().join("out")).unwrap();
+        assert_eq!(opened.layers[0].kind, "text");
+        assert_eq!(opened.layers[0].params, text);
     }
 
     #[test]

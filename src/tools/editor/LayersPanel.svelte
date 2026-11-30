@@ -76,7 +76,7 @@
   let createMenu = $state<'modifier' | 'effect' | 'content' | null>(null)
   /** Layers whose effects are listed under them (the fx key, as Photoshop's triangle). */
   let fxOpen = $state<number[]>([])
-  const styleable = (l: Layer): boolean => l.kind === 'raster' || l.kind === 'smart' || l.kind === 'fill' || l.kind === 'gradient'
+  const styleable = (l: Layer): boolean => l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.kind === 'fill' || l.kind === 'gradient'
   /** Live filters have no place or opacity of their own until baked (author, 2026-11-05). */
   const live = (layer: Layer | undefined) => !!layer && (layer.kind === 'modifier' || layer.kind === 'effect' || layer.kind === 'gradientMap') && !layer.baked
   /** Motion blur is a one-off from the Filter menu only (author, 2026-11-05). */
@@ -473,6 +473,12 @@
             <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
             <span class="smart-badge" aria-hidden="true"><Icon d="M4 4h10v10H4zM10 10h10v10H10z" size={10} /></span>
           </span>
+        {:else if layer.kind === 'text'}
+          <!-- A text layer (D-105): a T in the corner; a double-click on the picture opens the words. -->
+          <span class="smart-thumb" role="presentation" title={t('editor.text.badge')} ondblclick={(e) => { e.stopPropagation(); onEditLayer(layer) }}>
+            <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
+            <span class="smart-badge" aria-hidden="true"><Icon d="M5 5h14M12 5v14" size={10} /></span>
+          </span>
         {:else}
           <canvas class="thumb" width={THUMB} height={THUMB} use:thumb={{ layer, v: layer.version, x: layer.x, y: layer.y, w: doc.width, h: doc.height }}></canvas>
         {/if}
@@ -492,7 +498,7 @@
             }}
           />
         {:else}
-          <span class="name" role="presentation" ondblclick={() => layer.kind === 'raster' || layer.kind === 'group' || layer.baked ? (renaming = layer.id) : onEditLayer(layer)}>{layer.name}</span>
+          <span class="name" role="presentation" ondblclick={() => layer.kind === 'raster' || layer.kind === 'group' || layer.kind === 'text' || layer.baked ? (renaming = layer.id) : onEditLayer(layer)}>{layer.name}</span>
         {/if}
         {#if layer.baked}<span class="tag muted">{t('editor.bakedTag')}</span>{/if}
         {#if layer.blend !== 'normal'}<span class="tag muted">{t(`editor.blendMode.${layer.blend}`)}</span>{/if}
@@ -563,6 +569,7 @@
           <button role="menuitem" onclick={() => { menu = null; onEditLayer(active) }}>{t('editor.smart.edit')}</button>
           <button role="menuitem" onclick={() => { menu = null; onRasterize() }}>{t('editor.smart.rasterize')}</button>
         {/if}
+        {#if active?.kind === 'text'}<button role="menuitem" onclick={() => { menu = null; onRasterize() }}>{t('editor.text.toLayer')}</button>{/if}
         {#if live(active)}<button role="menuitem" onclick={() => menuAction(t('editor.context.bake'), () => ops.bakeFilter(doc, history, active!))}>{t('editor.context.bake')}</button>{/if}
         <button role="menuitem" onclick={exportLayer}>{t('editor.context.exportPng')}</button>
         <button role="menuitem" onclick={() => menuAction(t('editor.menu.newLayer'), () => ops.addLayer(doc, history, new Layer(ops.uniqueName(doc, t('editor.layer')), doc.width, doc.height)))}>{t('editor.menu.newLayer')}</button>
