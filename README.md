@@ -1,6 +1,27 @@
-# morytools
+<p align="center">
+  <img src="docs/media/icon.png" width="128" alt="">
+</p>
 
-A pile of image and media tools for Windows in one app. Everything runs on your own computer and nothing gets uploaded anywhere.
+<h1 align="center">morytools</h1>
+
+<p align="center">
+  A pile of image and media tools for Windows in one app.<br>
+  Everything runs on your own computer and nothing gets uploaded anywhere.
+</p>
+
+<p align="center">
+  <img alt="version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="license GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="Rust Tauri 2" src="https://img.shields.io/badge/Rust-Tauri%202-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="files stay on your PC" src="https://img.shields.io/badge/files-stay%20on%20your%20PC-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="tools 16" src="https://img.shields.io/badge/tools-16-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="interface 9 languages" src="https://img.shields.io/badge/interface-9%20languages-f0c02a?style=flat-square&labelColor=0d1117">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#whats-inside">Tools</a> · <a href="#building-it-yourself">Build</a> · <a href="#license">License</a>
+</p>
 
 ![morytools](docs/media/home.jpg)
 
