@@ -15,6 +15,7 @@ use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_sidecar::install::{self, Manifest};
 use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN, SAM2};
+use mory_tools::ascii_art;
 use mory_tools::av::{self, MediaInfo};
 use mory_tools::color_picker::{self, PaletteColor, PaletteParams};
 use mory_tools::compress::{self, CompressParams, FormatDefaults};
@@ -605,6 +606,40 @@ pub async fn text_render(
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// Installed font families for the ASCII tab, the monospaced ones first.
+#[tauri::command]
+pub async fn ascii_fonts() -> Result<Vec<ascii_art::AsciiFont>, MoryError> {
+    tauri::async_runtime::spawn_blocking(ascii_art::fonts).await.map_err(|e| MoryError::Other(e.to_string()))
+}
+
+/// A picture as characters: a staged `png`, `txt` or `html`, and the text.
+#[tauri::command]
+pub async fn ascii_make(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    input: String,
+    params: ascii_art::AsciiParams,
+    ext: String,
+) -> Result<AsciiResult, MoryError> {
+    if !["png", "txt", "html"].contains(&ext.as_str()) {
+        return Err(MoryError::Unsupported(ext));
+    }
+    let output = state.staging.new_file("ascii", &ext);
+    run_job(&app, &state, &job_id, move |ctx| {
+        let art = ascii_art::run(Path::new(&input), &output, &params, ctx)?;
+        Ok(AsciiResult { art, path: output.to_string_lossy().into_owned() })
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+pub struct AsciiResult {
+    #[serde(flatten)]
+    pub art: ascii_art::AsciiArt,
+    pub path: String,
 }
 
 /// Every format the converter writes, in the order the UI offers them.

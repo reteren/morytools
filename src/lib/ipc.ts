@@ -44,6 +44,9 @@ import {
   type MetadataReport,
   type PaletteColor,
   type SimilarColors,
+  type AsciiFont,
+  type AsciiParams,
+  type AsciiResult,
   type Atlas,
   type ConvertParams,
   type ConvertTarget,
@@ -183,6 +186,13 @@ export const styleMix = (text: string, styles: string[], mode: TextMixMode, para
 /** Styled text drawn into a staged PNG. */
 export const textRender = (text: string, params: TextImageParams) =>
   invoke<StagedResult>('text_render', { text, params })
+
+/** Installed font families, the monospaced ones first. */
+export const asciiFonts = () => invoke<AsciiFont[]>('ascii_fonts')
+
+/** A picture as characters: a staged file and the text. */
+export const asciiMake = (jobId: string, input: string, params: AsciiParams, ext: 'png' | 'txt' | 'html') =>
+  invoke<AsciiResult>('ascii_make', { jobId, input, params, ext })
 
 /** Every format the converter writes, in display order. */
 export const convertFormats = () => invoke<FormatGroup[]>('convert_formats')

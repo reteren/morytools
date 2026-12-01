@@ -8,6 +8,7 @@
 //! The spec for each tool is `docs/tools/<id>.md`. Modules appear here when
 //! their phase starts (ROADMAP.md); `registry()` reports what exists.
 
+pub mod ascii_art;
 pub mod av;
 pub mod batch;
 pub mod clipboard_image;

@@ -95,8 +95,8 @@ impl ToolId {
             ToolId::SpriteSheet => &[Image, Animated, Video],
             ToolId::PdfEditor => &[Pdf],
             ToolId::Editor => &[Image],
-            // Typed or pasted text, no files.
-            ToolId::TextStyler => &[],
+            // Typed or pasted text; pictures for the ASCII tab.
+            ToolId::TextStyler => &[Image, Animated],
             ToolId::Repix => &[Image],
             // Drawn in the tool, no files.
             ToolId::FontMaker => &[],

@@ -64,9 +64,9 @@ export const TOOL_META: Record<ToolId, ToolMeta> = {
     accepts: ['image'],
     icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM17 17h3v3h-3z',
   },
-  // Typed text, no files.
+  // Typed text; pictures for the ASCII tab.
   'text-styler': {
-    accepts: [],
+    accepts: ['image', 'animated'],
     icon: 'M4 7V5h12v2M10 5v14M7 19h6M15 13l2-2 2 2M17 11v8',
   },
   // Drawn in the tool, no files.

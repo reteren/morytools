@@ -169,6 +169,8 @@ pub fn run() {
             commands::style_text,
             commands::style_mix,
             commands::text_render,
+            commands::ascii_fonts,
+            commands::ascii_make,
             commands::copy_text_to_clipboard,
             commands::convert_formats,
             commands::convert_targets,

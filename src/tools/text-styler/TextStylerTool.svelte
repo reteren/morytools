@@ -17,6 +17,8 @@
   Symbols (under the styles): decorative Unicode symbols by theme and whole
   blocks; a click puts one into the text where the caret is, a right click
   copies it.
+
+  The ASCII tab (AsciiTab.svelte) turns pictures into characters.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -29,6 +31,7 @@
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
+  import AsciiTab from './AsciiTab.svelte'
   import { SYMBOL_SETS } from './symbols'
 
   const STORE_KEY = 'morytools.textStyler'
@@ -52,12 +55,14 @@
     mixBy: TextMixMode
     symbolSet: string
     recentSymbols: string[]
+    tab: 'styles' | 'ascii'
   }
 
   /** How many symbols "Recent" keeps. */
   const RECENT_MAX = 48
 
   const saved = load()
+  let tab = $state<'styles' | 'ascii'>(saved.tab)
   let presets = $state<TextPreset[]>([])
   let results = $state<Record<string, string>>({})
   let text = $state(saved.text)
@@ -116,6 +121,7 @@
       mixBy: 'blend',
       symbolSet: 'favorites',
       recentSymbols: [],
+      tab: 'styles',
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
@@ -142,6 +148,7 @@
         mixBy: mixMode,
         symbolSet,
         recentSymbols,
+        tab,
       }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
@@ -349,8 +356,13 @@
   /** Hidden tools stay mounted (D-053): keys belong to the one on screen. */
   const onScreen = screenGuard()
 
+  function setTab(next: 'styles' | 'ascii'): void {
+    tab = next
+    remember()
+  }
+
   function onKey(e: KeyboardEvent): void {
-    if (!onScreen()) return
+    if (tab !== 'styles' || !onScreen()) return
     const k = shortcutKey(e)
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 's') {
       e.preventDefault()
@@ -385,7 +397,18 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="tool">
+{#snippet tabs()}
+  <div class="tabs" role="tablist">
+    {#each ['styles', 'ascii'] as const as id (id)}
+      <button class="btn" class:primary={tab === id} role="tab" aria-selected={tab === id} onclick={() => setTab(id)}>{t(`text.tab.${id}`)}</button>
+    {/each}
+  </div>
+{/snippet}
+
+<!-- Both tabs stay mounted, so each keeps what is in it. -->
+<AsciiTab active={tab === 'ascii'} {tabs} onOpen={() => setTab('ascii')} />
+
+<div class="tool" hidden={tab !== 'styles'}>
   <!-- the text -->
   <aside class="input well beam-r">
     <label class="label" for="text-styler-input">{t('text.input')}</label>
@@ -487,6 +510,7 @@
 
   <!-- the chosen style -->
   <aside class="panel plate rusted beam-l">
+    {@render tabs()}
     {#if isMix}
       <div>
         <h2 class="stamp">{t('text.mix')}</h2>
@@ -680,6 +704,16 @@
     grid-template-columns: 280px 1fr 320px;
     height: 100%;
     min-height: 0;
+  }
+
+  .tool[hidden] {
+    display: none;
+  }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
   }
 
   .input {

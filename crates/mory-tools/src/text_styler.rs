@@ -1610,13 +1610,14 @@ impl Default for TextImageParams {
 
 /// Fonts Windows ships for the scripts the styles use; anything else falls
 /// back to whichever system font has the character.
-const FONTS: &str = "'Segoe UI', 'Segoe UI Symbol', 'Segoe UI Historic', 'Cambria Math', Ebrima, Gadugi, \
+pub(crate) const FONTS: &str =
+    "'Segoe UI', 'Segoe UI Symbol', 'Segoe UI Historic', 'Cambria Math', Ebrima, Gadugi, \
                      'Yu Gothic UI', 'Microsoft YaHei UI', 'Segoe UI Emoji', sans-serif";
 
 /// The largest picture side, pixels.
 const MAX_SIDE: f32 = 16_384.0;
 
-fn system_fonts() -> Arc<usvg::fontdb::Database> {
+pub(crate) fn system_fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS_DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     FONTS_DB
         .get_or_init(|| {
@@ -1627,11 +1628,11 @@ fn system_fonts() -> Arc<usvg::fontdb::Database> {
         .clone()
 }
 
-fn hex(c: [u8; 3]) -> String {
+pub(crate) fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
-fn xml_escape(text: &str) -> String {
+pub(crate) fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 

@@ -669,6 +669,50 @@ export interface TextImageParams {
   height: number | null
 }
 
+/** Text Styler › ASCII (crates/mory-tools/src/ascii_art.rs). */
+export interface AsciiParams {
+  /** Characters across, 8–500. */
+  columns: number
+  font: string
+  bold: boolean
+  /** In any order: their density and shape are measured. */
+  chars: string
+  /** Leave empty places empty even when `chars` has no space. */
+  spaces: boolean
+  match: 'brightness' | 'shape' | 'braille'
+  /** −100–100. */
+  brightness: number
+  contrast: number
+  invert: boolean
+  dither: boolean
+  /** 0–100. */
+  edges: number
+  /** Pixels, 4–96. */
+  fontSize: number
+  lineHeight: number
+  /** In font sizes, as is `margin`. */
+  letterSpacing: number
+  margin: number
+  colorBy: 'one' | 'picture'
+  color: [number, number, number]
+  /** null: transparent. */
+  background: [number, number, number] | null
+}
+
+export interface AsciiResult {
+  path: string
+  text: string
+  columns: number
+  rows: number
+  width: number
+  height: number
+}
+
+export interface AsciiFont {
+  family: string
+  mono: boolean
+}
+
 // ---- PDF Editor (crates/mory-tools/src/pdf_editor) ----------------------------
 
 /** A page as shown: points after its rotation. */
