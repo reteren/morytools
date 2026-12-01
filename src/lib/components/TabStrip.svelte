@@ -171,7 +171,6 @@
   class:more-left={moreLeft}
   class:more-right={moreRight}
   class:one-lit={current !== undefined}
-  class:waiting
   bind:this={strip}
   role="tablist"
   aria-label={label}
@@ -226,10 +225,6 @@
 
   .tabs.dragging {
     user-select: none;
-  }
-
-  .tabs.waiting {
-    opacity: 0.45;
   }
 
   /* Tabs that do not fit fade out at the edge they are hidden behind. */

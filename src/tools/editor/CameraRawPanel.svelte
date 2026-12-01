@@ -9,6 +9,7 @@
   import ColorButton from '../../lib/components/ColorButton.svelte'
   import Dropdown from '../../lib/components/Dropdown.svelte'
   import { t } from '../../lib/i18n/index.svelte'
+  import { rustField } from '../../lib/rustField'
   import { RAW_BAND_COLORS, RAW_BANDS, RAW_SECTIONS, RAW_WHEELS, rawHex, rawInt, rawKnobVisible, type RawKnob, type RawSectionId, type RawValues } from './core/cameraraw'
   import { CURVE_ZONES, curvesLinear, type CurveId, type CurvePoints, type CurveTab, type RawCurves } from './core/rawcurve'
   import RawCurve from './RawCurve.svelte'
@@ -185,6 +186,9 @@
   </div>
 
   <div class="scroll">
+    <div class="sheet">
+    <!-- Painted once, taller than the sections get, and cut to them. -->
+    <div class="rust" aria-hidden="true"><div class="rust-sheet" use:rustField={{ seed: 5511, stains: 1, floor: 0.12, drips: 0.1, blend: true, smooth: 2 }}></div></div>
     {#each RAW_SECTIONS as s (s.id)}
       <section class:dim={off.has(s.id)}>
         {@render head(s.id)}
@@ -241,6 +245,7 @@
         {/if}
       </section>
     {/each}
+    </div>
   </div>
 
   <div class="actions">
@@ -289,8 +294,41 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    margin-right: -6px;
-    padding-right: 6px;
+    margin: 0 -6px;
+    border: solid var(--border-1);
+    border-width: 1px 0;
+  }
+
+  /* The steel and its rust belong to the sheet the sliders are on and scroll
+     with it, as on every plate (2.2.8: they must not ride along with the view). */
+  .sheet {
+    position: relative;
+    isolation: isolate;
+    min-height: 100%;
+    padding: 0 6px;
+    background: var(--tx-plate) 0 0 / 256px 256px var(--steel-3);
+  }
+
+  .rust {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .rust-sheet {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3200px;
+  }
+
+  .sheet > section:first-of-type {
+    border-top: 0;
+  }
+
+  :global(:root[data-design='simple']) .sheet {
+    background: none;
   }
 
   section {

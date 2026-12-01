@@ -71,7 +71,7 @@
   import { drawWarped, warpCanvas } from './core/distort'
   import { toSrgb } from './core/colorspace'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
-  import { boxQuad, docQuadOf, isParallelogram, makeContents, placedLayer, quadAffine, type SmartContents } from './core/smart'
+  import { boxQuad, docQuadOf, instances, isParallelogram, makeContents, placedLayer, quadAffine, type SmartContents } from './core/smart'
   import { carryProps, paintText, renderText, textBox, textLayer } from './core/text'
   import { barShift, docAffine, insideText, linearCss, readTextPlacement, sameAffine, textParams, type TextAlign, type TextData } from './core/textplace'
   import { ensureFont } from './core/fontload'
@@ -272,33 +272,22 @@
     state: TransformState
   } | null>(null)
   /**
-   * Smart object contents opened for editing (author, 2026-11-26), outermost
-   * first: the document, History and view each Done goes back to.
-   */
-  interface Level {
-    doc: EditorDoc
-    history: History
-    view: View
-    contents: SmartContents
-  }
-  let levels = $state.raw<Level[]>([])
-  /**
    * An open document (D-104): a tab in the strip beside the menus. What
    * belongs to the one on screen is in the variables above and below; a
    * document behind it keeps its own in `parked`.
    */
   interface DocTab {
     id: number
-    /** The picture itself, whichever smart object of it is open. */
     root: EditorDoc
     /** The file it was opened from or last saved to: the tab's tooltip. */
     path: string | null
     parked: Session
+    /** The contents of a smart object (D-108): the tab they were opened from, and what is open here. */
+    smart?: { parent: number; contents: SmartContents }
   }
   interface Session {
     doc: EditorDoc
     history: History
-    levels: Level[]
     /** Null: not shown yet, fitted when it is. */
     view: View | null
     layeredPath: string | null
@@ -1341,8 +1330,7 @@
   }
 
   function unsaved(tab: DocTab): boolean {
-    const at = tab.id === tabId ? { doc, levels } : tab.parked
-    return !!at.doc?.dirty || at.levels.some((l) => l.doc.dirty)
+    return !!(tab.id === tabId ? doc : tab.parked.doc)?.dirty
   }
 
   const docTabs = $derived(
@@ -1360,7 +1348,7 @@
 
   /** A document just made or opened: the last tab, and on screen unless something holds the one there. */
   function openDoc(d: EditorDoc, path: string | null = null): void {
-    const parked: Session = { doc: d, history: new History(HISTORY_LIMIT), levels: [], view: null, layeredPath: null, cloneSource: null, cloneOffset: null }
+    const parked: Session = { doc: d, history: new History(HISTORY_LIMIT), view: null, layeredPath: null, cloneSource: null, cloneOffset: null }
     const tab: DocTab = { id: ++lastTabId, root: d, path, parked }
     tabs = [...tabs, tab]
     if (doc && !canLeaveDoc()) return
@@ -1373,13 +1361,15 @@
     const tab = tabs.find((x) => x.id === tabId)
     if (!tab || !doc) return
     commitPending()
-    tab.parked = { doc, history, levels, view: unfitted ? null : { ...view }, layeredPath, cloneSource, cloneOffset }
+    tab.parked = { doc, history, view: unfitted ? null : { ...view }, layeredPath, cloneSource, cloneOffset }
+    // What was drawn in a smart object shows in its picture as soon as you are back there.
+    if (tab.smart && doc.dirty) void flushSmart(tab)
   }
 
   function showTab(tab: DocTab): void {
+    refreshSmart(tab)
     const at = tab.parked
     tabId = tab.id
-    levels = at.levels
     layeredPath = at.layeredPath
     cloneSource = at.cloneSource
     cloneOffset = at.cloneOffset
@@ -1410,22 +1400,33 @@
     if (order.some((x, i) => x !== tabs[i])) tabs = order
   }
 
-  /** × on a tab, a middle click, Ctrl+W: the right neighbour comes up, then the left one, then the empty Editor. */
+  /**
+   * × on a tab, a middle click, Ctrl+W: the right neighbour comes up, then the
+   * left one, then the empty Editor. Contents of a smart object go back to
+   * their picture first, and close with it.
+   */
   async function closeDoc(id: number): Promise<void> {
     if (busy || !canLeaveDoc()) return
     const was = tabId
-    if (id === tabId) commitPending()
+    commitPending()
     const tab = tabs.find((x) => x.id === id)
     if (!tab) return
-    if (unsaved(tab)) {
+    const going = [...smartInside(tab), tab]
+    for (const x of going) if (x.smart && unsaved(x)) await flushSmart(x)
+    const lost = going.find(unsaved)
+    if (lost) {
       // The question is about what is in that tab, so it is shown first.
-      pickDoc(id)
+      pickDoc(lost.id)
       if (!(await confirm(t('editor.discard'), { kind: 'warning', okLabel: t('editor.discardOk') }))) return
     }
     const i = tabs.findIndex((x) => x.id === id)
     if (i < 0) return
-    tabs = tabs.filter((x) => x.id !== id)
-    if (tabId !== id) return
+    const gone = new Set(going.map((x) => x.id))
+    tabs = tabs.filter((x) => !gone.has(x.id))
+    if (tabId === null || !gone.has(tabId)) return
+    // Contents closed on screen: back to the picture they are in.
+    const parent = was === id && tabs.find((x) => x.id === tab.smart?.parent)
+    if (parent) return showTab(parent)
     // A document closed from behind leaves you where you were.
     const next = tabs.find((x) => x.id === was) ?? tabs[i] ?? tabs[i - 1]
     if (next) showTab(next)
@@ -1437,7 +1438,6 @@
     tabId = null
     doc = null
     history = new History(HISTORY_LIMIT)
-    levels = []
     layeredPath = null
     cloneSource = null
     cloneOffset = null
@@ -1450,6 +1450,9 @@
 
   /** Before the Editor's own tab closes (D-070) or an update restarts the app: one question for every picture not saved. */
   async function leaveDocs(): Promise<boolean> {
+    commitPending()
+    const open = tabs.find((x) => x.id === tabId)
+    if (open?.smart && unsaved(open)) await flushSmart(open, true)
     const lost = tabs.filter(unsaved)
     if (lost.length === 0) return true
     if (lost.length === 1) pickDoc(lost[0]!.id)
@@ -1459,7 +1462,8 @@
 
   /** The picture went to a file of its own: the tab takes that name. */
   function savedAs(path: string): void {
-    if (!doc) return
+    // Contents saved to a file of their own are still the contents.
+    if (!doc || tabs.find((x) => x.id === tabId)?.smart) return
     doc.name = stem(path.split(/[\\/]/).pop() ?? doc.name)
     tabs = tabs.map((tab) => (tab.id === tabId ? { ...tab, path } : tab))
   }
@@ -1731,62 +1735,113 @@
     }
   }
 
-  /** Edit Contents: the smart object's layers on a canvas of their own, with a History of their own. */
-  function enterContents(layer: Layer): void {
-    if (!doc || busy || !layer.smart) return
-    commitPending()
-    const c = layer.smart.contents
-    const inner = new EditorDoc(layer.name, c.width, c.height, null)
-    inner.color = doc.color
-    inner.light = { ...doc.light }
+  /** A smart object's layers on a canvas of their own. */
+  function contentsDoc(name: string, c: SmartContents, from: EditorDoc): EditorDoc {
+    const inner = new EditorDoc(name, c.width, c.height, null)
+    inner.color = from.color
+    inner.light = { ...from.light }
     inner.layers = c.layers.map((l) => l.clone(l.name))
     inner.active = inner.layers.length - 1
-    levels = [...levels, { doc, history, view: { ...view }, contents: c }]
-    showDoc(inner, new History(HISTORY_LIMIT), null)
+    return inner
   }
 
   /**
-   * Done: back to the document the contents came from. If they were changed,
-   * every smart object showing them is drawn again, as one step there.
-   * False when it could not (busy, or the contents failed to render).
+   * Edit Contents: a tab of its own, right of the picture's (D-108, author: "it
+   * simply opens as a new window"). Contents already open are shown.
    */
-  async function leaveContents(): Promise<boolean> {
-    const top = levels.at(-1)
-    if (!top || !doc || busy) return false
+  function enterContents(layer: Layer): void {
+    if (!doc || busy || !layer.smart || tabId === null || !canLeaveDoc()) return
     commitPending()
-    const inner = doc
-    let contents: SmartContents | null = null
-    if (inner.dirty) {
-      busy = t('editor.smart.updating')
-      try {
-        const picture = await compositeComplete(inner.layers, inner.width, inner.height, runnersOf(inner))
-        contents = makeContents([...inner.layers], inner.width, inner.height, picture, top.contents.id)
-      } catch (e) {
-        toast(errorText(ipc.asMoryError(e)))
-        return false
-      } finally {
-        busy = null
-      }
+    const c = layer.smart.contents
+    const open = tabs.find((x) => x.smart?.parent === tabId && x.smart.contents.id === c.id)
+    if (open) return pickDoc(open.id)
+    const inner = contentsDoc(layer.name, c, doc)
+    const tab: DocTab = {
+      id: ++lastTabId,
+      root: inner,
+      path: null,
+      parked: { doc: inner, history: new History(HISTORY_LIMIT), view: null, layeredPath: null, cloneSource: null, cloneOffset: null },
+      smart: { parent: tabId, contents: c },
     }
-    levels = levels.slice(0, -1)
-    showDoc(top.doc, top.history, top.view)
-    if (contents) {
-      history.label = t('editor.smart.editContents')
-      ops.replaceContents(top.doc, history, contents)
+    const at = tabs.findIndex((x) => x.id === tabId) + 1
+    tabs = [...tabs.slice(0, at), tab, ...tabs.slice(at)]
+    parkDoc()
+    showTab(tab)
+  }
+
+  /** The open contents inside a tab, the deepest first. */
+  function smartInside(tab: DocTab): DocTab[] {
+    return tabs.filter((x) => x.smart?.parent === tab.id).flatMap((x) => [...smartInside(x), x])
+  }
+
+  /** The picture a tab's contents came from, as it is now. */
+  function smartParent(tab: DocTab): { tab: DocTab; doc: EditorDoc; history: History } | null {
+    const parent = tabs.find((x) => x.id === tab.smart?.parent)
+    if (!parent) return null
+    return parent.id === tabId && doc ? { tab: parent, doc, history } : { tab: parent, doc: parent.parked.doc, history: parent.parked.history }
+  }
+
+  /** Undo in the picture leaves open contents behind what it shows: they are opened again from it. */
+  function refreshSmart(tab: DocTab): void {
+    // From the outside in: contents inside contents follow a parent that is behind itself.
+    const up = tabs.find((x) => x.id === tab.smart?.parent)
+    if (up?.smart && up.id !== tabId) refreshSmart(up)
+    const parent = smartParent(tab)
+    if (!tab.smart || !parent || tab.parked.doc.dirty) return
+    const now = instances(parent.doc.layers, tab.smart.contents.id)[0]?.smart?.contents
+    if (!now || now === tab.smart.contents) return
+    const inner = contentsDoc(tab.root.name, now, parent.doc)
+    tab.root = inner
+    tab.smart.contents = now
+    tab.parked = { ...tab.parked, doc: inner, history: new History(HISTORY_LIMIT), cloneSource: null, cloneOffset: null }
+  }
+
+  /**
+   * Changed contents go back into the picture they came from, as one step
+   * there: every smart object showing them is drawn again. Contents inside
+   * contents that are not on screen go on out; with `all`, the rest too.
+   */
+  async function flushSmart(tab: DocTab, all = false): Promise<void> {
+    const parent = smartParent(tab)
+    const smart = tab.smart
+    if (!smart || !parent) return
+    const inner = tab.id === tabId && doc ? doc : tab.parked.doc
+    if (instances(parent.doc.layers, smart.contents.id).length === 0) return toast(t('editor.smart.gone'))
+    // Contents never change in place, and this document goes on being edited: copies.
+    const layers = inner.layers.map((l) => l.clone(l.name))
+    inner.dirty = false
+    const mine = !busy
+    if (mine) busy = t('editor.smart.updating')
+    try {
+      const picture = await compositeComplete(layers, inner.width, inner.height, runnersOf(inner))
+      const contents = makeContents(layers, inner.width, inner.height, picture, smart.contents.id)
+      const to = smartParent(tab) ?? parent
+      smart.contents = contents
+      to.history.label = t('editor.smart.editContents')
+      ops.replaceContents(to.doc, to.history, contents)
       stepDone()
+      if (to.tab.smart && (all || to.tab.id !== tabId)) await flushSmart(to.tab, all)
+    } catch (e) {
+      inner.dirty = true
+      toast(errorText(ipc.asMoryError(e)))
+    } finally {
+      if (mine) busy = null
     }
-    return true
   }
 
-  /** Done until `depth` levels are left open (a click on a name in the path). */
-  async function leaveTo(depth: number): Promise<boolean> {
-    while (levels.length > depth) if (!(await leaveContents())) return false
-    return true
+  /** Ctrl+S: a picture goes to its file, contents go into their picture. */
+  async function saveDoc(): Promise<void> {
+    const tab = tabs.find((x) => x.id === tabId)
+    if (!tab?.smart) return save()
+    if (busy) return
+    commitPending()
+    if (unsaved(tab)) await flushSmart(tab, true)
   }
 
-  /** Runs `fn` on the outermost document: open contents are brought back first (Save, Open). */
-  async function outermost(fn: () => Promise<void> | void): Promise<void> {
-    if (await leaveTo(0)) await fn()
+  /** Save as and Save with layers of contents: the picture gets them too. */
+  async function saveOut(fn: () => Promise<void>): Promise<void> {
+    if (tabs.find((x) => x.id === tabId)?.smart) await saveDoc()
+    await fn()
   }
 
   /** Layer › Rasterize, Text to Layer: the smart object or the text becomes a plain picture. */
@@ -5662,9 +5717,9 @@
       if (k === 'z' && e.shiftKey) redo()
       else if (k === 'z') undo()
       else if (k === 'y') redo()
-      else if (k === 's' && e.altKey) void outermost(saveLayers)
-      else if (k === 's' && e.shiftKey) void outermost(saveAs)
-      else if (k === 's') void outermost(save)
+      else if (k === 's' && e.altKey) void saveOut(saveLayers)
+      else if (k === 's' && e.shiftKey) void saveOut(saveAs)
+      else if (k === 's') void saveDoc()
       else if (k === 'o') void openFile()
       else if (k === 'n' && e.shiftKey) newLayer()
       else if (k === 'n') dialog ??= 'new'
@@ -5799,9 +5854,9 @@
       items: [
         { label: t('editor.menu.new'), key: 'Ctrl+N', run: () => (dialog = 'new') },
         { label: t('editor.menu.open'), key: 'Ctrl+O', run: () => void openFile() },
-        { label: t('editor.menu.save'), key: 'Ctrl+S', run: () => void outermost(save), disabled: !doc },
-        { label: t('editor.menu.saveAs'), key: 'Ctrl+Shift+S', run: () => void outermost(saveAs), disabled: !doc },
-        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void outermost(saveLayers), disabled: !doc },
+        { label: t('editor.menu.save'), key: 'Ctrl+S', run: () => void saveDoc(), disabled: !doc },
+        { label: t('editor.menu.saveAs'), key: 'Ctrl+Shift+S', run: () => void saveOut(saveAs), disabled: !doc },
+        { label: t('editor.menu.saveProject'), key: 'Ctrl+Alt+S', run: () => void saveOut(saveLayers), disabled: !doc },
       ],
     },
     {
@@ -5963,7 +6018,7 @@
     class="top plate beam-b"
     use:rustField={{
       seed: 5101,
-      targets: '.menubar, .doc-tabs .tab, .options .btn, .options .led-key, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
+      targets: '.menubar, .doc-tabs .tab, .add-doc, .options .btn, .options .led-key, .options .field, .options input[type=range], .options .trigger, .options .font-picker',
       clean: '.options .label, .options .hint, .options .muted, .options .check',
       edges: [0.6, 0.85, 1, 0.9],
       edgeReach: 9,
@@ -5983,7 +6038,7 @@
       <nav class="menubar">
         {#each menus as m (m.id)}
           <div class="menu-root">
-            <button class="led-key wide menu-btn" disabled={!!rawEdit && m.id !== 'view'} aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
+            <button class="led-key wide menu-btn" inert={!!rawEdit && m.id !== 'view'} aria-expanded={menu === m.id} onclick={() => (menu = menu === m.id ? null : m.id)} onpointerenter={() => menu && (menu = m.id)}>
               {t(`editor.menu.${m.id}`)}
             </button>
             {#if menu === m.id}
@@ -6017,10 +6072,13 @@
             onClose={(id) => void closeDoc(Number(id))}
             onMove={(id, before) => moveDoc(Number(id), before === null ? null : Number(before))}
           />
+          <button class="add-doc well" inert={docHeld} title="{t('editor.menu.new')} (Ctrl+N)" aria-label={t('editor.menu.new')} onclick={() => (dialog = 'new')}>
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1v8M1 5h8" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
         </div>
       {/if}
     </div>
-    <div class="options" inert={!!rawEdit} class:waiting={!!rawEdit}>
+    <div class="options" inert={!!rawEdit}>
       {#if tool === 'crop'}
         <span class="muted hint">{t('editor.cropHint')}</span>
         {#if cropRect}
@@ -6138,7 +6196,6 @@
        and in the corners (2.6.1, author: "super rusty iron under the keys"). -->
   <aside
     class="tools plate beam-r"
-    class:waiting={!!rawEdit}
     inert={!!rawEdit}
     bind:clientHeight={toolsH}
     style:--key-space={keySpace}
@@ -6206,16 +6263,6 @@
         <EmptyIntake />
         <button class="btn primary" onclick={() => (dialog = 'new')}>{t('editor.menu.new')}</button>
       </div>
-    {/if}
-    {#if doc && levels.length > 0}
-      <!-- Inside a smart object: where from, and Done (Photoshop's tab of the .psb). -->
-      <nav class="contents-path plate" aria-label={t('editor.smart.path')}>
-        {#each levels as level, i (i)}
-          <button class="crumb" disabled={!!busy} onclick={() => void leaveTo(i)}>{level.doc.name}</button>
-        {/each}
-        <span class="crumb here">{doc.name}</span>
-        <button class="btn primary done" disabled={!!busy} onclick={() => void leaveContents()}>{t('editor.smart.done')}</button>
-      </nav>
     {/if}
     <canvas
       bind:this={screen}
@@ -6655,9 +6702,43 @@
   }
 
   .doc-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     flex: 1;
     align-self: stretch;
     min-width: 0;
+  }
+
+  /* Only as wide as its tabs: the + stands right after the last one. */
+  .doc-tabs > :global(.tabs) {
+    flex: 0 1 auto;
+  }
+
+  .add-doc {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    color: var(--hazard);
+    cursor: default;
+  }
+
+  .add-doc:hover {
+    color: var(--text-bright);
+  }
+
+  .add-doc:focus-visible {
+    outline: 1px solid var(--lcd-text);
+    outline-offset: -2px;
+  }
+
+  :global(:root[data-design='simple']) .add-doc {
+    border-radius: var(--r-sm);
+    color: var(--accent);
   }
 
   /* The menus are a bank of steel keys sunk in a groove along the plate
@@ -6976,54 +7057,6 @@
     overflow: clip;
   }
 
-  .contents-path {
-    position: absolute;
-    top: 8px;
-    left: 14px;
-    z-index: 7;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    max-width: calc(100% - 300px);
-    padding: 4px 4px 4px 10px;
-    border: 2px solid var(--steel-0);
-    box-shadow: var(--shadow-3);
-  }
-
-  .crumb {
-    overflow: hidden;
-    max-width: 180px;
-    padding: 2px 4px;
-    border: 0;
-    background: none;
-    color: var(--ink-plate);
-    opacity: 0.72;
-    font: inherit;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .crumb:hover:not(:disabled) {
-    opacity: 1;
-  }
-
-  /* The way back reads as a path: a chevron after every name but the last. */
-  .crumb:not(.here)::after {
-    content: '\203A';
-    margin-left: 8px;
-  }
-
-  .crumb.here {
-    opacity: 1;
-    font-weight: 700;
-    cursor: default;
-  }
-
-  .contents-path .done {
-    margin-left: 8px;
-  }
-
   /* The strips take 14 px (the ::-webkit-scrollbar size) on the right and at the bottom. */
   .screen {
     position: absolute;
@@ -7249,10 +7282,6 @@
   /* History (2.6.8, 2.7.3, author): a rusty tab as tall as the panel at the
      right edge of the canvas, an arrow in its middle; the panel slides out to
      the left with the tab on its edge, and back in. */
-  .waiting {
-    opacity: 0.45;
-  }
-
   .history-dock {
     position: absolute;
     top: 8px;
