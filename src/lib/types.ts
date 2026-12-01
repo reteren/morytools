@@ -679,7 +679,8 @@ export interface AsciiParams {
   chars: string
   /** Leave empty places empty even when `chars` has no space. */
   spaces: boolean
-  match: 'brightness' | 'shape' | 'braille'
+  /** text: `text` is written over the picture, one character per inked cell. */
+  match: 'brightness' | 'shape' | 'braille' | 'text'
   /** −100–100. */
   brightness: number
   contrast: number
@@ -697,6 +698,10 @@ export interface AsciiParams {
   color: [number, number, number]
   /** null: transparent. */
   background: [number, number, number] | null
+  /** What match `text` writes. */
+  text: string
+  /** 0–100: how far the picture's own background, grown in from its edges, is left empty. 0: kept. */
+  cutout: number
 }
 
 export interface AsciiResult {
@@ -706,6 +711,8 @@ export interface AsciiResult {
   rows: number
   width: number
   height: number
+  /** May be smaller than asked when the picture would be too large. */
+  fontSize: number
 }
 
 export interface AsciiFont {

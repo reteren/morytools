@@ -70,6 +70,7 @@
   import { apply as applyAffine, cornerAngle, cornerIndex, corners, distanceToBox, drag as dragTransform, fromBox, handlePoints, hitHandle, project, resizeCursor, squareToQuad, transformedBounds, type Affine, type Handle, type Quad, type TransformState } from './core/transform'
   import { drawWarped, warpCanvas } from './core/distort'
   import { toSrgb } from './core/colorspace'
+  import { dropPicture, loadPicture, pictureSize, type Picture } from './core/picture'
   import { contentBounds, flipLayer, rotateLayer, scaleLayer, unionRects } from './core/layerxform'
   import { boxQuad, docQuadOf, instances, isParallelogram, makeContents, placedLayer, quadAffine, type SmartContents } from './core/smart'
   import { carryProps, paintText, renderText, textBox, textLayer } from './core/text'
@@ -1870,14 +1871,10 @@
     openDoc(d)
   }
 
-  async function loadImageFile(path: string, ext: string): Promise<HTMLImageElement> {
+  async function loadImageFile(path: string, ext: string): Promise<Picture> {
     let src = path
     if (!WEB_DECODES.has(ext.toLowerCase())) src = (await ipc.editorDecode(path)).path
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.src = ipc.fileUrl(src)
-    await img.decode()
-    return img
+    return loadPicture(ipc.fileUrl(src))
   }
 
   function stem(name: string): string {
@@ -1915,12 +1912,12 @@
       busy = t('editor.opening')
       try {
         const img = await loadImageFile(info.path, info.ext)
-        const w = img.naturalWidth
-        const h = img.naturalHeight
+        const { w, h } = pictureSize(img)
         if (own || !doc) {
           const d = new EditorDoc(stem(info.name), w, h, info.path)
           const l = new Layer(t('editor.background'), w, h)
           l.ctx.drawImage(img, 0, 0)
+          dropPicture(img)
           d.layers = [l]
           d.active = 0
           openDoc(d, info.path)
@@ -1930,6 +1927,7 @@
           const y = same ? lastCopy!.y : Math.round((doc.height - h) / 2)
           const l = new Layer(stem(info.name), w, h, x, y)
           l.ctx.drawImage(img, 0, 0)
+          dropPicture(img)
           // A pasted or dropped picture drops the selection (author, 2026-11-05).
           commitPending()
           history.label = t('editor.history.addPicture')
@@ -1968,19 +1966,17 @@
     async function loadTree(nodes: ProjectLayer[]): Promise<Layer[]> {
       const layers: Layer[] = []
       for (const meta of nodes) {
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      img.src = ipc.fileUrl(files[fileIndex++]!)
-      await img.decode()
-      const l = new Layer(meta.name, img.naturalWidth, img.naturalHeight, meta.x, meta.y)
+      const img = await loadPicture(ipc.fileUrl(files[fileIndex++]!))
+      const size = pictureSize(img)
+      const l = new Layer(meta.name, size.w, size.h, meta.x, meta.y)
       l.ctx.drawImage(img, 0, 0)
+      dropPicture(img)
       if (meta.mask) {
-        const maskImage = new Image()
-        maskImage.crossOrigin = 'anonymous'
-        maskImage.src = ipc.fileUrl(files[fileIndex++]!)
-        await maskImage.decode()
-        l.mask = newCanvas(maskImage.naturalWidth, maskImage.naturalHeight)
+        const maskImage = await loadPicture(ipc.fileUrl(files[fileIndex++]!))
+        const m = pictureSize(maskImage)
+        l.mask = newCanvas(m.w, m.h)
         ctx2d(l.mask).drawImage(maskImage, 0, 0)
+        dropPicture(maskImage)
       }
       l.visible = meta.visible
       l.opacity = meta.opacity
@@ -3807,12 +3803,11 @@
     try {
       const out = await ipc.editorFilter(id, staged.input, staged.selection, buildFilter(def, values, { primary, secondary }))
       if (jobId !== id) return null
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      img.src = ipc.fileUrl(out)
-      await img.decode()
-      const c = newCanvas(img.naturalWidth, img.naturalHeight)
+      const img = await loadPicture(ipc.fileUrl(out))
+      const size = pictureSize(img)
+      const c = newCanvas(size.w, size.h)
       ctx2d(c).drawImage(img, 0, 0)
+      dropPicture(img)
       return { canvas: c, x: staged.x, y: staged.y, key }
     } finally {
       if (jobId === id) jobId = null

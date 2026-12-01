@@ -7,7 +7,20 @@
   changing. The result on screen is the PNG itself; the same call gives the
   text, so Copy text needs no second one. The settings are remembered on this
   computer, the pictures are not.
+
+  Characters come from the sets here, the symbol board of the Styles tab, or
+  any style and preset of it (the alphabet in that style). Match "Text" writes
+  the Styles tab's text, as styled there, over the picture (D-111).
 -->
+<script lang="ts" module>
+  /** A character set made elsewhere: a text style or a preset of the Styles tab. */
+  export interface CharSource {
+    id: string
+    label: string
+    chars: string
+  }
+</script>
+
 <script lang="ts">
   import { save } from '@tauri-apps/plugin-dialog'
   import { onMount, type Snippet } from 'svelte'
@@ -25,11 +38,14 @@
   import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { AsciiFont, AsciiParams, AsciiResult, FileInfo } from '../../lib/types'
   import FontPicker from '../editor/FontPicker.svelte'
+  import { SYMBOL_SETS } from './symbols'
 
   let {
     active,
     tabs,
     onOpen,
+    styledText,
+    charSources,
   }: {
     /** This tab is the one on screen. */
     active: boolean
@@ -37,6 +53,10 @@
     tabs: Snippet
     /** Pictures arrived: the tab must come forward. */
     onOpen: () => void
+    /** The Styles tab's text in its chosen style, mix or preset: what match "Text" writes. */
+    styledText: string
+    /** Every style and preset of the Styles tab as characters. */
+    charSources: CharSource[]
   } = $props()
 
   const STORE_KEY = 'morytools.textStyler.ascii'
@@ -53,8 +73,20 @@
     { id: 'digits', chars: ' 0123456789' },
     { id: 'binary', chars: '01' },
     { id: 'kana', chars: ' ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ' },
+    { id: 'dots', chars: ' ·∘○◎◉●' },
+    { id: 'squares', chars: ' ▫□▪▣■' },
+    { id: 'stars', chars: ' ·˚⋆✧✦★✪✯' },
+    { id: 'lines', chars: ' ─│┼═║╬█' },
+    { id: 'math', chars: ' ·∶∴∷⁘⁙∰∯' },
+    { id: 'cyrillic', chars: ' АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ' },
+    { id: 'greek', chars: ' ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ' },
+    { id: 'runes', chars: ' ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ' },
   ] as const
-  type SetId = (typeof SETS)[number]['id'] | 'custom'
+  /** The symbol board's sets, as many as one set can take. */
+  const SYMBOL_SOURCES = SYMBOL_SETS.map((s) => ({ id: `symbols:${s.id}`, setId: s.id, chars: ` ${s.symbols.join('')}` })).filter(
+    (s) => s.chars.length > 2 && [...new Set(s.chars)].length <= 500,
+  )
+  const CUSTOM = 'custom'
 
   const DEFAULTS: AsciiParams = {
     columns: 120,
@@ -75,9 +107,11 @@
     colorBy: 'one',
     color: [255, 255, 255],
     background: [0, 0, 0],
+    text: '',
+    cutout: 0,
   }
 
-  type NumberKey = 'columns' | 'brightness' | 'contrast' | 'edges' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'margin'
+  type NumberKey = 'columns' | 'brightness' | 'contrast' | 'edges' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'margin' | 'cutout'
 
   let items = $state<FileInfo[]>([])
   let selected = $state(0)
@@ -97,9 +131,29 @@
   const current = $derived<FileInfo | undefined>(items[selected])
   const families = $derived(fonts.map((f) => f.family))
   const mono = $derived(fonts.find((f) => f.family === p.font)?.mono ?? true)
-  const setId = $derived<SetId>(SETS.find((s) => s.chars === p.chars)?.id ?? 'custom')
+  /** Every character set, in the order of the list. */
+  const sources = $derived([
+    ...SETS.map((s) => ({ id: s.id as string, label: t(`ascii.set.${s.id}`), chars: s.chars as string, divider: false })),
+    ...SYMBOL_SOURCES.map((s, i) => ({
+      id: s.id,
+      label: t('ascii.from.symbols', { name: t(`text.symbols.set.${s.setId}`) }),
+      chars: s.chars,
+      divider: i === 0,
+    })),
+    ...charSources.map((s, i) => ({ ...s, chars: ` ${s.chars}`, divider: i === 0 })),
+  ])
+  /** The set last chosen: a preset made from one style has that style's characters. */
+  let picked = $state('')
+  const setId = $derived(
+    sources.find((s) => s.id === picked && s.chars === p.chars)?.id ?? sources.find((s) => s.chars === p.chars)?.id ?? CUSTOM,
+  )
   const braille = $derived(p.match === 'braille')
-  const params = $derived<AsciiParams>({ ...$state.snapshot(p), font: previewFont ?? p.font })
+  const written = $derived(p.match === 'text')
+  const params = $derived<AsciiParams>({
+    ...$state.snapshot(p),
+    font: previewFont ?? p.font,
+    text: written ? styledText : '',
+  })
   const key = $derived(current ? JSON.stringify([current.path, params]) : '')
   /** What is on screen belongs to the chosen picture (its settings may still be catching up). */
   const shown = $derived(result && result.source === current?.path ? result.art : null)
@@ -117,7 +171,9 @@
         if (k === 'color' || k === 'background') {
           if (colour || (k === 'background' && v === null)) out[k] = v
         } else if (k === 'match') {
-          if (v === 'brightness' || v === 'shape' || v === 'braille') out[k] = v
+          if (v === 'brightness' || v === 'shape' || v === 'braille' || v === 'text') out[k] = v
+        } else if (k === 'text') {
+          // Comes from the Styles tab, never from here.
         } else if (k === 'colorBy') {
           if (v === 'one' || v === 'picture') out[k] = v
         } else if (typeof v === typeof fallback && (typeof v !== 'number' || Number.isFinite(v))) out[k] = v
@@ -352,8 +408,8 @@
     <div class="settings">
       <div class="opt">
         <span class="small">{t('ascii.match')}</span>
-        <div class="segmented" role="group" aria-label={t('ascii.match')}>
-          {#each ['brightness', 'shape', 'braille'] as const as option (option)}
+        <div class="segmented match" role="group" aria-label={t('ascii.match')}>
+          {#each ['brightness', 'shape', 'braille', 'text'] as const as option (option)}
             <button class="btn" aria-pressed={p.match === option} title={t(`ascii.match.${option}Tip`)} onclick={() => (p.match = option)}
               >{t(`ascii.match.${option}`)}</button
             >
@@ -363,21 +419,36 @@
 
       {@render slider(t('ascii.columns'), 'columns', 8, 500, 1, t('ascii.columnsTip'))}
 
-      {#if !braille}
+      {#if written}
+        <div class="opt">
+          <span class="small">{t('ascii.text')}</span>
+          <p class="written well small">{styledText}</p>
+          <span class="small muted">{t('ascii.textTip')}</span>
+        </div>
+      {:else if !braille}
         <div class="opt">
           <span class="small">{t('ascii.chars')}</span>
           <Dropdown
             label={t('ascii.chars')}
             value={setId}
-            options={[...SETS.map((s) => ({ value: s.id as SetId, label: t(`ascii.set.${s.id}`) })), { value: 'custom' as SetId, label: t('ascii.set.custom'), divider: true }]}
+            options={[
+              ...sources.map((s) => ({ value: s.id, label: s.label, divider: s.divider })),
+              { value: CUSTOM, label: t('ascii.set.custom'), divider: true },
+            ]}
             onChange={(id) => {
-              const set = SETS.find((s) => s.id === id)
-              if (set) p.chars = set.chars
+              const set = sources.find((s) => s.id === id)
+              if (set) {
+                picked = set.id
+                p.chars = set.chars
+              }
             }}
           />
           <textarea class="field chars" rows="2" spellcheck="false" aria-label={t('ascii.chars')} title={t('ascii.charsTip')} bind:value={p.chars}></textarea>
           <label class="check small"><input type="checkbox" bind:checked={p.spaces} /> {t('ascii.spaces')}</label>
         </div>
+      {/if}
+
+      {#if !braille}
 
         <div class="opt">
           <span class="small">{t('ascii.font')}</span>
@@ -396,7 +467,8 @@
 
       {@render slider(t('ascii.brightness'), 'brightness', -100, 100, 1)}
       {@render slider(t('ascii.contrast'), 'contrast', -100, 100, 1)}
-      {#if !braille}{@render slider(t('ascii.edges'), 'edges', 0, 100, 1, t('ascii.edgesTip'))}{/if}
+      {#if !braille && !written}{@render slider(t('ascii.edges'), 'edges', 0, 100, 1, t('ascii.edgesTip'))}{/if}
+      {@render slider(t('ascii.cutout'), 'cutout', 0, 100, 1, t('ascii.cutoutTip'))}
       <label class="check small"><input type="checkbox" bind:checked={p.invert} /> {t('ascii.invert')}</label>
       {#if p.match !== 'shape'}
         <label class="check small"><input type="checkbox" bind:checked={p.dither} /> {t('ascii.dither')}</label>
@@ -446,6 +518,9 @@
     <div class="actions">
       {#if shown}
         <span class="small muted">{t('ascii.size', { columns: shown.columns, rows: shown.rows, w: shown.width, h: shown.height })}</span>
+        {#if shown.fontSize < p.fontSize}
+          <span class="small muted">{t('ascii.fontFitted', { size: shown.fontSize })}</span>
+        {/if}
       {/if}
       <button class="btn primary" disabled={!ready} onclick={copyText} title={t('text.copyTip')}>{t('ascii.copy')}</button>
       <div class="buttons">
@@ -600,6 +675,15 @@
     text-align: end;
   }
 
+  .written {
+    max-height: 72px;
+    margin: 0;
+    overflow: auto;
+    padding: 8px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
   .chars {
     height: auto;
     padding: 8px;
@@ -628,6 +712,12 @@
   .segmented button {
     flex: 1 1 auto;
     min-width: 0;
+  }
+
+  /* Four ways do not fit one row of the settings column: two rows of two. */
+  .segmented.match {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 
   .colors {

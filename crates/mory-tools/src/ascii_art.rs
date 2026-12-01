@@ -49,6 +49,9 @@ pub enum AsciiMatch {
     Brightness,
     Shape,
     Braille,
+    /// The characters of `text` one after another wherever the picture has
+    /// ink, the rest empty: a picture written in words.
+    Text,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +98,11 @@ pub struct AsciiParams {
     pub color: [u8; 3],
     /// None: transparent.
     pub background: Option<[u8; 3]>,
+    /// With `Text`: what to write; spaces and line breaks are left out.
+    pub text: String,
+    /// 0: off; 1–100: how unlike the colour at the edges a place must be to
+    /// stay. The picture's own background, from its edges in, becomes empty.
+    pub cutout: u32,
 }
 
 impl Default for AsciiParams {
@@ -118,11 +126,14 @@ impl Default for AsciiParams {
             color_by: AsciiColor::One,
             color: [255, 255, 255],
             background: None,
+            text: String::new(),
+            cutout: 0,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AsciiArt {
     pub text: String,
     pub columns: u32,
@@ -130,6 +141,9 @@ pub struct AsciiArt {
     /// The PNG's size.
     pub width: u32,
     pub height: u32,
+    /// The font size drawn with: smaller than asked when the PNG would pass
+    /// `MAX_SIDE` or `MAX_PIXELS` at the size asked.
+    pub font_size: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -308,6 +322,78 @@ fn charset(p: &AsciiParams) -> MoryResult<Vec<char>> {
         out.push(' ');
     }
     Ok(out)
+}
+
+/// With `Text` and no dithering: the tone from which a place gets a character.
+const TEXT_INK: f32 = 0.25;
+
+/// With `Text`: the characters to write, in order.
+fn sequence(p: &AsciiParams) -> MoryResult<Vec<char>> {
+    let out: Vec<char> =
+        p.text.chars().filter(|c| !c.is_control() && !c.is_whitespace() && !zero_width(*c)).collect();
+    if out.is_empty() {
+        return Err(MoryError::InvalidParams("there is no text to draw with".into()));
+    }
+    Ok(out)
+}
+
+/// The picture with its background taken out: every place that is joined to
+/// the edge through places of about the edge colour becomes transparent.
+/// `image` is premultiplied, as `source` keeps it.
+fn cut_background(image: &RgbaImage, cutout: u32) -> RgbaImage {
+    let (w, h) = image.dimensions();
+    let edge: Vec<&Rgba<u8>> = (0..w)
+        .flat_map(|x| [(x, 0), (x, h - 1)])
+        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+        .map(|(x, y)| image.get_pixel(x, y))
+        .filter(|px| px[3] > 0)
+        .collect();
+    if edge.is_empty() {
+        return image.clone();
+    }
+    // The edge colour: the middle value of every channel.
+    let bg: [u8; 4] = std::array::from_fn(|c| {
+        let mut v: Vec<u8> = edge.iter().map(|px| px[c]).collect();
+        v.sort_unstable();
+        v[v.len() / 2]
+    });
+    let tolerance = (cutout.min(100) as f32 / 100.0 * 0.5 * 255.0) as i32;
+    let near =
+        |px: &Rgba<u8>| px.0.iter().zip(bg).all(|(a, b)| (i32::from(*a) - i32::from(b)).abs() <= tolerance);
+    let mut out = image.clone();
+    let mut seen = vec![false; (w * h) as usize];
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+    for x in 0..w {
+        stack.extend([(x, 0), (x, h - 1)]);
+    }
+    for y in 0..h {
+        stack.extend([(0, y), (w - 1, y)]);
+    }
+    while let Some((x, y)) = stack.pop() {
+        let i = (y * w + x) as usize;
+        if seen[i] {
+            continue;
+        }
+        seen[i] = true;
+        let px = image.get_pixel(x, y);
+        if px[3] > 0 && !near(px) {
+            continue;
+        }
+        out.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+        if x > 0 {
+            stack.push((x - 1, y));
+        }
+        if x + 1 < w {
+            stack.push((x + 1, y));
+        }
+        if y > 0 {
+            stack.push((x, y - 1));
+        }
+        if y + 1 < h {
+            stack.push((x, y + 1));
+        }
+    }
+    out
 }
 
 fn zero_width(c: char) -> bool {
@@ -610,7 +696,7 @@ fn make(
     ctx: &JobContext,
 ) -> MoryResult<AsciiArt> {
     let columns = p.columns.clamp(MIN_COLUMNS, MAX_COLUMNS);
-    let size = p.font_size.clamp(4, 96) as f32;
+    let asked = p.font_size.clamp(4, 96);
     let line_height = within(p.line_height, 0.5, 2.0, 1.0);
     let spacing = within(p.letter_spacing, -0.3, 1.0, 0.0);
     let margin = within(p.margin, 0.0, 4.0, 0.0);
@@ -618,39 +704,80 @@ fn make(
     let pixels = |v: f32| (v.round() as u32).max(1);
 
     let (image, (iw, ih)) = source(input)?;
+    let image = if p.cutout > 0 { Arc::new(cut_background(&image, p.cutout)) } else { image };
     ctx.check()?;
 
-    let mut chars = if braille { Vec::new() } else { charset(p)? };
+    let written = if p.matching == AsciiMatch::Text { Some(sequence(p)?) } else { None };
+    let mut chars = match &written {
+        _ if braille => Vec::new(),
+        Some(seq) => {
+            let mut out = vec![' '];
+            for c in seq {
+                if !out.contains(c) {
+                    out.push(*c);
+                }
+            }
+            if out.len() > MAX_CHARS {
+                return Err(MoryError::InvalidParams(format!("at most {MAX_CHARS} different characters")));
+            }
+            out
+        }
+        None => charset(p)?,
+    };
     let in_set = chars.len();
-    if !braille && p.edges > 0 {
+    if !braille && written.is_none() && p.edges > 0 {
         chars.extend(EDGE_CHARS);
     }
-    let (cell, set) = if braille {
-        let cell =
-            Cell { w: pixels((0.5 + spacing) * size).max(2), h: pixels(size * line_height).max(4), pad: 0 };
-        (cell, braille_glyphs(cell))
-    } else {
-        let face = face(p, &chars)?;
-        let cell = Cell {
-            w: pixels((face.advance + spacing) * size),
-            h: pixels((face.ascent + face.descent) * line_height * size),
-            pad: pixels(size * 0.3),
+    let face = if braille { None } else { Some(face(p, &chars)?) };
+    // Cells at a font size, and the rows and the picture they make.
+    let layout = |font_size: u32| -> MoryResult<(Cell, Vec<Glyph>, u32, u32, u32, u32)> {
+        let size = font_size as f32;
+        let (cell, set) = match &face {
+            None => {
+                let cell = Cell {
+                    w: pixels((0.5 + spacing) * size).max(2),
+                    h: pixels(size * line_height).max(4),
+                    pad: 0,
+                };
+                (cell, braille_glyphs(cell))
+            }
+            Some(face) => {
+                let cell = Cell {
+                    w: pixels((face.advance + spacing) * size),
+                    h: pixels((face.ascent + face.descent) * line_height * size),
+                    pad: pixels(size * 0.3),
+                };
+                (cell, glyphs(&chars, face, p, size, cell)?)
+            }
         };
-        let set = glyphs(&chars, &face, p, size, cell)?;
-        if set[..in_set].iter().all(|g| g.ink <= 0.0) {
-            return Err(MoryError::Image("the characters draw nothing with the installed fonts".into()));
-        }
-        (cell, set)
+        let rows = f64::from(columns) * f64::from(ih) / f64::from(iw) * f64::from(cell.w) / f64::from(cell.h);
+        let rows = (rows.round().max(1.0) as u32).min(MAX_ROWS);
+        let border = (margin * size).round() as u32;
+        let (width, height) = (columns * cell.w + 2 * border, rows * cell.h + 2 * border);
+        Ok((cell, set, rows, border, width, height))
     };
-    let rows = f64::from(columns) * f64::from(ih) / f64::from(iw) * f64::from(cell.w) / f64::from(cell.h);
-    let rows = (rows.round().max(1.0) as u32).min(MAX_ROWS);
-    let border = (margin * size).round() as u32;
-    let (width, height) = (columns * cell.w + 2 * border, rows * cell.h + 2 * border);
-    let too_big = width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS;
-    if too_big && matches!(output, Some((_, "png"))) {
+    let fits = |w: u32, h: u32| w <= MAX_SIDE && h <= MAX_SIDE && u64::from(w) * u64::from(h) <= MAX_PIXELS;
+
+    let mut font_size = asked;
+    let (mut cell, mut set, mut rows, mut border, mut width, mut height) = layout(font_size)?;
+    // A picture too large to make is drawn with a smaller font: the columns,
+    // and so the text, stay as asked (author, 2026-12-01: an error on every
+    // change, with no hint which setting was too much).
+    while matches!(output, Some((_, "png"))) && !fits(width, height) && font_size > 4 {
+        let (w, h) = (f64::from(width), f64::from(height));
+        let side = f64::from(MAX_SIDE);
+        let scale = (side / w).min(side / h).min((MAX_PIXELS as f64 / (w * h)).sqrt());
+        font_size = ((f64::from(font_size) * scale).floor() as u32).clamp(4, font_size - 1);
+        (cell, set, rows, border, width, height) = layout(font_size)?;
+        ctx.check()?;
+    }
+    if matches!(output, Some((_, "png"))) && !fits(width, height) {
         return Err(MoryError::InvalidParams(format!(
-            "the picture would be {width} × {height} px; make the font or the number of columns smaller"
+            "the picture would be {width} × {height} px; make the number of columns smaller"
         )));
+    }
+    if !braille && set[..in_set].iter().all(|g| g.ink <= 0.0) {
+        return Err(MoryError::Image("the characters draw nothing with the installed fonts".into()));
     }
     ctx.check()?;
 
@@ -683,6 +810,34 @@ fn make(
                 }
             }
             bits
+        }
+        AsciiMatch::Text => {
+            let seq = written.as_deref().unwrap_or_default();
+            let at: Vec<usize> = seq.iter().map(|c| chars.iter().position(|x| x == c).unwrap_or(0)).collect();
+            let mut values = wanted(&image, columns, rows, p);
+            let mut ink = vec![false; values.len()];
+            if p.dither {
+                diffuse(&mut values, cols, |i, v| {
+                    ink[i] = v >= 0.5;
+                    f32::from(u8::from(ink[i]))
+                });
+            } else {
+                // Only the dark places stay empty: at half tone a dim picture
+                // came out blank (checked 2026-12-01 on a red disc, luma 0.39).
+                for (o, v) in ink.iter_mut().zip(&values) {
+                    *o = *v >= TEXT_INK;
+                }
+            }
+            let mut next = 0;
+            ink.iter()
+                .map(|on| {
+                    if !on {
+                        return 0;
+                    }
+                    next += 1;
+                    at[(next - 1) % at.len()]
+                })
+                .collect()
         }
     };
     if !braille && set.len() > in_set {
@@ -718,7 +873,7 @@ fn make(
         Some((output, _)) => fs::write(output, &text)?,
         None => {}
     }
-    Ok(AsciiArt { text, columns, rows, width, height })
+    Ok(AsciiArt { text, columns, rows, width, height, font_size })
 }
 
 /// The finished cells, ready to be written out.
@@ -1012,9 +1167,93 @@ mod tests {
         };
         let none = AsciiParams { chars: " \n\u{301}".into(), ..p.clone() };
         assert_eq!(refuse(none, "a.txt").code(), "invalidParams");
-        let huge = AsciiParams { columns: 500, font_size: 96, ..p.clone() };
-        assert_eq!(refuse(huge, "a.png").code(), "invalidParams");
         assert_eq!(refuse(p, "a.doc").code(), "unsupported");
+    }
+
+    #[test]
+    fn text_fills_the_picture_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        // Bright on the right half, transparent on the left.
+        let input = picture(dir.path(), 80, 40, |x, _| if x < 40 { [0, 0, 0, 0] } else { WHITE });
+        let p = AsciiParams {
+            columns: 20,
+            matching: AsciiMatch::Text,
+            text: "Hi there\n𝔉ox".into(),
+            ..Default::default()
+        };
+        let a = art(&input, &p);
+        let ink: String = a.text.chars().filter(|c| !c.is_whitespace()).collect();
+        let order = "Hithere𝔉ox".repeat(40);
+        assert!(!ink.is_empty() && order.starts_with(&ink), "{}", a.text);
+        assert!(a.text.lines().all(|l| l.starts_with("          ")), "{}", a.text);
+        let none = AsciiParams { text: " \n\t".into(), ..p.clone() };
+        let err = run(&input, &dir.path().join("t.png"), &none, &JobContext::detached()).unwrap_err();
+        assert_eq!(err.code(), "invalidParams");
+        // A dim picture is written too, not left blank.
+        let dim = picture(dir.path(), 80, 40, |_, _| [200, 60, 40, 255]);
+        let a = art(&dim, &p);
+        assert!(a.text.lines().all(|l| l.chars().count() == 20 && !l.contains(' ')), "{}", a.text);
+    }
+
+    #[test]
+    fn the_background_of_the_picture_can_be_cut_out() {
+        let dir = tempfile::tempdir().unwrap();
+        // A white square on grey, and a grey dot inside the square that is not background.
+        let input = picture(dir.path(), 60, 60, |x, y| {
+            let inside = (15..45).contains(&x) && (15..45).contains(&y);
+            let dot = (27..33).contains(&x) && (27..33).contains(&y);
+            if inside && !dot {
+                WHITE
+            } else {
+                [128, 128, 128, 255]
+            }
+        });
+        let p = AsciiParams { columns: 20, chars: " .:#@".into(), ..Default::default() };
+        let kept = art(&input, &p);
+        assert!(!kept.text.lines().next().unwrap().trim().is_empty(), "{}", kept.text);
+        let cut = AsciiParams { cutout: 30, ..p };
+        let a = art(&input, &cut);
+        let lines: Vec<&str> = a.text.lines().collect();
+        assert!(lines[0].trim().is_empty() && lines[lines.len() - 1].trim().is_empty(), "{}", a.text);
+        let middle = lines[lines.len() / 2];
+        assert!(middle.contains('@'), "{}", a.text);
+        // The dot inside does not touch the edge: it stays.
+        let centre: String = middle.chars().skip(9).take(2).collect();
+        assert!(!centre.trim().is_empty(), "{}", a.text);
+        let out = dir.path().join("cut.png");
+        run(&input, &out, &AsciiParams { background: None, ..cut }, &JobContext::detached()).unwrap();
+        assert_eq!(image::open(&out).unwrap().to_rgba8().get_pixel(1, 1)[3], 0);
+    }
+
+    #[test]
+    fn a_picture_too_large_gets_a_smaller_font() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = picture(dir.path(), 600, 400, |x, _| if x % 7 < 3 { WHITE } else { [0, 0, 0, 255] });
+        for p in [
+            AsciiParams { columns: 500, font_size: 96, ..Default::default() },
+            AsciiParams {
+                columns: 313,
+                font_size: 78,
+                letter_spacing: 0.5,
+                line_height: 1.55,
+                margin: 1.0,
+                ..Default::default()
+            },
+            AsciiParams { columns: 500, font_size: 96, matching: AsciiMatch::Braille, ..Default::default() },
+        ] {
+            let out = dir.path().join("big.png");
+            let made = run(&input, &out, &p, &JobContext::detached()).unwrap();
+            assert!(made.font_size < p.font_size, "{made:?}");
+            assert!(made.width <= MAX_SIDE && made.height <= MAX_SIDE, "{made:?}");
+            assert!(u64::from(made.width) * u64::from(made.height) <= MAX_PIXELS, "{made:?}");
+            assert_eq!(image::image_dimensions(&out).unwrap(), (made.width, made.height));
+            assert_eq!(made.columns, 500.min(p.columns));
+        }
+        let small = AsciiParams { columns: 40, font_size: 12, ..Default::default() };
+        assert_eq!(
+            run(&input, &dir.path().join("s.png"), &small, &JobContext::detached()).unwrap().font_size,
+            12
+        );
     }
 
     #[test]

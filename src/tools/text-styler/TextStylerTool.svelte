@@ -14,11 +14,15 @@
   Mix: several styles in one text (blended inside every word, a style per
   word, or one over another). Ctrl+click or the + on a card adds a style.
 
+  My presets: a style or a mix saved under a name, with its intensity, seed
+  and alphabet, shown as cards above the styles (D-111).
+
   Symbols (under the styles): decorative Unicode symbols by theme and whole
   blocks; a click puts one into the text where the caret is, a right click
   copies it.
 
-  The ASCII tab (AsciiTab.svelte) turns pictures into characters.
+  The ASCII tab (AsciiTab.svelte) turns pictures into characters: it takes
+  the text as styled here, and every style and preset as a character set.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -27,17 +31,33 @@
 
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
+  import { confirm } from '../../lib/stores/confirm.svelte'
   import { isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
-  import AsciiTab from './AsciiTab.svelte'
+  import AsciiTab, { type CharSource } from './AsciiTab.svelte'
   import { SYMBOL_SETS } from './symbols'
 
   const STORE_KEY = 'morytools.textStyler'
   const DEBOUNCE_MS = 60
   /** `selected` when the mix is chosen rather than one style. */
   const MIX = 'mix'
+  /** `selected` for one of my presets: this and its id. */
+  const PRESET = 'preset:'
+  /** What a style does to letters, for the ASCII tab's character sets. */
+  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+
+  /** A style or a mix saved under a name (D-111). */
+  interface UserPreset {
+    id: string
+    name: string
+    styles: string[]
+    mode: TextMixMode
+    intensity: number
+    seed: number
+    latin: TextLatin
+  }
   const PICTURE_DEBOUNCE_MS = 250
 
   interface Saved {
@@ -56,6 +76,7 @@
     symbolSet: string
     recentSymbols: string[]
     tab: 'styles' | 'ascii'
+    presets: UserPreset[]
   }
 
   /** How many symbols "Recent" keeps. */
@@ -80,6 +101,15 @@
   let mixResult = $state('')
   let symbolSet = $state(saved.symbolSet)
   let recentSymbols = $state<string[]>(saved.recentSymbols)
+  let userPresets = $state<UserPreset[]>(saved.presets)
+  /** Each preset over the text. */
+  let presetResults = $state<Record<string, string>>({})
+  /** The preset the mix was loaded from: Save can update it. */
+  let editing = $state<string | null>(null)
+  let presetName = $state('')
+  /** Every style and preset as characters for the ASCII tab. */
+  let charSources = $state<CharSource[]>([])
+  let sourcesRequest = 0
   let input: HTMLTextAreaElement
   const symbolSets = $derived(recentSymbols.length ? [{ id: 'recent', symbols: recentSymbols }, ...SYMBOL_SETS] : SYMBOL_SETS)
   const shownSymbols = $derived((symbolSets.find((x) => x.id === symbolSet) ?? symbolSets[0]!).symbols)
@@ -94,8 +124,12 @@
   let request = 0
 
   const isMix = $derived(selected === MIX)
-  const chosen = $derived(isMix ? undefined : (presets.find((p) => p.id === selected) ?? presets[0]))
-  const result = $derived(isMix ? mixResult : chosen ? (results[chosen.id] ?? '') : '')
+  const chosenPreset = $derived(selected.startsWith(PRESET) ? userPresets.find((u) => PRESET + u.id === selected) : undefined)
+  const chosen = $derived(isMix || chosenPreset ? undefined : (presets.find((p) => p.id === selected) ?? presets[0]))
+  const result = $derived(
+    isMix ? mixResult : chosenPreset ? (presetResults[chosenPreset.id] ?? '') : chosen ? (results[chosen.id] ?? '') : '',
+  )
+  const editingPreset = $derived(userPresets.find((u) => u.id === editing))
   const groups = $derived.by(() => {
     const out: { group: string; items: TextPreset[] }[] = []
     for (const p of presets) {
@@ -122,13 +156,32 @@
       symbolSet: 'favorites',
       recentSymbols: [],
       tab: 'styles',
+      presets: [],
     }
     try {
       const raw = localStorage.getItem(STORE_KEY)
-      return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<Saved>) } : fallback
+      const out = raw ? { ...fallback, ...(JSON.parse(raw) as Partial<Saved>) } : fallback
+      out.presets = Array.isArray(out.presets) ? out.presets.filter(validPreset) : []
+      return out
     } catch {
       return fallback
     }
+  }
+
+  function validPreset(u: unknown): u is UserPreset {
+    const x = u as UserPreset
+    return (
+      !!x &&
+      typeof x.id === 'string' &&
+      typeof x.name === 'string' &&
+      Array.isArray(x.styles) &&
+      x.styles.length > 0 &&
+      x.styles.every((s) => typeof s === 'string') &&
+      ['blend', 'words', 'layers'].includes(x.mode) &&
+      Number.isFinite(x.intensity) &&
+      Number.isFinite(x.seed) &&
+      ['auto', 'always', 'never'].includes(x.latin)
+    )
   }
 
   function remember(): void {
@@ -149,6 +202,7 @@
         symbolSet,
         recentSymbols,
         tab,
+        presets: $state.snapshot(userPresets),
       }
       localStorage.setItem(STORE_KEY, JSON.stringify(values))
     } catch {
@@ -168,6 +222,116 @@
       if (id === request) error = errorText(ipc.asMoryError(e))
     }
     await remix()
+    await restylePresets(id)
+  }
+
+  /** One preset over a text, with its own settings. */
+  function presetText(u: UserPreset, source: string): Promise<string> {
+    return ipc.styleMix(source, u.styles, u.mode, { intensity: u.intensity, seed: u.seed, latin: u.latin })
+  }
+
+  async function restylePresets(id = request): Promise<void> {
+    const source = text.trim() ? text : t('text.sample')
+    const out: Record<string, string> = {}
+    for (const u of userPresets) {
+      try {
+        out[u.id] = await presetText(u, source)
+      } catch {
+        // A style this version no longer has: the card stays empty.
+      }
+    }
+    if (id === request) presetResults = out
+  }
+
+  /** The letters each style and preset turns the alphabet into. */
+  async function updateCharSources(): Promise<void> {
+    const id = ++sourcesRequest
+    const unique = (s: string): string => {
+      const out: string[] = []
+      for (const c of s.normalize('NFC').replace(/[\p{M}\p{Z}\p{C}]/gu, '')) if (!out.includes(c)) out.push(c)
+      return out.slice(0, 500).join('')
+    }
+    const plain = unique(ALPHABET)
+    const seen = new Set<string>([plain])
+    const list: CharSource[] = []
+    try {
+      const styled = await ipc.styleText(ALPHABET, { intensity: 50, seed: 1, latin: 'auto' })
+      for (const s of styled) {
+        const chars = unique(s.text)
+        if (chars.length < 2 || seen.has(chars)) continue
+        seen.add(chars)
+        list.push({ id: `style:${s.id}`, label: t('ascii.from.style', { name: t(`text.preset.${s.id}`) }), chars })
+      }
+      for (const u of userPresets) {
+        const chars = unique(await presetText(u, ALPHABET))
+        if (chars.length >= 2) list.push({ id: `preset:${u.id}`, label: t('ascii.from.preset', { name: u.name }), chars })
+      }
+    } catch {
+      // The sets that came are enough.
+    }
+    if (id === sourcesRequest) charSources = list
+  }
+
+  // ---- my presets ---------------------------------------------------------------------
+
+  /** What is chosen now (a style or the mix), under a name. */
+  function savePreset(): void {
+    const styles = isMix ? $state.snapshot(mix) : chosen ? [chosen.id] : []
+    if (styles.length === 0) return
+    const name = presetName.trim() || styles.map((id) => t(`text.preset.${id}`)).join(' + ')
+    const u: UserPreset = { id: crypto.randomUUID(), name, styles, mode: mixMode, intensity, seed, latin }
+    userPresets = [...userPresets, u]
+    presetName = ''
+    selected = PRESET + u.id
+    editing = null
+    remember()
+    void restylePresets()
+    void updateCharSources()
+    toast(t('text.mine.saved', { name }))
+  }
+
+  /** The preset the mix came from, with the mix as it is now. */
+  function updatePreset(): void {
+    const target = editingPreset
+    if (!target || mix.length === 0) return
+    const next: UserPreset = { ...target, styles: $state.snapshot(mix), mode: mixMode, intensity, seed, latin }
+    userPresets = userPresets.map((u) => (u.id === target.id ? next : u))
+    selected = PRESET + target.id
+    editing = null
+    remember()
+    void restylePresets()
+    void updateCharSources()
+    toast(t('text.mine.saved', { name: target.name }))
+  }
+
+  /** Into the mix, to change it: Update puts it back. */
+  function editPreset(u: UserPreset): void {
+    mix = [...u.styles]
+    mixMode = u.mode
+    intensity = u.intensity
+    seed = u.seed
+    latin = u.latin
+    editing = u.id
+    selected = MIX
+    remember()
+    void restyle()
+  }
+
+  function renamePreset(u: UserPreset, name: string): void {
+    const clean = name.trim()
+    if (!clean || clean === u.name) return
+    userPresets = userPresets.map((x) => (x.id === u.id ? { ...x, name: clean } : x))
+    remember()
+    void updateCharSources()
+  }
+
+  async function deletePreset(u: UserPreset): Promise<void> {
+    if (!(await confirm(t('text.mine.deleteAsk', { name: u.name }), { kind: 'warning', okLabel: t('text.mine.delete') }))) return
+    userPresets = userPresets.filter((x) => x.id !== u.id)
+    if (selected === PRESET + u.id) selected = presets[0]?.id ?? ''
+    if (editing === u.id) editing = null
+    remember()
+    void updateCharSources()
   }
 
   async function remix(): Promise<void> {
@@ -331,7 +495,7 @@
     if (!staged) return
     try {
       const dest = await save({
-        defaultPath: `${isMix ? 'mix' : (chosen?.id ?? 'text')}.png`,
+        defaultPath: `${isMix ? 'mix' : chosenPreset ? chosenPreset.name.replace(/[\\/:*?"<>|]/g, '_') : (chosen?.id ?? 'text')}.png`,
         filters: [{ name: 'PNG', extensions: ['png'] }],
       })
       if (!dest) return
@@ -375,7 +539,7 @@
       return
     }
     if (isEditable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
-    if (k === 'r' && (isMix || chosen?.random)) {
+    if (k === 'r' && (isMix || (!chosenPreset && chosen?.random))) {
       e.preventDefault()
       reroll()
     }
@@ -385,9 +549,11 @@
     void ipc.textStyles().then((list) => {
       presets = list
       mix = mix.filter((id) => list.some((p) => p.id === id))
-      if (selected !== MIX && !list.some((p) => p.id === selected)) selected = list[0]?.id ?? ''
+      const known = selected === MIX || list.some((p) => p.id === selected) || userPresets.some((u) => PRESET + u.id === selected)
+      if (!known) selected = list[0]?.id ?? ''
     })
     void restyle()
+    void updateCharSources()
     return () => {
       if (timer) clearTimeout(timer)
       if (pictureTimer) clearTimeout(pictureTimer)
@@ -406,7 +572,7 @@
 {/snippet}
 
 <!-- Both tabs stay mounted, so each keeps what is in it. -->
-<AsciiTab active={tab === 'ascii'} {tabs} onOpen={() => setTab('ascii')} />
+<AsciiTab active={tab === 'ascii'} {tabs} onOpen={() => setTab('ascii')} styledText={result} {charSources} />
 
 <div class="tool" hidden={tab !== 'styles'}>
   <!-- the text -->
@@ -441,6 +607,32 @@
           </span>
           {#if mixResult}<span class="glyphs">{mixResult}</span>{/if}
         </button>
+      </section>
+      <section>
+        <h3 class="small muted">{t('text.group.mine')}</h3>
+        {#if userPresets.length > 0}
+          <div class="cards">
+            {#each userPresets as u (u.id)}
+              <div class="cell">
+                <button
+                  class="card"
+                  class:active={selected === PRESET + u.id}
+                  title={t('text.mine.cardTip')}
+                  onclick={() => {
+                    selected = PRESET + u.id
+                    remember()
+                  }}
+                  ondblclick={() => copy(presetResults[u.id] ?? '')}
+                >
+                  <span class="name small">{u.name}</span>
+                  <span class="glyphs">{presetResults[u.id] ?? ''}</span>
+                </button>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="small muted">{t('text.mine.none')}</p>
+        {/if}
       </section>
       {#each groups as g (g.group)}
         <section>
@@ -543,7 +735,23 @@
       </div>
 
       <div class="buttons">
-        <button class="btn" disabled={mix.length === 0} onclick={() => { mix = []; remember(); void remix() }}>{t('text.mix.clear')}</button>
+        <button class="btn" disabled={mix.length === 0} onclick={() => { mix = []; editing = null; remember(); void remix() }}>{t('text.mix.clear')}</button>
+      </div>
+    {:else if chosenPreset}
+      <div>
+        <h2 class="stamp">{chosenPreset.name}</h2>
+        <p class="small muted">
+          {chosenPreset.styles.map((id) => t(`text.preset.${id}`)).join(' + ')}{#if chosenPreset.styles.length > 1}
+            · {t(`text.mix.mode.${chosenPreset.mode}`)}{/if}
+        </p>
+      </div>
+      <label class="opt">
+        <span class="small">{t('text.mine.name')}</span>
+        <input class="field" type="text" value={chosenPreset.name} onchange={(e) => renamePreset(chosenPreset, e.currentTarget.value)} />
+      </label>
+      <div class="buttons">
+        <button class="btn" onclick={() => editPreset(chosenPreset)} title={t('text.mine.editTip')}>{t('text.mine.edit')}</button>
+        <button class="btn" onclick={() => void deletePreset(chosenPreset)}>{t('text.mine.delete')}</button>
       </div>
     {:else if chosen}
       <div>
@@ -552,8 +760,30 @@
       </div>
     {/if}
 
-    {#if chosen || isMix}
-      {#if isMix || chosen?.tunable}
+    {#if (chosen && !chosenPreset) || (isMix && mix.length > 0)}
+      <div class="opt">
+        <span class="small">{t('text.mine.saveAs')}</span>
+        <div class="name-row">
+          <input
+            class="field"
+            type="text"
+            placeholder={t('text.mine.name')}
+            aria-label={t('text.mine.name')}
+            bind:value={presetName}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') savePreset()
+            }}
+          />
+          <button class="btn" onclick={savePreset} title={t('text.mine.saveTip')}>{t('text.mine.save')}</button>
+        </div>
+        {#if isMix && editingPreset}
+          <button class="btn" onclick={updatePreset}>{t('text.mine.update', { name: editingPreset.name })}</button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if chosen || isMix || chosenPreset}
+      {#if !chosenPreset && (isMix || chosen?.tunable)}
         <label class="opt">
           <span class="row-head small">{t('text.intensity')} <span class="mono">{intensity}</span></span>
           <input
@@ -570,7 +800,7 @@
         </label>
       {/if}
 
-      {#if isMix || chosen?.random}
+      {#if !chosenPreset && (isMix || chosen?.random)}
         <button class="btn" onclick={reroll} title={`${t('text.rerollTip')} (R)`}>{t('text.reroll')}</button>
       {/if}
 
@@ -1099,5 +1329,15 @@
 
   .buttons .btn {
     flex: 1;
+  }
+
+  .name-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .name-row .field {
+    flex: 1;
+    min-width: 0;
   }
 </style>
