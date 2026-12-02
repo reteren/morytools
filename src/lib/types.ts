@@ -671,15 +671,18 @@ export interface TextImageParams {
 
 /** Text Styler › ASCII (crates/mory-tools/src/ascii_art.rs). */
 export interface AsciiParams {
-  /** Characters across, 8–500. */
+  /** Characters across, 8–1000, when `size` is 0. */
   columns: number
+  /** The picture's longer side, px: the columns follow from it and `fontSize`. 0: `columns`. */
+  size: number
   font: string
   bold: boolean
   /** In any order: their density and shape are measured. */
   chars: string
   /** Leave empty places empty even when `chars` has no space. */
   spaces: boolean
-  /** text: `text` is written over the picture, one character per inked cell. */
+  /** text: `text` is written over the picture, one character per inked cell.
+   *  brightness: by density alone; the app no longer offers it (D-113). */
   match: 'brightness' | 'shape' | 'braille' | 'text'
   /** −100–100. */
   brightness: number

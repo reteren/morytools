@@ -27,14 +27,14 @@ use skrifa::{FontRef, MetadataProvider};
 use crate::{imageio, text_styler};
 
 pub const MIN_COLUMNS: u32 = 8;
-pub const MAX_COLUMNS: u32 = 500;
+pub const MAX_COLUMNS: u32 = 1000;
 const MAX_ROWS: u32 = 2000;
 /// Different characters in one set.
 const MAX_CHARS: usize = 512;
 /// The largest picture: side and area, pixels.
 const MAX_SIDE: u32 = 16_384;
 const MAX_PIXELS: u64 = 120_000_000;
-/// The source is kept no larger than this: 500 columns need no more.
+/// The source is kept no larger than this: 1000 columns need no more.
 const SOURCE_SIDE: u32 = 2400;
 /// A cell in the shape match, samples.
 const GX: usize = 6;
@@ -45,8 +45,10 @@ const EDGE_CHARS: [char; 4] = ['|', '-', '/', '\\'];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AsciiMatch {
-    #[default]
+    /// By density alone. The app no longer offers it (D-113): Shape does the
+    /// same on flat places and keeps the outlines.
     Brightness,
+    #[default]
     Shape,
     Braille,
     /// The characters of `text` one after another wherever the picture has
@@ -67,8 +69,11 @@ pub enum AsciiColor {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AsciiParams {
-    /// Characters across, 8–500.
+    /// Characters across, 8–1000, when `size` is 0.
     pub columns: u32,
+    /// The picture's longer side, pixels: the columns follow from it and the
+    /// font size. 0: `columns` as given.
+    pub size: u32,
     pub font: String,
     pub bold: bool,
     /// The characters to draw with, in any order.
@@ -109,11 +114,12 @@ impl Default for AsciiParams {
     fn default() -> Self {
         Self {
             columns: 120,
+            size: 0,
             font: "Consolas".into(),
             bold: false,
             chars: " .:-=+*#%@".into(),
             spaces: true,
-            matching: AsciiMatch::Brightness,
+            matching: AsciiMatch::Shape,
             brightness: 0,
             contrast: 0,
             invert: false,
@@ -257,6 +263,16 @@ fn face(p: &AsciiParams, chars: &[char]) -> MoryResult<Face> {
         measured.flatten().ok_or_else(|| MoryError::Image(format!("the font {family} cannot be read")))?;
     let (ascent, descent) = if ascent + descent > 0.2 { (ascent, descent) } else { (0.9, 0.25) };
     Ok(Face { family, ascent, descent, advance: if advance > 0.05 { advance } else { 0.6 } })
+}
+
+/// Characters across and down, the border and the picture's size, pixels.
+#[derive(Clone, Copy)]
+struct Grid {
+    columns: u32,
+    rows: u32,
+    border: u32,
+    width: u32,
+    height: u32,
 }
 
 /// The cell in pixels.
@@ -493,49 +509,80 @@ fn luminance(c: [u8; 3]) -> f32 {
     (0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])) / 255.0
 }
 
-/// Bright places get more ink, unless the ink is darker than what it is on.
+/// Whether ink is brighter than what it is on: then more ink is a brighter place.
 fn bright_ink(p: &AsciiParams) -> bool {
-    let ink = match (p.color_by, p.background) {
+    match (p.color_by, p.background) {
         (AsciiColor::One, Some(bg)) => luminance(p.color) >= luminance(bg),
         (AsciiColor::One, None) => luminance(p.color) >= 0.5,
         (AsciiColor::Picture, Some(bg)) => luminance(bg) < 0.5,
         (AsciiColor::Picture, None) => true,
-    };
-    ink != p.invert
+    }
 }
 
-/// How much ink every sample wants, 0–1, for a grid of `w` × `h` samples.
-fn wanted(image: &RgbaImage, w: u32, h: u32, p: &AsciiParams) -> Vec<f32> {
+/// How much ink every sample wants, 0–1, for a grid of `w` × `h` samples,
+/// and whether the picture is there at all (not transparent).
+///
+/// Brightness and contrast act on the result as it is seen, after Invert:
+/// more brightness is always a brighter result. Applied to the picture before
+/// Invert they ran backwards with it on (author, 2026-12-02). Contrast spreads
+/// the tones from the picture's own middle: around 0.5 a light picture went
+/// blank.
+fn wanted(image: &RgbaImage, w: u32, h: u32, p: &AsciiParams) -> (Vec<f32>, Vec<bool>) {
     let small = imageops::resize(image, w, h, imageops::FilterType::Triangle);
     let contrast = p.contrast.clamp(-100, 100) as f32 / 100.0;
     let gain = if contrast >= 0.0 { 1.0 + contrast * 3.0 } else { 1.0 + contrast };
     let lift = p.brightness.clamp(-100, 100) as f32 / 200.0;
     let bright = bright_ink(p);
-    small
+    // The brightness every sample is seen with, and how opaque it is.
+    let seen: Vec<(f32, f32)> = small
         .pixels()
         .map(|px| {
             if px[3] == 0 {
-                return 0.0;
+                return (0.0, 0.0);
             }
             let alpha = f32::from(px[3]) / 255.0;
             let tone = (luminance([px[0], px[1], px[2]]) / alpha).min(1.0);
-            let tone = ((tone - 0.5) * gain + 0.5 + lift).clamp(0.0, 1.0);
-            (if bright { tone } else { 1.0 - tone }) * alpha
+            (if p.invert { 1.0 - tone } else { tone }, alpha)
         })
-        .collect()
+        .collect();
+    let (sum, weight) = seen
+        .iter()
+        .fold((0.0f64, 0.0f64), |(s, n), (v, a)| (s + f64::from(*v) * f64::from(*a), n + f64::from(*a)));
+    let middle = if weight > 0.0 { (sum / weight) as f32 } else { 0.5 };
+    let ink = seen
+        .iter()
+        .map(|&(v, alpha)| {
+            if alpha == 0.0 {
+                return 0.0;
+            }
+            let v = ((v - middle) * gain + middle + lift).clamp(0.0, 1.0);
+            (if bright { v } else { 1.0 - v }) * alpha
+        })
+        .collect();
+    (ink, seen.iter().map(|(_, a)| *a > 0.0).collect())
 }
 
-/// Floyd–Steinberg: `pick` gives the level used for a value.
-fn diffuse(values: &mut [f32], w: usize, mut pick: impl FnMut(usize, f32) -> f32) {
+/// Floyd–Steinberg: `pick` gives the level used for a value. Places that are
+/// not `open` (transparent) stay at 0 and take no error, so no ink spills
+/// into them.
+fn diffuse(values: &mut [f32], open: &[bool], w: usize, mut pick: impl FnMut(usize, f32) -> f32) {
     let h = values.len() / w;
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
+            if !open[i] {
+                pick(i, 0.0);
+                continue;
+            }
             let error = values[i] - pick(i, values[i]);
             let mut push = |dx: isize, dy: usize, k: f32| {
                 let nx = x as isize + dx;
-                if nx >= 0 && (nx as usize) < w && y + dy < h {
-                    values[(y + dy) * w + nx as usize] += error * k;
+                if nx < 0 || nx as usize >= w || y + dy >= h {
+                    return;
+                }
+                let at = (y + dy) * w + nx as usize;
+                if open[at] {
+                    values[at] += error * k;
                 }
             };
             push(1, 0, 7.0 / 16.0);
@@ -547,7 +594,13 @@ fn diffuse(values: &mut [f32], w: usize, mut pick: impl FnMut(usize, f32) -> f32
 }
 
 /// Which character goes into every cell, by its density.
-fn by_brightness(values: &mut [f32], columns: usize, set: &[Glyph], dither: bool) -> Vec<usize> {
+fn by_brightness(
+    values: &mut [f32],
+    open: &[bool],
+    columns: usize,
+    set: &[Glyph],
+    dither: bool,
+) -> Vec<usize> {
     let most = set.iter().map(|g| g.ink).fold(1e-6, f32::max);
     let mut levels: Vec<(f32, usize)> = set.iter().enumerate().map(|(i, g)| (g.ink / most, i)).collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -560,7 +613,7 @@ fn by_brightness(values: &mut [f32], columns: usize, set: &[Glyph], dither: bool
     };
     let mut out = vec![0; values.len()];
     if dither {
-        diffuse(values, columns, |i, v| {
+        diffuse(values, open, columns, |i, v| {
             let (level, glyph) = nearest(v);
             out[i] = glyph;
             level
@@ -695,7 +748,6 @@ fn make(
     p: &AsciiParams,
     ctx: &JobContext,
 ) -> MoryResult<AsciiArt> {
-    let columns = p.columns.clamp(MIN_COLUMNS, MAX_COLUMNS);
     let asked = p.font_size.clamp(4, 96);
     let line_height = within(p.line_height, 0.5, 2.0, 1.0);
     let spacing = within(p.letter_spacing, -0.3, 1.0, 0.0);
@@ -729,8 +781,8 @@ fn make(
         chars.extend(EDGE_CHARS);
     }
     let face = if braille { None } else { Some(face(p, &chars)?) };
-    // Cells at a font size, and the rows and the picture they make.
-    let layout = |font_size: u32| -> MoryResult<(Cell, Vec<Glyph>, u32, u32, u32, u32)> {
+    // Cells at a font size, and the columns, rows and picture they make.
+    let layout = |font_size: u32| -> MoryResult<(Cell, Vec<Glyph>, Grid)> {
         let size = font_size as f32;
         let (cell, set) = match &face {
             None => {
@@ -750,30 +802,40 @@ fn make(
                 (cell, glyphs(&chars, face, p, size, cell)?)
             }
         };
+        let border = (margin * size).round() as u32;
+        // With a picture size, as many characters as fit across its width:
+        // the font size alone says how fine the result is (author, 2026-12-02).
+        let columns = if p.size > 0 {
+            let side = f64::from(p.size.clamp(64, MAX_SIDE).saturating_sub(2 * border));
+            let across = side * (f64::from(iw) / f64::from(ih)).min(1.0);
+            ((across / f64::from(cell.w)).floor() as u32).clamp(MIN_COLUMNS, MAX_COLUMNS)
+        } else {
+            p.columns.clamp(MIN_COLUMNS, MAX_COLUMNS)
+        };
         let rows = f64::from(columns) * f64::from(ih) / f64::from(iw) * f64::from(cell.w) / f64::from(cell.h);
         let rows = (rows.round().max(1.0) as u32).min(MAX_ROWS);
-        let border = (margin * size).round() as u32;
         let (width, height) = (columns * cell.w + 2 * border, rows * cell.h + 2 * border);
-        Ok((cell, set, rows, border, width, height))
+        Ok((cell, set, Grid { columns, rows, border, width, height }))
     };
     let fits = |w: u32, h: u32| w <= MAX_SIDE && h <= MAX_SIDE && u64::from(w) * u64::from(h) <= MAX_PIXELS;
 
     let mut font_size = asked;
-    let (mut cell, mut set, mut rows, mut border, mut width, mut height) = layout(font_size)?;
+    let (mut cell, mut set, mut grid) = layout(font_size)?;
     // A picture too large to make is drawn with a smaller font: the columns,
     // and so the text, stay as asked (author, 2026-12-01: an error on every
     // change, with no hint which setting was too much).
-    while matches!(output, Some((_, "png"))) && !fits(width, height) && font_size > 4 {
-        let (w, h) = (f64::from(width), f64::from(height));
+    while matches!(output, Some((_, "png"))) && !fits(grid.width, grid.height) && font_size > 4 {
+        let (w, h) = (f64::from(grid.width), f64::from(grid.height));
         let side = f64::from(MAX_SIDE);
         let scale = (side / w).min(side / h).min((MAX_PIXELS as f64 / (w * h)).sqrt());
         font_size = ((f64::from(font_size) * scale).floor() as u32).clamp(4, font_size - 1);
-        (cell, set, rows, border, width, height) = layout(font_size)?;
+        (cell, set, grid) = layout(font_size)?;
         ctx.check()?;
     }
+    let Grid { columns, rows, border, width, height } = grid;
     if matches!(output, Some((_, "png"))) && !fits(width, height) {
         return Err(MoryError::InvalidParams(format!(
-            "the picture would be {width} × {height} px; make the number of columns smaller"
+            "the picture would be {width} × {height} px; make it smaller"
         )));
     }
     if !braille && set[..in_set].iter().all(|g| g.ink <= 0.0) {
@@ -784,15 +846,15 @@ fn make(
     let cols = columns as usize;
     let mut picked = match p.matching {
         AsciiMatch::Brightness => {
-            let mut values = wanted(&image, columns, rows, p);
-            by_brightness(&mut values, cols, &set[..in_set], p.dither)
+            let (mut values, open) = wanted(&image, columns, rows, p);
+            by_brightness(&mut values, &open, cols, &set[..in_set], p.dither)
         }
         AsciiMatch::Shape => {
-            let values = wanted(&image, columns * GX as u32, rows * GY as u32, p);
+            let (values, _) = wanted(&image, columns * GX as u32, rows * GY as u32, p);
             by_shape(&values, cols, &set[..in_set], ctx)?
         }
         AsciiMatch::Braille => {
-            let mut dots = wanted(&image, columns * 2, rows * 4, p);
+            let (mut dots, open) = wanted(&image, columns * 2, rows * 4, p);
             let mut bits = vec![0usize; cols * rows as usize];
             let mut put = |i: usize, v: f32| {
                 let on = v >= 0.5;
@@ -803,7 +865,7 @@ fn make(
                 f32::from(u8::from(on))
             };
             if p.dither {
-                diffuse(&mut dots, cols * 2, put);
+                diffuse(&mut dots, &open, cols * 2, put);
             } else {
                 for (i, v) in dots.iter().enumerate() {
                     put(i, *v);
@@ -814,10 +876,10 @@ fn make(
         AsciiMatch::Text => {
             let seq = written.as_deref().unwrap_or_default();
             let at: Vec<usize> = seq.iter().map(|c| chars.iter().position(|x| x == c).unwrap_or(0)).collect();
-            let mut values = wanted(&image, columns, rows, p);
+            let (mut values, open) = wanted(&image, columns, rows, p);
             let mut ink = vec![false; values.len()];
             if p.dither {
-                diffuse(&mut values, cols, |i, v| {
+                diffuse(&mut values, &open, cols, |i, v| {
                     ink[i] = v >= 0.5;
                     f32::from(u8::from(ink[i]))
                 });
@@ -841,7 +903,7 @@ fn make(
         }
     };
     if !braille && set.len() > in_set {
-        let values = wanted(&image, columns, rows, p);
+        let (values, _) = wanted(&image, columns, rows, p);
         for (place, line) in picked.iter_mut().zip(edge_lines(&values, cols, cell, p.edges)) {
             if let Some(line) = line {
                 *place = in_set + line;
@@ -1107,11 +1169,99 @@ mod tests {
         }
     }
 
+    /// How bright the result is seen, 0–1: ink where ink is bright, the
+    /// backdrop where it is dark.
+    fn seen_brightness(p: &AsciiParams, image: &RgbaImage) -> f32 {
+        let (ink, _) = wanted(image, 16, 16, p);
+        let mean = ink.iter().sum::<f32>() / ink.len() as f32;
+        let backdrop = p.background.map_or(0.5, luminance);
+        if luminance(p.color) >= backdrop {
+            mean
+        } else {
+            1.0 - mean
+        }
+    }
+
+    #[test]
+    fn more_brightness_is_a_brighter_result_with_and_without_invert() {
+        // A grey with some texture, as a picture has.
+        let image = RgbaImage::from_fn(16, 16, |x, y| {
+            let v = 90 + ((x + y) % 4) as u8 * 20;
+            Rgba([v, v, v, 255])
+        });
+        for invert in [false, true] {
+            for (color, background) in [([255, 255, 255], None), ([0, 0, 0], Some([255, 255, 255]))] {
+                let at = |brightness| {
+                    let p = AsciiParams { brightness, invert, color, background, ..Default::default() };
+                    seen_brightness(&p, &image)
+                };
+                let (dark, plain, light) = (at(-60), at(0), at(60));
+                assert!(
+                    dark < plain && plain < light,
+                    "invert {invert}, ink {color:?}: {dark} {plain} {light}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_keeps_a_light_inverted_picture_visible() {
+        // Two light tones, inverted: around 0.5 more contrast made both empty.
+        let image = RgbaImage::from_fn(16, 16, |x, _| {
+            let v = if x < 8 { 200 } else { 235 };
+            Rgba([v, v, v, 255])
+        });
+        let p = AsciiParams { contrast: 80, invert: true, ..Default::default() };
+        let (ink, _) = wanted(&image, 16, 16, &p);
+        let (left, right) = (ink[0], ink[15]);
+        assert!(left > 0.3 && right < left, "{left} {right}");
+        let plain = wanted(&image, 16, 16, &AsciiParams { invert: true, ..Default::default() }).0;
+        assert!(left - right > plain[0] - plain[15], "contrast spreads the tones");
+    }
+
+    #[test]
+    fn dithering_puts_no_ink_on_transparent_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = picture(dir.path(), 64, 64, |x, _| if x < 32 { [0, 0, 0, 0] } else { [90, 90, 90, 255] });
+        for matching in [AsciiMatch::Braille, AsciiMatch::Brightness] {
+            let p = AsciiParams {
+                columns: 32,
+                dither: true,
+                matching,
+                chars: " .#".into(),
+                ..Default::default()
+            };
+            let a = art(&input, &p);
+            let blank = |c: char| c == ' ' || c == '\u{2800}';
+            assert!(a.text.lines().all(|l| l.chars().take(15).all(blank)), "{matching:?}\n{}", a.text);
+            assert!(a.text.chars().any(|c| !blank(c) && c != '\n'));
+        }
+    }
+
+    #[test]
+    fn picture_size_sets_the_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let wide = picture(dir.path(), 200, 100, |_, _| WHITE);
+        let small = art(&wide, &AsciiParams { size: 1024, font_size: 16, ..Default::default() });
+        let fine = art(&wide, &AsciiParams { size: 1024, font_size: 8, ..Default::default() });
+        assert!(small.width <= 1024 && small.width > 1024 - 16, "{}", small.width);
+        assert!(fine.width <= 1024 && fine.width > 1024 - 8, "{}", fine.width);
+        assert!(fine.columns > small.columns * 3 / 2, "{} {}", fine.columns, small.columns);
+        assert_eq!(small.font_size, 16);
+        // A tall picture: the size is its height.
+        let tall = picture(dir.path(), 100, 200, |_, _| WHITE);
+        let a = art(&tall, &AsciiParams { size: 1024, font_size: 16, ..Default::default() });
+        assert!(a.height <= 1100 && a.height > 900 && a.width < a.height, "{} × {}", a.width, a.height);
+        // 0: the columns as given.
+        let given = art(&wide, &AsciiParams { columns: 40, ..Default::default() });
+        assert_eq!(given.columns, 40);
+    }
+
     #[test]
     fn dithering_keeps_the_mean() {
         let mut values = vec![0.3; 64 * 64];
         let mut lit = 0;
-        diffuse(&mut values, 64, |_, v| {
+        diffuse(&mut values, &[true; 64 * 64], 64, |_, v| {
             let on = v >= 0.5;
             lit += usize::from(on);
             f32::from(u8::from(on))

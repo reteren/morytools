@@ -90,11 +90,12 @@
 
   const DEFAULTS: AsciiParams = {
     columns: 120,
+    size: 2048,
     font: 'Consolas',
     bold: false,
     chars: SETS[0].chars,
     spaces: true,
-    match: 'brightness',
+    match: 'shape',
     brightness: 0,
     contrast: 0,
     invert: false,
@@ -111,7 +112,7 @@
     cutout: 0,
   }
 
-  type NumberKey = 'columns' | 'brightness' | 'contrast' | 'edges' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'margin' | 'cutout'
+  type NumberKey = 'size' | 'brightness' | 'contrast' | 'edges' | 'fontSize' | 'lineHeight' | 'letterSpacing' | 'margin' | 'cutout'
 
   let items = $state<FileInfo[]>([])
   let selected = $state(0)
@@ -171,7 +172,8 @@
         if (k === 'color' || k === 'background') {
           if (colour || (k === 'background' && v === null)) out[k] = v
         } else if (k === 'match') {
-          if (v === 'brightness' || v === 'shape' || v === 'braille' || v === 'text') out[k] = v
+          // Tone is gone (D-113): what was by tone is now by shape.
+          if (v === 'shape' || v === 'braille' || v === 'text') out[k] = v
         } else if (k === 'text') {
           // Comes from the Styles tab, never from here.
         } else if (k === 'colorBy') {
@@ -406,18 +408,17 @@
     {@render tabs()}
 
     <div class="settings">
+      <button class="btn" onclick={reset}>{t('ascii.reset')}</button>
       <div class="opt">
         <span class="small">{t('ascii.match')}</span>
         <div class="segmented match" role="group" aria-label={t('ascii.match')}>
-          {#each ['brightness', 'shape', 'braille', 'text'] as const as option (option)}
+          {#each ['shape', 'braille', 'text'] as const as option (option)}
             <button class="btn" aria-pressed={p.match === option} title={t(`ascii.match.${option}Tip`)} onclick={() => (p.match = option)}
               >{t(`ascii.match.${option}`)}</button
             >
           {/each}
         </div>
       </div>
-
-      {@render slider(t('ascii.columns'), 'columns', 8, 500, 1, t('ascii.columnsTip'))}
 
       {#if written}
         <div class="opt">
@@ -460,7 +461,7 @@
         </div>
       {/if}
 
-      {@render slider(t('text.fontSize'), 'fontSize', 4, 96, 1)}
+      {@render slider(t('ascii.charSize'), 'fontSize', 4, 96, 1, t('ascii.charSizeTip'))}
       {@render slider(t('ascii.lineHeight'), 'lineHeight', 0.5, 2, 0.05)}
       {@render slider(t('ascii.letterSpacing'), 'letterSpacing', -0.3, 1, 0.05)}
       {@render slider(t('ascii.margin'), 'margin', 0, 4, 0.5)}
@@ -512,7 +513,7 @@
           {/if}
         </div>
       </div>
-      <button class="btn ghost" onclick={reset}>{t('ascii.reset')}</button>
+      {@render slider(t('ascii.pictureSize'), 'size', 256, 8192, 1, t('ascii.pictureSizeTip'))}
     </div>
 
     <div class="actions">
@@ -714,10 +715,10 @@
     min-width: 0;
   }
 
-  /* Four ways do not fit one row of the settings column: two rows of two. */
+  /* Three equal keys in one row of the settings column. */
   .segmented.match {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
   }
 
   .colors {
