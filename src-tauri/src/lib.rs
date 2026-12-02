@@ -254,6 +254,16 @@ pub fn run() {
         .expect("error while building morytools");
 
     app.run(|handle, event| {
+        // Finder's Open With and files dropped on the Dock icon (Info.plist
+        // lists the kinds); the same intake as a second launch on Windows.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Opened { urls } = &event {
+            let files: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+            if !files.is_empty() {
+                show_main(handle);
+                launches::receive(handle, LaunchRequest { files, ..Default::default() });
+            }
+        }
         if let RunEvent::Exit = event {
             let state = handle.state::<AppState>();
             // External programs must not outlive the window (a download of
