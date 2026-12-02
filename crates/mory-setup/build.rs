@@ -40,6 +40,10 @@ fn main() {
     for var in ["MORY_SETUP_PAYLOAD", "MORY_SETUP_UI", "MORY_SETUP_SIZE"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+
     let mut code = String::new();
 
     match given("MORY_SETUP_PAYLOAD") {
@@ -77,15 +81,13 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     fs::write(out.join("bundle.rs"), code).unwrap();
 
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let mut res = tauri_winres::WindowsResource::new();
-        res.set_icon("../../src-tauri/icons/icon.ico");
-        res.set("FileDescription", "morytools setup");
-        res.set("ProductName", "morytools");
-        res.set("OriginalFilename", "morytools-setup.exe");
-        res.set_manifest(MANIFEST);
-        res.compile().expect("Windows resources of the installer");
-    }
+    let mut res = tauri_winres::WindowsResource::new();
+    res.set_icon("../../src-tauri/icons/icon.ico");
+    res.set("FileDescription", "morytools setup");
+    res.set("ProductName", "morytools");
+    res.set("OriginalFilename", "morytools-setup.exe");
+    res.set_manifest(MANIFEST);
+    res.compile().expect("Windows resources of the installer");
 }
 
 fn given(var: &str) -> Option<String> {

@@ -2,22 +2,27 @@
 //! crate wires windows, commands, launch arguments, the staging folder and
 //! the Explorer menu (docs/ARCHITECTURE.md).
 
+#[cfg(windows)]
 mod clipboard;
 mod commands;
 mod downloader;
 mod editor;
+#[cfg(windows)]
 mod explorer;
 mod font_maker;
 mod launches;
 mod logging;
 mod quick;
 mod quick_window;
+#[cfg(windows)]
 mod screen;
+#[cfg_attr(not(windows), path = "shell_unsupported.rs")]
 mod shell;
 mod staging;
 mod state;
 mod system_language;
 mod ui_scale;
+#[cfg_attr(not(windows), path = "updates_unsupported.rs")]
 mod updates;
 mod win11_menu;
 
@@ -28,6 +33,19 @@ use mory_core::{LaunchRequest, ShellCommand};
 use tauri::{Manager, RunEvent};
 
 pub use state::AppState;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub current: String,
+    /// The release notes, plain text.
+    pub notes: Option<String>,
+    /// Bytes to download, when the manifest says so.
+    pub size: Option<u64>,
+    /// This copy was put here by the installer, so it can be updated in place.
+    pub installed: bool,
+}
 
 /// Event names. Mirrored in `src/lib/ipc.ts`.
 pub mod events {
@@ -70,9 +88,12 @@ pub fn run() {
 
     let settings_path = config_dir().join("settings.json");
     let settings = settings::load(&settings_path);
-    let shell = settings.shell.clone();
-    // Off the start path: a registry read, and a write only after a Photoshop update.
-    std::thread::spawn(move || explorer::reclaim_file_types(&shell));
+    #[cfg(windows)]
+    {
+        let shell = settings.shell.clone();
+        // Off the start path: a registry read, and a write only after a Photoshop update.
+        std::thread::spawn(move || explorer::reclaim_file_types(&shell));
+    }
     let state = AppState::new(settings, settings_path).expect("cannot create the staging folder");
 
     let app = tauri::Builder::default()
@@ -88,13 +109,19 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init());
+    #[cfg(windows)]
+    let app = app.plugin(tauri_plugin_updater::Builder::new().build());
+
+    let app = app
         .manage(state)
         .setup(move |app| {
-            clipboard::cleanup_old_files();
-            updates::remove_leftovers();
-            set_taskbar_icon(app.handle());
+            #[cfg(windows)]
+            {
+                clipboard::cleanup_old_files();
+                updates::remove_leftovers();
+                set_taskbar_icon(app.handle());
+            }
             // Before the first show: a small screen gets the page zoomed out
             // and the window sized to it (D-098).
             if let Some(w) = app.get_webview_window("main") {
@@ -267,9 +294,6 @@ fn set_taskbar_icon(app: &tauri::AppHandle) {
     }
 }
 
-#[cfg(not(windows))]
-fn set_taskbar_icon(_: &tauri::AppHandle) {}
-
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -278,6 +302,7 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(windows)]
 fn handle_shell_command(cmd: ShellCommand) -> i32 {
     let result = match cmd {
         ShellCommand::Register => {
@@ -297,4 +322,10 @@ fn handle_shell_command(cmd: ShellCommand) -> i32 {
             1
         }
     }
+}
+
+#[cfg(not(windows))]
+fn handle_shell_command(cmd: ShellCommand) -> i32 {
+    tracing::error!("shell command {cmd:?} is available on Windows only");
+    1
 }

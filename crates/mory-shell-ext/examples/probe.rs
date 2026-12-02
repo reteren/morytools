@@ -62,4 +62,7 @@ fn main() -> windows_core::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn main() {}
+fn main() -> std::process::ExitCode {
+    eprintln!("This Explorer menu example runs on Windows only");
+    std::process::ExitCode::FAILURE
+}

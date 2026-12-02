@@ -508,8 +508,8 @@ mod tests {
     #[test]
     fn cuts_the_region_out_of_both_planes() {
         let cut = cut_style_pixels(&planes(), (10, 20, 4, 3), (11, 21, 2, 2)).expect("inside");
-        let reds: Vec<u8> = cut.chunks_exact(4).map(|p| p[0]).collect();
-        let planes: Vec<u8> = cut.chunks_exact(4).map(|p| p[1]).collect();
+        let reds: Vec<u8> = cut.as_chunks::<4>().0.iter().map(|p| p[0]).collect();
+        let planes: Vec<u8> = cut.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
         // Row 1, columns 1..3 and row 2, columns 1..3: pixels 5, 6, 9, 10 of each plane.
         assert_eq!(reds, [5, 6, 9, 10, 5, 6, 9, 10]);
         assert_eq!(planes, [0, 0, 0, 0, 1, 1, 1, 1]);

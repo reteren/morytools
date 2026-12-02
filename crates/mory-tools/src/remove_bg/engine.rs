@@ -12,7 +12,6 @@ use half::f16;
 use image::imageops::FilterType;
 use image::RgbImage;
 use mory_core::{MoryError, MoryResult};
-use ort::ep;
 use ort::session::Session;
 use ort::value::{Tensor, TensorElementType};
 use serde::{Deserialize, Serialize};
@@ -63,7 +62,7 @@ pub(super) fn ort_err(e: impl std::fmt::Display) -> MoryError {
     MoryError::Other(format!("onnxruntime: {e}"))
 }
 
-/// Loads `onnxruntime.dll` once per process.
+/// Loads ONNX Runtime once per process.
 ///
 /// DirectML.dll is loaded first by full path: Windows resolves a DLL's
 /// imports from the exe's folder and System32, not from the DLL's own folder,
@@ -71,14 +70,17 @@ pub(super) fn ort_err(e: impl std::fmt::Display) -> MoryError {
 pub(super) fn init_runtime(dll: &Path) -> MoryResult<()> {
     RUNTIME
         .get_or_init(|| {
-            let dir = dll.parent().unwrap_or(Path::new("."));
-            let directml = dir.join("DirectML.dll");
-            if directml.is_file() {
-                // SAFETY: a Microsoft DLL from the verified pack; its init only sets up DirectX.
-                match unsafe { libloading::Library::new(&directml) } {
-                    // Kept loaded for the life of the process, like onnxruntime itself.
-                    Ok(lib) => std::mem::forget(lib),
-                    Err(e) => tracing::warn!("DirectML.dll not loaded: {e}"),
+            #[cfg(windows)]
+            {
+                let dir = dll.parent().unwrap_or(Path::new("."));
+                let directml = dir.join("DirectML.dll");
+                if directml.is_file() {
+                    // SAFETY: a Microsoft DLL from the verified pack; its init only sets up DirectX.
+                    match unsafe { libloading::Library::new(&directml) } {
+                        // Kept loaded for the life of the process, like onnxruntime itself.
+                        Ok(lib) => std::mem::forget(lib),
+                        Err(e) => tracing::warn!("DirectML.dll not loaded: {e}"),
+                    }
                 }
             }
             ort::init_from(dll).map_err(|e| e.to_string())?.with_name("morytools").commit();
@@ -89,20 +91,26 @@ pub(super) fn init_runtime(dll: &Path) -> MoryResult<()> {
 }
 
 pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
+    #[cfg(not(windows))]
+    if provider == Provider::DirectMl {
+        return Err(ort::Error::new("DirectML is available on Windows only"));
+    }
+
     let mut builder = Session::builder()?;
+    #[cfg(windows)]
     if provider == Provider::DirectMl {
         // DirectML wants a fixed memory plan and one stream of execution.
         builder = builder
             .with_memory_pattern(false)?
             .with_parallel_execution(false)?
-            .with_execution_providers([ep::DirectML::default().build().error_on_failure()])?;
+            .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])?;
     }
     builder.commit_from_file(model)
 }
 
 /// DirectML when wanted and possible, the CPU otherwise.
 pub(super) fn build_best(model: &Path, prefer_gpu: bool) -> MoryResult<(Session, Provider)> {
-    match prefer_gpu.then(|| build(model, Provider::DirectMl)) {
+    match (cfg!(windows) && prefer_gpu).then(|| build(model, Provider::DirectMl)) {
         Some(Ok(session)) => Ok((session, Provider::DirectMl)),
         other => {
             if let Some(Err(e)) = other {
@@ -145,6 +153,7 @@ pub fn infer(
     rgb: &RgbImage,
     prefer_gpu: bool,
 ) -> MoryResult<ModelMask> {
+    let prefer_gpu = cfg!(windows) && prefer_gpu;
     let mut guard = SESSION.lock().unwrap_or_else(|p| p.into_inner());
     let reload =
         guard.as_ref().is_none_or(|l| l.model != model || (prefer_gpu != (l.provider == Provider::DirectMl)));

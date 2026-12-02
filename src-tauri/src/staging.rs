@@ -34,7 +34,7 @@ impl Staging {
                     .and_then(|n| n.to_str())
                     .and_then(|n| n.strip_prefix("session-"))
                     .and_then(|n| n.parse::<u32>().ok());
-                let stale = pid.is_some_and(|pid| !process_alive(pid));
+                let stale = pid.is_some_and(process_is_stale);
                 if stale && p != dir {
                     let _ = fs::remove_dir_all(&p);
                 }
@@ -72,7 +72,7 @@ impl Staging {
 }
 
 #[cfg(windows)]
-fn process_alive(pid: u32) -> bool {
+fn process_is_stale(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -80,17 +80,18 @@ fn process_alive(pid: u32) -> bool {
     // SAFETY: the handle is checked, only queried, and closed before return.
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return false;
+            return true;
         };
         let mut code = 0u32;
         let alive = GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
         let _ = CloseHandle(handle);
-        alive
+        !alive
     }
 }
 
 #[cfg(not(windows))]
-fn process_alive(_pid: u32) -> bool {
+fn process_is_stale(_pid: u32) -> bool {
+    // Without a platform liveness check, leave other sessions alone.
     false
 }
 
@@ -98,10 +99,11 @@ fn process_alive(_pid: u32) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn knows_live_and_dead_processes() {
-        assert!(process_alive(std::process::id()));
-        assert!(!process_alive(u32::MAX - 1));
+        assert!(!process_is_stale(std::process::id()));
+        assert!(process_is_stale(u32::MAX - 1));
     }
 
     #[test]

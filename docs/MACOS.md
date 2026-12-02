@@ -22,19 +22,21 @@
 
 ## Этап 0. Зелёный CI
 
-- [ ] Clippy: 8 ошибок `chunks_exact(_mut)` с константным размером в `mory-tools` (предположительно, lint свежего stable)
-- [ ] Закрепить версию Rust в CI (`toolchain:`), поднимать её осознанно
-- [ ] Job на `macos-15`: `cargo check` и тесты крейтов `mory-core`, `mory-sidecar`, `mory-tools`
+- [~] Clippy: 10 ошибок `chunks_exact(_mut)` с константным размером (8 в `mory-tools`, 2 в тестах `src-tauri/src/editor.rs`), lint Rust 1.100; заменены на `as_chunks`
+- [~] Закрепить версию Rust в CI (`toolchain:`), поднимать её осознанно — 1.97.1, как на машине автора
+- [~] Job на `macos-15` (`.github/workflows/macos.yml`): `cargo check` и тесты крейтов `mory-core`, `mory-sidecar`, `mory-tools`; вторым job — Clippy и тесты всей программы
 
 **Готово, когда:** Windows-часть CI зелёная, macOS-job запускается и показывает полный список ошибок.
 
 ## Этап 1. Разведка (решает судьбу)
 
-- [ ] Программа собирается под мак. Без `cfg` сейчас `src-tauri/src/clipboard.rs`, `shell.rs`, `screen.rs`
+- [~] Программа собирается под мак. Windows-код за `cfg`: буфер, снимок экрана, перетаскивание, меню Проводника и Windows 11, обновления, DirectML, установщик. На маке эти команды отвечают ошибкой (список заглушек — ниже). Проверено только на Windows, сборка на маке — в CI
 - [ ] `morytools.app` запускается на раннере; снимок окна — артефакт CI, если раннер даёт снять экран
 - [ ] Все 16 тулов в WebKit с подменённым IPC: снимки Foundry и Simple рядом с Chromium, список отличий
 - [ ] Editor в WebKit: `ctx.filter` (`colorspace.ts`, `composite.ts`, `render.ts`), WebGL2 с `EXT_color_buffer_float` (`gpufilters.ts`, `cameraraw.ts`), `adjust.ts`, кисти, текст
 - [ ] Итог — таблица «сломано / цена починки» в этом файле
+
+Заглушки на маке (этап 1, ошибка вместо работы): `capture_screen`, `copy_image_to_clipboard`, `paste_from_clipboard`, `begin_drag`, `set_win11_menu`, `update_check` / `update_download` / `update_apply` (`UpdateNotInstalled`), `--register-shell` и другие флаги Проводника (код 1), Install in Windows в Font Maker. Remove background на маке — только CPU. Старые папки staging других сессий на маке не удаляются (нет проверки, жив ли процесс). Копирование текста работает через arboard, Show in folder — через плагин opener.
 
 **Развилка (решает автор):** поломки чинятся — идём дальше на Tauri; Editor разваливается — либо Electron на маке, либо мак без Editor.
 

@@ -16,12 +16,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use mory_core::{MoryError, MoryResult};
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::commands::JobProgress;
-use crate::{events, AppState};
+use crate::{events, AppState, UpdateInfo};
 
 /// The check is one small file; past this the address counts as unreachable.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -44,19 +43,6 @@ pub struct Updates {
     found: Mutex<Option<Update>>,
     /// What is downloaded, and the file it is in.
     ready: Mutex<Option<(Update, PathBuf)>>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateInfo {
-    pub version: String,
-    pub current: String,
-    /// The release notes, plain text.
-    pub notes: Option<String>,
-    /// Bytes to download, when the manifest says so.
-    pub size: Option<u64>,
-    /// This copy was put here by the installer, so it can be updated in place.
-    pub installed: bool,
 }
 
 /// The newer version, or `None` when this one is the newest.

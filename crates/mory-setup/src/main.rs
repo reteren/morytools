@@ -12,9 +12,13 @@ mod system;
 #[cfg(windows)]
 mod window;
 
+#[cfg(windows)]
 fn main() {
-    #[cfg(windows)]
     window::run();
-    #[cfg(not(windows))]
+}
+
+#[cfg(not(windows))]
+fn main() -> std::process::ExitCode {
     eprintln!("morytools-setup runs on Windows only");
+    std::process::ExitCode::FAILURE
 }

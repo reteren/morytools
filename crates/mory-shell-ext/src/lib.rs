@@ -16,7 +16,7 @@
 //! file in one process.
 
 // The exports are named in no .def file; the linker says so, harmlessly.
-#![allow(linker_messages)]
+#![cfg_attr(windows, allow(linker_messages))]
 
 pub mod command;
 

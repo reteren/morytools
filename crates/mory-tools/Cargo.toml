@@ -32,10 +32,8 @@ gif = "0.14.2"
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
 # Remove background (docs/tools/remove-background.md). onnxruntime.dll comes
 # from the `onnxruntime` pack at run time, so nothing is linked or bundled.
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "tracing", "load-dynamic", "directml", "half", "api-24"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "tracing", "load-dynamic", "half", "api-24"] }
 half = "2.7.1"
-# Loads the pack's DirectML.dll ahead of onnxruntime.dll (see remove_bg::engine).
-libloading = "0.9.0"
 # ICO Generator (docs/tools/ico-generator.md): ICO/CUR entries, SVG at each
 # size, the favicon set as one zip.
 ico = "0.6.0"
@@ -57,9 +55,12 @@ vtracer = "0.6"
 skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 djvu-rs = { version = "0.43.0", default-features = false, features = ["std", "pdf"] }
 
+[target.'cfg(windows)'.dependencies]
+# Loads the pack's DirectML.dll ahead of onnxruntime.dll (see remove_bg::engine).
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["directml"] }
+libloading = "0.9.0"
 # HEIC and AVIF are read through Windows Imaging Component, with the codecs
 # Windows already has (HEIF / AV1 Video Extensions).
-[target.'cfg(windows)'.dependencies]
 # Font Maker installs fonts for the current user (GDI + HKCU).
 windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.55"

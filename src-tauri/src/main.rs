@@ -1,5 +1,5 @@
 // No console window in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
     // `morytools.exe mcp`: the MCP server over stdio for AI agents (D-074).

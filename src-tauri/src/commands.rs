@@ -14,7 +14,7 @@ use mory_core::naming::{self, NameParts, Resolved};
 use mory_core::settings::{self, OutputLocation, Settings};
 use mory_core::{media, JobContext, LaunchRequest, MediaKind, MoryError, MoryResult, ToolId, ToolInfo};
 use mory_sidecar::install::{self, Manifest};
-use mory_sidecar::packs::{Packs, BIREFNET, ONNXRUNTIME, REALESRGAN, SAM2};
+use mory_sidecar::packs::{Packs, BIREFNET, REALESRGAN, SAM2};
 use mory_tools::ascii_art;
 use mory_tools::av::{self, MediaInfo};
 use mory_tools::color_picker::{self, PaletteColor, PaletteParams};
@@ -60,11 +60,20 @@ pub fn get_system_languages() -> Vec<String> {
 #[tauri::command]
 pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
     settings::save(&state.settings_path, &settings)?;
-    let old =
-        std::mem::replace(&mut *state.settings.lock().unwrap_or_else(|e| e.into_inner()), settings.clone());
-    // The Explorer menu follows the toggle, the tool list and the language right away.
-    if old.shell != settings.shell || old.general.language != settings.general.language {
-        crate::explorer::apply_explorer_menu(&settings.shell, &settings.general.language)?;
+    #[cfg(windows)]
+    {
+        let old = std::mem::replace(
+            &mut *state.settings.lock().unwrap_or_else(|e| e.into_inner()),
+            settings.clone(),
+        );
+        // The Explorer menu follows the toggle, the tool list and the language right away.
+        if old.shell != settings.shell || old.general.language != settings.general.language {
+            crate::explorer::apply_explorer_menu(&settings.shell, &settings.general.language)?;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
     }
     Ok(())
 }
@@ -198,6 +207,7 @@ pub async fn win11_menu_status() -> crate::win11_menu::Win11MenuStatus {
 
 /// Registers or removes it: starts `morytools.exe --register-win11-menu`
 /// (or `--unregister-…`), which asks for administrator rights, and waits.
+#[cfg(windows)]
 #[tauri::command]
 pub async fn set_win11_menu(
     state: State<'_, AppState>,
@@ -227,6 +237,16 @@ pub async fn set_win11_menu(
         1223 => Err(MoryError::Cancelled),
         code => Err(MoryError::Other(format!("Windows 11 menu: exit code {code}"))),
     }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn set_win11_menu(
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<crate::win11_menu::Win11MenuStatus, MoryError> {
+    let _ = (state, on);
+    Err(MoryError::Other("the Windows 11 Explorer menu is unavailable on this platform".into()))
 }
 
 /// A file of a batch, for `batch_plan`: the Converter also names its target.
@@ -1004,6 +1024,7 @@ pub fn palette_export(
 
 /// "Pick from screen": hides the window, snapshots every monitor into a
 /// staged PNG and brings the window back.
+#[cfg(windows)]
 #[tauri::command]
 pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Result<String, MoryError> {
     let output = state.staging.new_file("screen", "png");
@@ -1025,6 +1046,13 @@ pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Resul
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Result<String, MoryError> {
+    let _ = (app, state);
+    Err(MoryError::Other("screen capture is unavailable on this platform".into()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1132,6 +1160,7 @@ pub fn list_packs() -> Vec<PackInfo> {
         .collect()
 }
 
+#[cfg(windows)]
 fn after_pack_change(state: &AppState) {
     // Tools that need a pack appear in (or leave) the Explorer menu.
     let settings = state.settings();
@@ -1165,6 +1194,7 @@ pub async fn install_pack(
         result
     })
     .await?;
+    #[cfg(windows)]
     after_pack_change(&state);
     Ok(manifest)
 }
@@ -1180,13 +1210,17 @@ pub async fn install_pack_file(
     let manifest =
         run_job(&app, &state, &job_id, move |ctx| install::install_zip(&packs(), Path::new(&path), ctx, 0.0))
             .await?;
+    #[cfg(windows)]
     after_pack_change(&state);
     Ok(manifest)
 }
 
 #[tauri::command]
 pub fn remove_pack(state: State<'_, AppState>, id: String) -> Result<(), MoryError> {
+    #[cfg(not(windows))]
+    let _ = state;
     install::remove(&packs(), &id)?;
+    #[cfg(windows)]
     after_pack_change(&state);
     Ok(())
 }
@@ -1264,9 +1298,10 @@ pub(crate) fn remove_bg_model() -> Result<remove_bg::Model, MoryError> {
 }
 
 /// Both packs Remove background needs are installed.
+#[cfg(windows)]
 pub(crate) fn remove_bg_ready() -> bool {
     let packs = packs();
-    packs.is_installed(ONNXRUNTIME) && packs.is_installed(BIREFNET)
+    packs.is_installed(mory_sidecar::packs::ONNXRUNTIME) && packs.is_installed(BIREFNET)
 }
 
 #[derive(Debug, Serialize)]
@@ -1629,6 +1664,7 @@ pub fn save_result_to(state: State<'_, AppState>, staged: String, dest: String) 
 // ---------------------------------------------------------------------------
 
 /// Ctrl+C publishes a staged result as a durable file plus PNG and DIBV5.
+#[cfg(windows)]
 #[tauri::command]
 pub async fn copy_image_to_clipboard(
     app: AppHandle,
@@ -1666,6 +1702,17 @@ pub async fn copy_image_to_clipboard(
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn copy_image_to_clipboard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), MoryError> {
+    let _ = (app, state, path);
+    Err(MoryError::Other("copying images and files to the clipboard is unavailable on this platform".into()))
+}
+
 /// Plain text onto the clipboard from Rust: the web clipboard API refuses
 /// when the window is not focused.
 #[tauri::command]
@@ -1681,6 +1728,7 @@ pub async fn copy_text_to_clipboard(text: String) -> Result<(), MoryError> {
 
 /// Ctrl+V prefers Explorer's CF_HDROP paths. Otherwise an image on the
 /// clipboard is saved as PNG in staging. Both return paths for the same intake.
+#[cfg(windows)]
 #[tauri::command]
 pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<String>, MoryError> {
     let target = state.staging.new_file("pasted", "png");
@@ -1703,6 +1751,13 @@ pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<Stri
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<String>, MoryError> {
+    let _ = state;
+    Err(MoryError::Other("pasting images and files is unavailable on this platform".into()))
 }
 
 /// Begins an OLE file drag while the pointer is held on a staged result.

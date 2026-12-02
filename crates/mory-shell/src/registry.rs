@@ -88,6 +88,7 @@ pub const FILE_ICON: &str = r"icons\psd.ico";
 /// default before morytools took it, given back when morytools lets go.
 pub const PREVIOUS_VALUE: &str = "morytools.previous";
 
+#[cfg(windows)]
 fn clsid_path() -> String {
     format!(r"Software\Classes\CLSID\{MENU_HANDLER_CLSID}")
 }
@@ -507,11 +508,11 @@ mod imp {
         _targets: &dyn Fn(&str) -> Vec<ConvertTarget>,
         _texts: &Texts,
     ) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is Windows-only"))
+        Err(unsupported())
     }
 
     pub fn unregister() -> io::Result<()> {
-        Ok(())
+        Err(unsupported())
     }
 
     pub fn win11_package_registered() -> bool {
@@ -519,7 +520,11 @@ mod imp {
     }
 
     pub fn reclaim_file_types() -> io::Result<bool> {
-        Ok(false)
+        Err(unsupported())
+    }
+
+    fn unsupported() -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, "Explorer menu is available on Windows only")
     }
 }
 

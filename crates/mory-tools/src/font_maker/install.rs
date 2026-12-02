@@ -8,6 +8,7 @@ use mory_core::{MoryError, MoryResult};
 
 use super::{build_bytes, family_name, postscript_name, Format, Project};
 
+#[cfg(windows)]
 const FONTS_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
 
 /// Folder of per-user fonts.
@@ -22,6 +23,9 @@ pub fn registry_value(project: &Project) -> String {
 
 /// Installs the project's font for the current user and returns its family name.
 pub fn install(project: &Project) -> MoryResult<String> {
+    if !cfg!(windows) {
+        return Err(MoryError::Other("installing fonts is available on Windows only".into()));
+    }
     let bytes = build_bytes(project, Format::Ttf)?;
     let dir = user_fonts_dir().ok_or_else(|| MoryError::Other("LOCALAPPDATA is not set".into()))?;
     std::fs::create_dir_all(&dir)?;
