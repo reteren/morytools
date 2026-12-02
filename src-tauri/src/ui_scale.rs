@@ -89,11 +89,11 @@ fn fit(window: &WebviewWindow, first: bool) {
     if first {
         // tauri.conf.json opens the window at 1180 × 810 logical, which on
         // a small screen is taller than the screen: open it at the page size.
+        let work = monitor.work_area();
         if zoom < 1.0 {
             let _ = window.set_size(page);
-            let _ = window.center();
+            center(window, work, PhysicalSize::new(page.width + border.0, page.height + border.1));
         }
-        let work = monitor.work_area();
         tracing::info!(
             "window at {:?} size {:?}; work area at {:?} size {:?}",
             window.outer_position().ok(),
@@ -114,6 +114,21 @@ fn fit(window: &WebviewWindow, first: bool) {
                 .set_size(PhysicalSize::new(inner.width.max(page.width), inner.height.max(page.height)));
         }
     }
+}
+
+/// Centres a window of `outer` size in the work area. On a Mac `set_size`
+/// takes effect later, and `center()` used the old size: the 1180 px window
+/// opened at x = −78 on a 1024 px screen (CI, macOS 15).
+#[cfg(target_os = "macos")]
+fn center(window: &WebviewWindow, work: &tauri::PhysicalRect<i32, u32>, outer: PhysicalSize<u32>) {
+    let x = work.position.x + (work.size.width.saturating_sub(outer.width) / 2) as i32;
+    let y = work.position.y + (work.size.height.saturating_sub(outer.height) / 2) as i32;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn center(window: &WebviewWindow, _work: &tauri::PhysicalRect<i32, u32>, _outer: PhysicalSize<u32>) {
+    let _ = window.center();
 }
 
 /// Width and height of the window's invisible resize borders, physical px.
