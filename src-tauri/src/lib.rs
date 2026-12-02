@@ -4,6 +4,9 @@
 
 #[cfg(windows)]
 mod clipboard;
+mod clipboard_files;
+#[cfg(not(windows))]
+mod clipboard_mac;
 mod commands;
 mod downloader;
 mod editor;
@@ -120,6 +123,8 @@ pub fn run() {
     let app = app
         .manage(state)
         .setup(move |app| {
+            #[cfg(not(windows))]
+            clipboard_mac::cleanup_old_files();
             #[cfg(windows)]
             {
                 clipboard::cleanup_old_files();

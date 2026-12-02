@@ -1,13 +1,13 @@
 //! Windows clipboard plumbing for Explorer file lists and image formats.
 //! Image decoding and conversion live in mory-tools.
 
-use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use mory_core::{MoryError, MoryResult};
+
+use crate::clipboard_files::{cleanup_except, clipboard_dir};
 use mory_tools::clipboard_image::ClipboardImage;
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
@@ -21,7 +21,6 @@ use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 const CF_HDROP: u32 = 15;
-static COPY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn clipboard_error(context: &str, error: impl std::fmt::Display) -> MoryError {
     MoryError::Other(format!("clipboard {context}: {error}"))
@@ -104,26 +103,6 @@ pub fn build_cf_hdrop(paths: &[PathBuf]) -> MoryResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Files placed on the clipboard outlive the current staging session.
-pub fn durable_copy(path: &Path) -> MoryResult<PathBuf> {
-    copy_to_dir(path, &clipboard_dir())
-}
-
-fn copy_to_dir(path: &Path, dir: &Path) -> MoryResult<PathBuf> {
-    fs::create_dir_all(dir)?;
-    let name =
-        path.file_name().ok_or_else(|| MoryError::InvalidParams("clipboard file has no name".into()))?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let counter = COPY_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dest = dir.join(format!("{}-{stamp}-{counter}-{}", std::process::id(), name.to_string_lossy()));
-    fs::copy(path, &dest)?;
-    Ok(dest)
-}
-
-fn clipboard_dir() -> PathBuf {
-    std::env::temp_dir().join("morytools").join("clipboard")
-}
-
 /// On startup, discard earlier copies unless the clipboard still advertises
 /// their paths. A busy clipboard leaves all copies intact until a later start.
 pub fn cleanup_old_files() {
@@ -132,16 +111,6 @@ pub fn cleanup_old_files() {
         &clipboard_dir(),
         &active.unwrap_or_default().into_iter().map(PathBuf::from).collect::<Vec<_>>(),
     );
-}
-
-fn cleanup_except(dir: &Path, active: &[PathBuf]) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && !active.contains(&path) {
-            let _ = fs::remove_file(path);
-        }
-    }
 }
 
 /// Publishes an already staged result as both an image and a file. Explorer
@@ -230,27 +199,5 @@ mod tests {
             .map(|path| PathBuf::from(OsString::from_wide(path)))
             .collect();
         assert_eq!(decoded, original);
-    }
-
-    #[test]
-    fn cleanup_preserves_the_current_clipboard_file() {
-        let temp = tempfile::tempdir().unwrap();
-        let active = temp.path().join("active.png");
-        let stale = temp.path().join("stale.png");
-        fs::write(&active, b"active").unwrap();
-        fs::write(&stale, b"stale").unwrap();
-        cleanup_except(temp.path(), std::slice::from_ref(&active));
-        assert!(active.exists());
-        assert!(!stale.exists());
-    }
-
-    #[test]
-    fn clipboard_copy_survives_source_removal() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("source.png");
-        fs::write(&source, b"result bytes").unwrap();
-        let copied = copy_to_dir(&source, &temp.path().join("clipboard")).unwrap();
-        fs::remove_file(source).unwrap();
-        assert_eq!(fs::read(copied).unwrap(), b"result bytes");
     }
 }

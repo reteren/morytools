@@ -1688,7 +1688,7 @@ pub async fn copy_image_to_clipboard(
             .is_raster()
             .then(|| mory_tools::clipboard_image::formats_from_path(&path).ok())
             .flatten();
-        let durable = crate::clipboard::durable_copy(&path)?;
+        let durable = crate::clipboard_files::durable_copy(&path)?;
         let result = match &pixels {
             Some(image) => crate::clipboard::write_image_and_file(owner, &durable, image),
             None => crate::clipboard::write_file(owner, &durable),
@@ -1702,6 +1702,8 @@ pub async fn copy_image_to_clipboard(
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
+/// Cmd+C on a Mac: a picture as pixels, video and audio (or a picture that
+/// cannot be decoded here) as a file (`clipboard_mac.rs`).
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn copy_image_to_clipboard(
@@ -1709,8 +1711,28 @@ pub async fn copy_image_to_clipboard(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), MoryError> {
-    let _ = (app, state, path);
-    Err(MoryError::Other("copying images and files to the clipboard is unavailable on this platform".into()))
+    let _ = app;
+    let path = PathBuf::from(path);
+    if !state.staging.contains(&path) || !path.is_file() {
+        return Err(MoryError::InvalidParams("not a staged result".into()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let pixels = MediaKind::from_extension(&media::extension(&path))
+            .is_raster()
+            .then(|| mory_tools::clipboard_image::rgba_from_path(&path).ok())
+            .flatten();
+        if let Some((width, height, rgba)) = pixels {
+            return crate::clipboard_mac::write_image(width, height, rgba);
+        }
+        let durable = crate::clipboard_files::durable_copy(&path)?;
+        let result = crate::clipboard_mac::write_file(&durable);
+        if result.is_err() {
+            let _ = fs::remove_file(&durable);
+        }
+        result
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 /// Plain text onto the clipboard from Rust: the web clipboard API refuses
@@ -1753,11 +1775,31 @@ pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<Stri
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
+/// Cmd+V on a Mac: files copied in Finder first, else a picture saved as PNG
+/// in staging, the same intake as on Windows.
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn paste_from_clipboard(state: State<'_, AppState>) -> Result<Vec<String>, MoryError> {
-    let _ = state;
-    Err(MoryError::Other("pasting images and files is unavailable on this platform".into()))
+    let target = state.staging.new_file("pasted", "png");
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(paths) = crate::clipboard_mac::copied_file_paths()? {
+            return Ok(paths);
+        }
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| MoryError::Other(format!("clipboard: {e}")))?;
+        let Ok(img) = clipboard.get_image() else {
+            return Ok(Vec::new());
+        };
+        mory_tools::clipboard_image::save_rgba(
+            &target,
+            img.width as u32,
+            img.height as u32,
+            img.bytes.into_owned(),
+        )?;
+        Ok(vec![target.to_string_lossy().into_owned()])
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
 /// Begins an OLE file drag while the pointer is held on a staged result.

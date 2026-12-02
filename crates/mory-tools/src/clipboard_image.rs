@@ -26,6 +26,13 @@ pub fn formats_from_path(path: &Path) -> MoryResult<ClipboardImage> {
     Ok(ClipboardImage { dib_v5: dib_v5(&rgba)?, dib: dib(&rgba)?, png })
 }
 
+/// A picture as straight RGBA, for clipboards that take raw pixels (macOS
+/// through arboard): width, height and the bytes.
+pub fn rgba_from_path(path: &Path) -> MoryResult<(u32, u32, Vec<u8>)> {
+    let rgba = imageio::load_oriented(path)?.to_rgba8();
+    Ok((rgba.width(), rgba.height(), rgba.into_raw()))
+}
+
 /// Saves RGBA pixels received from the OS clipboard into staging as PNG.
 pub fn save_rgba(path: &Path, width: u32, height: u32, bytes: Vec<u8>) -> MoryResult<()> {
     let image = image::RgbaImage::from_raw(width, height, bytes)
