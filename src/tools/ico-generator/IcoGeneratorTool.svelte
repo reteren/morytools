@@ -22,7 +22,7 @@
   import SawBar from '../../lib/components/SawBar.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, IcoEntry, IcoOutput, IcoParams, IcoResult, MoryError, ResampleFilter } from '../../lib/types'
@@ -554,14 +554,14 @@
           {:else if entry.bitsPerPixel}· {t('ico.entryDepth', { bits: entry.bitsPerPixel })}{/if}
         </p>
         <div class="actions">
-          <button class="btn primary" onclick={() => saveItem(current)} title="Ctrl+S">{t('ico.savePng')}</button>
+          <button class="btn primary" onclick={() => saveItem(current)} title={keyLabel('Ctrl+S')}>{t('ico.savePng')}</button>
           <button class="btn" onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-          <button class="btn" onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+          <button class="btn" onclick={() => copy(current)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
           <button class="btn drag-file" onpointerdown={(e) => startDrag(e, entry.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
           {#if current.savedPath}
             <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
           {/if}
-          <button class="btn" onclick={saveAll} title="Ctrl+Alt+S">{t('ico.saveAllImages')}</button>
+          <button class="btn" onclick={saveAll} title={keyLabel('Ctrl+Alt+S')}>{t('ico.saveAllImages')}</button>
         </div>
       {/if}
     {:else if current}
@@ -632,15 +632,15 @@
           <span>{t('ico.resultSize', { n: current.result.previews.length, size: formatBytes(current.result.bytes) })}</span>
           <span class="small muted">{t('ico.saveIncludesPngs')}</span>
           <div class="actions">
-            <button class="btn primary" disabled={current.busy || current.dirty} onclick={() => saveItem(current)} title="Ctrl+S">{t('action.save')}</button>
+            <button class="btn primary" disabled={current.busy || current.dirty} onclick={() => saveItem(current)} title={keyLabel('Ctrl+S')}>{t('action.save')}</button>
             <button class="btn" disabled={current.busy || current.dirty} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-            <button class="btn" disabled={current.busy || current.dirty} onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+            <button class="btn" disabled={current.busy || current.dirty} onclick={() => copy(current)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
             <button class="btn drag-file" disabled={current.busy || current.dirty} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
             {#if current.savedPath}
               <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
             {/if}
             {#if items.length > 1}
-              <button class="btn" disabled={busy} onclick={saveAll} title="Ctrl+Alt+S">{t('action.saveAll')}</button>
+              <button class="btn" disabled={busy} onclick={saveAll} title={keyLabel('Ctrl+Alt+S')}>{t('action.saveAll')}</button>
             {/if}
           </div>
         </div>

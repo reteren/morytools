@@ -36,7 +36,7 @@
   import { History } from '../../lib/history'
   import { errorText, systemLocales, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, screenGuard, screenKey, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type {
@@ -1483,7 +1483,7 @@
             <button class="btn" disabled={busy || selectedPages.size === 0} onclick={() => extractPages()}>{t('pdf.extract')}</button>
             <button class="btn" disabled={busy} onclick={() => insertBlank()}>{t('pdf.insertBlank')}</button>
           </div>
-          <button class="btn ghost" disabled={busy} onclick={selectAll} title="Ctrl+A">{t('pdf.selectAll')}</button>
+          <button class="btn ghost" disabled={busy} onclick={selectAll} title={keyLabel('Ctrl+A')}>{t('pdf.selectAll')}</button>
           <p class="small muted">{t('pdf.organize.tip')}</p>
           {@render button(t('pdf.apply'), () => void applyPlan(doc), !planDirty)}
         {/if}
@@ -1514,11 +1514,11 @@
             {t('pdf.pageCount', { n: doc.plan.length }) + (planDirty ? '' : ` · ${t('pdf.version', { n: doc.at })}`)}
           </span>
           <div class="actions">
-            <button class="btn primary" disabled={busy || pending} onclick={() => saveDoc(doc)} title="Ctrl+S">{t('action.save')}</button>
+            <button class="btn primary" disabled={busy || pending} onclick={() => saveDoc(doc)} title={keyLabel('Ctrl+S')}>{t('action.save')}</button>
             <button class="btn" disabled={busy || pending} onclick={() => saveDocAs(doc)}>{t('action.saveAs')}</button>
-            <button class="btn" disabled={busy || pending} onclick={() => copyDoc(doc)} title="Ctrl+C">{t('action.copy')}</button>
+            <button class="btn" disabled={busy || pending} onclick={() => copyDoc(doc)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
             {#if doc.savedPath}<button class="btn" onclick={() => showInFolder(doc.savedPath!)}>{t('action.showInFolder')}</button>{/if}
-            {#if docs.length > 1}<button class="btn" disabled={busy} onclick={saveAll} title="Ctrl+Alt+S">{t('action.saveAll')}</button>{/if}
+            {#if docs.length > 1}<button class="btn" disabled={busy} onclick={saveAll} title={keyLabel('Ctrl+Alt+S')}>{t('action.saveAll')}</button>{/if}
           </div>
           {#if pending}<p class="small muted">{t('pdf.applyFirst')}</p>{/if}
         </div>

@@ -28,7 +28,7 @@
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, NobgMask, NobgParams, NobgStroke, StagedResult } from '../../lib/types'
@@ -830,15 +830,15 @@
         <div class="result">
           <span>{t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}</span>
           <div class="actions">
-            <button class="btn primary" title="Ctrl+S" disabled={current.stage === 'mask'} onclick={() => saveItem(current)}>{t('action.save')}</button>
-            <button class="btn" title="Ctrl+Shift+S" disabled={current.stage === 'mask'} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-            <button class="btn" title="Ctrl+C" disabled={current.stage === 'mask'} onclick={() => copy(current)}>{t('action.copy')}</button>
+            <button class="btn primary" title={keyLabel('Ctrl+S')} disabled={current.stage === 'mask'} onclick={() => saveItem(current)}>{t('action.save')}</button>
+            <button class="btn" title={keyLabel('Ctrl+Shift+S')} disabled={current.stage === 'mask'} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
+            <button class="btn" title={keyLabel('Ctrl+C')} disabled={current.stage === 'mask'} onclick={() => copy(current)}>{t('action.copy')}</button>
             <button class="btn drag-file" disabled={current.stage !== null || current.stale} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
             {#if current.savedPath}
               <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
             {/if}
             {#if items.length > 1}
-              <button class="btn" title="Ctrl+Alt+S" disabled={busy} onclick={saveAll}>{t('action.saveAll')}</button>
+              <button class="btn" title={keyLabel('Ctrl+Alt+S')} disabled={busy} onclick={saveAll}>{t('action.saveAll')}</button>
             {/if}
           </div>
         </div>

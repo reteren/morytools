@@ -14,6 +14,32 @@ export function isEditable(target: EventTarget | null): boolean {
   return false
 }
 
+/** On a Mac, Cmd takes Ctrl's place in shortcuts and modified clicks (Ctrl+click is the right button there). */
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+
+/** `KeyboardEvent.key` of the shortcut modifier. */
+export const MOD_KEY = IS_MAC ? 'Meta' : 'Control'
+
+/**
+ * The shortcut modifier is held: Ctrl, or Cmd on a Mac. For modified clicks
+ * and drags; letter shortcuts accept both keys (`actionFor`).
+ */
+export function modKey(e: { ctrlKey: boolean; metaKey: boolean }): boolean {
+  return IS_MAC ? e.metaKey : e.ctrlKey
+}
+
+/**
+ * Shortcut text as this platform names the keys: on a Mac "Ctrl+S" becomes
+ * "Cmd+S" and Alt becomes Option. Ctrl+Tab and Ctrl+PageUp/PageDown stay: Cmd+Tab
+ * belongs to macOS.
+ */
+export function keyLabel(text: string, mac = IS_MAC): string {
+  if (!mac) return text
+  return text
+    .replace(/\bCtrl\b(?!(\+Shift)?\+(Tab|PageDown|PageUp)\b)/g, 'Cmd')
+    .replace(/\bAlt\b/g, 'Option')
+}
+
 export type Action =
   | 'open'
   | 'paste'

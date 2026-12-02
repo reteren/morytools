@@ -62,7 +62,7 @@
 ## Этап 2. Основа
 
 - [~] Пути: настройки и пакеты в `~/Library/Application Support/morytools`, логи в `~/Library/Logs/morytools` — `mory_core::paths`, им пользуются `src-tauri`, `mory-cli`, `mory-mcp`. На Windows пути прежние (тест). Остались пути других программ в MCP Configure (этап 6) и папки шрифтов (этапы 3 и 5)
-- [ ] Клавиши: Cmd вместо Ctrl в действиях и подсказках (63 строки с `ctrlKey` или `metaKey`, из них 34 с `metaKey`). Отдельно `Cmd+W`, `Cmd+Q`, `Cmd+,`, `Cmd+H`
+- [~] Клавиши: Cmd вместо Ctrl в действиях и подсказках (`keys.ts`: `modKey`, `MOD_KEY`, `keyLabel`; подписи переводятся в `t()`; проверить на маке) (63 строки с `ctrlKey` или `metaKey`, из них 34 с `metaKey`). Отдельно `Cmd+W`, `Cmd+Q`, `Cmd+,`, `Cmd+H`
 - [ ] Меню приложения macOS с Copy и Paste (без него Cmd+C и Cmd+V в полях могут не работать)
 - [ ] Окно: свой заголовок, кнопки, полный экран, перетаскивание, масштаб (`ui_scale.rs`)
 - [ ] Буфер: картинка и файл; вставка файлов из Finder; Show in folder

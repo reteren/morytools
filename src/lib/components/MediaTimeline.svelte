@@ -25,7 +25,7 @@
   import { t } from '../i18n/index.svelte'
   import { fileUrl } from '../ipc'
   import { floating } from '../floating'
-  import { isEditable, shortcutKey } from '../keys'
+  import { isEditable, shortcutKey, MOD_KEY, modKey } from '../keys'
   import { evalNumber, numeric } from '../numeric'
   import type { Piece, TimeEdit } from '../types'
 
@@ -353,7 +353,7 @@
     const list = piecesOf(track)
     const piece = list[index]!
     const at = layout(track)[index]!
-    const stretch = stretchMode !== event.ctrlKey
+    const stretch = stretchMode !== modKey(event)
     draft = { track: owner(track), index, piece, left: null }
     const button = event.currentTarget as HTMLButtonElement
     button.setPointerCapture(event.pointerId)
@@ -639,15 +639,15 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Control') ctrlHeld = true
+    if (e.key === MOD_KEY) ctrlHeld = true
   }}
   onkeyup={(e) => {
-    if (e.key === 'Control') ctrlHeld = false
+    if (e.key === MOD_KEY) ctrlHeld = false
   }}
   onblur={() => (ctrlHeld = false)}
   onpointermove={(e) => {
     // Ctrl released outside the window never sends keyup; pointers carry the truth.
-    ctrlHeld = e.ctrlKey
+    ctrlHeld = modKey(e)
   }}
   onpointerdown={(e) => {
     if (menu && !(e.target as Element).closest('.menu')) menu = null

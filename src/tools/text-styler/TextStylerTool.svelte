@@ -32,7 +32,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { confirm } from '../../lib/stores/confirm.svelte'
-  import { isEditable, shortcutKey } from '../../lib/keys'
+  import { isEditable, shortcutKey, modKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { StagedResult, TextImageParams, TextLatin, TextMixMode, TextPreset } from '../../lib/types'
@@ -647,7 +647,7 @@
                   class:mixed={inMix >= 0}
                   title={t('text.cardTip')}
                   onclick={(e) => choose(e, p.id)}
-                  ondblclick={(e) => e.ctrlKey || copy(results[p.id] ?? '')}
+                  ondblclick={(e) => modKey(e) || copy(results[p.id] ?? '')}
                 >
                   <span class="name small">{t(`text.preset.${p.id}`)}</span>
                   <span class="glyphs">{results[p.id] ?? ''}</span>

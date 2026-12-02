@@ -23,7 +23,7 @@
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, MetadataReport, MoryError, StagedResult, StripMode } from '../../lib/types'
@@ -501,15 +501,15 @@
         <div class="result">
           <span>{t('metadata.result', { size: formatBytes(current.result.bytes), saved: formatBytes(Math.max(0, current.info.bytes - current.result.bytes)) })}</span>
           <div class="actions">
-            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)} title="Ctrl+S">{t('action.save')}</button>
+            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)} title={keyLabel('Ctrl+S')}>{t('action.save')}</button>
             <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-            <button class="btn" disabled={current.busy} onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+            <button class="btn" disabled={current.busy} onclick={() => copy(current)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
             <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
             {#if current.savedPath}
               <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
             {/if}
             {#if items.length > 1}
-              <button class="btn" disabled={busy} onclick={saveAll} title="Ctrl+Alt+S">{t('action.saveAll')}</button>
+              <button class="btn" disabled={busy} onclick={saveAll} title={keyLabel('Ctrl+Alt+S')}>{t('action.saveAll')}</button>
             {/if}
           </div>
         </div>

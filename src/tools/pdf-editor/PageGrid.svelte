@@ -9,6 +9,7 @@
   import { t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import type { PdfPage } from '../../lib/types'
+  import { modKey } from '../../lib/keys'
   import { entrySize, type PlanEntry } from './pdf'
 
   let {
@@ -52,7 +53,7 @@
     if (e.shiftKey && anchor) {
       const a = plan.findIndex((p) => p.key === anchor)
       const [from, to] = a < i ? [a, i] : [i, a]
-      if (!e.ctrlKey) next.clear()
+      if (!modKey(e)) next.clear()
       for (let k = from; k <= to; k++) next.add(plan[k]!.key)
     } else if (e.ctrlKey || e.metaKey) {
       if (next.has(key)) next.delete(key)
@@ -75,7 +76,7 @@
       return
     }
     if (e.button !== 0 || disabled) return
-    if (!selected.has(key) || e.ctrlKey || e.shiftKey) select(e, key, i)
+    if (!selected.has(key) || modKey(e) || e.shiftKey) select(e, key, i)
     const keys = plan.filter((p) => selected.has(p.key)).map((p) => p.key)
     drag = { keys, pointerId: e.pointerId, x: e.clientX, y: e.clientY, moving: false }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -124,7 +125,7 @@
     dropAt = null
     if (!moving) {
       // A plain click on an already selected page narrows the selection to it.
-      if (!e.ctrlKey && !e.shiftKey && selected.size > 1) select(e, key, i)
+      if (!modKey(e) && !e.shiftKey && selected.size > 1) select(e, key, i)
       return
     }
     if (at === null) return

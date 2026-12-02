@@ -27,7 +27,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { formatBytes } from '../../lib/format'
-  import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
+  import { actionFor, isEditable, shortcutKey, keyLabel, modKey } from '../../lib/keys'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, MoryError, NobgMask, RepixEdit, RepixParams, RepixRect, RepixResult, StagedResult } from '../../lib/types'
   import { applyEdit, applyEdits, line, pixelAt, setPixel, toHex, topColors, type Rgb } from './edit'
@@ -447,7 +447,7 @@
         break
       case 'fill': {
         if (!inside(img, p)) return
-        commit(item, { kind: 'fill', x: p[0], y: p[1], color: [...color], tolerance, global: e.ctrlKey, selection }, false)
+        commit(item, { kind: 'fill', x: p[0], y: p[1], color: [...color], tolerance, global: modKey(e), selection }, false)
         break
       }
       case 'pick':
@@ -899,15 +899,15 @@
       <div class="result">
         <span>{t('result.size', { w: current.result.width ?? 0, h: current.result.height ?? 0, size: formatBytes(current.result.bytes) })}</span>
         <div class="actions">
-          <button class="btn primary" title="Ctrl+S" disabled={current.stage !== null} onclick={() => saveItem(current)}>{t('action.save')}</button>
-          <button class="btn" title="Ctrl+Shift+S" disabled={current.stage !== null} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-          <button class="btn" title="Ctrl+C" disabled={current.stage !== null} onclick={() => copy(current)}>{t('action.copy')}</button>
+          <button class="btn primary" title={keyLabel('Ctrl+S')} disabled={current.stage !== null} onclick={() => saveItem(current)}>{t('action.save')}</button>
+          <button class="btn" title={keyLabel('Ctrl+Shift+S')} disabled={current.stage !== null} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
+          <button class="btn" title={keyLabel('Ctrl+C')} disabled={current.stage !== null} onclick={() => copy(current)}>{t('action.copy')}</button>
           <button class="btn drag-file" disabled={current.stage !== null || current.dirty} onpointerdown={(e) => startDrag(e, current)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
           {#if current.savedPath}
             <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
           {/if}
           {#if items.length > 1}
-            <button class="btn" title="Ctrl+Alt+S" disabled={busy} onclick={saveAll}>{t('action.saveAll')}</button>
+            <button class="btn" title={keyLabel('Ctrl+Alt+S')} disabled={busy} onclick={saveAll}>{t('action.saveAll')}</button>
           {/if}
         </div>
       </div>

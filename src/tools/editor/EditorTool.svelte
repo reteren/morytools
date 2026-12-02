@@ -23,7 +23,7 @@
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { isEditable, shortcutKey } from '../../lib/keys'
+  import { isEditable, shortcutKey, modKey, keyLabel } from '../../lib/keys'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { floating } from '../../lib/floating'
   import { rustField, rustFieldIf } from '../../lib/rustField'
@@ -4357,10 +4357,10 @@
         const edges = tool === 'crop' ? cropHit(p) : null
         if (edges && cropRect) {
           gesture = { kind: 'cropEdit', id, edges, from: p, start: { ...cropRect } }
-          cropStretch = e.ctrlKey
+          cropStretch = modKey(e)
           return
         }
-        const q = tool === 'gradient' || tool === 'crop' || e.ctrlKey ? p : snapPoint(p)
+        const q = tool === 'gradient' || tool === 'crop' || modKey(e) ? p : snapPoint(p)
         gesture = { kind: 'rect', id, tool, x0: q.x, y0: q.y, x1: q.x, y1: q.y, mode: modeFrom(e) }
         return
       }
@@ -4552,7 +4552,7 @@
           const s = Math.max(Math.abs(x1 - g.x0), Math.abs(y1 - g.y0))
           x1 = g.x0 + Math.sign(x1 - g.x0 || 1) * s
           y1 = g.y0 + Math.sign(y1 - g.y0 || 1) * s
-        } else if (g.tool !== 'gradient' && g.tool !== 'crop' && !e.ctrlKey) {
+        } else if (g.tool !== 'gradient' && g.tool !== 'crop' && !modKey(e)) {
           // A frame or a shape being drawn sticks to edges and centres too (author, 2026-11-11).
           const q = snapPoint(p)
           x1 = q.x
@@ -4577,14 +4577,14 @@
         if (g.edges.t) y0 = Math.round(y0 + dy)
         if (g.edges.b) y1 = Math.round(y1 + dy)
         cropRect = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.max(1, Math.abs(x1 - x0)), height: Math.max(1, Math.abs(y1 - y0)) }
-        cropStretch = e.ctrlKey
+        cropStretch = modKey(e)
         break
       }
       case 'move': {
         let dx = Math.round(p.x - g.x0)
         let dy = Math.round(p.y - g.y0)
         snapGuides = null
-        const s = e.ctrlKey || !snapOn ? null : moveSnapping(g)
+        const s = modKey(e) || !snapOn ? null : moveSnapping(g)
         if (s) {
           const r = snapMove({ ...s.rect, x: s.rect.x + dx, y: s.rect.y + dy }, s.targets, SNAP_PX / view.zoom, snapKinds)
           dx += Math.round(r.dx)
@@ -4625,7 +4625,7 @@
           const mods = { shift: e.shiftKey, alt: e.altKey, ctrl: (e.ctrlKey || e.metaKey) && !xform.gradient && !xform.layer.text }
           let state = dragTransform(g.start, g.handle, g.from, p, mods)
           snapGuides = null
-          if (!e.ctrlKey && snapOn && !xform.gradient && !state.quad) state = snapTransform(g, p, state, mods)
+          if (!modKey(e) && snapOn && !xform.gradient && !state.quad) state = snapTransform(g, p, state, mods)
           xform = { ...xform, state }
           if (xform.gradient && xform.gradientBase) {
             const c = { x: state.box.x + state.box.width / 2, y: state.box.y + state.box.height / 2 }
@@ -6045,7 +6045,7 @@
                       history.label = stepName(item.label)
                       item.run()
                     }}>
-                      <span>{item.label}</span>{#if item.key}<span class="muted key">{item.key}</span>{/if}
+                      <span>{item.label}</span>{#if item.key}<span class="muted key">{keyLabel(item.key)}</span>{/if}
                     </button>
                   </li>
                 {/each}
@@ -6067,7 +6067,7 @@
             onClose={(id) => void closeDoc(Number(id))}
             onMove={(id, before) => moveDoc(Number(id), before === null ? null : Number(before))}
           />
-          <button class="add-doc well" inert={docHeld} title="{t('editor.menu.new')} (Ctrl+N)" aria-label={t('editor.menu.new')} onclick={() => (dialog = 'new')}>
+          <button class="add-doc well" inert={docHeld} title="{t('editor.menu.new')} ({keyLabel('Ctrl+N')})" aria-label={t('editor.menu.new')} onclick={() => (dialog = 'new')}>
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1v8M1 5h8" stroke="currentColor" stroke-width="2" /></svg>
           </button>
         </div>

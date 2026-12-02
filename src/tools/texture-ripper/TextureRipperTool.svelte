@@ -29,7 +29,7 @@
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FileInfo, RipPoint, RipRegion, StagedResult } from '../../lib/types'
   import {
@@ -754,9 +754,9 @@
         {#if current.savedPath}
           <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
         {/if}
-        <button class="btn" disabled={current.busy} onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+        <button class="btn" disabled={current.busy} onclick={() => copy(current)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
         <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
-        <button class="btn" disabled={current.busy} onclick={() => saveAs(current)} title="Ctrl+Shift+S">{t('action.saveAs')}</button>
+        <button class="btn" disabled={current.busy} onclick={() => saveAs(current)} title={keyLabel('Ctrl+Shift+S')}>{t('action.saveAs')}</button>
       </div>
     {/if}
   </aside>

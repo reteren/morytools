@@ -22,7 +22,7 @@
   import JobProgress from '../../lib/components/JobProgress.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable } from '../../lib/keys'
+  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
   import { formatBytes } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
@@ -443,9 +443,9 @@
 
 {#snippet resultActions(path: string, savedPath: string | null)}
   <div class="actions">
-    <button class="btn primary" disabled={busy} onclick={saveResult} title="Ctrl+S">{t('action.save')}</button>
+    <button class="btn primary" disabled={busy} onclick={saveResult} title={keyLabel('Ctrl+S')}>{t('action.save')}</button>
     <button class="btn" disabled={busy} onclick={saveAs}>{t('action.saveAs')}</button>
-    <button class="btn" disabled={busy} onclick={copy} title="Ctrl+C">{t('action.copy')}</button>
+    <button class="btn" disabled={busy} onclick={copy} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
     <button class="btn drag-file" disabled={busy} onpointerdown={(e) => startDrag(e, path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
     {#if savedPath}
       <button class="btn" onclick={() => showInFolder(savedPath)}>{t('action.showInFolder')}</button>

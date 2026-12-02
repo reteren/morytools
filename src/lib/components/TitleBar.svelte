@@ -8,6 +8,7 @@
   minimum, it resizes, maximizes and goes full screen with F11 (D-058).
 -->
 <script lang="ts">
+  import { keyLabel } from '../keys'
   import { getCurrentWindow } from '@tauri-apps/api/window'
 
   import appIcon from '../../assets/app-icon.png'
@@ -53,7 +54,7 @@
     <button
       class="tb-btn"
       onclick={() => navigate({ name: 'settings' })}
-      title="Ctrl+,"
+      title={keyLabel('Ctrl+,')}
       aria-label={t('nav.settings')}
     >
       <svg viewBox="0 0 10 10" aria-hidden="true">

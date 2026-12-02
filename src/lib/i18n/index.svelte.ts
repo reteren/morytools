@@ -11,6 +11,7 @@
  * the same locale files (`mory_core::i18n`, docs/ARCHITECTURE.md, "i18n").
  */
 
+import { keyLabel } from '../keys'
 import de from './locales/de.json'
 import en from './locales/en.json'
 import es from './locales/es.json'
@@ -88,7 +89,8 @@ export function setLanguage(value: string | null | undefined): void {
 /** One translated string. `params` fills `{name}` placeholders. Reading
  *  `active` here makes every call site reactive to language changes. */
 export function t(key: string, params?: Record<string, string | number>): string {
-  const raw = DICTS[active]?.[key] ?? DICTS.en[key] ?? key
+  // Key names follow the platform (Cmd on a Mac) before placeholders are filled.
+  const raw = keyLabel(DICTS[active]?.[key] ?? DICTS.en[key] ?? key)
   if (!params) return raw
   return raw.replace(/\{(\w+)\}/g, (whole, name: string) => (name in params ? String(params[name]) : whole))
 }

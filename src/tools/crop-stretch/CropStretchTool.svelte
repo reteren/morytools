@@ -29,7 +29,7 @@
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable, shortcutKey } from '../../lib/keys'
+  import { actionFor, isEditable, shortcutKey, keyLabel, MOD_KEY, modKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { formatBytes, formatDelta, formatDuration } from '../../lib/format'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
@@ -491,8 +491,8 @@
 
   function beginGesture(e: PointerEvent, kind: 'move' | 'draw' | Handle): void {
     if (e.button !== 0 || !current || busy) return
-    ctrlHeld = e.ctrlKey
-    const stretch = stretchMode !== e.ctrlKey
+    ctrlHeld = modKey(e)
+    const stretch = stretchMode !== modKey(e)
     // Stretch mode has nothing to draw; a click outside the frame is a no-op.
     if (stretch && kind === 'draw') return
     e.preventDefault()
@@ -865,7 +865,7 @@
 
   function onKey(e: KeyboardEvent): void {
     if (!onScreen()) return
-    if (e.key === 'Control') ctrlHeld = true
+    if (e.key === MOD_KEY) ctrlHeld = true
     if (e.defaultPrevented || isEditable(e.target)) return
     const action = actionFor(e)
     if (action === 'back' && busy) {
@@ -911,12 +911,12 @@
 <svelte:window
   onkeydowncapture={onKey}
   onkeyup={(e) => {
-    if (e.key === 'Control') ctrlHeld = false
+    if (e.key === MOD_KEY) ctrlHeld = false
   }}
   onblur={() => (ctrlHeld = false)}
   onpointermove={(e) => {
     // Ctrl released outside the window never sends keyup; pointers carry the truth.
-    ctrlHeld = e.ctrlKey
+    ctrlHeld = modKey(e)
     moveDrag(e)
   }} onpointerup={(e) => stopDrag(e.pointerId)} onpointercancel={(e) => stopDrag(e.pointerId)} />
 
@@ -1234,15 +1234,15 @@
             <span class="muted">{formatDelta(current.info.bytes, current.result.bytes)}</span>
           </span>
           <div class="actions">
-            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)} title="Ctrl+S">{t('action.save')}</button>
+            <button class="btn primary" disabled={current.busy} onclick={() => saveItem(current)} title={keyLabel('Ctrl+S')}>{t('action.save')}</button>
             <button class="btn" disabled={current.busy} onclick={() => saveAs(current)}>{t('action.saveAs')}</button>
-            <button class="btn" disabled={current.busy} onclick={() => copy(current)} title="Ctrl+C">{t('action.copy')}</button>
+            <button class="btn" disabled={current.busy} onclick={() => copy(current)} title={keyLabel('Ctrl+C')}>{t('action.copy')}</button>
             <button class="btn drag-file" disabled={current.busy} onpointerdown={(e) => startDrag(e, current.result!.path)} onlostpointercapture={(e) => stopDrag(e.pointerId)}>{t('action.dragFile')}</button>
             {#if current.savedPath}
               <button class="btn" onclick={() => showInFolder(current.savedPath!)}>{t('action.showInFolder')}</button>
             {/if}
             {#if items.length > 1}
-              <button class="btn" disabled={busy} onclick={saveAll} title="Ctrl+Alt+S">{t('action.saveAll')}</button>
+              <button class="btn" disabled={busy} onclick={saveAll} title={keyLabel('Ctrl+Alt+S')}>{t('action.saveAll')}</button>
             {/if}
           </div>
         </div>
