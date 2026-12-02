@@ -33,6 +33,26 @@ pub fn rgba_from_path(path: &Path) -> MoryResult<(u32, u32, Vec<u8>)> {
     Ok((rgba.width(), rgba.height(), rgba.into_raw()))
 }
 
+/// The largest side of the picture under the pointer while a result is
+/// dragged out, in points.
+pub const DRAG_PREVIEW: u32 = 96;
+
+/// PNG shown under the pointer while a file is dragged out (macOS): the
+/// picture itself, scaled down to `DRAG_PREVIEW`, or a plain tile for video,
+/// audio and anything that does not decode. Never fails.
+pub fn drag_preview_png(path: &Path) -> Vec<u8> {
+    let image = match imageio::load_oriented(path) {
+        Ok(image) if image.width() > 0 && image.height() > 0 => {
+            image.thumbnail(DRAG_PREVIEW, DRAG_PREVIEW).to_rgba8()
+        }
+        _ => RgbaImage::from_pixel(DRAG_PREVIEW / 2, DRAG_PREVIEW / 2, image::Rgba([128, 128, 128, 160])),
+    };
+    let mut png = Cursor::new(Vec::new());
+    // Writing a small RGBA PNG into memory cannot fail.
+    let _ = image.write_to(&mut png, ImageFormat::Png);
+    png.into_inner()
+}
+
 /// Saves RGBA pixels received from the OS clipboard into staging as PNG.
 pub fn save_rgba(path: &Path, width: u32, height: u32, bytes: Vec<u8>) -> MoryResult<()> {
     let image = image::RgbaImage::from_raw(width, height, bytes)
@@ -169,5 +189,18 @@ mod tests {
         save_rgba(&path, 1, 1, vec![10, 20, 30, 40]).unwrap();
         assert_eq!(image::open(&path).unwrap().to_rgba8().get_pixel(0, 0), &Rgba([10, 20, 30, 40]));
         assert!(save_rgba(&path, 1, 1, vec![10, 20]).is_err());
+    }
+
+    #[test]
+    fn drag_preview_is_small_or_a_tile() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.png");
+        RgbaImage::new(400, 100).save(&big).unwrap();
+        let shown = image::load_from_memory(&drag_preview_png(&big)).unwrap();
+        assert_eq!((shown.width(), shown.height()), (DRAG_PREVIEW, DRAG_PREVIEW / 4));
+        let video = dir.path().join("clip.mp4");
+        std::fs::write(&video, b"not a picture").unwrap();
+        let tile = image::load_from_memory(&drag_preview_png(&video)).unwrap();
+        assert_eq!(tile.width(), DRAG_PREVIEW / 2);
     }
 }

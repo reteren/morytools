@@ -42,5 +42,9 @@ windows = { version = "0.61.3", features = ["Win32_Globalization", "Win32_Founda
 windows-core = "0.61"
 winreg = "0.55"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Dragging a result out to Finder and other apps (NSDraggingSession); OLE does it on Windows.
+drag = "2.1.1"
+
 [dev-dependencies]
 tempfile.workspace = true

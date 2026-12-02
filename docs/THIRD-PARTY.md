@@ -11,6 +11,7 @@
 | `tauri-plugin-updater` 2.14 (+ `minisign-verify` 0.3) | автообновления: манифест и проверка подписи | MIT / Apache-2.0; MIT | 13 |
 | `image` | декодирование и кодирование картинок | MIT / Apache-2.0 | 0 |
 | `arboard` | буфер обмена | MIT / Apache-2.0 | 0 |
+| `drag` 2.1 (CrabNebula), только macOS | перетаскивание результата в Finder | MIT / Apache-2.0 | macOS |
 | `serde`, `serde_json`, `thiserror`, `tracing` | инфраструктура | MIT / Apache-2.0 | 0 |
 | `winreg` | меню Проводника | MIT | 4 |
 | **`imagequant`** (libimagequant) | PNG-квантизация | **GPL-3.0** (или коммерческая) → D-002 | 3 |
