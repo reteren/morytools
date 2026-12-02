@@ -2,6 +2,12 @@
 
 Список честно ведётся, как в Rebuffer: что сломано, что не проверено, что проверено только чтением кода.
 
+## macOS (перенос, этап 1)
+
+- Editor в WebKit (Playwright на Windows): Canvas 2D `ctx.filter` не применяется, поэтому цветовой профиль (`colorspace.ts`, `render.ts`) и карта градиента (`composite.ts`) молча не меняют картинку. На настоящем WKWebView не проверено. Таблица и цена — `docs/MACOS.md`, этап 1.
+- Текст Editor в WebKit на 3 px ниже при `textBaseline = 'top'`; Home Simple при CSS `zoom` отдаёт другие координаты карточек. Проверить на маке.
+- Сборка под мак проверяется только в CI (`.github/workflows/macos.yml`); на маке не запускалась.
+
 ## Каркас не собирался (Фаза 0)
 
 Стартовый код писался в среде без доступа к crates.io и npm. Теперь весь Cargo workspace собирается на Windows: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` и `cargo test --workspace` проходят. `Cargo.lock` создан. Для Clippy ручная реализация `Default` у `PerformanceSettings` заменена на эквивалентный `derive`.

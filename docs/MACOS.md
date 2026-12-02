@@ -32,11 +32,30 @@
 
 - [~] Программа собирается под мак. Windows-код за `cfg`: буфер, снимок экрана, перетаскивание, меню Проводника и Windows 11, обновления, DirectML, установщик. На маке эти команды отвечают ошибкой (список заглушек — ниже). Проверено только на Windows, сборка на маке — в CI
 - [ ] `morytools.app` запускается на раннере; снимок окна — артефакт CI, если раннер даёт снять экран
-- [ ] Все 16 тулов в WebKit с подменённым IPC: снимки Foundry и Simple рядом с Chromium, список отличий
-- [ ] Editor в WebKit: `ctx.filter` (`colorspace.ts`, `composite.ts`, `render.ts`), WebGL2 с `EXT_color_buffer_float` (`gpufilters.ts`, `cameraraw.ts`), `adjust.ts`, кисти, текст
-- [ ] Итог — таблица «сломано / цена починки» в этом файле
+- [x] Все 16 тулов в WebKit с подменённым IPC: снимки Foundry и Simple рядом с Chromium, список отличий (WebKit Playwright на Windows, `tools/webkit-check/`)
+- [x] Editor в WebKit: `ctx.filter` (`colorspace.ts`, `composite.ts`, `render.ts`), WebGL2 с `EXT_color_buffer_float` (`gpufilters.ts`, `cameraraw.ts`), `adjust.ts`, кисти, текст (WebKit Playwright на Windows; настоящий WKWebView — на маке)
+- [x] Итог — таблица «сломано / цена починки» в этом файле
 
 Заглушки на маке (этап 1, ошибка вместо работы): `capture_screen`, `copy_image_to_clipboard`, `paste_from_clipboard`, `begin_drag`, `set_win11_menu`, `update_check` / `update_download` / `update_apply` (`UpdateNotInstalled`), `--register-shell` и другие флаги Проводника (код 1), Install in Windows в Font Maker. Remove background на маке — только CPU. Старые папки staging других сессий на маке не удаляются (нет проверки, жив ли процесс). Копирование текста работает через arboard, Show in folder — через плагин opener.
+
+### Итог разведки WebKit (2 декабря 2026)
+
+Стенд `tools/webkit-check/`: Playwright 1.56.1, WebKit 26.0 и Chromium 141, headless на Windows, IPC подменён. 66 пар снимков (16 тулов, Home, Settings × Foundry и Simple), ядра рисования Editor на одной картинке 128×96. Полный отчёт и снимки — `target/webkit-check/REPORT.md` (не в git, пересобирается `node tools/webkit-check/run.mjs`).
+
+| Сломано или отличается | Где | Цена починки |
+|---|---|---|
+| Canvas 2D `ctx.filter` не работает: даже `invert(1)` не меняет пиксели. Editor молча не применяет цветовой профиль при показе и `toSrgb` перед сохранением (расхождение до 194 из 255) | `colorspace.ts`, `render.ts`, `EditorTool.svelte` | 1–2 дня: запасной путь без `filter` по матрице и кривым профиля, сверка с `psd_color.rs` |
+| Карта градиента не меняет картинку (та же причина, SVG-фильтр) | `composite.ts` | 0,5–1 день: запасной путь через имеющийся `applyGradientMap` (`gradient.ts`) |
+| Текстовый слой Editor на 3 px ниже при `textBaseline = 'top'` | `text.ts` | 0,5–1 день, если повторится на маке: мерить базовую линию |
+| Home Simple при CSS `zoom` отдаёт координаты карточек с разницей до 44 px, на снимке — 6 px | `Home.svelte` | 0,5 дня на проверку клик-зон на маке |
+| Сетки Font Maker, Text Styler, Repix переносятся иначе | — | Не поломка: в Chromium headless скрыты полосы прокрутки; без них разница меньше 1 px |
+| `ResizeObserver loop` в Simple | `Home.svelte` | В обоих движках; не про мак |
+
+Работает одинаково: все 16 тулов, Home и Settings открываются в обоих дизайнах, у 52 из 66 пар геометрия контролов совпала до 1 px (остальные — пункты таблицы); WebGL2 и буфер RGBA16F (`EXT_color_buffer_float`), Gaussian Blur, Sharpen, шум, коррекции `adjust.ts`, Camera Raw, кисть, карандаш, ластик — расхождение до 5 из 255.
+
+Не проверено: настоящий WKWebView на маке. `ctx.filter` в WebKit под Windows и в Safari на маке может вести себя по-разному, поэтому первые две строки таблицы — главный вопрос к реальному маку (`.app` из CI или мак автора). Ещё не проверены шрифты системы, реальные PSD с ICC, большие холсты и скорость, IPC, медиа, перетаскивание и буфер.
+
+**Вывод:** Editor не разваливается. Всё найденное чинится запасными путями в пределах 2–4 дней, остальной интерфейс переносится как есть. Это довод за Tauri; окончательно — после проверки `ctx.filter` на маке.
 
 **Развилка (решает автор):** поломки чинятся — идём дальше на Tauri; Editor разваливается — либо Electron на маке, либо мак без Editor.
 
