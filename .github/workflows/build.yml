@@ -16,8 +16,10 @@ env:
 # Action versions are pinned to commit SHAs (same pins as Rebuffer), so a
 # dependency bump cannot silently change what CI runs.
 #
-# The repository is private for now: Actions minutes on Windows runners count
-# double against the free quota. `checks` is the cheap job; `build` (full
+# Rust is pinned to the version the code is checked with locally: a new stable
+# must not turn CI red by itself. Raise it in both workflows, on purpose.
+#
+# `checks` is the cheap job; `build` (full
 # release compile + NSIS installer) only runs on main and on manual dispatch.
 #
 # The installer is unsigned. SmartScreen will warn on first run — expected,
@@ -34,10 +36,10 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
-      - name: Set up stable Rust
+      - name: Set up pinned Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
         with:
-          toolchain: stable
+          toolchain: 1.97.1
           components: rustfmt, clippy
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -69,10 +71,10 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 20
-      - name: Set up stable Rust
+      - name: Set up pinned Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
         with:
-          toolchain: stable
+          toolchain: 1.97.1
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install npm dependencies

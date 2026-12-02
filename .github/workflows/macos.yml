@@ -1,0 +1,67 @@
+name: macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# The macOS port (docs/MACOS.md). Its own workflow, so a red Mac does not hide
+# the state of the Windows checks. macos-15 is Apple Silicon.
+
+jobs:
+  crates:
+    name: Crates
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up pinned Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
+        with:
+          toolchain: 1.97.1
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Check
+        run: cargo check -p mory-core -p mory-sidecar -p mory-tools --all-targets --keep-going
+      - name: Test
+        # Every crate is tested even when one does not compile or fails.
+        if: ${{ !cancelled() }}
+        run: cargo test -p mory-core -p mory-sidecar -p mory-tools --no-fail-fast
+
+  app:
+    name: Whole app
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+      - name: Set up pinned Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
+        with:
+          toolchain: 1.97.1
+          components: clippy
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install npm dependencies
+        run: npm ci
+      - name: Build frontend (tauri-build needs ../dist to exist)
+        run: npm run build
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --no-fail-fast
