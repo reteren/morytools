@@ -93,6 +93,14 @@ fn fit(window: &WebviewWindow, first: bool) {
             let _ = window.set_size(page);
             let _ = window.center();
         }
+        let work = monitor.work_area();
+        tracing::info!(
+            "window at {:?} size {:?}; work area at {:?} size {:?}",
+            window.outer_position().ok(),
+            window.outer_size().ok(),
+            work.position,
+            work.size
+        );
     } else if let (Ok(inner), Ok(outer)) = (window.inner_size(), window.outer_size()) {
         if outer.width > area.0 || outer.height > area.1 {
             // Windows scale raised while running, or a smaller screen: the

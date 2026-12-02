@@ -121,6 +121,9 @@ jobs:
           screencapture -x launch/screen.png || echo "screencapture failed"
           if kill -0 $pid 2>/dev/null; then echo "running after 25 s" | tee launch/status.txt; kill $pid; else wait $pid; echo "exited with $?" | tee launch/status.txt; fi
           tail -50 launch/run.log
+          # The app logs to a file (mory_core::paths::logs_dir), not to stdout.
+          cp ~/Library/Logs/morytools/* launch/ 2>/dev/null || echo "no app log"
+          cat ~/Library/Logs/morytools/* 2>/dev/null | tail -40 || true
       - name: Upload launch result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
