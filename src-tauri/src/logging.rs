@@ -1,4 +1,4 @@
-//! Daily logs under `%APPDATA%\morytools\logs`.
+//! Daily logs in `mory_core::paths::logs_dir()`.
 
 use std::fs;
 use std::io::Write;
@@ -53,7 +53,7 @@ pub fn init(log_dir: &Path) -> Option<tracing_appender::non_blocking::WorkerGuar
 
 /// Log panics while preserving Rust's usual stderr output.
 pub fn install_panic_hook() {
-    let log_dir = crate::config_dir().join("logs");
+    let log_dir = mory_core::paths::logs_dir();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let message = info

@@ -781,9 +781,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_links() {
-        let packs = mory_sidecar::packs::Packs::new(
-            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("morytools").join("packs"),
-        );
+        let packs = mory_sidecar::packs::Packs::new(mory_core::paths::packs_dir());
         let ffmpeg = packs.ffmpeg().expect("ffmpeg pack");
         let engine = Engine {
             ytdlp: packs.ytdlp().expect("yt-dlp pack"),

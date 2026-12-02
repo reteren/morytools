@@ -318,9 +318,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_model() {
-        let packs = mory_sidecar::packs::Packs::new(
-            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("morytools").join("packs"),
-        );
+        let packs = mory_sidecar::packs::Packs::new(mory_core::paths::packs_dir());
         let runtime = packs.onnxruntime().expect("onnxruntime pack");
         let input = PathBuf::from(std::env::var("MORY_TEST_IMAGE").expect("MORY_TEST_IMAGE"));
         let out = std::env::temp_dir().join("morytools-nobg-test");
@@ -353,9 +351,7 @@ mod tests {
     #[ignore]
     fn real_brush() {
         let var = |n: &str| std::env::var(n).unwrap_or_default();
-        let packs = mory_sidecar::packs::Packs::new(
-            PathBuf::from(var("LOCALAPPDATA")).join("morytools").join("packs"),
-        );
+        let packs = mory_sidecar::packs::Packs::new(mory_core::paths::packs_dir());
         let model = Model {
             runtime: packs.onnxruntime().expect("onnxruntime pack"),
             file: packs.dir("birefnet").join("models").join("birefnet.onnx"),

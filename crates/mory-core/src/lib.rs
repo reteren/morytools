@@ -15,6 +15,7 @@ pub mod job;
 pub mod launch;
 pub mod media;
 pub mod naming;
+pub mod paths;
 pub mod settings;
 pub mod tool;
 

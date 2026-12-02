@@ -3,7 +3,7 @@
 //! Layout (docs/ARCHITECTURE.md, "Пакеты"):
 //!
 //! ```text
-//! %LOCALAPPDATA%\morytools\packs\
+//! <local>/packs/   (mory_core::paths: %LOCALAPPDATA%/morytools on Windows)
 //!   ffmpeg\        pack.json  bin\ffmpeg.exe  bin\ffprobe.exe  LICENSE*
 //!   realesrgan\    pack.json  bin\realesrgan-ncnn-vulkan.exe  models\*.param|*.bin
 //!   onnxruntime\   pack.json  bin\onnxruntime.dll  bin\DirectML.dll

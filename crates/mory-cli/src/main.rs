@@ -264,10 +264,9 @@ fn track_params(args: &[String]) -> Result<mory_tools::crop_stretch::TrackParams
     })
 }
 
-/// `%LOCALAPPDATA%\morytools\packs`, the same folder the app uses.
+/// The packs folder the app uses.
 fn packs() -> mory_sidecar::packs::Packs {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    mory_sidecar::packs::Packs::new(base.join("morytools").join("packs"))
+    mory_sidecar::packs::Packs::new(mory_core::paths::packs_dir())
 }
 
 fn cmd_pack(args: &[String]) -> Result<(), MoryError> {

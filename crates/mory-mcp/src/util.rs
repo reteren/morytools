@@ -253,10 +253,9 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// `%LOCALAPPDATA%\morytools\packs`, the folder the app uses.
+/// The packs folder the app uses.
 pub fn packs() -> mory_sidecar::packs::Packs {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    mory_sidecar::packs::Packs::new(base.join("morytools").join("packs"))
+    mory_sidecar::packs::Packs::new(mory_core::paths::packs_dir())
 }
 
 /// `%TEMP%\morytools-mcp\<sub>`, created.
@@ -319,10 +318,9 @@ pub fn outcome(output: &Path, out: &impl Serialize) -> Value {
     Value::Object(m)
 }
 
-/// The app's settings (`%APPDATA%\morytools\settings.json`), read only.
+/// The app's settings (`settings.json` in the config folder), read only.
 pub fn settings() -> mory_core::settings::Settings {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    settings_at(&base.join("morytools").join("settings.json"))
+    settings_at(&mory_core::paths::config_dir().join("settings.json"))
 }
 
 /// Never `settings::load`: that renames a broken file, and the app owns it.

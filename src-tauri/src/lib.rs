@@ -57,22 +57,18 @@ pub mod events {
     pub const DOWNLOAD_PROGRESS: &str = "download://progress";
 }
 
-/// `%APPDATA%\morytools`: settings, logs.
+/// Settings and other small files (`mory_core::paths`).
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("morytools")
+    mory_core::paths::config_dir()
 }
 
-/// `%LOCALAPPDATA%\morytools\packs`: FFmpeg, models, ... (machine-local, big).
+/// FFmpeg, models, ... (machine-local, big).
 pub fn packs_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("morytools")
-        .join("packs")
+    mory_core::paths::packs_dir()
 }
 
 pub fn run() {
-    let log_guard = logging::init(&config_dir().join("logs"));
+    let log_guard = logging::init(&mory_core::paths::logs_dir());
     logging::install_panic_hook();
     tracing::info!("morytools starting");
 
