@@ -22,7 +22,7 @@
 
 ## Этап 0. Зелёный CI
 
-- [~] Clippy: 10 ошибок `chunks_exact(_mut)` с константным размером (8 в `mory-tools`, 2 в тестах `src-tauri/src/editor.rs`), lint Rust 1.100; заменены на `as_chunks`
+- [x] Clippy (CI, `0451bee`): 10 ошибок `chunks_exact(_mut)` с константным размером (8 в `mory-tools`, 2 в тестах `src-tauri/src/editor.rs`), lint Rust 1.100; заменены на `as_chunks`
 - [~] Закрепить версию Rust в CI (`toolchain:`), поднимать её осознанно — 1.97.1, как на машине автора
 - [~] Job на `macos-15` (`.github/workflows/macos.yml`): `cargo check` и тесты крейтов `mory-core`, `mory-sidecar`, `mory-tools`; вторым job — Clippy и тесты всей программы
 
