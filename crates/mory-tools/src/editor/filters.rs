@@ -300,7 +300,7 @@ fn blur(src: &RgbaImage, sigma: f32, ctx: &JobContext) -> MoryResult<RgbaImage> 
     std::thread::scope(|scope| {
         for (i, chunk) in out.chunks_mut(band).enumerate() {
             scope.spawn(move || {
-                for (j, px) in chunk.chunks_exact_mut(4).enumerate() {
+                for (j, px) in chunk.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     px.copy_from_slice(&straight(a[i * band / 4 + j]).0);
                 }
             });

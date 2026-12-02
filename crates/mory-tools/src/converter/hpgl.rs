@@ -49,7 +49,7 @@ pub fn to_svg(text: &str) -> MoryResult<String> {
         if !matches!(op.as_str(), "PU" | "PD" | "PA" | "PR") {
             continue;
         }
-        for pair in coords.chunks_exact(2) {
+        for pair in coords.as_chunks::<2>().0 {
             let (nx, ny) = if relative { (x + pair[0], y + pair[1]) } else { (pair[0], pair[1]) };
             if down {
                 let start_new =

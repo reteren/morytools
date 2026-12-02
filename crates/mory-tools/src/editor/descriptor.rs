@@ -130,7 +130,7 @@ impl<'a> Reader<'a> {
     pub fn unicode(&mut self) -> MoryResult<String> {
         let len = self.u32()? as usize;
         let raw = self.bytes(len.checked_mul(2).ok_or_else(|| invalid("bad descriptor string"))?)?;
-        let mut units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let mut units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
         while units.last() == Some(&0) {
             units.pop();
         }

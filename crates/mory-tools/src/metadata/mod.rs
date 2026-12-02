@@ -157,8 +157,10 @@ pub fn icc_description(icc: &[u8]) -> Option<String> {
                 let at = u32::from_be_bytes(tag.get(24..28)?.try_into().ok()?) as usize;
                 let units: Vec<u16> = tag
                     .get(at..at + len)?
-                    .chunks_exact(2)
-                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
                     .collect();
                 Some(String::from_utf16_lossy(&units).trim_end_matches('\0').to_string())
             }

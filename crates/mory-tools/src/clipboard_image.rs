@@ -35,7 +35,7 @@ pub fn save_rgba(path: &Path, width: u32, height: u32, bytes: Vec<u8>) -> MoryRe
 
 /// Saves a GDI screen grab (top-down BGRA, alpha undefined) as an opaque PNG.
 pub fn save_bgra_screen(path: &Path, width: u32, height: u32, mut bytes: Vec<u8>) -> MoryResult<()> {
-    for px in bytes.chunks_exact_mut(4) {
+    for px in bytes.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
         px[3] = 255;
     }

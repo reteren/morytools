@@ -1108,7 +1108,7 @@ pub(crate) fn vector_mask(data: &[u8], doc: (u32, u32), ctx: &JobContext) -> Mor
             }
         }
         xs.sort_by(|a, b| a.total_cmp(b));
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             let from = ((pair[0] * 4.0 - 0.5).ceil().max(0.0)) as usize;
             let to = ((pair[1] * 4.0 - 0.5).floor().min((w * 4) as f32 - 1.0)) as isize;
             for sx in from as isize..=to {

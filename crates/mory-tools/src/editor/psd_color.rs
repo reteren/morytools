@@ -391,8 +391,10 @@ fn profile_name(icc: &[u8]) -> String {
                     let (len, off) = (be32(t, 20)? as usize, be32(t, 24)? as usize);
                     let units: Vec<u16> = t
                         .get(off..off + len)?
-                        .chunks_exact(2)
-                        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_be_bytes(*c))
                         .collect();
                     Some(String::from_utf16_lossy(&units))
                 }
