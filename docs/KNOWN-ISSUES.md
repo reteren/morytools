@@ -4,12 +4,12 @@
 
 ## macOS (перенос, этап 1)
 
-- Editor в WebKit (Playwright на Windows): Canvas 2D `ctx.filter` не применяется, поэтому цветовой профиль (`colorspace.ts`, `render.ts`) и карта градиента (`composite.ts`) молча не меняют картинку. На настоящем WKWebView не проверено. Таблица и цена — `docs/MACOS.md`, этап 1.
+- Editor в WebKit: Canvas 2D `ctx.filter` не применяется (Playwright на Windows) или его нет вовсе (Safari 27.2). Цветовой профиль и карта градиента там теперь идут шейдерами WebGL2 (D-115); в WebKit Playwright совпадает с Chromium до 2 из 255. Не проверено: настоящий WKWebView, запасной путь на CPU (без WebGL2 или картинка больше `MAX_TEXTURE_SIZE`) и скорость показа большого документа с профилем на маке — кадр перекрашивает картинку размером с экран.
 - Текст Editor в WebKit на 3 px ниже при `textBaseline = 'top'`; Home Simple при CSS `zoom` отдаёт другие координаты карточек. Проверить на маке.
 - ASCII, Shape: какой символ победит, зависит от шрифта. На тонких вертикальных полосах Consolas, Lucida Console и Arial дают `|`, а Courier New, Cascadia Mono, Segoe UI и Georgia — `-` (проверено на Windows 2026-12-02); на маке вместо Consolas берётся другой шрифт, и выходит `-`. Не правилось: подбор менял бы вид, который автор принял.
 - Сборка под мак проверяется только в CI (`.github/workflows/macos.yml`); на живом маке не запускалась. На раннере `morytools.app` открывается и рисует Home.
 - Окно на маке открывалось за левым краем (x = −78 на экране 1024): `set_size` на маке применяется позже, `center()` брал старый размер. Исправлено своим центрированием в `ui_scale.rs`, ждёт проверки в CI.
-- Safari 27.2 (macOS 15.8): у Canvas 2D нет `filter` (`'filter' in CanvasRenderingContext2D.prototype === false`). Значит, в WKWebView цветовой профиль и карта градиента Editor не применяются — нужен свой путь (этап 5). Там же `getImageData` падал с `InvalidStateError` даже без фильтра; вероятно, виртуалка без GPU — проверить на живом маке.
+- Safari 27.2 (macOS 15.8): у Canvas 2D нет `filter` (`'filter' in CanvasRenderingContext2D.prototype === false`). Цветовой профиль и карта градиента там идут шейдерами WebGL2 (D-115). Там же `getImageData` падал с `InvalidStateError` даже без фильтра; вероятно, виртуалка без GPU — проверить на живом маке.
 
 ## Каркас не собирался (Фаза 0)
 

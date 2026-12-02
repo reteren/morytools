@@ -98,6 +98,35 @@ vec2 cellPoint(ivec2 g, float cell) {
 const SHADERS: Record<string, string> = {
   copy: `void main() { color = px(ivec2(pix())); }`,
 
+  // A document's colour profile shown in sRGB, as colorspace.ts's SVG filter
+  // does it where Canvas 2D filters work: per-channel tables (aux, 256 x 1,
+  // sampled as feFuncX type=table interpolates), then the matrix (k, k2, k3
+  // rows) in linear light.
+  colorSpace: `
+vec3 decode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 encode(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec4 table(float v) { return texture(aux, vec2((clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5)); }
+void main() {
+  vec4 s = px(ivec2(pix()));
+  if (s.a <= 0.0) { color = vec4(0.0); return; }
+  vec3 c = s.rgb / s.a;
+  vec3 l = decode(vec3(table(c.r).r, table(c.g).g, table(c.b).b));
+  vec3 m = clamp(vec3(dot(k.xyz, l), dot(k2.xyz, l), dot(k3.xyz, l)), 0.0, 1.0);
+  color = vec4(encode(m) * s.a, s.a);
+}`,
+
+  // A gradient map, as composite.ts's SVG filter: BT.601 luma of the straight
+  // colour through the gradient's 256-entry LUT (aux, straight RGBA); the
+  // LUT's opacity mixes the mapped colour over the original, whose alpha stays.
+  gradientMap: `
+void main() {
+  vec4 s = px(ivec2(pix()));
+  if (s.a <= 0.0) { color = vec4(0.0); return; }
+  float l = clamp(dot(s.rgb / s.a, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+  vec4 t = texture(aux, vec2((l * 255.0 + 0.5) / 256.0, 0.5));
+  color = vec4(t.rgb * t.a * s.a + s.rgb * (1.0 - t.a), s.a);
+}`,
+
   // A layer (aux, premultiplied, the backdrop's size) over the backdrop (src)
   // in one of the custom blend modes of blend.ts; k.x is its id there.
   blend: `
@@ -787,4 +816,53 @@ export function blendInto(acc: HTMLCanvasElement, layer: HTMLCanvasElement, id: 
     console.error('GPU blend failed', err)
     return false
   }
+}
+
+/** A 256 x 1 straight-RGBA lookup table in the extra texture. */
+function uploadLut(e: Engine, lut: Uint8Array | Uint8ClampedArray): Input {
+  const { gl } = e
+  gl.bindTexture(gl.TEXTURE_2D, e.extra)
+  // The table is straight colour: premultiplying it would darken the map.
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut instanceof Uint8Array ? lut : new Uint8Array(lut.buffer, lut.byteOffset, lut.byteLength))
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+  return { tex: e.extra, w: 256, h: 1 }
+}
+
+function lutPass(out: HTMLCanvasElement, src: HTMLCanvasElement, name: string, lut: Uint8Array | Uint8ClampedArray, u: Uniforms): boolean {
+  const e = setup()
+  if (!e || src.width > e.max || src.height > e.max || src.width < 1 || src.height < 1 || lut.length !== 1024) return false
+  try {
+    const input = upload(e, e.source, src)
+    pass(e, name, input, null, input.w, input.h, u, uploadLut(e, lut))
+    return drawOut(e, out)
+  } catch (err) {
+    console.error(`GPU ${name} failed`, err)
+    return false
+  }
+}
+
+/**
+ * `src` shown in sRGB from a colour profile (`tables`: three arrays of 256
+ * values 0..255, `matrix`: 3 x 3 row-major in linear light) into `out`, which
+ * may be `src`. For WebKit, where the Canvas 2D filter of colorspace.ts does
+ * nothing. False when WebGL2 is missing or the picture is too big.
+ */
+export function colorSpaceInto(out: HTMLCanvasElement, src: HTMLCanvasElement, tables: number[][], matrix: number[]): boolean {
+  const lut = new Uint8Array(1024)
+  for (let i = 0; i < 256; i++) {
+    for (let c = 0; c < 3; c++) lut[i * 4 + c] = Math.round(tables[c]?.[i] ?? i)
+    lut[i * 4 + 3] = 255
+  }
+  const m = matrix
+  return lutPass(out, src, 'colorSpace', lut, { k: [m[0]!, m[1]!, m[2]!], k2: [m[3]!, m[4]!, m[5]!], k3: [m[6]!, m[7]!, m[8]!] })
+}
+
+/**
+ * `src` through a gradient map (`lut`: 256 straight RGBA entries, already
+ * reversed if the map is) into `out`, which may be `src`. For WebKit, where
+ * composite.ts's SVG filter does nothing. False as colorSpaceInto.
+ */
+export function gradientMapInto(out: HTMLCanvasElement, src: HTMLCanvasElement, lut: Uint8Array | Uint8ClampedArray): boolean {
+  return lutPass(out, src, 'gradientMap', lut, {})
 }

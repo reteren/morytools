@@ -3,7 +3,9 @@
 // never the checkerboard), then the overlays the tools add.
 
 import { ctx2d, newCanvas, type EditorDoc, type Layer } from './doc.svelte'
+import { canvasFilterWorks } from './canvasfilter'
 import { viewFilter } from './colorspace'
+import { colorSpaceInto } from './gpufilters'
 import { composite, CompositeCache, previewScaleFor, release, type EffectRunner, type StyleRunner } from './composite'
 
 export interface View {
@@ -49,6 +51,36 @@ export class Renderer {
       this.checkerColors = key
     }
     return this.checker
+  }
+
+  /** The screen-sized picture the profile is converted in, where the canvas filter does nothing. */
+  private spaced: HTMLCanvasElement | null = null
+
+  /**
+   * WebKit: `comp` drawn as it is on screen, then turned into sRGB there by
+   * the WebGL shader, so a frame converts the screen's pixels and never the
+   * whole document. Without WebGL2 the picture is shown unconverted.
+   */
+  private drawInSrgb(g: CanvasRenderingContext2D, comp: HTMLCanvasElement, space: NonNullable<EditorDoc['color']>, at: { x: number; y: number; dw: number; dh: number; dpr: number }): void {
+    const w = this.screen.width
+    const h = this.screen.height
+    if (!this.spaced) this.spaced = newCanvas(w, h)
+    if (this.spaced.width !== w || this.spaced.height !== h) {
+      this.spaced.width = w
+      this.spaced.height = h
+    }
+    const s = ctx2d(this.spaced)
+    s.setTransform(1, 0, 0, 1, 0, 0)
+    s.clearRect(0, 0, w, h)
+    s.setTransform(at.dpr, 0, 0, at.dpr, 0, 0)
+    s.imageSmoothingEnabled = g.imageSmoothingEnabled
+    s.imageSmoothingQuality = g.imageSmoothingQuality
+    s.drawImage(comp, at.x, at.y, at.dw, at.dh)
+    colorSpaceInto(this.spaced, this.spaced, space.tables, space.matrix)
+    g.save()
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.drawImage(this.spaced, 0, 0)
+    g.restore()
   }
 
   draw(doc: EditorDoc, view: View, override: LayerOverride, colors: { light: string; dark: string }): void {
@@ -100,9 +132,12 @@ export class Renderer {
     g.imageSmoothingEnabled = view.zoom < 2
     g.imageSmoothingQuality = 'high'
     // A document in its own space (Adobe RGB …) is shown in sRGB, as Photoshop shows it.
-    if (doc.color) g.filter = viewFilter(doc.color)
-    g.drawImage(comp, x, y, dw, dh)
-    g.filter = 'none'
+    if (doc.color && !canvasFilterWorks()) this.drawInSrgb(g, comp, doc.color, { x, y, dw, dh, dpr })
+    else {
+      if (doc.color) g.filter = viewFilter(doc.color)
+      g.drawImage(comp, x, y, dw, dh)
+      g.filter = 'none'
+    }
     // A provisional picture (a stroke in progress) is made for this frame only.
     this.shownOf = doc
     if (this.cache.store.holds(comp)) this.shown = comp

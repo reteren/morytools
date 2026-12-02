@@ -16,7 +16,8 @@
 import type { EditorFilter } from '../../../lib/types'
 import { drawBlended } from './blend'
 import type { Layer } from './doc.svelte'
-import { filterInto, gpuKind } from './gpufilters'
+import { canvasFilterWorks } from './canvasfilter'
+import { filterInto, gpuKind, gradientMapInto } from './gpufilters'
 import { gradientLut, renderGradient, type GradientValue } from './gradient'
 import { DEFAULT_LIGHT, styleActive, styleMargin, styleSpec, type GlobalLight } from './layerstyle'
 
@@ -393,8 +394,51 @@ function mapFilter(value: GradientValue): string {
   return url
 }
 
+// WebKit (the Mac build) applies no Canvas 2D filter: there the map runs as a
+// WebGL shader with the same steps (gpufilters.ts), on the CPU as the last resort.
+const mapLuts = new Map<string, Uint8ClampedArray>()
+
+function mapLut(value: GradientValue): Uint8ClampedArray {
+  const key = JSON.stringify([value.gradient, !!value.params.reverse])
+  const known = mapLuts.get(key)
+  if (known) return known
+  const lut = gradientLut(value.gradient, 256)
+  const out = new Uint8ClampedArray(1024)
+  for (let i = 0; i < 256; i++) {
+    const from = (value.params.reverse ? 255 - i : i) * 4
+    for (let k = 0; k < 4; k++) out[i * 4 + k] = lut[from + k]!
+  }
+  mapLuts.set(key, out)
+  while (mapLuts.size > 24) mapLuts.delete(mapLuts.keys().next().value!)
+  return out
+}
+
+function mapPixels(out: HTMLCanvasElement, src: HTMLCanvasElement, lut: Uint8ClampedArray): void {
+  const g = out.getContext('2d', { willReadFrequently: true })!
+  g.globalCompositeOperation = 'copy'
+  g.drawImage(src, 0, 0)
+  g.globalCompositeOperation = 'source-over'
+  const img = g.getImageData(0, 0, out.width, out.height)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue
+    const l = Math.min(255, Math.max(0, 0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!))
+    const j = Math.min(254, Math.floor(l))
+    const f = l - j
+    const at = (k: number): number => lut[j * 4 + k]! + (lut[(j + 1) * 4 + k]! - lut[j * 4 + k]!) * f
+    const ta = at(3) / 255
+    for (let k = 0; k < 3; k++) d[i + k] = at(k) * ta + d[i + k]! * (1 - ta)
+  }
+  g.putImageData(img, 0, 0)
+}
+
 function gradientMapped(acc: HTMLCanvasElement, layer: Layer): HTMLCanvasElement {
   const out = canvas(acc.width, acc.height)
+  if (!canvasFilterWorks()) {
+    const lut = mapLut(layer.gradientValue!)
+    if (!gradientMapInto(out, acc, lut)) mapPixels(out, acc, lut)
+    return out
+  }
   const g = context(out)
   g.filter = mapFilter(layer.gradientValue!)
   g.drawImage(acc, 0, 0)
