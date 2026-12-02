@@ -1,7 +1,9 @@
 //! Installed Windows font families for the Editor's text tool.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// Lower-case family -> (family as named in the font, the file it is in).
@@ -75,6 +77,7 @@ fn discover() -> Fonts {
 
 /// The first file seen for a family wins (its regular face is usually listed
 /// first); a later entry only fills in a file the first one lacked.
+#[cfg(any(windows, test))]
 fn insert(names: &mut Fonts, family: String, path: Option<PathBuf>) {
     let entry = names.entry(family.to_lowercase()).or_insert((family, None));
     if entry.1.is_none() {
@@ -82,6 +85,7 @@ fn insert(names: &mut Fonts, family: String, path: Option<PathBuf>) {
     }
 }
 
+#[cfg(any(windows, test))]
 fn cleanup_registry_name(name: &str) -> Option<String> {
     let mut name = name.trim();
     for suffix in [" (TrueType)", " (OpenType)", " (Type 1)"] {
@@ -123,6 +127,7 @@ fn cleanup_registry_name(name: &str) -> Option<String> {
     (!family.is_empty()).then_some(family)
 }
 
+#[cfg(windows)]
 fn resolve_font_path(hive: &str, value: &str) -> Option<PathBuf> {
     let value = value.trim().trim_matches('"');
     if value.is_empty() {
@@ -141,6 +146,7 @@ fn resolve_font_path(hive: &str, value: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+#[cfg(windows)]
 fn font_file_families(path: &Path) -> Option<Vec<String>> {
     let data = std::fs::read(path).ok()?;
     let offsets: Vec<usize> = if data.starts_with(b"ttcf") {
@@ -161,14 +167,17 @@ fn font_file_families(path: &Path) -> Option<Vec<String>> {
     (!names.is_empty()).then(|| names.into_values().map(|(family, _)| family).collect())
 }
 
+#[cfg(any(windows, test))]
 fn be16(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }
 
+#[cfg(any(windows, test))]
 fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
+#[cfg(any(windows, test))]
 fn face_families(data: &[u8], face: usize) -> Vec<String> {
     let Some(tables) = be16(data, face + 4).map(usize::from) else { return Vec::new() };
     if tables > 512 {
@@ -225,6 +234,7 @@ fn face_families(data: &[u8], face: usize) -> Vec<String> {
 }
 
 /// How good a name record is for the font list: US English first.
+#[cfg(any(windows, test))]
 fn name_rank(platform: u16, language: u16) -> u8 {
     match (platform, language) {
         (3, 0x0409) => 3,

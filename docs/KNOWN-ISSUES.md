@@ -6,6 +6,7 @@
 
 - Editor в WebKit (Playwright на Windows): Canvas 2D `ctx.filter` не применяется, поэтому цветовой профиль (`colorspace.ts`, `render.ts`) и карта градиента (`composite.ts`) молча не меняют картинку. На настоящем WKWebView не проверено. Таблица и цена — `docs/MACOS.md`, этап 1.
 - Текст Editor в WebKit на 3 px ниже при `textBaseline = 'top'`; Home Simple при CSS `zoom` отдаёт другие координаты карточек. Проверить на маке.
+- ASCII, Shape: какой символ победит, зависит от шрифта. На тонких вертикальных полосах Consolas, Lucida Console и Arial дают `|`, а Courier New, Cascadia Mono, Segoe UI и Georgia — `-` (проверено на Windows 2026-12-02); на маке вместо Consolas берётся другой шрифт, и выходит `-`. Не правилось: подбор менял бы вид, который автор принял.
 - Сборка под мак проверяется только в CI (`.github/workflows/macos.yml`); на маке не запускалась.
 
 ## Каркас не собирался (Фаза 0)

@@ -501,7 +501,9 @@ pub fn sha256_file(path: &Path, ctx: &JobContext) -> MoryResult<String> {
 /// Only plain relative paths: an archive must not write outside the pack.
 fn safe_relative(path: &str) -> MoryResult<PathBuf> {
     let p = Path::new(path);
-    if p.components().all(|c| matches!(c, Component::Normal(_))) && !path.is_empty() {
+    // `C:` is a drive only on Windows, but no pack needs a colon anywhere.
+    let plain = !path.is_empty() && !path.contains(':');
+    if plain && p.components().all(|c| matches!(c, Component::Normal(_))) {
         Ok(p.to_path_buf())
     } else {
         Err(pack_err(format!("unsafe path in pack: {path}")))

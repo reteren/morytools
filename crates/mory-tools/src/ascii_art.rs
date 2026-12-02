@@ -1138,6 +1138,22 @@ mod tests {
     }
 
     #[test]
+    fn the_closest_shape_wins() {
+        let cell = Cell { w: 12, h: 20, pad: 0 };
+        let drawn = |ch, lit: fn(u32, u32) -> bool| {
+            let mask = (0..cell.w * cell.h).map(|i| if lit(i % cell.w, i / cell.w) { 255 } else { 0 });
+            Glyph::new(ch, mask.collect(), cell)
+        };
+        let set = [drawn('|', |x, _| (4..8).contains(&x)), drawn('-', |_, y| (7..13).contains(&y))];
+        let ctx = JobContext::detached();
+        for (want, glyph) in set.iter().enumerate() {
+            assert_eq!(by_shape(&glyph.grid, 1, &set, &ctx).unwrap(), [want], "{}", glyph.ch);
+        }
+    }
+
+    // Which character wins depends on the font, and Consolas is a Windows one.
+    #[cfg(windows)]
+    #[test]
     fn shapes_follow_the_picture() {
         let dir = tempfile::tempdir().unwrap();
         let p = AsciiParams {
