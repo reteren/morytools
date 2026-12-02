@@ -65,3 +65,65 @@ jobs:
       - name: Test
         if: ${{ !cancelled() }}
         run: cargo test --workspace --no-fail-fast
+
+  safari:
+    name: Safari canvas filter
+    # Editor's colour profiles and gradient maps need Canvas 2D `filter`; the
+    # system Safari is the WebKit that the app's window uses.
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+      - name: Probe
+        run: |
+          sudo safaridriver --enable
+          sw_vers
+          node tools/webkit-check/safari-filter.mjs
+      - name: Upload result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: safari-filter
+          path: target/webkit-check/safari-filter.json
+
+  launch:
+    name: Build and launch the app
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node 20
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 20
+      - name: Set up pinned Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
+        with:
+          toolchain: 1.97.1
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install npm dependencies
+        run: npm ci
+      - name: Build morytools.app (debug, unsigned)
+        run: npx tauri build --debug --bundles app
+      - name: Launch and take a picture of the screen
+        run: |
+          mkdir -p launch
+          app=target/debug/bundle/macos/morytools.app
+          ls -la "$app/Contents/MacOS"
+          "$app/Contents/MacOS/morytools" > launch/run.log 2>&1 &
+          pid=$!
+          sleep 25
+          screencapture -x launch/screen.png || echo "screencapture failed"
+          if kill -0 $pid 2>/dev/null; then echo "running after 25 s" | tee launch/status.txt; kill $pid; else wait $pid; echo "exited with $?" | tee launch/status.txt; fi
+          tail -50 launch/run.log
+      - name: Upload launch result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-launch
+          path: launch/
