@@ -97,6 +97,11 @@ export function onLaunchRequest(cb: (req: LaunchRequest) => void): Promise<Unlis
   return listen<LaunchRequest>(EVENTS.launchRequest, (e) => cb(e.payload))
 }
 
+/** An action picked in the macOS menu bar (`"settings"`). */
+export function onMenuAction(cb: (action: string) => void): Promise<UnlistenFn> {
+  return listen<string>(EVENTS.menuAction, (e) => cb(e.payload))
+}
+
 // ---- files ------------------------------------------------------------------
 
 export const probeFiles = (paths: string[]) => invoke<FileInfo[]>('probe_files', { paths })

@@ -12,6 +12,8 @@ mod explorer;
 mod font_maker;
 mod launches;
 mod logging;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod quick;
 mod quick_window;
 #[cfg(windows)]
@@ -55,6 +57,8 @@ pub mod events {
     pub const LAUNCH_REQUEST: &str = "launch://request";
     /// `{ jobId, stage, fraction, speed, eta }` while Downloader fetches.
     pub const DOWNLOAD_PROGRESS: &str = "download://progress";
+    /// An app action picked in the macOS menu bar, such as `"settings"`.
+    pub const MENU_ACTION: &str = "menu://action";
 }
 
 /// Settings and other small files (`mory_core::paths`).
@@ -108,6 +112,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init());
     #[cfg(windows)]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "macos")]
+    let app = app
+        .menu(mac_menu::build)
+        .on_menu_event(|handle, event| mac_menu::on_event(handle, event.id().as_ref()));
 
     let app = app
         .manage(state)

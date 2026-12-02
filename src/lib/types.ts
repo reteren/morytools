@@ -627,6 +627,7 @@ export const EVENTS = {
   jobProgress: 'job://progress',
   launchRequest: 'launch://request',
   downloadProgress: 'download://progress',
+  menuAction: 'menu://action',
 } as const
 
 // ---- Text Styler (crates/mory-tools/src/text_styler.rs) ----

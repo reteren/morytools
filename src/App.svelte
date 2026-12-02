@@ -106,6 +106,12 @@
       addCleanup(unLaunch)
 
       if (disposed) return
+      const unMenu = await ipc.onMenuAction((action) => {
+        if (!disposed && action === 'settings') navigate({ name: 'settings' })
+      })
+      addCleanup(unMenu)
+
+      if (disposed) return
       const unDrop = await getCurrentWebview().onDragDropEvent((event) => {
         if (disposed) return
         const p = event.payload
