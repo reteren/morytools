@@ -167,7 +167,40 @@ fn kill_tree(pid: u32) {
     let _ = cmd.status();
 }
 
-#[cfg(not(windows))]
+/// Its helpers, found by parent pid. The whole tree is listed before anything
+/// is killed: a killed parent's children move to launchd and `pgrep -P` loses
+/// them. The child itself is killed by the caller. A process group would be
+/// simpler, but would keep a terminal's Ctrl+C from reaching the child.
+#[cfg(unix)]
+fn kill_tree(pid: u32) {
+    let mut tree = Vec::new();
+    let mut next = vec![pid];
+    while let Some(p) = next.pop() {
+        for c in children(p) {
+            tree.push(c);
+            next.push(c);
+        }
+    }
+    if tree.is_empty() {
+        return;
+    }
+    let _ = Command::new("kill")
+        .arg("-KILL")
+        .args(tree.iter().map(u32::to_string))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(unix)]
+fn children(pid: u32) -> Vec<u32> {
+    let Ok(out) = Command::new("pgrep").args(["-P", &pid.to_string()]).stderr(Stdio::null()).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+#[cfg(not(any(windows, unix)))]
 fn kill_tree(_pid: u32) {}
 
 /// No black console window flashing up for every FFmpeg call.
@@ -180,3 +213,38 @@ fn hide_console(cmd: &mut Command) {
 
 #[cfg(not(windows))]
 fn hide_console(_cmd: &mut Command) {}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+
+    fn alive(pid: u32) -> bool {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[test]
+    fn kill_tree_takes_the_helpers() {
+        // sh starts a helper and waits for it, as soffice.com waits for soffice.bin.
+        let mut child = Command::new("sh").args(["-c", "sleep 30 & wait"]).spawn().unwrap();
+        let mut helpers = Vec::new();
+        for _ in 0..50 {
+            helpers = children(child.id());
+            if !helpers.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!helpers.is_empty(), "the helper never started");
+        kill_tree(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        thread::sleep(Duration::from_millis(200));
+        for h in helpers {
+            assert!(!alive(h), "helper {h} survived");
+        }
+    }
+}
