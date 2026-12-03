@@ -1807,6 +1807,7 @@
   "fontmaker.saveTtf": "保存 TTF…",
   "fontmaker.saveTtfTip": "把字体保存为 TrueType 文件",
   "fontmaker.install": "安装到 Windows",
+  "fontmaker.installMac": "安装到 macOS",
   "fontmaker.installTip": "为你的账户安装字体；其他应用会立即看到它（有些需要重启后才行）",
   "fontmaker.installed": "已安装“{name}”",
   "fontmaker.project": "项目",

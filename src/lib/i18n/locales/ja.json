@@ -1807,6 +1807,7 @@
   "fontmaker.saveTtf": "TTF を保存…",
   "fontmaker.saveTtfTip": "フォントを TrueType ファイルとして保存",
   "fontmaker.install": "Windows にインストール",
+  "fontmaker.installMac": "macOS にインストール",
   "fontmaker.installTip": "あなたのアカウントにフォントをインストールします。他のアプリですぐに使えます（再起動後に認識するアプリもあります）",
   "fontmaker.installed": "「{name}」をインストールしました",
   "fontmaker.project": "プロジェクト",

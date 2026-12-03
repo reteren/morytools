@@ -1,6 +1,8 @@
 //! "Install in Windows": the font goes where Windows puts fonts installed for
 //! the current user (no administrator rights), is registered under HKCU and
 //! loaded into the running session, so other apps see it without a restart.
+//! On a Mac it is copied into `~/Library/Fonts`, which macOS watches: no
+//! registration, apps see it as Font Book does.
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,9 @@ const FONTS_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
 
 /// Folder of per-user fonts.
 pub fn user_fonts_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Fonts"));
+    }
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Fonts"))
 }
 
@@ -23,11 +28,12 @@ pub fn registry_value(project: &Project) -> String {
 
 /// Installs the project's font for the current user and returns its family name.
 pub fn install(project: &Project) -> MoryResult<String> {
-    if !cfg!(windows) {
-        return Err(MoryError::Other("installing fonts is available on Windows only".into()));
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err(MoryError::Other("installing fonts is available on Windows and macOS only".into()));
     }
     let bytes = build_bytes(project, Format::Ttf)?;
-    let dir = user_fonts_dir().ok_or_else(|| MoryError::Other("LOCALAPPDATA is not set".into()))?;
+    let dir =
+        user_fonts_dir().ok_or_else(|| MoryError::Other("the user's fonts folder is unknown".into()))?;
     std::fs::create_dir_all(&dir)?;
     let value = registry_value(project);
     let previous = registered_path(&value);
@@ -117,9 +123,10 @@ fn registered_path(_: &str) -> Option<PathBuf> {
     None
 }
 
+/// macOS needs no registration: the file in `~/Library/Fonts` is the install.
 #[cfg(not(windows))]
 fn register(_: &str, _: &Path) -> MoryResult<()> {
-    Err(MoryError::Other("installing fonts is Windows only".into()))
+    Ok(())
 }
 
 #[cfg(not(windows))]

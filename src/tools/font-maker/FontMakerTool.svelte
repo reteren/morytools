@@ -19,7 +19,7 @@
 
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { isEditable, shortcutKey } from '../../lib/keys'
+  import { IS_MAC, isEditable, shortcutKey } from '../../lib/keys'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { onFiles, screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
@@ -1609,7 +1609,7 @@
         {t('fontmaker.saveTtf')}
       </button>
       <button class="btn" disabled={drawnCount === 0 || busy} title={t('fontmaker.installTip')} onclick={installFont}>
-        {t('fontmaker.install')}
+        {t(IS_MAC ? 'fontmaker.installMac' : 'fontmaker.install')}
       </button>
     </section>
 

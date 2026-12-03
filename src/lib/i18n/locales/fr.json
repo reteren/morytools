@@ -1807,6 +1807,7 @@
   "fontmaker.saveTtf": "Enregistrer en TTF…",
   "fontmaker.saveTtfTip": "Enregistrer la police en fichier TrueType",
   "fontmaker.install": "Installer dans Windows",
+  "fontmaker.installMac": "Installer dans macOS",
   "fontmaker.installTip": "Installe la police pour votre compte ; les autres applications la voient aussitôt (certaines seulement après un redémarrage)",
   "fontmaker.installed": "« {name} » installée",
   "fontmaker.project": "Projet",

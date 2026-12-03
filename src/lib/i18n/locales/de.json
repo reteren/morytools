@@ -1807,6 +1807,7 @@
   "fontmaker.saveTtf": "TTF speichern…",
   "fontmaker.saveTtfTip": "Die Schrift als TrueType-Datei speichern",
   "fontmaker.install": "In Windows installieren",
+  "fontmaker.installMac": "In macOS installieren",
   "fontmaker.installTip": "Die Schrift für dein Konto installieren; andere Programme sehen sie sofort (manche erst nach einem Neustart)",
   "fontmaker.installed": "„{name}“ installiert",
   "fontmaker.project": "Projekt",
