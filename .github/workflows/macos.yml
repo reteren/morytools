@@ -90,6 +90,27 @@ jobs:
           name: safari-filter
           path: target/webkit-check/safari-filter.json
 
+  packs:
+    # Every macOS pack downloads, matches its checksum, unpacks and runs; then
+    # the tools on top of them do one real job each (docs/MACOS.md, stage 4).
+    name: Packs
+    # About 750 MB of downloads: only for commits that say "packs".
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, 'packs')
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up pinned Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1 tag commit 2026-08-05
+        with:
+          toolchain: 1.97.1
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build the CLI
+        run: cargo build -p mory-cli
+      - name: Install the packs and use them
+        run: bash tools/mac-packs-check.sh
+
   launch:
     name: Build and launch the app
     runs-on: macos-15

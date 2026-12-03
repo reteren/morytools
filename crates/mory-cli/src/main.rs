@@ -275,7 +275,7 @@ fn cmd_pack(args: &[String]) -> Result<(), MoryError> {
     let ctx = JobContext::new(Default::default(), |p| eprint!("\r{:5.1}%", p * 100.0));
     match (args.first().map(String::as_str), args.get(1)) {
         (Some("list"), _) | (None, _) => {
-            for s in install::SOURCES {
+            for s in install::sources() {
                 match install::read_manifest(&packs, s.id) {
                     Some(m) => println!(
                         "{:<12} installed {} ({} files, {} bytes)",
@@ -292,7 +292,7 @@ fn cmd_pack(args: &[String]) -> Result<(), MoryError> {
             let source =
                 install::source(id).ok_or_else(|| MoryError::InvalidParams(format!("unknown pack {id}")))?;
             std::fs::create_dir_all(packs.root())?;
-            let ext = source.url.rsplit('.').next().unwrap_or("zip");
+            let ext = source.file_ext();
             let zip = packs.root().join(format!(".download-{id}.{ext}"));
             let result = install::download(source, &zip, &ctx, 0.8)
                 .and_then(|()| install::install_zip(&packs, &zip, &ctx, 0.8));

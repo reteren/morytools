@@ -1177,8 +1177,7 @@ pub struct PackInfo {
 #[tauri::command]
 pub fn list_packs() -> Vec<PackInfo> {
     let packs = packs();
-    install::SOURCES
-        .iter()
+    install::sources()
         .map(|s| PackInfo {
             id: s.id.to_string(),
             installed: install::read_manifest(&packs, s.id),
@@ -1214,7 +1213,7 @@ pub async fn install_pack(
         let packs = packs();
         std::fs::create_dir_all(packs.root())?;
         // Keep the upstream extension: msiexec wants an .msi.
-        let ext = source.url.rsplit('.').next().unwrap_or("zip");
+        let ext = source.file_ext();
         let zip = packs.root().join(format!(".download-{}-{}.{ext}", source.id, std::process::id()));
         let result = install::download(source, &zip, ctx, 0.8)
             .and_then(|()| install::install_zip(&packs, &zip, ctx, 0.8));

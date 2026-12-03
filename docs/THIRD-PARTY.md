@@ -41,6 +41,7 @@
 | Пакет | Что | Лицензия |
 |---|---|---|
 | `ffmpeg` | FFmpeg 8.0.1 + ffprobe — «essentials»-сборка gyan.dev (GitHub-релиз `GyanD/codexffmpeg` 8.0.1): NVENC, libx264, libx265, libvpx, libaom, LAME, Opus, Vorbis | **GPL-3.0** (`--enable-gpl --enable-version3`), совместимо с D-002; отдельный процесс (D-003). В пакете `LICENSE-FFmpeg.txt` и `README-FFmpeg-build.txt` со списком библиотек |
+| `ffmpeg` (macOS) | FFmpeg 8.1.3 + ffprobe — переносимая GPL-сборка Jellyfin (`jellyfin/jellyfin-ffmpeg` v8.1.3-2): libx264, libx265, libvpx, SVT-AV1, VideoToolbox | **GPL-3.0** (текст кладём сами: в архиве его нет) |
 | `realesrgan` | Real-ESRGAN-ncnn-vulkan — https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | MIT |
 | `yt-dlp` | yt-dlp — официальный `yt-dlp.exe` (https://github.com/yt-dlp/yt-dlp/releases), первый раз 2026.11.23, дальше обновляется сам (D-087); Downloader | код **Unlicense**; собранный PyInstaller exe включает GPLv3+-компоненты и как целое распространяется под **GPL-3.0-or-later**, совместимо с D-002. `LICENSE-yt-dlp.txt`, `THIRD-PARTY-yt-dlp.txt` в пакете; отдельный процесс (D-003) |
 | `deno` | Deno 2.9.8 — официальный zip (https://github.com/denoland/deno/releases/tag/v2.9.8); JavaScript для проверок YouTube в yt-dlp | **MIT**; `LICENSE-deno.txt` в пакете; отдельный процесс |
@@ -55,6 +56,7 @@
 | `realesrgan` (модели) | realesrgan-x4plus, -anime, animevideov3 | BSD-3 |
 | `realesrgan` (рантайм) | `vcomp140.dll` из того же архива — Microsoft Visual C++ OpenMP runtime | лицензия VC++ Redistributable |
 | `onnxruntime` | ONNX Runtime 1.24.4 с DirectML — колесо `onnxruntime-directml` с PyPI (Microsoft) | MIT (+ ThirdPartyNotices из колеса) |
+| `onnxruntime` (macOS) | ONNX Runtime 1.24.4 — колесо `onnxruntime` с PyPI (Microsoft), macOS 14+ | MIT (+ ThirdPartyNotices из колеса) |
 | `onnxruntime` (DirectML) | `DirectML.dll` из того же колеса | лицензия Microsoft DirectML (распространяемый компонент) |
 | `birefnet` | BiRefNet — https://github.com/ZhengPeng7/BiRefNet, ONNX от onnx-community (Hugging Face) | MIT |
 | `sam2` | SAM 2 hiera-small — https://github.com/facebookresearch/sam2 (Meta), ONNX от vietanhdev (samexporter) | Apache-2.0 |

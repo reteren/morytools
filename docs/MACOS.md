@@ -102,9 +102,10 @@
 | UniConvertor | не искали; если сборки нет, скрыть SK, SK1, FIG, CGM |
 | Модели BiRefNet, SAM 2, языки OCR | те же файлы |
 
+- [~] Установка пакетов на маке: свой список `sources_mac.rs` (Real-ESRGAN, FFmpeg 8.1.3 от Jellyfin, yt-dlp, Deno, pandoc, ONNX Runtime 1.24.4 — ему нужна macOS 14), общие модели и языки OCR; `tar.xz` распаковывает системный `tar`, файлам в `bin/` даётся право на запуск. Пакеты без сборки под мак не показываются. Проверка: `tools/mac-packs-check.sh`, job `packs` (только для коммитов со словом `packs`)
 - [ ] Upscale (Real-ESRGAN)
 - [ ] Remove background: сначала CPU, потом CoreML (`remove_bg/engine.rs`, сейчас DirectML)
-- [ ] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`)
+- [ ] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`); пока кодирует процессор, AV1 — `libsvtav1` (в сборке нет `libaom`)
 - [ ] PDF Editor, Converter, Downloader
 
 **Готово, когда:** каждый пакет скачивается с проверкой sha256, а его тул проходит самопроверку на маке.

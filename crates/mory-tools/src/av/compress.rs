@@ -86,6 +86,9 @@ pub(crate) enum VideoCodec {
     Vp8,
 }
 
+/// The macOS FFmpeg pack has SVT-AV1 in place of libaom.
+const SVT_AV1: bool = cfg!(target_os = "macos");
+
 impl VideoCodec {
     /// What we write for a source codec in a container. A codec FFmpeg cannot
     /// encode here (MPEG-4 Part 2, ProRes, …) becomes the container's usual
@@ -116,6 +119,7 @@ impl VideoCodec {
         match self {
             Self::H264 => "libx264",
             Self::Hevc => "libx265",
+            Self::Av1 if SVT_AV1 => "libsvtav1",
             Self::Av1 => "libaom-av1",
             Self::Vp9 => "libvpx-vp9",
             Self::Vp8 => "libvpx",
@@ -311,6 +315,8 @@ pub(crate) fn video_args(
         };
         match codec {
             VideoCodec::H264 | VideoCodec::Hevc => push(&["-preset", x26x]),
+            // SVT's presets 8, 6 and 4 are as far apart as libaom's.
+            VideoCodec::Av1 if SVT_AV1 => push(&["-preset", aom]),
             VideoCodec::Av1 => push(&["-cpu-used", aom, "-row-mt", "1"]),
             VideoCodec::Vp9 | VideoCodec::Vp8 => {
                 push(&["-deadline", "good", "-cpu-used", vpx, "-row-mt", "1"])
@@ -329,7 +335,11 @@ pub(crate) fn video_args(
             }
             Some(k) => {
                 let [b, max, buf] = rated(k);
-                push(&["-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
+                push(&["-b:v", &b]);
+                // SVT-AV1 takes a ceiling only together with a CRF.
+                if !(codec == VideoCodec::Av1 && SVT_AV1) {
+                    push(&["-maxrate", &max, "-bufsize", &buf]);
+                }
             }
         }
         if codec == VideoCodec::Hevc {
@@ -542,7 +552,8 @@ pub(crate) fn encode(
     ctx: &JobContext,
     attempt: impl Fn(bool) -> MoryResult<()>,
 ) -> MoryResult<bool> {
-    if cpu_only || codec.gpu_encoder().is_none() {
+    // NVENC only; a Mac encodes on the CPU (VideoToolbox: docs/MACOS.md, stage 4).
+    if cpu_only || cfg!(target_os = "macos") || codec.gpu_encoder().is_none() {
         attempt(false)?;
         return Ok(false);
     }

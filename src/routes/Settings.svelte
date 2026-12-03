@@ -10,7 +10,7 @@
   import { LANGUAGE_NAMES, errorText, t } from '../lib/i18n/index.svelte'
   import PackBundle from '../lib/components/PackBundle.svelte'
   import { formatBytes } from '../lib/format'
-  import { BUNDLES, cancelAllPacks, downloadPacks, missingOf, packs, refreshPacks } from '../lib/stores/packs.svelte'
+  import { BUNDLES, bundlePacks, cancelAllPacks, downloadPacks, missingOf, packs, refreshPacks } from '../lib/stores/packs.svelte'
   import { rustStyle, seedOf } from '../lib/rust'
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
@@ -249,7 +249,7 @@
           {/if}
         </div>
 
-        {#each BUNDLES as id (id)}
+        {#each BUNDLES.filter((b) => !packs.loaded || bundlePacks(b).length > 0) as id (id)}
           <PackBundle {id} />
           {#if id === 'upscale'}
             <span class="label">{t('settings.upscale.models')}</span>

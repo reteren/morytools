@@ -176,7 +176,8 @@ export const BUNDLES: BundleId[] = ['video', 'upscale', 'cutout', 'pdf', 'ocr', 
 
 export function bundlePacks(id: BundleId): string[] {
   if (id === 'ocr') return packs.infos.filter((p) => p.id.startsWith('ocr-')).map((p) => p.id)
-  return BUNDLE_PACKS[id]
+  // A Mac has no build of some packs: Rust does not list those.
+  return packs.loaded ? BUNDLE_PACKS[id].filter((p) => packInfo(p)) : BUNDLE_PACKS[id]
 }
 
 /** The bundle a pack is installed with. */

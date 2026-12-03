@@ -187,9 +187,11 @@ impl Packs {
         }
     }
 
-    /// `packs\onnxruntime\bin\onnxruntime.dll`, or `PackMissing`.
+    /// `packs\onnxruntime\bin\onnxruntime.dll` (`libonnxruntime.dylib` on a
+    /// Mac), or `PackMissing`.
     pub fn onnxruntime(&self) -> MoryResult<PathBuf> {
-        let path = self.dir(ONNXRUNTIME).join("bin").join("onnxruntime.dll");
+        let file = if cfg!(target_os = "macos") { "libonnxruntime.dylib" } else { "onnxruntime.dll" };
+        let path = self.dir(ONNXRUNTIME).join("bin").join(file);
         if path.is_file() {
             Ok(path)
         } else {

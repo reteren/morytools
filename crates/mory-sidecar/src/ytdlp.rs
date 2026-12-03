@@ -18,8 +18,9 @@ use crate::runner;
 
 const RELEASES: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const NIGHTLY: &str = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download";
-const EXE: &str = "yt-dlp.exe";
-const EXE_IN_PACK: &str = "bin/yt-dlp.exe";
+/// The release's file for this platform.
+const EXE: &str = if cfg!(target_os = "macos") { "yt-dlp_macos" } else { "yt-dlp.exe" };
+const EXE_IN_PACK: &str = if cfg!(windows) { "bin/yt-dlp.exe" } else { "bin/yt-dlp" };
 /// For the progress only: the real size is whatever the release has.
 const ABOUT_BYTES: u64 = 24_000_000;
 
@@ -97,7 +98,8 @@ pub fn update(packs: &Packs, nightly: bool, ctx: &JobContext) -> MoryResult<Upda
         .call()
         .and_then(|r| r.into_body().with_config().limit(64 * 1024).read_to_string())
         .map_err(|e| MoryError::DownloadOffline(format!("yt-dlp update check failed: {e}")))?;
-    let sum = sum_of(&list, EXE).ok_or_else(|| pack_err("no yt-dlp.exe in the release's checksums"))?;
+    let sum =
+        sum_of(&list, EXE).ok_or_else(|| pack_err("no yt-dlp for this system in the release's checksums"))?;
     if install::sha256_file(&exe, ctx)? == sum {
         let _ = fs::write(check_file(packs), now().to_string());
         let version = version(packs).unwrap_or_default();
@@ -106,6 +108,7 @@ pub fn update(packs: &Packs, nightly: bool, ctx: &JobContext) -> MoryResult<Upda
 
     let fresh = exe.with_file_name("yt-dlp.new.exe");
     let result = install::fetch(&format!("{base}/{EXE}"), &sum, ABOUT_BYTES, &fresh, ctx, 0.95)
+        .and_then(|()| Ok(install::mark_executable(&fresh)?))
         .and_then(|()| version_of(&fresh, ctx))
         .and_then(|version| {
             swap(&exe, &fresh)?;
@@ -189,7 +192,7 @@ mod tests {
     fn finds_the_checksum_of_the_exact_file() {
         let a = "a".repeat(64);
         let b = "B".repeat(64);
-        let list = format!("{a}  yt-dlp_x86.exe\n{b} *yt-dlp.exe\nshort  yt-dlp.exe\n");
+        let list = format!("{a}  yt-dlp_x86.exe\n{b} *{EXE}\nshort  {EXE}\n");
         assert_eq!(sum_of(&list, EXE), Some("b".repeat(64)));
         assert_eq!(sum_of("<html>not a list</html>", EXE), None);
     }

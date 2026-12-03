@@ -44,11 +44,8 @@ fn filter_arg(a: &Args, default: ResampleFilter) -> Result<ResampleFilter, ToolE
 /// packs still missing (`packs` lists them all).
 pub fn status(_a: &Args) -> ToolResult {
     let packs = util::packs();
-    let missing: Vec<&str> = install::SOURCES
-        .iter()
-        .filter(|s| install::read_manifest(&packs, s.id).is_none())
-        .map(|s| s.id)
-        .collect();
+    let missing: Vec<&str> =
+        install::sources().filter(|s| install::read_manifest(&packs, s.id).is_none()).map(|s| s.id).collect();
     let needs = |ids: &[&str]| ids.iter().all(|id| packs.is_installed(id));
     let s = util::settings();
     Ok(Reply::json(&json!({
@@ -70,8 +67,7 @@ pub fn packs(a: &Args, ctx: &JobContext) -> ToolResult {
     match a.str("action").unwrap_or("list") {
         "list" => {
             let mb = |b: u64| (b as f64 / 100_000.0).round() / 10.0;
-            let list: Vec<Value> = install::SOURCES
-                .iter()
+            let list: Vec<Value> = install::sources()
                 .map(|s| {
                     let mut v = json!({ "id": s.id, "version": s.version, "downloadMb": mb(s.size) });
                     if let Some(m) = install::read_manifest(&packs, s.id) {
@@ -87,7 +83,7 @@ pub fn packs(a: &Args, ctx: &JobContext) -> ToolResult {
             let id = a.req_str("id")?;
             let source = install::source(id).ok_or_else(|| bad(format!("unknown pack {id}")))?;
             std::fs::create_dir_all(packs.root())?;
-            let ext = source.url.rsplit('.').next().unwrap_or("zip");
+            let ext = source.file_ext();
             let zip = packs.root().join(format!(".download-{id}.{ext}"));
             let result = install::download(source, &zip, ctx, 0.8)
                 .and_then(|()| install::install_zip(&packs, &zip, ctx, 0.8));

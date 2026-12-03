@@ -12,6 +12,7 @@ pub mod install;
 pub mod packs;
 pub mod progress;
 pub mod runner;
+mod sources_mac;
 pub mod ytdlp;
 
 pub use runner::{run, RunOutput, Stream};

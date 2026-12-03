@@ -59,6 +59,9 @@ pub enum Layout {
     /// A conda package (`.conda`: a zip of zstd-compressed tars), its tar
     /// entries mapped like a zip's.
     Conda(fn(&str) -> Option<String>),
+    /// A tar.xz / tar.gz (macOS): unpacked by the system's `tar`, then mapped
+    /// like a zip.
+    Tar(fn(&str) -> Option<String>),
 }
 
 /// An upstream file we know how to install.
@@ -71,6 +74,14 @@ pub struct Source {
     pub layout: Layout,
     /// License texts we add, since the upstream file carries none.
     pub licenses: &'static [(&'static str, &'static str)],
+}
+
+impl Source {
+    /// Extension for the downloaded file; `yt-dlp_macos` has none.
+    pub fn file_ext(&self) -> &'static str {
+        let name = self.url.rsplit('/').next().unwrap_or_default();
+        name.rsplit_once('.').map_or("bin", |(_, ext)| ext)
+    }
 }
 
 /// LibreOffice's administrative image: the program and its data, the fonts
@@ -202,17 +213,24 @@ fn deno_map(entry: &str) -> Option<String> {
     (entry == "deno.exe").then(|| "bin/deno.exe".into())
 }
 
-const YTDLP_LICENSES: &[(&str, &str)] = &[
+pub(crate) const YTDLP_LICENSES: &[(&str, &str)] = &[
     ("LICENSE-yt-dlp.txt", include_str!("../licenses/yt-dlp-Unlicense.txt")),
     ("THIRD-PARTY-yt-dlp.txt", include_str!("../licenses/yt-dlp-third-party.txt")),
 ];
 
-const DENO_LICENSE: &[(&str, &str)] = &[("LICENSE-deno.txt", include_str!("../licenses/deno-MIT.txt"))];
+pub(crate) const DENO_LICENSE: &[(&str, &str)] =
+    &[("LICENSE-deno.txt", include_str!("../licenses/deno-MIT.txt"))];
 
 const TESSDATA_LICENSE: &[(&str, &str)] =
     &[("LICENSE-tessdata.txt", include_str!("../licenses/tessdata-Apache-2.0.txt"))];
 
-pub const SOURCES: &[Source] = &[
+pub(crate) const REALESRGAN_LICENSES: &[(&str, &str)] = &[
+    ("LICENSE-Real-ESRGAN.txt", include_str!("../licenses/Real-ESRGAN-BSD-3-Clause.txt")),
+    ("LICENSE-realesrgan-ncnn-vulkan.txt", include_str!("../licenses/Real-ESRGAN-ncnn-vulkan-MIT.txt")),
+];
+
+/// Windows, and the files every platform shares (`shared`).
+const SOURCES: &[Source] = &[
     // Tesseract's "fast" language models (Apache-2.0), pinned to the 4.1.0
     // tag; MuPDF's built-in Tesseract reads them (PDF Editor OCR, D-043).
     Source {
@@ -432,10 +450,7 @@ pub const SOURCES: &[Source] = &[
         sha256: "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
         size: 45_474_481,
         layout: Layout::Zip(realesrgan_map),
-        licenses: &[
-            ("LICENSE-Real-ESRGAN.txt", include_str!("../licenses/Real-ESRGAN-BSD-3-Clause.txt")),
-            ("LICENSE-realesrgan-ncnn-vulkan.txt", include_str!("../licenses/Real-ESRGAN-ncnn-vulkan-MIT.txt")),
-        ],
+        licenses: REALESRGAN_LICENSES,
     },
     // Microsoft's own build from PyPI: the wheel is a zip holding the plain
     // onnxruntime.dll (C API) next to the DirectML.dll it was built against.
@@ -470,8 +485,20 @@ pub const SOURCES: &[Source] = &[
     },
 ];
 
+/// Models and OCR languages: the same file on every platform.
+fn shared(s: &Source) -> bool {
+    s.id.starts_with("ocr-") || s.id == BIREFNET || s.id == SAM2
+}
+
+/// The packs this platform can install.
+pub fn sources() -> impl Iterator<Item = &'static Source> {
+    let mac = cfg!(target_os = "macos");
+    let extra: &'static [Source] = if mac { crate::sources_mac::SOURCES } else { &[] };
+    SOURCES.iter().filter(move |s| !mac || shared(s)).chain(extra)
+}
+
 pub fn source(id: &str) -> Option<&'static Source> {
-    SOURCES.iter().find(|s| s.id == id)
+    sources().find(|s| s.id == id)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -519,12 +546,15 @@ pub fn read_manifest(packs: &Packs, id: &str) -> Option<Manifest> {
 /// Progress runs from `from` to 1.0 so a download can report before it.
 pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -> MoryResult<Manifest> {
     let digest = sha256_file(archive, ctx)?;
-    let known = SOURCES.iter().find(|s| s.sha256 == digest);
+    let known = sources().find(|s| s.sha256 == digest);
     if let Some(source @ Source { layout: Layout::File(dest), .. }) = known {
         return install_single(packs, source, dest, archive, &digest, ctx);
     }
     if let Some(source @ Source { layout: Layout::Msi(map), .. }) = known {
-        return install_msi(packs, source, *map, archive, ctx, from);
+        return install_unpacked(packs, source, *map, archive, msiexec_admin, ctx, from);
+    }
+    if let Some(source @ Source { layout: Layout::Tar(map), .. }) = known {
+        return install_unpacked(packs, source, *map, archive, untar, ctx, from);
     }
     if let Some(source @ Source { layout: Layout::Conda(map), .. }) = known {
         return install_conda(packs, source, *map, archive, ctx, from);
@@ -643,13 +673,14 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// A known MSI (already verified by hash): unpacked by `msiexec /a` into a
+/// A known MSI or tar (already verified by hash): unpacked by `unpack` into a
 /// scratch folder, then the mapped files are moved into the pack.
-fn install_msi(
+fn install_unpacked(
     packs: &Packs,
     source: &Source,
     map: fn(&str) -> Option<String>,
-    msi: &Path,
+    archive: &Path,
+    unpack: fn(&Path, &Path, &JobContext) -> MoryResult<()>,
     ctx: &JobContext,
     from: f32,
 ) -> MoryResult<Manifest> {
@@ -662,7 +693,7 @@ fn install_msi(
         fs::create_dir_all(dir)?;
     }
     let result = (|| -> MoryResult<Manifest> {
-        msiexec_admin(msi, &extract, ctx)?;
+        unpack(archive, &extract, ctx)?;
         ctx.progress(from + (1.0 - from) * 0.4);
         let mut entries = Vec::new();
         walk(&extract, &extract, &mut entries)?;
@@ -683,11 +714,15 @@ fn install_msi(
         if files.is_empty() {
             return Err(pack_err("the installer holds no pack files"));
         }
-        let licenses: Vec<String> = files
+        let mut licenses: Vec<String> = files
             .iter()
             .filter(|f| !f.path.contains('/') && (f.path.ends_with(".txt") || f.path.ends_with(".rtf")))
             .map(|f| f.path.clone())
             .collect();
+        for (name, text) in source.licenses {
+            fs::write(staging.join(name), text)?;
+            licenses.push(name.to_string());
+        }
         let size =
             files.iter().map(|f| fs::metadata(staging.join(&f.path)).map(|m| m.len()).unwrap_or(0)).sum();
         let manifest = Manifest {
@@ -821,6 +856,29 @@ fn msiexec_admin(_msi: &Path, _target: &Path, _ctx: &JobContext) -> MoryResult<(
     Err(pack_err("MSI packs install on Windows only"))
 }
 
+/// The system's tar (bsdtar on a Mac) knows every compression itself.
+fn untar(archive: &Path, target: &Path, ctx: &JobContext) -> MoryResult<()> {
+    ctx.check()?;
+    let out = std::process::Command::new("tar").arg("-xf").arg(archive).arg("-C").arg(target).output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(pack_err(format!("tar: {}", String::from_utf8_lossy(&out.stderr).trim())))
+    }
+}
+
+/// Programs in `bin/` may run; a zip and a plain download carry no such mark.
+#[cfg(unix)]
+pub(crate) fn mark_executable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn mark_executable(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Swaps a fully checked staging folder in for the pack, or throws it away.
 fn commit(
     packs: &Packs,
@@ -829,6 +887,12 @@ fn commit(
     result: MoryResult<Manifest>,
     ctx: &JobContext,
 ) -> MoryResult<Manifest> {
+    let result = result.and_then(|manifest| {
+        for file in manifest.files.iter().filter(|f| f.path.starts_with("bin/")) {
+            mark_executable(&staging.join(&file.path))?;
+        }
+        Ok(manifest)
+    });
     match result {
         Ok(manifest) => {
             let dest = packs.dir(id);
@@ -1081,6 +1145,13 @@ mod tests {
         );
         assert_eq!(pandoc_map("pandoc-3.12.1/pandoc.exe").as_deref(), Some("bin/pandoc.exe"));
         assert_eq!(pandoc_map("pandoc-3.12.1/MANUAL.html"), None);
+    }
+
+    #[test]
+    fn download_extensions_hold_no_folders() {
+        for s in SOURCES.iter().chain(crate::sources_mac::SOURCES) {
+            assert!(!s.file_ext().contains('/') && !s.file_ext().is_empty(), "{}", s.url);
+        }
     }
 
     #[test]
