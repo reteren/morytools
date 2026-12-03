@@ -1887,6 +1887,12 @@ pub struct SelfTestResult {
     pub passed: bool,
 }
 
+/// Whether the app was started with `--self-test-window`.
+#[tauri::command]
+pub fn self_test_window() -> bool {
+    std::env::args().nth(1).as_deref() == Some(crate::SELF_TEST_WINDOW_ARG)
+}
+
 /// Settings → About → Run self-test: the checks, the WebView's own answers
 /// (`frontend`) and the log in one zip in Downloads (`selftest.rs`).
 #[tauri::command]
@@ -1896,8 +1902,16 @@ pub async fn run_self_test(
     job_id: String,
     frontend: serde_json::Value,
 ) -> Result<SelfTestResult, MoryError> {
-    run_job(&app, &state, &job_id, move |ctx| {
+    let result = run_job(&app, &state, &job_id, move |ctx| {
         crate::selftest::build(Some(frontend), ctx).map(|(path, passed)| SelfTestResult { path, passed })
     })
-    .await
+    .await;
+    if self_test_window() {
+        match &result {
+            Ok(r) => println!("{} {}", if r.passed { "passed" } else { "FAILED" }, r.path.display()),
+            Err(e) => println!("FAILED {e}"),
+        }
+        app.exit(i32::from(!matches!(&result, Ok(r) if r.passed)));
+    }
+    result
 }

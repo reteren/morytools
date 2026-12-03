@@ -94,6 +94,11 @@
           if (disposed) return
           await handleLaunch(req)
         }
+        if (await ipc.selfTestWindow()) {
+          const { frontendProbe } = await import('./lib/selftest')
+          await ipc.runSelfTest(ipc.newJobId('self-test'), await frontendProbe())
+          return
+        }
         void checkOnStart()
       } catch (e) {
         if (!disposed) toast(errorText(ipc.asMoryError(e)))

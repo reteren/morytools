@@ -122,6 +122,7 @@ export const updateDownload = (jobId: string) => invoke<void>('update_download',
 export const updateApply = () => invoke<void>('update_apply')
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+export const selfTestWindow = () => invoke<boolean>('self_test_window')
 export const runSelfTest = (jobId: string, frontend: Record<string, unknown>) =>
   invoke<{ path: string; passed: boolean }>('run_self_test', { jobId, frontend })
 

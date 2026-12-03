@@ -78,6 +78,10 @@ pub fn packs_dir() -> PathBuf {
 /// The first argument that runs the self-test instead of the app.
 pub const SELF_TEST_ARG: &str = "--self-test";
 
+/// The first argument that opens the window, runs the self-test with the
+/// WebView's answers and quits: what CI uses to ask a real WKWebView.
+pub const SELF_TEST_WINDOW_ARG: &str = "--self-test-window";
+
 pub fn run() {
     let log_guard = logging::init(&mory_core::paths::logs_dir());
     logging::install_panic_hook();
@@ -166,6 +170,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::run_self_test,
+            commands::self_test_window,
             editor::editor_fonts,
             editor::editor_font_file,
             downloader::downloader_status,
