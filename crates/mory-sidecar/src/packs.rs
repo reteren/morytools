@@ -114,7 +114,12 @@ impl Packs {
     /// `packs\libreoffice\program\soffice.com` (the console front end, which
     /// waits for the conversion), or `PackMissing`.
     pub fn soffice(&self) -> MoryResult<PathBuf> {
-        let path = self.dir(LIBREOFFICE).join("program").join("soffice.com");
+        let file = if cfg!(target_os = "macos") {
+            "LibreOffice.app/Contents/MacOS/soffice"
+        } else {
+            "program/soffice.com"
+        };
+        let path = self.dir(LIBREOFFICE).join(file);
         if path.is_file() {
             Ok(path)
         } else {
@@ -141,7 +146,12 @@ impl Packs {
     /// `packs\inkscape\bin\inkscape.com`, the console front end (waits and
     /// prints), or `PackMissing`.
     pub fn inkscape(&self) -> MoryResult<PathBuf> {
-        let path = self.dir(INKSCAPE).join("bin").join("inkscape.com");
+        let file = if cfg!(target_os = "macos") {
+            "Inkscape.app/Contents/MacOS/inkscape"
+        } else {
+            "bin/inkscape.com"
+        };
+        let path = self.dir(INKSCAPE).join(file);
         if path.is_file() {
             Ok(path)
         } else {
@@ -150,7 +160,7 @@ impl Packs {
     }
 
     pub fn ghostscript(&self) -> MoryResult<PathBuf> {
-        self.exe(GHOSTSCRIPT, "gswin64c")
+        self.exe(GHOSTSCRIPT, if cfg!(windows) { "gswin64c" } else { "gs" })
     }
 
     /// `packs\uniconvertor\uniconvertor.exe` (its Python and libraries sit
@@ -179,7 +189,12 @@ impl Packs {
     /// `packs\calibre\ebook-convert.exe` (it finds its `app` folder next to
     /// itself), or `PackMissing`.
     pub fn ebook_convert(&self) -> MoryResult<PathBuf> {
-        let path = self.dir(CALIBRE).join("ebook-convert.exe");
+        let file = if cfg!(target_os = "macos") {
+            "calibre.app/Contents/MacOS/ebook-convert"
+        } else {
+            "ebook-convert.exe"
+        };
+        let path = self.dir(CALIBRE).join(file);
         if path.is_file() {
             Ok(path)
         } else {

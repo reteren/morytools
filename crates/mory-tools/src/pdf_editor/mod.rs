@@ -820,25 +820,30 @@ pub fn pdf_picture(path: &Path, dir: &Path, n: usize) -> MoryResult<PathBuf> {
 }
 
 fn fonts_dir() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        return PathBuf::from("/System/Library/Fonts/Supplemental");
+    }
     let windir =
         std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     windir.join("Fonts")
 }
 
-/// The Windows font files for a face, and fallbacks for other scripts.
+/// The system's font files for a face, and fallbacks for other scripts.
 fn font_files(face: FontFace) -> MoryResult<(PathBuf, Vec<PathBuf>)> {
     let dir = fonts_dir();
     let candidates: &[&str] = match face {
-        FontFace::Sans => &["arial.ttf", "segoeui.ttf"],
-        FontFace::Serif => &["times.ttf", "georgia.ttf"],
-        FontFace::Mono => &["cour.ttf", "consola.ttf"],
-        FontFace::Script => &["segoesc.ttf", "Inkfree.ttf", "segoepr.ttf"],
+        FontFace::Sans => &["arial.ttf", "Arial.ttf", "segoeui.ttf"],
+        FontFace::Serif => &["times.ttf", "georgia.ttf", "Times New Roman.ttf"],
+        FontFace::Mono => &["cour.ttf", "consola.ttf", "Courier New.ttf"],
+        FontFace::Script => &["segoesc.ttf", "Inkfree.ttf", "segoepr.ttf", "Bradley Hand Bold.ttf"],
     };
     let main = candidates
         .iter()
         .map(|f| dir.join(f))
         .find(|p| p.is_file())
-        .or_else(|| ["arial.ttf", "segoeui.ttf"].iter().map(|f| dir.join(f)).find(|p| p.is_file()))
+        .or_else(|| {
+            ["arial.ttf", "Arial.ttf", "segoeui.ttf"].iter().map(|f| dir.join(f)).find(|p| p.is_file())
+        })
         .ok_or_else(|| MoryError::Other("no system font found".into()))?;
     let fallbacks = [
         "segoeui.ttf",
@@ -848,6 +853,7 @@ fn font_files(face: FontFace) -> MoryResult<(PathBuf, Vec<PathBuf>)> {
         "malgun.ttf",
         "Nirmala.ttf",
         "seguiemj.ttf",
+        "Arial Unicode.ttf",
     ]
     .iter()
     .map(|f| dir.join(f))
@@ -1080,8 +1086,12 @@ pub fn watermark_marks(params: &WatermarkParams, pages: &[PageInfo]) -> MoryResu
     Ok(marks)
 }
 
-/// sRGB profile every Windows has, for the PDF/A output intent.
+/// sRGB profile every Windows and Mac has, for the PDF/A output intent.
 fn srgb_profile() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let path = PathBuf::from("/System/Library/ColorSync/Profiles/sRGB Profile.icc");
+        return path.is_file().then_some(path);
+    }
     let windir =
         std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let path = windir.join(r"System32\spool\drivers\color\sRGB Color Space Profile.icm");
@@ -1094,7 +1104,7 @@ fn pdf_a(tools: &PdfTools, input: &Path, output: &Path, work: &Path, ctx: &JobCo
         .ghostscript
         .as_deref()
         .ok_or_else(|| MoryError::PackMissing(mory_sidecar::packs::GHOSTSCRIPT.into()))?;
-    let profile = srgb_profile().ok_or_else(|| MoryError::Other("no sRGB profile in Windows".into()))?;
+    let profile = srgb_profile().ok_or_else(|| MoryError::Other("no sRGB profile in the system".into()))?;
     fs::create_dir_all(work)?;
     let ps_path = |p: &Path| p.to_string_lossy().replace('\\', "/").replace('(', "\\(").replace(')', "\\)");
     let def = work.join("pdfa_def.ps");

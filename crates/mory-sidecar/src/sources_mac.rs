@@ -3,7 +3,9 @@
 //! A pack with no entry here is not offered on a Mac.
 
 use crate::install::{Layout, Source, DENO_LICENSE, REALESRGAN_LICENSES, YTDLP_LICENSES};
-use crate::packs::{DENO, FFMPEG, ONNXRUNTIME, PANDOC, REALESRGAN, YTDLP};
+use crate::packs::{
+    CALIBRE, DENO, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, ONNXRUNTIME, PANDOC, REALESRGAN, YTDLP,
+};
 
 const GPL3: &str = include_str!("../../../LICENSE");
 
@@ -32,6 +34,15 @@ fn onnxruntime_map(entry: &str) -> Option<String> {
         "capi/libonnxruntime.1.24.4.dylib" => Some("bin/libonnxruntime.dylib".into()),
         "LICENSE" => Some("LICENSE-onnxruntime.txt".into()),
         "ThirdPartyNotices.txt" => Some("ThirdPartyNotices-onnxruntime.txt".into()),
+        _ => None,
+    }
+}
+
+/// conda-forge's Ghostscript: one program with its resources inside.
+fn ghostscript_map(entry: &str) -> Option<String> {
+    match entry {
+        "bin/gs" => Some(entry.into()),
+        "info/licenses/LICENSE" => Some("LICENSE-Ghostscript.txt".into()),
         _ => None,
     }
 }
@@ -95,6 +106,45 @@ pub const SOURCES: &[Source] = &[
         size: 17_341_875,
         layout: Layout::Zip(onnxruntime_map),
         licenses: &[],
+    },
+    // Needs macOS 14.5. No libraries outside macOS itself.
+    Source {
+        id: GHOSTSCRIPT,
+        version: "10.08.0",
+        url: "https://conda.anaconda.org/conda-forge/osx-arm64/ghostscript-10.08.0-h61c1aad_0.conda",
+        sha256: "2ca00e06d29b124d859c7690d892a7a122b7e87f45d455e8d6a85cf4f7916d1a",
+        size: 60_199_716,
+        layout: Layout::Conda(ghostscript_map),
+        licenses: &[],
+    },
+    // Its license texts are inside the app (Contents/Resources/LICENSE).
+    Source {
+        id: LIBREOFFICE,
+        version: "26.2.6",
+        url: "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.6.3/mac/aarch64/LibreOffice_26.2.6.3_MacOS_aarch64.dmg",
+        sha256: "94bb3248df074c225490a8a6d1d9dc87c7d6783dbb7a8e9f0d0c3d94348552af",
+        size: 297_798_926,
+        layout: Layout::Dmg("LibreOffice.app"),
+        licenses: &[],
+    },
+    // Needs macOS 14. GitHub has only the Windows and Linux files.
+    Source {
+        id: CALIBRE,
+        version: "9.17.0",
+        url: "https://download.calibre-ebook.com/9.17.0/calibre-9.17.0.dmg",
+        sha256: "fdab4bd1400996c381845b7a95026f96bd9f68bfec68cf3d49afd458b4717842",
+        size: 357_816_630,
+        layout: Layout::Dmg("calibre.app"),
+        licenses: &[("LICENSE-Calibre.txt", GPL3)],
+    },
+    Source {
+        id: INKSCAPE,
+        version: "1.4.4",
+        url: "https://media.inkscape.org/dl/resources/file/Inkscape-1.4.4_arm64.dmg",
+        sha256: "eacca94ab01e59467cdd5452a2867c3734450f9a4cfb3346956cc9b07f34f3f1",
+        size: 156_920_591,
+        layout: Layout::Dmg("Inkscape.app"),
+        licenses: &[("LICENSE-Inkscape.txt", GPL3)],
     },
 ];
 

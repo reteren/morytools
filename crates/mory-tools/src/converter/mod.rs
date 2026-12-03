@@ -258,6 +258,10 @@ impl Engine for UniconvEngine {
         Some("uniconvertor")
     }
     fn targets(&self, ext: &str) -> Vec<&'static str> {
+        // There is no UniConvertor for macOS: its formats are not offered there.
+        if cfg!(target_os = "macos") {
+            return Vec::new();
+        }
         uniconv::targets(ext)
     }
 }
@@ -319,7 +323,10 @@ pub fn formats() -> Vec<(&'static str, &'static str)> {
     out.extend(["xlsx", "ods", "xls", "csv"].map(|f| (f, "sheet")));
     out.extend(["pptx", "odp", "ppt"].map(|f| (f, "slides")));
     out.extend(calibre::BOOKS.iter().map(|f| (*f, "ebook")));
-    out.extend(["svg", "eps", "ps", "emf", "wmf", "plt", "cgm", "sk", "sk1", "fig"].map(|f| (f, "vector")));
+    out.extend(["svg", "eps", "ps", "emf", "wmf", "plt"].map(|f| (f, "vector")));
+    if !cfg!(target_os = "macos") {
+        out.extend(["cgm", "sk", "sk1", "fig"].map(|f| (f, "vector")));
+    }
     out.extend(ffmpeg::VIDEO_OUT.iter().map(|f| (*f, "video")));
     out.extend(ffmpeg::AUDIO_OUT.iter().map(|f| (*f, "audio")));
     out.push(("zip", "frames"));
@@ -1058,9 +1065,16 @@ mod tests {
         // Pictures into SVG need nothing.
         assert!(targets("png").contains(&Target { format: "svg", packs: vec![] }));
         // 10f: old vector files with UniConvertor; FIG into SVG through a PDF.
-        assert!(targets("sk1").contains(&Target { format: "svg", packs: vec!["uniconvertor"] }));
-        assert!(targets("fig").contains(&Target { format: "svg", packs: vec!["uniconvertor", "inkscape"] }));
-        assert!(!fmts("cgm").contains(&"fig") && fmts("svg").contains(&"cgm"));
+        if cfg!(target_os = "macos") {
+            assert!(targets("sk1").is_empty() && targets("fig").is_empty());
+            assert!(!fmts("svg").contains(&"cgm"));
+        } else {
+            assert!(targets("sk1").contains(&Target { format: "svg", packs: vec!["uniconvertor"] }));
+            assert!(
+                targets("fig").contains(&Target { format: "svg", packs: vec!["uniconvertor", "inkscape"] })
+            );
+            assert!(!fmts("cgm").contains(&"fig") && fmts("svg").contains(&"cgm"));
+        }
         // DjVu built in; DocBook into PDF through pandoc's DOCX and LibreOffice.
         assert_eq!(fmts("djvu"), ["png", "jpg", "pdf", "txt"]);
         assert!(targets("djvu").iter().all(|t| t.packs.is_empty()));

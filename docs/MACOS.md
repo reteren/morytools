@@ -59,6 +59,8 @@
 
 **Проверка в Safari (CI, 2 декабря 2026, `f45e47e`):** в Safari 27.2 на macOS 15.8 у `CanvasRenderingContext2D` нет свойства `filter` вовсе (`'filter' in CanvasRenderingContext2D.prototype === false`). WKWebView — тот же WebKit, значит цветовой профиль и карта градиента на маке нуждаются в своём пути без `ctx.filter` (этап 5, 1–2 дня + 0,5–1 день по таблице). `getImageData` в Safari на раннере падал с `InvalidStateError` даже без фильтра — похоже на отсутствие GPU у виртуалки; в настоящем WKWebView на маке проверить первым делом, на нём держится весь Editor. Проба: `tools/webkit-check/safari-filter.mjs`, job `safari`.
 
+**Настоящий WKWebView (CI, 3 декабря 2026, прогоны 47017831760 и 47019941797):** самопроверка из окна прошла на macOS 15.8.2: `getImageData` читает пиксели, WebGL2 и float-буферы есть, `ctx.filter` нет, шейдеры D-115 дают нужные цвета. Главный риск Editor снят.
+
 **Развилка: автор выбрал Tauri (2026-12-02, D-114).** Варианты были: поломки чинятся — идём дальше на Tauri; Editor разваливается — либо Electron на маке, либо мак без Editor.
 
 ## Этап 2. Основа
@@ -103,7 +105,10 @@
 | Модели BiRefNet, SAM 2, языки OCR | те же файлы |
 
 - [~] Установка пакетов на маке: свой список `sources_mac.rs` (Real-ESRGAN, FFmpeg 8.1.3 от Jellyfin, yt-dlp, Deno, pandoc, ONNX Runtime 1.24.4 — ему нужна macOS 14), общие модели и языки OCR; `tar.xz` распаковывает системный `tar`, файлам в `bin/` даётся право на запуск. Пакеты без сборки под мак не показываются. Проверка: `tools/mac-packs-check.sh`, job `packs` (только для коммитов со словом `packs`)
-- [ ] Upscale (Real-ESRGAN)
+- [x] Первые 7 пакетов (CI, прогон 47019941797): скачались, запустились, 8 работ с файлами прошли: сжатие H.264 и AV1, обрезка видео, WebM, MP3, GIF, Upscale, Remove background на CPU
+- [~] Ghostscript, LibreOffice, Calibre, Inkscape: образы `.dmg` ставятся целиком (`Layout::Dmg`, `hdiutil` и `ditto`, подпись не ломается). UniConvertor для мака не искали, его форматы там скрыты. Ghostscript просит macOS 14.5, Calibre 14
+- [~] MuPDF: готового самостоятельного `mutool` для мака нет; `tools/build-mupdf-mac.sh` собирает его из исходников Artifex в CI (macOS 13+, с Tesseract, без проверки подписей PDF). Откуда его скачивать, решает автор (D-117)
+- [x] Upscale (Real-ESRGAN): работает в CI
 - [ ] Remove background: сначала CPU, потом CoreML (`remove_bg/engine.rs`, сейчас DirectML)
 - [ ] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`); пока кодирует процессор, AV1 — `libsvtav1` (в сборке нет `libaom`)
 - [ ] PDF Editor, Converter, Downloader

@@ -17,7 +17,7 @@ check() {
     failed=1
   fi
 }
-for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet; do
+for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet sam2 \n  ghostscript libreoffice calibre inkscape ocr-eng; do
   check "install $id" "$cli" pack download "$id"
 done
 bin="$packs/ffmpeg/bin"
@@ -37,5 +37,45 @@ check "convert to mp3" "$cli" convert "$work/a.mp4" mp3 -o "$work/a.mp3"
 check "convert to gif" "$cli" convert "$work/a.mp4" gif -o "$work/a.gif"
 check "upscale" "$cli" upscale "$work/a.png" --scale 2 -o "$work/up.png"
 check "remove background" "$cli" nobg "$work/a.png" -o "$work/nobg.png"
+soffice="$packs/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
+check "gs starts" "$packs/ghostscript/bin/gs" --version
+check "soffice starts" "$soffice" --version
+check "ebook-convert starts" "$packs/calibre/calibre.app/Contents/MacOS/ebook-convert" --version
+check "inkscape starts" "$packs/inkscape/Inkscape.app/Contents/MacOS/inkscape" --version
+for a in libreoffice/LibreOffice calibre/calibre inkscape/Inkscape; do
+  check "signature of $a" codesign --verify --deep "$packs/$a.app"
+done
+echo '<html><head><title>Test</title></head><body><h1>Hello</h1><p>Some text of the page.</p></body></html>' > "$work/d.html"
+cat > "$work/e.eps" <<'EPS'
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 100 100
+1 0 0 setrgbcolor 10 10 80 80 rectfill showpage
+EPS
+echo '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="10" y="10" width="80" height="80" fill="red"/></svg>' > "$work/v.svg"
+to() { check "$1 to $2" "$cli" convert "$work/$1" "${2##*.}" -o "$work/$2"; }
+to d.html d.docx
+to d.docx d.pdf
+to d.docx d.dbk
+to d.docx d.epub
+to d.epub d.mobi
+to d.epub book.pdf
+to e.eps e.pdf
+to e.eps e.png
+to v.svg v.pdf
+to v.svg v.emf
+to e.eps e.svg
+# MuPDF: our own build (tools/build-mupdf-mac.sh), a pack zip.
+if [ -n "${MUPDF_PACK:-}" ]; then
+  check "install mupdf" "$cli" pack install "$MUPDF_PACK"
+  to d.pdf page.png
+  to page.png scan.pdf
+  check "pdf info" "$cli" pdf info "$work/d.pdf"
+  check "pdf merge" "$cli" pdf merge "$work/d.pdf" "$work/scan.pdf" -o "$work/m.pdf"
+  check "pdf numbers" "$cli" pdf numbers "$work/d.pdf" -o "$work/num.pdf"
+  check "pdf/a" "$cli" pdf pdfa "$work/d.pdf" -o "$work/pdfa.pdf"
+  check "pdf ocr" "$cli" pdf ocr "$work/scan.pdf" -o "$work/ocr.pdf"
+  to ocr.pdf ocr.txt
+  check "ocr found the text" grep -qi hello "$work/ocr.txt"
+fi
 ls -la "$work"
 exit $failed

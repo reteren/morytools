@@ -127,7 +127,8 @@ pub fn convert(soffice: &Path, input: &Path, output: &Path, work: &Path, ctx: &J
         }
     };
     let profile = std::env::temp_dir().join("morytools").join("libreoffice-profile");
-    let profile_url = format!("file:///{}", profile.to_string_lossy().replace('\\', "/"));
+    let profile_url =
+        format!("file:///{}", profile.to_string_lossy().replace('\\', "/").trim_start_matches('/'));
     let mut args: Vec<String> = vec![
         "--headless".into(),
         "--norestore".into(),

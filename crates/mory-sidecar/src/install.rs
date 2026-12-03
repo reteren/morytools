@@ -62,6 +62,9 @@ pub enum Layout {
     /// A tar.xz / tar.gz (macOS): unpacked by the system's `tar`, then mapped
     /// like a zip.
     Tar(fn(&str) -> Option<String>),
+    /// A macOS disk image: the app at this path inside it, copied whole
+    /// (its signature covers every file) to `<name>.app` in the pack.
+    Dmg(&'static str),
 }
 
 /// An upstream file we know how to install.
@@ -556,6 +559,9 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
     if let Some(source @ Source { layout: Layout::Tar(map), .. }) = known {
         return install_unpacked(packs, source, *map, archive, untar, ctx, from);
     }
+    if let Some(source @ Source { layout: Layout::Dmg(app), .. }) = known {
+        return install_dmg(packs, source, app, archive, ctx, from);
+    }
     if let Some(source @ Source { layout: Layout::Conda(map), .. }) = known {
         return install_conda(packs, source, *map, archive, ctx, from);
     }
@@ -660,10 +666,15 @@ pub fn install_zip(packs: &Packs, archive: &Path, ctx: &JobContext, from: f32) -
     commit(packs, &id, &staging, result, ctx)
 }
 
-/// Every file under `dir`, as forward-slash paths relative to it.
+/// Every file under `dir`, as forward-slash paths relative to it. Links are
+/// left out: an app's frameworks link to their own folders.
 fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_symlink() {
+            continue;
+        }
         if path.is_dir() {
             walk(&path, base, out)?;
         } else if let Ok(rel) = path.strip_prefix(base) {
@@ -740,6 +751,111 @@ fn install_unpacked(
     })();
     let _ = fs::remove_dir_all(&extract);
     commit(packs, source.id, &staging, result, ctx)
+}
+
+/// A known disk image (already verified by hash): mounted out of sight, its
+/// app copied with `ditto`, which keeps links, marks and the signature.
+fn install_dmg(
+    packs: &Packs,
+    source: &Source,
+    app: &str,
+    image: &Path,
+    ctx: &JobContext,
+    from: f32,
+) -> MoryResult<Manifest> {
+    fs::create_dir_all(packs.root())?;
+    let pid = std::process::id();
+    let mount = packs.root().join(format!(".mount-{}-{pid}", source.id));
+    let staging = packs.root().join(format!(".install-{}-{pid}", source.id));
+    for dir in [&mount, &staging] {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir)?;
+    }
+    let result = (|| -> MoryResult<Manifest> {
+        let name = app.rsplit('/').next().unwrap_or(app);
+        let mut attach = std::process::Command::new("hdiutil");
+        attach
+            .args(["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"])
+            .arg(&mount)
+            .arg(image);
+        system(attach, ctx)?;
+        let mut copy = std::process::Command::new("ditto");
+        copy.arg(mount.join(app)).arg(staging.join(name));
+        let copied = system(copy, ctx);
+        let mut detach = std::process::Command::new("hdiutil");
+        detach.args(["detach", "-force"]).arg(&mount);
+        if let Err(e) = system(detach, &JobContext::detached()) {
+            tracing::warn!("{e}");
+        }
+        copied?;
+        ctx.progress(from + (1.0 - from) * 0.6);
+        let mut entries = Vec::new();
+        walk(&staging, &staging, &mut entries)?;
+        let mut files = Vec::with_capacity(entries.len());
+        let mut size = 0;
+        for path in entries {
+            let file = staging.join(&path);
+            size += fs::metadata(&file)?.len();
+            files.push(PackFile { sha256: sha256_file(&file, ctx)?, path });
+        }
+        if files.is_empty() {
+            return Err(pack_err("the disk image holds no pack files"));
+        }
+        let mut licenses = Vec::new();
+        for (name, text) in source.licenses {
+            fs::write(staging.join(name), text)?;
+            licenses.push(name.to_string());
+        }
+        let manifest = Manifest {
+            id: source.id.to_string(),
+            version: source.version.to_string(),
+            files,
+            licenses,
+            size,
+        };
+        fs::write(
+            staging.join(MANIFEST),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| pack_err(e.to_string()))?,
+        )?;
+        Ok(manifest)
+    })();
+    // Not recursive: a mount that would not let go must stay untouched.
+    let _ = fs::remove_dir(&mount);
+    commit(packs, source.id, &staging, result, ctx)
+}
+
+/// Runs a system program to its end; Cancel stops it. Its error text is kept.
+/// `Y` on stdin accepts a license an image shows before it mounts.
+fn system(mut cmd: std::process::Command, ctx: &JobContext) -> MoryResult<()> {
+    use std::process::Stdio;
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| pack_err(format!("{name}: {e}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"Y\n");
+    }
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.success() {
+                return Ok(());
+            }
+            let mut text = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = err.read_to_string(&mut text);
+            }
+            return Err(pack_err(format!("{name}: {}", text.trim())));
+        }
+        if ctx.check().is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(MoryError::Cancelled);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// A known `.conda` (already verified by hash): every `*.tar.zst` inside is
