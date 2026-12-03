@@ -106,8 +106,15 @@ mod tests {
     #[test]
     fn knows_live_and_dead_processes() {
         assert!(!process_is_stale(std::process::id()));
-        // Above the highest process number of macOS and Linux, a valid argument for `ps`.
-        assert!(process_is_stale(if cfg!(windows) { u32::MAX - 1 } else { 4_194_305 }));
+        // A number no process gets: `ps` on a Mac refuses anything above 99999.
+        let free = if cfg!(target_os = "macos") {
+            99_999
+        } else if cfg!(windows) {
+            u32::MAX - 1
+        } else {
+            4_194_305
+        };
+        assert!(process_is_stale(free));
     }
 
     #[test]
