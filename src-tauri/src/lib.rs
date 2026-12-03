@@ -28,7 +28,7 @@ mod staging;
 mod state;
 mod system_language;
 mod ui_scale;
-#[cfg_attr(not(windows), path = "updates_unsupported.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos")), path = "updates_unsupported.rs")]
 mod updates;
 mod win11_menu;
 
@@ -137,7 +137,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init());
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let app = app.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "macos")]
     let app = app
@@ -149,6 +149,8 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(not(windows))]
             clipboard_mac::cleanup_old_files();
+            #[cfg(target_os = "macos")]
+            updates::remove_leftovers();
             #[cfg(windows)]
             {
                 clipboard::cleanup_old_files();

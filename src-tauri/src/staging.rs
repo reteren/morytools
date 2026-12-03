@@ -90,20 +90,24 @@ fn process_is_stale(pid: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-fn process_is_stale(_pid: u32) -> bool {
-    // Without a platform liveness check, leave other sessions alone.
-    false
+fn process_is_stale(pid: u32) -> bool {
+    // `ps` answers 1 when nothing runs under the number; if it cannot be
+    // started, other sessions are left alone.
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| out.status.code() == Some(1) && out.stderr.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn knows_live_and_dead_processes() {
         assert!(!process_is_stale(std::process::id()));
-        assert!(process_is_stale(u32::MAX - 1));
+        // Above the highest process number of macOS and Linux, a valid argument for `ps`.
+        assert!(process_is_stale(if cfg!(windows) { u32::MAX - 1 } else { 4_194_305 }));
     }
 
     #[test]

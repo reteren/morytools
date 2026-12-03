@@ -47,6 +47,9 @@ winreg = "0.55"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Dragging a result out to Finder and other apps (NSDraggingSession); OLE does it on Windows.
 drag = "2.1.1"
+# Check, verified download and the swap of the .app (updates.rs).
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tokio = { version = "1", features = ["macros", "time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

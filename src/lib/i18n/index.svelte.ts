@@ -11,7 +11,7 @@
  * the same locale files (`mory_core::i18n`, docs/ARCHITECTURE.md, "i18n").
  */
 
-import { keyLabel } from '../keys'
+import { IS_MAC, keyLabel } from '../keys'
 import de from './locales/de.json'
 import en from './locales/en.json'
 import es from './locales/es.json'
@@ -90,7 +90,9 @@ export function setLanguage(value: string | null | undefined): void {
  *  `active` here makes every call site reactive to language changes. */
 export function t(key: string, params?: Record<string, string | number>): string {
   // Key names follow the platform (Cmd on a Mac) before placeholders are filled.
-  const raw = keyLabel(DICTS[active]?.[key] ?? DICTS.en[key] ?? key)
+  // A text that names Windows has a `<key>.mac` twin.
+  const mac = IS_MAC ? (DICTS[active]?.[`${key}.mac`] ?? DICTS.en[`${key}.mac`]) : undefined
+  const raw = keyLabel(mac ?? DICTS[active]?.[key] ?? DICTS.en[key] ?? key)
   if (!params) return raw
   return raw.replace(/\{(\w+)\}/g, (whole, name: string) => (name in params ? String(params[name]) : whole))
 }

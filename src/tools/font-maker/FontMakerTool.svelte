@@ -20,6 +20,7 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { IS_MAC, isEditable, shortcutKey } from '../../lib/keys'
+  import { pinch } from '../../lib/pinch'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { onFiles, screenGuard, toast, toastSaved } from '../../lib/stores/app.svelte'
   import type { FontGlyph, FontMode, FontProject, FontStroke } from '../../lib/types'
@@ -495,22 +496,32 @@
     redraw()
   }
 
+  function zoomAt(factor: number, sx: number, sy: number): void {
+    const [ux, uy] = toUnits(view, sx, sy)
+    zoom = Math.min(16, Math.max(0.25, zoom * factor))
+    panX = 0
+    panY = 0
+    layout()
+    // Keep the point under the pointer where it was.
+    const [nx, ny] = toScreen(view, ux, uy)
+    panX = sx - nx
+    panY = sy - ny
+  }
+
+  function onPinch(factor: number, clientX: number, clientY: number): void {
+    if (brush || lineFrom || work) return
+    const r = canvas.getBoundingClientRect()
+    zoomAt(factor, clientX - r.left, clientY - r.top)
+    layout()
+  }
+
   /** Ctrl+wheel zooms around the pointer; the wheel moves the view (Shift: sideways). */
   function onWheel(e: WheelEvent): void {
     e.preventDefault()
     // The stroke being drawn is in screen pixels: the view holds still under it.
     if (brush || lineFrom || work) return
-    const [sx, sy] = [e.offsetX, e.offsetY]
     if (e.ctrlKey || e.metaKey) {
-      const [ux, uy] = toUnits(view, sx, sy)
-      zoom = Math.min(16, Math.max(0.25, zoom * Math.exp(-e.deltaY * 0.0015)))
-      panX = 0
-      panY = 0
-      layout()
-      // Keep the point under the pointer where it was.
-      const [nx, ny] = toScreen(view, ux, uy)
-      panX = sx - nx
-      panY = sy - ny
+      zoomAt(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY)
     } else {
       const lines = e.deltaMode === 1 ? 32 : 1
       const dx = (e.shiftKey ? e.deltaY : e.deltaX) * lines
@@ -1255,6 +1266,7 @@
     ro.observe(wrap)
     // Not passive: the wheel zooms and moves the canvas, never the page.
     canvas.addEventListener('wheel', onWheel, { passive: false })
+    const pinching = pinch(canvas, onPinch)
     const mo = new MutationObserver(() => {
       themeVersion++
       redraw()
@@ -1283,6 +1295,7 @@
       ro.disconnect()
       mo.disconnect()
       canvas.removeEventListener('wheel', onWheel)
+      pinching.destroy()
       if (saveTimer) {
         clearTimeout(saveTimer)
         void ipc.fontProjectSave(null, $state.snapshot(project)).catch(() => {})

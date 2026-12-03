@@ -1847,7 +1847,7 @@ fn mcp_exe() -> Result<std::path::PathBuf, MoryError> {
 }
 
 fn mcp_env() -> Result<mory_mcp::clients::Env, MoryError> {
-    mory_mcp::clients::Env::from_system().ok_or_else(|| MoryError::Other("USERPROFILE is not set".into()))
+    mory_mcp::clients::Env::from_system().ok_or_else(|| MoryError::Other("the home folder is not set".into()))
 }
 
 fn mcp_client(id: &str) -> Result<&'static mory_mcp::clients::Client, MoryError> {

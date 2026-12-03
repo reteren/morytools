@@ -37,14 +37,10 @@ check "convert to mp3" "$cli" convert "$work/a.mp4" mp3 -o "$work/a.mp3"
 check "convert to gif" "$cli" convert "$work/a.mp4" gif -o "$work/a.gif"
 check "upscale" "$cli" upscale "$work/a.png" --scale 2 -o "$work/up.png"
 check "remove background" "$cli" nobg "$work/a.png" -o "$work/nobg.png"
-# CoreML against the CPU: how fast, and is it the same mask.
+# The same on a real subject, and the brush (SAM 2). On the CPU, as in the app.
 "$bin/ffmpeg" -v error -i docs/media/removebg.gif -vf crop=442:294:235:203 -frames:v 1 "$work/subject.png"
-MORY_TEST_IMAGE="$work/subject.png" check "remove background: CoreML against the CPU"   cargo test -p mory-tools --lib real_model -- --ignored --nocapture
-grep -E "gpu=|gpu against|panicked|CoreML" "$work/log"
-for cpu in "" 1; do
-  MORY_TEST_IMAGE="$work/subject.png" MORY_TEST_SAM="$packs/sam2/models" MORY_TEST_OUT="$work/brush$cpu"     MORY_TEST_CPU=$cpu MORY_TEST_FULL=0     MORY_TEST_STROKES='[{"keep":true,"size":20,"points":[[200,150],[260,200]]}]'     check "remove background brush (cpu: ${cpu:-no})" cargo test -p mory-tools --lib real_brush -- --ignored --nocapture
-  grep -vE "Compiling|Finished|Running" "$work/log" | tail -12
-done
+MORY_TEST_IMAGE="$work/subject.png" MORY_TEST_SAM="$packs/sam2/models" MORY_TEST_OUT="$work/brush"   MORY_TEST_FULL=0 MORY_TEST_STROKES='[{"keep":true,"size":20,"points":[[200,150],[260,200]]}]'   check "remove background brush" cargo test -p mory-tools --lib real_brush -- --ignored --nocapture
+grep -vE "Compiling|Finished|Running" "$work/log" | tail -12
 soffice="$packs/libreoffice/LibreOffice.app/Contents/MacOS/soffice"
 check "gs starts" "$packs/ghostscript/bin/gs" --version
 check "soffice starts" "$soffice" --version

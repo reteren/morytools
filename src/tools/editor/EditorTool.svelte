@@ -23,7 +23,8 @@
   import { History } from '../../lib/history'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { isEditable, shortcutKey, modKey, keyLabel } from '../../lib/keys'
+  import { IS_MAC, isEditable, shortcutKey, modKey, keyLabel } from '../../lib/keys'
+  import { pinch } from '../../lib/pinch'
   import { rustStyle, seedOf } from '../../lib/rust'
   import { floating } from '../../lib/floating'
   import { rustField, rustFieldIf } from '../../lib/rustField'
@@ -5459,11 +5460,12 @@
     e.preventDefault()
     // Alt zooms, Ctrl (or Shift) scrolls sideways, the plain wheel scrolls; all
     // 2.5 times gentler than the raw wheel step (author, 2026-11-05).
-    const k = 1 / WHEEL_DAMPING
+    // On a Mac the picture follows two fingers on the trackpad one to one.
+    const k = IS_MAC ? 1 : 1 / WHEEL_DAMPING
     if (e.altKey) {
       const r = screen.getBoundingClientRect()
       zoomAt(Math.exp(-(e.deltaY || e.deltaX) * 0.0015 * k), e.clientX - r.left, e.clientY - r.top)
-    } else if (e.ctrlKey || e.shiftKey) {
+    } else if (modKey(e) || e.shiftKey) {
       view = { ...view, panX: view.panX - (e.deltaY || e.deltaX) * k }
     } else {
       view = { ...view, panX: view.panX - e.deltaX * k, panY: view.panY - e.deltaY * k }
@@ -5471,6 +5473,12 @@
     // The pointer stays on the screen while the picture slides under it.
     cursor = toDoc(e)
     requestRender()
+  }
+
+  function onPinch(factor: number, clientX: number, clientY: number): void {
+    if (!doc || !screen) return
+    const r = screen.getBoundingClientRect()
+    zoomAt(factor, clientX - r.left, clientY - r.top)
   }
 
   // ---- keyboard ------------------------------------------------------------------
@@ -6281,6 +6289,7 @@
         requestRender()
       }}
       onwheel={onWheel}
+      use:pinch={onPinch}
       ondblclick={onDblClick}
     ></canvas>
     {#if ring}

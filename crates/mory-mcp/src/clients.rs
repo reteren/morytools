@@ -22,9 +22,9 @@ pub const SERVER_KEY: &str = "morytools";
 /// [`Env::from_system`]; tests point it at a temporary folder.
 #[derive(Debug, Clone)]
 pub struct Env {
-    /// `%USERPROFILE%`.
+    /// `%USERPROFILE%`; `$HOME` on a Mac.
     pub home: PathBuf,
-    /// `%APPDATA%` (Roaming).
+    /// `%APPDATA%` (Roaming); `~/Library/Application Support` on a Mac.
     pub appdata: PathBuf,
     /// `%CODEX_HOME%`, when set; otherwise `~/.codex`.
     pub codex_home: Option<PathBuf>,
@@ -32,10 +32,16 @@ pub struct Env {
 
 impl Env {
     pub fn from_system() -> Option<Env> {
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
-        let appdata = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)?;
+        let appdata = if cfg!(windows) {
+            std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData").join("Roaming"))
+        } else if cfg!(target_os = "macos") {
+            home.join("Library").join("Application Support")
+        } else {
+            home.join(".config")
+        };
         let codex_home = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
         Some(Env { home, appdata, codex_home })
     }
@@ -290,6 +296,15 @@ fn write(path: &Path, old: Option<&str>, text: &str) -> Result<(), ConfigError> 
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".morytools.tmp");
     let tmp = PathBuf::from(tmp);
+    // These files can hold keys: the new ones must be as private as the old one.
+    #[cfg(unix)]
+    if old.is_some() {
+        let mut bak = path.as_os_str().to_owned();
+        bak.push(".morytools.bak");
+        fs::copy(path, &tmp).map_err(|e| err(&tmp, e))?;
+        let mode = fs::metadata(path).map_err(|e| err(path, e))?.permissions();
+        fs::set_permissions(PathBuf::from(bak), mode).map_err(|e| err(path, e))?;
+    }
     fs::write(&tmp, text).map_err(|e| err(&tmp, e))?;
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
@@ -421,6 +436,23 @@ mod tests {
         let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(v["mcpServers"].get("morytools").is_none());
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let c = Client::by_id("claude-code").unwrap();
+        let path = c.config_path(&env);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{}").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        configure(c, &env, Path::new(EXE)).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(Path::new(&format!("{}.morytools.bak", path.display()))), 0o600);
     }
 
     #[test]

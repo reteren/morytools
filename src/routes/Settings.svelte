@@ -14,6 +14,7 @@
   import { rustStyle, seedOf } from '../lib/rust'
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
+  import { IS_MAC } from '../lib/keys'
   import { frontendProbe } from '../lib/selftest'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import { checkNow, showUpdate, updates } from '../lib/stores/updates.svelte'
@@ -346,6 +347,8 @@
       </div>
 
       <div class="column rest">
+      <!-- Finder has no such menu (docs/MACOS.md, stage 6). -->
+      {#if !IS_MAC}
       <fieldset>
         <legend>{t('settings.explorer')}</legend>
         <label class="check">
@@ -382,6 +385,7 @@
           {win11?.installed ? t('settings.explorer.noteWin11') : t('settings.explorer.note')}
         </p>
       </fieldset>
+      {/if}
 
       <fieldset>
         <legend>{t('settings.mcp')}</legend>

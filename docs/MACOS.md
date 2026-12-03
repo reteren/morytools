@@ -36,7 +36,7 @@
 - [x] Editor в WebKit: `ctx.filter` (`colorspace.ts`, `composite.ts`, `render.ts`), WebGL2 с `EXT_color_buffer_float` (`gpufilters.ts`, `cameraraw.ts`), `adjust.ts`, кисти, текст (WebKit Playwright на Windows; настоящий WKWebView — на маке)
 - [x] Итог — таблица «сломано / цена починки» в этом файле
 
-Заглушки на маке (этап 1, ошибка вместо работы): `capture_screen`, `copy_image_to_clipboard`, `paste_from_clipboard`, `begin_drag`, `set_win11_menu`, `update_check` / `update_download` / `update_apply` (`UpdateNotInstalled`), `--register-shell` и другие флаги Проводника (код 1), Install in Windows в Font Maker. Remove background на маке — только CPU. Старые папки staging других сессий на маке не удаляются (нет проверки, жив ли процесс). Копирование текста работает через arboard, Show in folder — через плагин opener.
+Заглушки на маке (этап 1, ошибка вместо работы): `capture_screen`, `copy_image_to_clipboard`, `paste_from_clipboard`, `begin_drag`, `set_win11_menu`, `--register-shell` и другие флаги Проводника (код 1), Install in Windows в Font Maker. Remove background на маке — только CPU. Старые папки staging других сессий удаляются, если процесса с их номером нет (`ps -p`). Копирование текста работает через arboard, Show in folder — через плагин opener.
 
 ### Итог разведки WebKit (2 декабря 2026)
 
@@ -101,15 +101,15 @@
 | ONNX Runtime | релиза 1.24.4 на GitHub нет; искать в PyPI или взять другую версию |
 | Calibre | в релизе 9.17.0 файла для мака не найдено; искать на сайте проекта |
 | Inkscape | в conda-forge для arm64 нет; искать `.dmg` на сайте проекта |
-| UniConvertor | не искали; если сборки нет, скрыть SK, SK1, FIG, CGM |
+| UniConvertor | у sK1 Project есть только `.dmg` 2.0 RC5 2019 года; сборки arm64 не нашли. SK, SK1, FIG, CGM скрыты |
 | Модели BiRefNet, SAM 2, языки OCR | те же файлы |
 
 - [~] Установка пакетов на маке: свой список `sources_mac.rs` (Real-ESRGAN, FFmpeg 8.1.3 от Jellyfin, yt-dlp, Deno, pandoc, ONNX Runtime 1.24.4 — ему нужна macOS 14), общие модели и языки OCR; `tar.xz` распаковывает системный `tar`, файлам в `bin/` даётся право на запуск. Пакеты без сборки под мак не показываются. Проверка: `tools/mac-packs-check.sh`, job `packs` (только для коммитов со словом `packs`)
 - [x] Первые 7 пакетов (CI, прогон 47019941797): скачались, запустились, 8 работ с файлами прошли: сжатие H.264 и AV1, обрезка видео, WebM, MP3, GIF, Upscale, Remove background на CPU
-- [x] Ghostscript, LibreOffice, Calibre, Inkscape (CI, прогон 47134546009: установка, подпись, 11 конвертаций): образы `.dmg` ставятся целиком (`Layout::Dmg`, `hdiutil` и `ditto`, подпись не ломается). UniConvertor для мака не искали, его форматы там скрыты. Ghostscript просит macOS 14.5, Calibre 14
+- [x] Ghostscript, LibreOffice, Calibre, Inkscape (CI, прогон 47134546009: установка, подпись, 11 конвертаций): образы `.dmg` ставятся целиком (`Layout::Dmg`, `hdiutil` и `ditto`, подпись не ломается). Форматы UniConvertor скрыты: сборки arm64 нет. Ghostscript просит macOS 14.5, Calibre 14
 - [x] MuPDF (CI, прогон 47144578860: скачивание из релиза `mupdf-mac-1.28.5`, установка, PDF-операции с OCR): готового самостоятельного `mutool` для мака нет; `tools/build-mupdf-mac.sh` собирает его из исходников Artifex в CI (macOS 13+, с Tesseract, без проверки подписей PDF). Автор разрешил отдельный релиз на GitHub (2026-12-03, D-117)
 - [x] Upscale (Real-ESRGAN): работает в CI
-- [ ] Remove background: сначала CPU, потом CoreML (`remove_bg/engine.rs`, сейчас DirectML)
+- [~] Remove background: работает на CPU. CoreML написан, но выключен (D-119): в CI (прогон 47218454740) одна картинка шла 8 мин 54 с. У раннера нет настоящей видеокарты, поэтому на живом маке измерить с `MORYTOOLS_COREML=1`, затем решать
 - [~] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`): H.264 и HEVC на видеокарте, без неё — на процессоре. Оба кодировщика открываются в CI (прогон 47144578860). Уровни качества (`-q:v` 75 / 60 / 40) выбраны без измерений, сравнить на живом маке. AV1 кодирует процессор — `libsvtav1` (в сборке нет `libaom`)
 - [ ] PDF Editor, Converter, Downloader
 
@@ -120,7 +120,7 @@
 - [~] Цветовой профиль и карта градиента без `ctx.filter` (D-115): где фильтр не работает (проверяется одним пикселем через `invert(1)`, `canvasfilter.ts`), те же шаги идут шейдерами WebGL2 (`gpufilters.ts`: `colorSpace`, `gradientMap`), без WebGL2 — на CPU. В WebKit Playwright на Windows совпадает с Chromium до 2 из 255 (`toSrgb`, карта градиента, показ документа с профилем). На настоящем WKWebView и путь CPU — не проверено
 - [ ] Остальные правки по итогам этапа 1; GPU против Rust на одних картинках
 - [~] Шрифты системы: `editor/fonts.rs` читает `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts`; скрытые системные (с точки) пропускаются. Тест в CI прошёл, Arial находится. Проверить список на маке
-- [ ] Трекпад: щипок, прокрутка двумя пальцами
+- [~] Трекпад: щипок (`src/lib/pinch.ts`, события `gesture*` WebKit) меняет масштаб в Editor и в просмотре картинок; два пальца двигают холст Editor один к одному, вбок — Cmd вместо Ctrl. В остальных тулах прокрутка по-прежнему меняет масштаб. Написано без трекпада; щипок есть и в Font Maker. Ползунок под двумя пальцами сдвигается на шаг за 16 px (`rangeWheel.ts`); на живом маке проверить
 - [ ] PSD, `.mtproj`, смарт-объекты, текст, стили слоя, Camera Raw
 
 **Готово, когда:** подруга прошла сценарий «открыть PSD → слой, кисть, текст, Camera Raw → сохранить».
@@ -128,9 +128,11 @@
 ## Этап 6. Выпуск
 
 - [ ] Автор решает: аккаунт Apple (около $99 в год) с подписью и нотаризацией или бета с Open Anyway
-- [ ] Обновления: в `latest.json` ключ `darwin-aarch64`; свой путь в `updates.rs`
-- [ ] Finder: быстрое действие или расширение, если нужно; MCP Configure на маке
-- [ ] README, `docs/THIRD-PARTY.md`, тексты про Windows в интерфейсе на 9 языках
+- [~] Обновления (`updates.rs`): проверка и скачивание те же, что на Windows; замену `.app` делает плагин. Из `.dmg` и из карантинной копии (AppTranslocation) обновиться нельзя, программа просит перенести её в Applications. Архив собирает job `dmg`, подписывает `tools/sign-update.mjs` (`darwin-aarch64`, `sizeMac`). Настоящего обновления ещё не было
+- [ ] Finder: быстрое действие или расширение, если нужно
+- [~] MCP Configure на маке (`clients.rs`): папка пользователя из `HOME`, настройки из `~/Library/Application Support`; права файла сохраняются и у копии `.bak`. Проверить с настоящими программами
+- [~] Тексты про Windows в интерфейсе на 9 языках: `t()` на маке берёт `<ключ>.mac`, если он есть; блок меню Проводника в Settings скрыт; язык системы из `AppleLanguages`. Осталась подсказка `ico.realSize` и описания для Windows-иконок
+- [ ] README для мака (к первому выпуску), `docs/THIRD-PARTY.md`
 
 **Готово, когда:** чистый мак ставит `.dmg`, обновляется на следующую версию и не теряет настройки.
 

@@ -3,6 +3,7 @@
 
   import { t } from '../i18n/index.svelte'
   import { fileUrl } from '../ipc'
+  import { pinch } from '../pinch'
 
   export interface CanvasPoint { x: number; y: number }
 
@@ -134,16 +135,20 @@
   })
 
   // Plain wheel zooms around the cursor; there is nothing to scroll here.
+  function zoomBy(factor: number, clientX: number, clientY: number): void {
+    stopTween()
+    const point = clientToImage(clientX, clientY)
+    const rect = viewport.getBoundingClientRect()
+    scale = Math.max(0.05, Math.min(16, scale * factor))
+    offsetX = clientX - rect.left - point.x * scale
+    offsetY = clientY - rect.top - point.y * scale
+    // Zooming mid-pan (wheel turned while held): continue the pan from here.
+    if (pan) pan = { ...pan, x: clientX, y: clientY, offsetX, offsetY }
+  }
+
   function onWheel(event: WheelEvent): void {
     event.preventDefault()
-    stopTween()
-    const point = clientToImage(event.clientX, event.clientY)
-    const rect = viewport.getBoundingClientRect()
-    scale = Math.max(0.05, Math.min(16, scale * Math.exp(-event.deltaY * 0.002)))
-    offsetX = event.clientX - rect.left - point.x * scale
-    offsetY = event.clientY - rect.top - point.y * scale
-    // Zooming mid-pan (wheel turned while held): continue the pan from here.
-    if (pan) pan = { ...pan, x: event.clientX, y: event.clientY, offsetX, offsetY }
+    zoomBy(Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY)
   }
 
   // The middle button would start Chromium's autoscroll, which swallows the
@@ -210,6 +215,7 @@
   tabindex="0"
   bind:this={viewport}
   onwheel={onWheel}
+  use:pinch={zoomBy}
   onpointerdowncapture={onPointerDown}
   onmousedown={onMouseDown}
   onpointermove={onPointerMove}

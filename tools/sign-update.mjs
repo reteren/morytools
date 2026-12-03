@@ -4,7 +4,10 @@
 //   morytools_<version>_x64-setup.exe.sig
 //   latest.json
 //
-// build-installer.mjs calls it; by hand: node tools/sign-update.mjs <setup.exe>
+// For the Mac it signs morytools_<version>_aarch64.app.tar.gz (CI job `dmg`)
+// the same way and adds it to the latest.json of that version beside it.
+//
+// build-installer.mjs calls it; by hand: node tools/sign-update.mjs <setup.exe | app.tar.gz>
 //
 // The private key lives outside the repository: ~/.tauri/morytools.key, or
 // MORYTOOLS_UPDATE_KEY; its password, if it has one, in
@@ -59,21 +62,29 @@ export function signUpdate(setup, version, { pubkey = conf.plugins.updater.pubke
     throw new Error(`${key} is not the key of plugins.updater.pubkey in tauri.conf.json`)
   }
   const name = basename(setup)
+  const mac = name.endsWith('.app.tar.gz')
+  const file = join(dirname(setup), 'latest.json')
+  const old = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  const same = old.version === version ? old : {}
   const manifest = {
+    ...same,
     version,
     notes: notes(version),
     pub_date: new Date().toISOString(),
-    size: statSync(setup).size,
-    platforms: { 'windows-x86_64': { signature, url: assetUrl(endpoint, version, name) } },
+    [mac ? 'sizeMac' : 'size']: statSync(setup).size,
+    platforms: {
+      ...same.platforms,
+      [mac ? 'darwin-aarch64' : 'windows-x86_64']: { signature, url: assetUrl(endpoint, version, name) },
+    },
   }
-  writeFileSync(join(dirname(setup), 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
   return true
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const setup = process.argv[2] && resolve(process.argv[2])
   if (!setup || !existsSync(setup)) {
-    console.error('usage: node tools/sign-update.mjs <setup.exe>')
+    console.error('usage: node tools/sign-update.mjs <setup.exe | app.tar.gz>')
     process.exit(1)
   }
   if (!signUpdate(setup, conf.version)) {

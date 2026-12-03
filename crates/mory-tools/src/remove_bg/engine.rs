@@ -1,5 +1,5 @@
 //! The model side: ONNX Runtime loaded from the `onnxruntime` pack, one cached
-//! session, DirectML (Windows) or CoreML (macOS) with a fall back to the CPU.
+//! session, DirectML on Windows with a fall back to the CPU; a Mac runs on the CPU.
 //!
 //! Nothing is linked at build time (`ort`'s `load-dynamic`): the installer
 //! stays small and a machine without the pack never touches the DLL.
@@ -45,14 +45,17 @@ pub enum Provider {
     Cpu,
 }
 
-/// What runs the models on this system's graphics card.
-const GPU: Option<Provider> = if cfg!(windows) {
-    Some(Provider::DirectMl)
-} else if cfg!(target_os = "macos") {
-    Some(Provider::CoreMl)
-} else {
-    None
-};
+/// What runs the models on this system's graphics card. CoreML only on
+/// request, for measuring: in CI one picture took 9 minutes with it (D-119).
+fn gpu() -> Option<Provider> {
+    if cfg!(windows) {
+        Some(Provider::DirectMl)
+    } else if cfg!(target_os = "macos") && std::env::var_os("MORYTOOLS_COREML").is_some() {
+        Some(Provider::CoreMl)
+    } else {
+        None
+    }
+}
 
 impl Provider {
     pub(super) fn is_gpu(self) -> bool {
@@ -109,7 +112,7 @@ pub(super) fn init_runtime(dll: &Path) -> MoryResult<()> {
 }
 
 pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
-    if provider.is_gpu() && Some(provider) != GPU {
+    if provider.is_gpu() && Some(provider) != gpu() {
         return Err(ort::Error::new(format!("{provider:?} is not available on this system")));
     }
 
@@ -137,7 +140,7 @@ pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
 
 /// The graphics card when wanted and possible, the CPU otherwise.
 pub(super) fn build_best(model: &Path, prefer_gpu: bool) -> MoryResult<(Session, Provider)> {
-    if let Some(gpu) = GPU.filter(|_| prefer_gpu) {
+    if let Some(gpu) = gpu().filter(|_| prefer_gpu) {
         match build(model, gpu) {
             Ok(session) => return Ok((session, gpu)),
             Err(e) => tracing::warn!("{gpu:?} unavailable, using the CPU: {e}"),
@@ -185,7 +188,7 @@ pub fn infer(
     rgb: &RgbImage,
     prefer_gpu: bool,
 ) -> MoryResult<ModelMask> {
-    let prefer_gpu = GPU.is_some() && prefer_gpu;
+    let prefer_gpu = gpu().is_some() && prefer_gpu;
     let mut guard = SESSION.lock().unwrap_or_else(|p| p.into_inner());
     let reload = guard.as_ref().is_none_or(|l| l.model != model || prefer_gpu != l.prefer_gpu);
     if reload {

@@ -165,6 +165,12 @@ jobs:
           for f in ~/Downloads/morytools-self-test-*.zip; do [ -f "$f" ] && cp "$f" launch/window-self-test.zip; done
           unzip -p launch/window-self-test.zip report.json 2>/dev/null | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['frontend'], indent=1))" || true
           unzip -p launch/morytools-self-test-*.zip report.json 2>/dev/null | python3 -c "import json,sys; r=json.load(sys.stdin); [print(('ok    ' if c['ok'] else 'FAILED'), c['name'], '-', c['detail']) for c in r['checks']]" || true
+      - name: MCP server answers
+        run: |
+          app=target/debug/bundle/macos/morytools.app
+          (echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'; sleep 5) | "$app/Contents/MacOS/morytools" mcp > launch/mcp.txt
+          head -c 600 launch/mcp.txt
+          grep -q serverInfo launch/mcp.txt
       - name: Upload launch result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -202,8 +208,14 @@ jobs:
           mkdir -p ~/Downloads
           "$app/Contents/MacOS/morytools" --self-test || true
           ls -la target/release/bundle/dmg
+      - name: Pack the app for updates (signed later with the author's key, docs/UPDATES.md)
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          COPYFILE_DISABLE=1 tar -C target/release/bundle/macos -czf "target/release/bundle/dmg/morytools_${version}_aarch64.app.tar.gz" morytools.app
       - name: Upload .dmg
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: morytools-dmg
-          path: target/release/bundle/dmg/*.dmg
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/dmg/*.app.tar.gz
