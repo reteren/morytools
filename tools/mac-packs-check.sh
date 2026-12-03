@@ -17,7 +17,7 @@ check() {
     failed=1
   fi
 }
-for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet sam2 \n  ghostscript libreoffice calibre inkscape ocr-eng; do
+for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet sam2 ghostscript libreoffice calibre inkscape ocr-eng; do
   check "install $id" "$cli" pack download "$id"
 done
 bin="$packs/ffmpeg/bin"
