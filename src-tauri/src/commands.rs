@@ -1048,7 +1048,35 @@ pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Resul
     .map_err(|e| MoryError::Other(e.to_string()))?
 }
 
-#[cfg(not(windows))]
+/// macOS: the system's `screencapture` takes the main display. The first time
+/// macOS asks for Screen Recording; without it the shot holds the desktop only.
+/// The window is left out the same way as on Windows (`NSWindowSharingNone`).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Result<String, MoryError> {
+    let output = state.staging.new_file("screen", "png");
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| MoryError::Other("main window is unavailable".into()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = window.set_content_protected(true);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let status = std::process::Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-t", "png"])
+            .arg(&output)
+            .status();
+        let _ = window.set_content_protected(false);
+        match status {
+            Ok(s) if s.success() && output.is_file() => Ok(output.to_string_lossy().into_owned()),
+            Ok(s) => Err(MoryError::Other(format!("screencapture failed ({s})"))),
+            Err(e) => Err(MoryError::Other(format!("screencapture: {e}"))),
+        }
+    })
+    .await
+    .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 #[tauri::command]
 pub async fn capture_screen(app: AppHandle, state: State<'_, AppState>) -> Result<String, MoryError> {
     let _ = (app, state);

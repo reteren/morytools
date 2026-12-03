@@ -78,7 +78,7 @@
 
 - [ ] Compress (картинки), Crop & Stretch (картинки и GIF), Texture Ripper, Repix, Color Picker, Sprite Sheet, ICO, Metadata, Text Styler, Font Maker
 - [ ] HEIC и AVIF: сейчас через Windows WIC (`converter/wic.rs`), на маке — ImageIO
-- [ ] Снимок экрана в Color Picker: разрешение Screen Recording или скрыть
+- [~] Снимок экрана в Color Picker: системный `screencapture -x` (главный дисплей), окно программы исключено из снимка, как на Windows (`set_content_protected`). В первый раз macOS спросит разрешение Screen Recording; без него в снимке только рабочий стол. Проверить на маке
 - [~] Установка шрифта в Font Maker — копия в `~/Library/Fonts` (macOS следит за папкой сам, регистрации нет), кнопка «Установить в macOS» (`fontmaker.installMac`). Проверить на маке, что шрифт виден в других программах
 - [ ] `.dmg` (arm64) с ad-hoc подписью, инструкция первого запуска (Open Anyway)
 
