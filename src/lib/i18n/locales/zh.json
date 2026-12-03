@@ -586,6 +586,7 @@
   "nobg.needsPacks": "去除背景会在你的电脑上运行 AI 模型。请安装一次运行时和模型：",
   "nobg.ranOn": "在{provider}上用 {seconds} 秒找到主体",
   "nobg.provider.directMl": "显卡（DirectML）",
+  "nobg.provider.coreMl": "显卡（CoreML）",
   "nobg.provider.cpu": "CPU",
   "nobg.findingSubject": "正在 {name} 中查找主体",
   "nobg.brush": "画笔",

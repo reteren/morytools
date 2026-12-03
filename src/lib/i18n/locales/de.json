@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Motiv freistellen führt ein KI-Modell auf deinem Computer aus. Installiere Laufzeit und Modell einmal:",
   "nobg.ranOn": "Motiv auf {provider} in {seconds} s gefunden",
   "nobg.provider.directMl": "der Grafikkarte (DirectML)",
+  "nobg.provider.coreMl": "der Grafikkarte (CoreML)",
   "nobg.provider.cpu": "der CPU",
   "nobg.findingSubject": "Motiv in {name} wird gesucht",
   "nobg.brush": "Pinsel",

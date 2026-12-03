@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Remove background runs an AI model on your computer. Install the runtime and the model once:",
   "nobg.ranOn": "Subject found on {provider} in {seconds} s",
   "nobg.provider.directMl": "the graphics card (DirectML)",
+  "nobg.provider.coreMl": "the graphics card (CoreML)",
   "nobg.provider.cpu": "the CPU",
   "nobg.findingSubject": "Finding the subject in {name}",
   "nobg.brush": "Brush",

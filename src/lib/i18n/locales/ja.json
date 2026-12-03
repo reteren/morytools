@@ -586,6 +586,7 @@
   "nobg.needsPacks": "背景削除はお使いのコンピューターで AI モデルを実行します。ランタイムとモデルを一度インストールしてください：",
   "nobg.ranOn": "{provider} で {seconds} 秒で被写体を検出しました",
   "nobg.provider.directMl": "グラフィックスカード（DirectML）",
+  "nobg.provider.coreMl": "グラフィックスカード（CoreML）",
   "nobg.provider.cpu": "CPU",
   "nobg.findingSubject": "{name} の被写体を探しています",
   "nobg.brush": "ブラシ",

@@ -519,7 +519,7 @@ export interface NobgMask {
   path: string
   width: number
   height: number
-  provider: 'directMl' | 'cpu'
+  provider: 'directMl' | 'coreMl' | 'cpu'
   millis: number
 }
 

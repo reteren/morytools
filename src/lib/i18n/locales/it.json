@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Rimuovi sfondo esegue un modello IA sul tuo computer. Installa il runtime e il modello una volta:",
   "nobg.ranOn": "Soggetto trovato su {provider} in {seconds} s",
   "nobg.provider.directMl": "scheda video (DirectML)",
+  "nobg.provider.coreMl": "scheda video (CoreML)",
   "nobg.provider.cpu": "CPU",
   "nobg.findingSubject": "Ricerca del soggetto in {name}",
   "nobg.brush": "Pennello",

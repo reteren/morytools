@@ -586,6 +586,7 @@
   "nobg.needsPacks": "La suppression de l'arrière-plan exécute un modèle d'IA sur votre ordinateur. Installez l'environnement et le modèle une fois :",
   "nobg.ranOn": "Sujet trouvé sur {provider} en {seconds} s",
   "nobg.provider.directMl": "la carte graphique (DirectML)",
+  "nobg.provider.coreMl": "la carte graphique (CoreML)",
   "nobg.provider.cpu": "le processeur",
   "nobg.findingSubject": "Recherche du sujet dans {name}",
   "nobg.brush": "Pinceau",

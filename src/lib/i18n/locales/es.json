@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Quitar fondo ejecuta un modelo de IA en tu ordenador. Instala el entorno y el modelo una vez:",
   "nobg.ranOn": "Sujeto encontrado en {provider} en {seconds} s",
   "nobg.provider.directMl": "la tarjeta gráfica (DirectML)",
+  "nobg.provider.coreMl": "la tarjeta gráfica (CoreML)",
   "nobg.provider.cpu": "la CPU",
   "nobg.findingSubject": "Buscando el sujeto en {name}",
   "nobg.brush": "Pincel",

@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Удаление фона запускает модель ИИ на вашем компьютере. Установите среду и модель один раз:",
   "nobg.ranOn": "Объект найден на {provider} за {seconds} с",
   "nobg.provider.directMl": "видеокарте (DirectML)",
+  "nobg.provider.coreMl": "видеокарте (CoreML)",
   "nobg.provider.cpu": "процессоре",
   "nobg.findingSubject": "Ищу объект в {name}",
   "nobg.brush": "Кисть",

@@ -59,7 +59,7 @@ pub struct Model {
     /// The brush's models (the `sam2` pack's `models` folder); strokes fail
     /// with `PackMissing` when it is not there, everything else works.
     pub brush: PathBuf,
-    /// Try DirectML before the CPU.
+    /// Try the graphics card (DirectML, CoreML) before the CPU.
     pub gpu: bool,
 }
 
@@ -325,6 +325,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let id = engine::MODEL.id;
         let file = packs.dir(id).join("models").join(format!("{id}.onnx"));
+        let mut masks = Vec::new();
         for gpu in [true, false] {
             let model = Model { runtime: runtime.clone(), file: file.clone(), brush: PathBuf::new(), gpu };
             let mask = out.join(format!("{id}-{gpu}-mask.png"));
@@ -341,7 +342,14 @@ mod tests {
                 again.millis,
                 started.elapsed()
             );
+            masks.push(image::open(&mask).unwrap().to_luma8());
         }
+        // The graphics card must find the same subject as the CPU.
+        let diff: Vec<u8> = masks[0].iter().zip(masks[1].iter()).map(|(a, b)| a.abs_diff(*b)).collect();
+        let mean = diff.iter().map(|d| *d as f64).sum::<f64>() / diff.len() as f64;
+        let far = diff.iter().filter(|d| **d > 16).count() as f64 * 100.0 / diff.len() as f64;
+        println!("gpu against cpu: mean {mean:.3}, {far:.3}% of pixels off by more than 16");
+        assert!(mean < 1.0 && far < 1.0, "the masks differ");
     }
 
     /// The brush on a real photo: `MORY_TEST_IMAGE`, `MORY_TEST_SAM` (folder

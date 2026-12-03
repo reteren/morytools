@@ -586,6 +586,7 @@
   "nobg.needsPacks": "Remover fundo roda um modelo de IA no seu computador. Instale o ambiente e o modelo uma vez:",
   "nobg.ranOn": "Objeto encontrado na {provider} em {seconds} s",
   "nobg.provider.directMl": "placa de vídeo (DirectML)",
+  "nobg.provider.coreMl": "placa de vídeo (CoreML)",
   "nobg.provider.cpu": "CPU",
   "nobg.findingSubject": "Procurando o objeto em {name}",
   "nobg.brush": "Pincel",

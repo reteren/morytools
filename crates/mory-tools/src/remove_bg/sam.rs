@@ -59,9 +59,9 @@ fn with<T>(model: &Model, f: impl Fn(&mut Loaded) -> MoryResult<T>) -> MoryResul
     }
     let loaded = guard.as_mut().expect("just loaded");
     match f(loaded) {
-        Err(e) if loaded.provider == Provider::DirectMl => {
+        Err(e) if loaded.provider.is_gpu() => {
             // A driver can accept the session and still fail at run time.
-            tracing::warn!("SAM on DirectML failed, retrying on the CPU: {e}");
+            tracing::warn!("SAM on {:?} failed, retrying on the CPU: {e}", loaded.provider);
             *guard = None;
             f(guard.insert(load(model, false)?))
         }

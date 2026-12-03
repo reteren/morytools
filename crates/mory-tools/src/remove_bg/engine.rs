@@ -1,5 +1,5 @@
 //! The model side: ONNX Runtime loaded from the `onnxruntime` pack, one cached
-//! session, DirectML with a fall back to the CPU.
+//! session, DirectML (Windows) or CoreML (macOS) with a fall back to the CPU.
 //!
 //! Nothing is linked at build time (`ort`'s `load-dynamic`): the installer
 //! stays small and a machine without the pack never touches the DLL.
@@ -41,7 +41,23 @@ pub const MODEL: ModelSpec =
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     DirectMl,
+    CoreMl,
     Cpu,
+}
+
+/// What runs the models on this system's graphics card.
+const GPU: Option<Provider> = if cfg!(windows) {
+    Some(Provider::DirectMl)
+} else if cfg!(target_os = "macos") {
+    Some(Provider::CoreMl)
+} else {
+    None
+};
+
+impl Provider {
+    pub(super) fn is_gpu(self) -> bool {
+        self != Provider::Cpu
+    }
 }
 
 /// Side of the square the model runs at when its input is dynamic.
@@ -50,6 +66,8 @@ const DEFAULT_SIDE: u32 = 1024;
 struct Loaded {
     model: PathBuf,
     session: Session,
+    /// The graphics card was asked for, even if the CPU had to do.
+    prefer_gpu: bool,
     provider: Provider,
     side: (u32, u32),
     input_f16: bool,
@@ -91,9 +109,8 @@ pub(super) fn init_runtime(dll: &Path) -> MoryResult<()> {
 }
 
 pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
-    #[cfg(not(windows))]
-    if provider == Provider::DirectMl {
-        return Err(ort::Error::new("DirectML is available on Windows only"));
+    if provider.is_gpu() && Some(provider) != GPU {
+        return Err(ort::Error::new(format!("{provider:?} is not available on this system")));
     }
 
     let mut builder = Session::builder()?;
@@ -105,20 +122,28 @@ pub(super) fn build(model: &Path, provider: Provider) -> ort::Result<Session> {
             .with_parallel_execution(false)?
             .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])?;
     }
+    #[cfg(target_os = "macos")]
+    if provider == Provider::CoreMl {
+        use ort::ep::coreml::{ComputeUnits, ModelFormat};
+        // MLProgram: the older format has no half precision and fewer operators.
+        builder = builder.with_execution_providers([ort::ep::CoreML::default()
+            .with_model_format(ModelFormat::MLProgram)
+            .with_compute_units(ComputeUnits::CPUAndGPU)
+            .build()
+            .error_on_failure()])?;
+    }
     builder.commit_from_file(model)
 }
 
-/// DirectML when wanted and possible, the CPU otherwise.
+/// The graphics card when wanted and possible, the CPU otherwise.
 pub(super) fn build_best(model: &Path, prefer_gpu: bool) -> MoryResult<(Session, Provider)> {
-    match (cfg!(windows) && prefer_gpu).then(|| build(model, Provider::DirectMl)) {
-        Some(Ok(session)) => Ok((session, Provider::DirectMl)),
-        other => {
-            if let Some(Err(e)) = other {
-                tracing::warn!("DirectML unavailable, using the CPU: {e}");
-            }
-            Ok((build(model, Provider::Cpu).map_err(ort_err)?, Provider::Cpu))
+    if let Some(gpu) = GPU.filter(|_| prefer_gpu) {
+        match build(model, gpu) {
+            Ok(session) => return Ok((session, gpu)),
+            Err(e) => tracing::warn!("{gpu:?} unavailable, using the CPU: {e}"),
         }
     }
+    Ok((build(model, Provider::Cpu).map_err(ort_err)?, Provider::Cpu))
 }
 
 fn load(dll: &Path, model: &Path, prefer_gpu: bool) -> MoryResult<Loaded> {
@@ -134,7 +159,14 @@ fn load(dll: &Path, model: &Path, prefer_gpu: bool) -> MoryResult<Loaded> {
         model.display(),
         started.elapsed()
     );
-    Ok(Loaded { model: model.to_path_buf(), session, provider, side: (dim(3), dim(2)), input_f16 })
+    Ok(Loaded {
+        model: model.to_path_buf(),
+        prefer_gpu,
+        session,
+        provider,
+        side: (dim(3), dim(2)),
+        input_f16,
+    })
 }
 
 /// The model's raw mask for `rgb`, at the model's own resolution (0–1).
@@ -153,10 +185,9 @@ pub fn infer(
     rgb: &RgbImage,
     prefer_gpu: bool,
 ) -> MoryResult<ModelMask> {
-    let prefer_gpu = cfg!(windows) && prefer_gpu;
+    let prefer_gpu = GPU.is_some() && prefer_gpu;
     let mut guard = SESSION.lock().unwrap_or_else(|p| p.into_inner());
-    let reload =
-        guard.as_ref().is_none_or(|l| l.model != model || (prefer_gpu != (l.provider == Provider::DirectMl)));
+    let reload = guard.as_ref().is_none_or(|l| l.model != model || prefer_gpu != l.prefer_gpu);
     if reload {
         // Free the old session first: two BiRefNets do not fit every GPU.
         *guard = None;
@@ -165,11 +196,11 @@ pub fn infer(
     let loaded = guard.as_mut().expect("just loaded");
     match run(loaded, spec, rgb) {
         Ok(mask) => Ok(mask),
-        Err(e) if loaded.provider == Provider::DirectMl => {
+        Err(e) if loaded.provider.is_gpu() => {
             // A driver can accept the session and still fail at run time.
-            tracing::warn!("DirectML run failed, retrying on the CPU: {e}");
+            tracing::warn!("{:?} run failed, retrying on the CPU: {e}", loaded.provider);
             *guard = None;
-            let loaded = guard.insert(load(dll, model, false)?);
+            let loaded = guard.insert(Loaded { prefer_gpu, ..load(dll, model, false)? });
             run(loaded, spec, rgb)
         }
         Err(e) => Err(e),
