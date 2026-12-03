@@ -7,7 +7,7 @@ use mory_core::{CancelToken, MoryResult};
 
 use crate::launches::Launches;
 use crate::staging::Staging;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::updates::Updates;
 
 pub struct AppState {
@@ -19,7 +19,7 @@ pub struct AppState {
     /// Launch requests: batching, quick actions, delivery to the frontend.
     pub launches: Launches,
     /// A newer version: found, downloaded (D-100).
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub updates: Updates,
 }
 
@@ -31,7 +31,7 @@ impl AppState {
             staging: Staging::create()?,
             jobs: Mutex::new(HashMap::new()),
             launches: Launches::default(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             updates: Updates::default(),
         })
     }

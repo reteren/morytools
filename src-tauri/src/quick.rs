@@ -6,7 +6,7 @@
 //! with one Windows notification, e.g. "Compress: 30 files, −68%".
 
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mory_core::i18n::Texts;
@@ -26,19 +26,19 @@ use crate::commands::{output_path, OutputTarget};
 use crate::AppState;
 
 /// Batches running now: an update waits for them (updates.rs).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn busy() -> bool {
     RUNNING.load(Ordering::SeqCst) > 0
 }
 
 /// Counts a batch while it lives.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 struct Running;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Running {
     fn start() -> Running {
         RUNNING.fetch_add(1, Ordering::SeqCst);
@@ -46,7 +46,7 @@ impl Running {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl Drop for Running {
     fn drop(&mut self) {
         RUNNING.fetch_sub(1, Ordering::SeqCst);
@@ -286,7 +286,7 @@ pub fn run_batch(app: &AppHandle, req: &LaunchRequest) {
     if files.is_empty() {
         return;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let _running = Running::start();
     tracing::info!("quick {tool:?} {:?} on {} files", req.action, files.len());
     // The batch queue (Phase 12): every file in its lane, a lane runs as
