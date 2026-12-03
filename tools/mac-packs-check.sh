@@ -17,7 +17,7 @@ check() {
     failed=1
   fi
 }
-for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet sam2 ghostscript libreoffice calibre inkscape ocr-eng; do
+for id in ffmpeg realesrgan yt-dlp deno pandoc onnxruntime birefnet sam2 ghostscript libreoffice calibre inkscape mupdf ocr-eng; do
   check "install $id" "$cli" pack download "$id"
 done
 bin="$packs/ffmpeg/bin"
@@ -64,18 +64,17 @@ to e.eps e.png
 to v.svg v.pdf
 to v.svg v.emf
 to e.eps e.svg
-# MuPDF: our own build (tools/build-mupdf-mac.sh), a pack zip.
-if [ -n "${MUPDF_PACK:-}" ]; then
-  check "install mupdf" "$cli" pack install "$MUPDF_PACK"
-  to d.pdf page.png
-  to page.png scan.pdf
-  check "pdf info" "$cli" pdf info "$work/d.pdf"
-  check "pdf merge" "$cli" pdf merge "$work/d.pdf" "$work/scan.pdf" -o "$work/m.pdf"
-  check "pdf numbers" "$cli" pdf numbers "$work/d.pdf" -o "$work/num.pdf"
-  check "pdf/a" "$cli" pdf pdfa "$work/d.pdf" -o "$work/pdfa.pdf"
-  check "pdf ocr" "$cli" pdf ocr "$work/scan.pdf" -o "$work/ocr.pdf"
-  to ocr.pdf ocr.txt
-  check "ocr found the text" grep -qi hello "$work/ocr.txt"
-fi
+to d.pdf page.png
+to page.png scan.pdf
+check "pdf info" "$cli" pdf info "$work/d.pdf"
+check "pdf merge" "$cli" pdf merge "$work/d.pdf" "$work/scan.pdf" -o "$work/m.pdf"
+check "pdf numbers" "$cli" pdf numbers "$work/d.pdf" -o "$work/num.pdf"
+check "pdf/a" "$cli" pdf pdfa "$work/d.pdf" -o "$work/pdfa.pdf"
+check "pdf ocr" "$cli" pdf ocr "$work/scan.pdf" -o "$work/ocr.pdf"
+to ocr.pdf ocr.txt
+check "ocr found the text" grep -qi hello "$work/ocr.txt"
+for e in h264_videotoolbox hevc_videotoolbox; do
+  if "$bin/ffmpeg" -v error -y -i "$work/a.mp4" -c:v $e -allow_sw 0 -q:v 60 "$work/$e.mp4"; then echo "info    $e works"; else echo "info    $e: no hardware here"; fi
+done
 ls -la "$work"
 exit $failed

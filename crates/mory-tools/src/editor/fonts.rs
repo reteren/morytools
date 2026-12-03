@@ -1,7 +1,7 @@
-//! Installed Windows font families for the Editor's text tool.
+//! Installed font families (Windows, macOS) for the Editor's text tool.
 
 use std::collections::BTreeMap;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -69,15 +69,55 @@ fn discover() -> Fonts {
         }
         names
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let mut names = Fonts::new();
+        let mut files = Vec::new();
+        for dir in ["/System/Library/Fonts", "/Library/Fonts"] {
+            font_files(Path::new(dir), 0, &mut files);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            font_files(&PathBuf::from(home).join("Library/Fonts"), 0, &mut files);
+        }
+        files.sort();
+        for path in files {
+            for family in font_file_families(&path).unwrap_or_default() {
+                // ".SF NS" and the like are the system's own, not for documents.
+                if !family.starts_with('.') {
+                    insert(&mut names, family, Some(path.clone()));
+                }
+            }
+        }
+        names
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Fonts::new()
     }
 }
 
+/// Font files under `dir`, `Supplemental` and the like included.
+#[cfg(target_os = "macos")]
+fn font_files(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.is_dir() {
+            if depth < 4 {
+                font_files(&path, depth + 1, out);
+            }
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["ttf", "otf", "ttc", "otc"].contains(&e.to_ascii_lowercase().as_str()))
+        {
+            out.push(path);
+        }
+    }
+}
+
 /// The first file seen for a family wins (its regular face is usually listed
 /// first); a later entry only fills in a file the first one lacked.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn insert(names: &mut Fonts, family: String, path: Option<PathBuf>) {
     let entry = names.entry(family.to_lowercase()).or_insert((family, None));
     if entry.1.is_none() {
@@ -146,7 +186,7 @@ fn resolve_font_path(hive: &str, value: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn font_file_families(path: &Path) -> Option<Vec<String>> {
     let data = std::fs::read(path).ok()?;
     let offsets: Vec<usize> = if data.starts_with(b"ttcf") {
@@ -167,17 +207,17 @@ fn font_file_families(path: &Path) -> Option<Vec<String>> {
     (!names.is_empty()).then(|| names.into_values().map(|(family, _)| family).collect())
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn be16(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn face_families(data: &[u8], face: usize) -> Vec<String> {
     let Some(tables) = be16(data, face + 4).map(usize::from) else { return Vec::new() };
     if tables > 512 {
@@ -207,18 +247,27 @@ fn face_families(data: &[u8], face: usize) -> Vec<String> {
         let Some(platform) = be16(data, record) else { continue };
         let Some(language) = be16(data, record + 4) else { continue };
         let Some(id) = be16(data, record + 6) else { continue };
-        if !matches!(id, 1 | 16) || !matches!(platform, 0 | 3) {
+        // Some of Apple's own fonts name themselves only in Mac Roman.
+        let mac_roman = cfg!(target_os = "macos") && platform == 1 && language == 0;
+        if !matches!(id, 1 | 16) || !(matches!(platform, 0 | 3) || mac_roman) {
             continue;
         }
         let (Some(len), Some(pos)) = (be16(data, record + 8), be16(data, record + 10)) else { continue };
         let Some(start) = at.checked_add(storage).and_then(|n| n.checked_add(pos as usize)) else { continue };
         let Some(raw) = data.get(start..start.saturating_add(len as usize)) else { continue };
-        if raw.len() % 2 != 0 {
+        if !mac_roman && raw.len() % 2 != 0 {
             continue;
         }
-        let family = String::from_utf16_lossy(
-            &raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
-        );
+        if mac_roman && !raw.is_ascii() {
+            continue;
+        }
+        let family = if mac_roman {
+            String::from_utf8_lossy(raw).into_owned()
+        } else {
+            String::from_utf16_lossy(
+                &raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
+            )
+        };
         let family = family.trim().to_string();
         if family.is_empty() {
             continue;
@@ -234,7 +283,7 @@ fn face_families(data: &[u8], face: usize) -> Vec<String> {
 }
 
 /// How good a name record is for the font list: US English first.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn name_rank(platform: u16, language: u16) -> u8 {
     match (platform, language) {
         (3, 0x0409) => 3,
@@ -273,12 +322,13 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn installed_windows_families_are_available_and_sorted() {
+    fn installed_families_are_available_and_sorted() {
         let names = installed_families();
         assert!(!names.is_empty());
         assert!(names.windows(2).all(|pair| pair[0].to_lowercase() < pair[1].to_lowercase()));
+        assert!(names.iter().all(|n| !n.starts_with('.')) || cfg!(windows));
         assert!(font_file("Arial").is_some_and(|p| p.is_file()));
     }
 }

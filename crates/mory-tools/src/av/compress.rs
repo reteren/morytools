@@ -89,6 +89,9 @@ pub(crate) enum VideoCodec {
 /// The macOS FFmpeg pack has SVT-AV1 in place of libaom.
 const SVT_AV1: bool = cfg!(target_os = "macos");
 
+/// A Mac encodes on VideoToolbox, the others on NVENC.
+pub(crate) const VIDEOTOOLBOX: bool = cfg!(target_os = "macos");
+
 impl VideoCodec {
     /// What we write for a source codec in a container. A codec FFmpeg cannot
     /// encode here (MPEG-4 Part 2, ProRes, …) becomes the container's usual
@@ -108,6 +111,10 @@ impl VideoCodec {
 
     pub(crate) fn gpu_encoder(self) -> Option<&'static str> {
         match self {
+            Self::H264 if VIDEOTOOLBOX => Some("h264_videotoolbox"),
+            Self::Hevc if VIDEOTOOLBOX => Some("hevc_videotoolbox"),
+            // No Mac encodes AV1 in hardware through FFmpeg.
+            Self::Av1 if VIDEOTOOLBOX => None,
             Self::H264 => Some("h264_nvenc"),
             Self::Hevc => Some("hevc_nvenc"),
             Self::Av1 => Some("av1_nvenc"),
@@ -126,9 +133,11 @@ impl VideoCodec {
         }
     }
 
-    /// Quality level (CRF / CQ) for a strength; lower is better.
+    /// Quality level (CRF / CQ / VideoToolbox `-q:v`) for a strength.
     fn quality(self, strength: u8, gpu: bool) -> u32 {
         let points: &[(u8, f32)] = match (self, gpu) {
+            // VideoToolbox counts the other way: 100 is the best.
+            (Self::H264 | Self::Hevc, true) if VIDEOTOOLBOX => &[(0, 75.0), (40, 60.0), (100, 40.0)],
             (Self::H264, false) => &[(0, 18.0), (40, 24.0), (100, 32.0)],
             (Self::H264, true) => &[(0, 19.0), (40, 26.0), (100, 35.0)],
             (Self::Hevc, false) => &[(0, 22.0), (40, 28.0), (100, 36.0)],
@@ -288,7 +297,22 @@ pub(crate) fn video_args(
         [format!("{k}k"), format!("{max}k"), format!("{}k", k * 2)]
     };
     let capped = ceiling.map(|c| [format!("{c}k"), format!("{}k", c * 2)]);
-    if gpu {
+    if gpu && VIDEOTOOLBOX {
+        // Hardware only: without it the CPU encoders are better than Apple's.
+        push(&["-allow_sw", "0"]);
+        match video_kbps {
+            None => {
+                push(&["-q:v", &q]);
+                if let Some([max, buf]) = &capped {
+                    push(&["-maxrate", max, "-bufsize", buf]);
+                }
+            }
+            Some(k) => {
+                let [b, max, buf] = rated(k);
+                push(&["-b:v", &b, "-maxrate", &max, "-bufsize", &buf]);
+            }
+        }
+    } else if gpu {
         let preset = match opts.preset {
             EncoderPreset::Fast => "p3",
             EncoderPreset::Balanced => "p5",
@@ -544,16 +568,15 @@ fn compress_video(
     Ok(())
 }
 
-/// Runs `attempt` on NVENC when the codec has it, and again on the CPU when
-/// NVENC does not open. Returns whether the GPU did the work.
+/// Runs `attempt` on the hardware encoder when the codec has one, and again
+/// on the CPU when it does not open. Returns whether the GPU did the work.
 pub(crate) fn encode(
     codec: VideoCodec,
     cpu_only: bool,
     ctx: &JobContext,
     attempt: impl Fn(bool) -> MoryResult<()>,
 ) -> MoryResult<bool> {
-    // NVENC only; a Mac encodes on the CPU (VideoToolbox: docs/MACOS.md, stage 4).
-    if cpu_only || cfg!(target_os = "macos") || codec.gpu_encoder().is_none() {
+    if cpu_only || codec.gpu_encoder().is_none() {
         attempt(false)?;
         return Ok(false);
     }
@@ -561,7 +584,7 @@ pub(crate) fn encode(
         Ok(()) => Ok(true),
         Err(MoryError::Cancelled) => Err(MoryError::Cancelled),
         Err(e) => {
-            tracing::warn!("NVENC failed, falling back to the CPU: {e}");
+            tracing::warn!("the hardware encoder failed, falling back to the CPU: {e}");
             ctx.progress(0.02);
             attempt(false)?;
             Ok(false)
@@ -672,7 +695,12 @@ mod tests {
         let i = info("h264", "yuv420p", Some(("aac", 192_000)));
         let o = AvOptions::default();
         let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4", &o);
-        assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&gpu, ["-cq", "26"]));
+        if VIDEOTOOLBOX {
+            assert!(has(&gpu, ["-c:v", "h264_videotoolbox"]) && has(&gpu, ["-q:v", "60"]));
+            assert!(VideoCodec::Av1.gpu_encoder().is_none());
+        } else {
+            assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&gpu, ["-cq", "26"]));
+        }
         let cpu = video_args(&i, VideoCodec::H264, false, 40, None, "mp4", &o);
         assert!(has(&cpu, ["-c:v", "libx264"]) && has(&cpu, ["-crf", "24"]));
         let hevc = video_args(&info("hevc", "yuv420p10le", None), VideoCodec::Hevc, true, 0, None, "mov", &o);
@@ -684,7 +712,7 @@ mod tests {
         let i = info("h264", "yuv420p", None);
         let o = AvOptions { preset: EncoderPreset::Slow, max_kbps: Some(2000), ..Default::default() };
         let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4", &o);
-        assert!(has(&gpu, ["-preset", "p7"]) && has(&gpu, ["-maxrate", "2000k"]));
+        assert!((VIDEOTOOLBOX || has(&gpu, ["-preset", "p7"])) && has(&gpu, ["-maxrate", "2000k"]));
         let cpu = video_args(&i, VideoCodec::H264, false, 40, Some(3000), "mp4", &o);
         assert!(
             has(&cpu, ["-preset", "slow"])

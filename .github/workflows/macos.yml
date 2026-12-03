@@ -108,27 +108,10 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Build the CLI
         run: cargo build -p mory-cli
-      - name: Build MuPDF (no ready mutool for a Mac stands on its own)
-        id: mupdf
-        continue-on-error: true
-        run: |
-          bash tools/build-mupdf-mac.sh
-          echo "pack=$(ls "$PWD"/target/mupdf-mac/*.zip)" >> "$GITHUB_OUTPUT"
       - name: Install the packs and use them
-        env:
-          MUPDF_PACK: ${{ steps.mupdf.outputs.pack }}
         run: |
           df -h / | tail -1
           bash tools/mac-packs-check.sh
-      - name: MuPDF must have built
-        if: ${{ !cancelled() && steps.mupdf.outcome != 'success' }}
-        run: exit 1
-      - name: Upload the MuPDF pack
-        if: ${{ !cancelled() && steps.mupdf.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: mupdf-mac
-          path: target/mupdf-mac/*.zip
 
   launch:
     name: Build and launch the app

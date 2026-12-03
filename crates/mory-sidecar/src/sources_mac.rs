@@ -4,7 +4,7 @@
 
 use crate::install::{Layout, Source, DENO_LICENSE, REALESRGAN_LICENSES, YTDLP_LICENSES};
 use crate::packs::{
-    CALIBRE, DENO, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, ONNXRUNTIME, PANDOC, REALESRGAN, YTDLP,
+    CALIBRE, DENO, FFMPEG, GHOSTSCRIPT, INKSCAPE, LIBREOFFICE, MUPDF, ONNXRUNTIME, PANDOC, REALESRGAN, YTDLP,
 };
 
 const GPL3: &str = include_str!("../../../LICENSE");
@@ -45,6 +45,11 @@ fn ghostscript_map(entry: &str) -> Option<String> {
         "info/licenses/LICENSE" => Some("LICENSE-Ghostscript.txt".into()),
         _ => None,
     }
+}
+
+/// Our own pack zip, already laid out (its pack.json is checked too).
+fn mupdf_map(entry: &str) -> Option<String> {
+    matches!(entry, "bin/mutool" | "LICENSE-MuPDF.txt").then(|| entry.into())
 }
 
 pub const SOURCES: &[Source] = &[
@@ -105,6 +110,17 @@ pub const SOURCES: &[Source] = &[
         sha256: "cad1c2b3f455c55678ab2a8caa51fb420c25e6e3cf10f4c23653cdabedc8de78",
         size: 17_341_875,
         layout: Layout::Zip(onnxruntime_map),
+        licenses: &[],
+    },
+    // Built by tools/build-mupdf-mac.sh: nobody publishes a mutool for a Mac
+    // that stands on its own (D-117).
+    Source {
+        id: MUPDF,
+        version: "1.28.5",
+        url: "https://github.com/reteren/morytools/releases/download/mupdf-mac-1.28.5/mupdf-1.28.5.zip",
+        sha256: "2d3917a034ba7f20756b68196529a26bc8347e29ab6e5a48e383529d6a17b709",
+        size: 31_630_521,
+        layout: Layout::Zip(mupdf_map),
         licenses: &[],
     },
     // Needs macOS 14.5. No libraries outside macOS itself.

@@ -490,7 +490,9 @@ fn h264_args(input: &Path, output: &Path, gpu: bool, cap_kbps: u64) -> Vec<Strin
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-i"].map(String::from).to_vec();
     args.push(input.display().to_string());
     args.extend(["-map", "0:v:0", "-map", "0:a?"].map(String::from));
-    let codec: &[&str] = if gpu {
+    let codec: &[&str] = if gpu && crate::av::compress::VIDEOTOOLBOX {
+        &["-c:v", "h264_videotoolbox", "-allow_sw", "0", "-q:v", "75"]
+    } else if gpu {
         &["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]
     } else {
         &["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
@@ -715,7 +717,8 @@ mod tests {
         let cpu = h264_args(Path::new("in.mp4"), Path::new("out.mp4"), false, 3600);
         let has =
             |args: &[String], pair: [&str; 2]| args.windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]);
-        assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&cpu, ["-c:v", "libx264"]));
+        let hardware = if cfg!(target_os = "macos") { "h264_videotoolbox" } else { "h264_nvenc" };
+        assert!(has(&gpu, ["-c:v", hardware]) && has(&cpu, ["-c:v", "libx264"]));
         assert!(has(&cpu, ["-c:a", "copy"]) && has(&cpu, ["-pix_fmt", "yuv420p"]));
         assert!(has(&gpu, ["-maxrate", "3600k"]) && has(&cpu, ["-bufsize", "7200k"]));
         assert_eq!(cpu.last().map(String::as_str), Some("out.mp4"));

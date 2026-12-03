@@ -107,10 +107,10 @@
 - [~] Установка пакетов на маке: свой список `sources_mac.rs` (Real-ESRGAN, FFmpeg 8.1.3 от Jellyfin, yt-dlp, Deno, pandoc, ONNX Runtime 1.24.4 — ему нужна macOS 14), общие модели и языки OCR; `tar.xz` распаковывает системный `tar`, файлам в `bin/` даётся право на запуск. Пакеты без сборки под мак не показываются. Проверка: `tools/mac-packs-check.sh`, job `packs` (только для коммитов со словом `packs`)
 - [x] Первые 7 пакетов (CI, прогон 47019941797): скачались, запустились, 8 работ с файлами прошли: сжатие H.264 и AV1, обрезка видео, WebM, MP3, GIF, Upscale, Remove background на CPU
 - [x] Ghostscript, LibreOffice, Calibre, Inkscape (CI, прогон 47134546009: установка, подпись, 11 конвертаций): образы `.dmg` ставятся целиком (`Layout::Dmg`, `hdiutil` и `ditto`, подпись не ломается). UniConvertor для мака не искали, его форматы там скрыты. Ghostscript просит macOS 14.5, Calibre 14
-- [~] MuPDF (сборка, установка и PDF-операции с OCR прошли в CI, тот же прогон; скачивания нет): готового самостоятельного `mutool` для мака нет; `tools/build-mupdf-mac.sh` собирает его из исходников Artifex в CI (macOS 13+, с Tesseract, без проверки подписей PDF). Откуда его скачивать, решает автор (D-117)
+- [~] MuPDF (сборка, установка и PDF-операции с OCR прошли в CI, тот же прогон; скачивание из релиза `mupdf-mac-1.28.5` написано): готового самостоятельного `mutool` для мака нет; `tools/build-mupdf-mac.sh` собирает его из исходников Artifex в CI (macOS 13+, с Tesseract, без проверки подписей PDF). Автор разрешил отдельный релиз на GitHub (2026-12-03, D-117)
 - [x] Upscale (Real-ESRGAN): работает в CI
 - [ ] Remove background: сначала CPU, потом CoreML (`remove_bg/engine.rs`, сейчас DirectML)
-- [ ] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`); пока кодирует процессор, AV1 — `libsvtav1` (в сборке нет `libaom`)
+- [~] FFmpeg: видео и аудио, VideoToolbox вместо NVENC (`av/compress.rs`, `downloader.rs`): H.264 и HEVC на видеокарте, без неё — на процессоре. Уровни качества (`-q:v` 75 / 60 / 40) выбраны без измерений, сравнить на живом маке. AV1 кодирует процессор — `libsvtav1` (в сборке нет `libaom`)
 - [ ] PDF Editor, Converter, Downloader
 
 **Готово, когда:** каждый пакет скачивается с проверкой sha256, а его тул проходит самопроверку на маке.
@@ -119,7 +119,7 @@
 
 - [~] Цветовой профиль и карта градиента без `ctx.filter` (D-115): где фильтр не работает (проверяется одним пикселем через `invert(1)`, `canvasfilter.ts`), те же шаги идут шейдерами WebGL2 (`gpufilters.ts`: `colorSpace`, `gradientMap`), без WebGL2 — на CPU. В WebKit Playwright на Windows совпадает с Chromium до 2 из 255 (`toSrgb`, карта градиента, показ документа с профилем). На настоящем WKWebView и путь CPU — не проверено
 - [ ] Остальные правки по итогам этапа 1; GPU против Rust на одних картинках
-- [ ] Шрифты системы (`editor/fonts.rs` вне Windows возвращает пустой список)
+- [~] Шрифты системы: `editor/fonts.rs` читает `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts`; скрытые системные (с точки) пропускаются. Проверить список на маке
 - [ ] Трекпад: щипок, прокрутка двумя пальцами
 - [ ] PSD, `.mtproj`, смарт-объекты, текст, стили слоя, Camera Raw
 
