@@ -610,7 +610,41 @@ fn decode_wic(path: &Path) -> MoryResult<Decoded> {
     Ok(plain(DynamicImage::ImageRgba8(wic::decode(path)?)))
 }
 
-#[cfg(not(windows))]
+/// macOS: ImageIO through the system's `sips`, which reads HEIC and AVIF
+/// (macOS 13+) into a PNG next to nothing of the user's (a temp folder).
+#[cfg(target_os = "macos")]
+fn decode_wic(path: &Path) -> MoryResult<Decoded> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let png = std::env::temp_dir().join("morytools").join(format!(
+        "sips-{}-{}.png",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Some(dir) = png.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let out = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png"])
+        .arg(path)
+        .arg("--out")
+        .arg(&png)
+        .output()?;
+    let image = if out.status.success() && png.is_file() {
+        image::open(&png).map_err(crate::imageio::img_err)
+    } else {
+        tracing::warn!(
+            "sips could not read .{}: {}",
+            media::extension(path),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        Err(MoryError::CodecMissing(media::extension(path)))
+    };
+    let _ = fs::remove_file(&png);
+    Ok(plain(DynamicImage::ImageRgba8(image?.to_rgba8())))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn decode_wic(path: &Path) -> MoryResult<Decoded> {
     Err(MoryError::CodecMissing(media::extension(path)))
 }

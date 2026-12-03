@@ -77,7 +77,7 @@
 ## Этап 3. Бета: тулы без тяжёлых пакетов
 
 - [ ] Compress (картинки), Crop & Stretch (картинки и GIF), Texture Ripper, Repix, Color Picker, Sprite Sheet, ICO, Metadata, Text Styler, Font Maker
-- [ ] HEIC и AVIF: сейчас через Windows WIC (`converter/wic.rs`), на маке — ImageIO
+- [~] HEIC и AVIF: на Windows через WIC (`converter/wic.rs`), на маке — ImageIO через системный `sips` (во временный PNG, `converter::decode_wic`). Самопроверка на маке пишет HEIC самим `sips` и читает его назад (`convert heic (macOS)`)
 - [~] Снимок экрана в Color Picker: системный `screencapture -x` (главный дисплей), окно программы исключено из снимка, как на Windows (`set_content_protected`). В первый раз macOS спросит разрешение Screen Recording; без него в снимке только рабочий стол. Проверить на маке
 - [~] Установка шрифта в Font Maker — копия в `~/Library/Fonts` (macOS следит за папкой сам, регистрации нет), кнопка «Установить в macOS» (`fontmaker.installMac`). Проверить на маке, что шрифт виден в других программах
 - [ ] `.dmg` (arm64) с ad-hoc подписью, инструкция первого запуска (Open Anyway)

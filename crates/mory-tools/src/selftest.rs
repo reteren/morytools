@@ -113,7 +113,8 @@ pub fn run(work: &Path, ctx: &JobContext, mut on_check: impl FnMut(&Check)) -> M
     let o = |name: &str| out.join(name);
 
     type Step<'a> = (&'static str, Box<dyn FnOnce() -> MoryResult<String> + 'a>);
-    let steps: Vec<Step> = vec![
+    #[allow(unused_mut)]
+    let mut steps: Vec<Step> = vec![
         (
             "crop-stretch png",
             Box::new(|| {
@@ -275,6 +276,27 @@ pub fn run(work: &Path, ctx: &JobContext, mut on_check: impl FnMut(&Check)) -> M
         ),
     ];
 
+    // HEIC through ImageIO (`sips`): a picture made by macOS itself, read back.
+    #[cfg(target_os = "macos")]
+    steps.push((
+        "convert heic (macOS)",
+        Box::new(|| {
+            let heic = work.join("in").join("photo.heic");
+            let made = std::process::Command::new("/usr/bin/sips")
+                .args(["-s", "format", "heic"])
+                .arg(&input.jpg)
+                .arg("--out")
+                .arg(&heic)
+                .output()?;
+            if !made.status.success() {
+                return Err(MoryError::Other(format!(
+                    "sips could not write HEIC: {}",
+                    String::from_utf8_lossy(&made.stderr).trim()
+                )));
+            }
+            converted(&heic, &o("from-heic.png"), work, ctx)
+        }),
+    ));
     let count = steps.len();
     let mut checks = Vec::with_capacity(count);
     for (i, (name, step)) in steps.into_iter().enumerate() {
