@@ -1851,3 +1851,25 @@ pub fn mcp_configure(id: String, on: bool) -> Result<Vec<mory_mcp::clients::Clie
     done.map_err(|e| MoryError::Other(e.to_string()))?;
     Ok(mory_mcp::clients::statuses(&env, &exe))
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfTestResult {
+    pub path: PathBuf,
+    pub passed: bool,
+}
+
+/// Settings → About → Run self-test: the checks, the WebView's own answers
+/// (`frontend`) and the log in one zip in Downloads (`selftest.rs`).
+#[tauri::command]
+pub async fn run_self_test(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    frontend: serde_json::Value,
+) -> Result<SelfTestResult, MoryError> {
+    run_job(&app, &state, &job_id, move |ctx| {
+        crate::selftest::build(Some(frontend), ctx).map(|(path, passed)| SelfTestResult { path, passed })
+    })
+    .await
+}

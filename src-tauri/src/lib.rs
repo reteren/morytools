@@ -21,6 +21,7 @@ mod quick;
 mod quick_window;
 #[cfg(windows)]
 mod screen;
+mod selftest;
 #[cfg_attr(not(windows), path = "shell_unsupported.rs")]
 mod shell;
 mod staging;
@@ -74,10 +75,29 @@ pub fn packs_dir() -> PathBuf {
     mory_core::paths::packs_dir()
 }
 
+/// The first argument that runs the self-test instead of the app.
+pub const SELF_TEST_ARG: &str = "--self-test";
+
 pub fn run() {
     let log_guard = logging::init(&mory_core::paths::logs_dir());
     logging::install_panic_hook();
     tracing::info!("morytools starting");
+
+    // `morytools --self-test`: the checks and the zip, no window (docs/MACOS.md, stage 2).
+    if std::env::args().nth(1).as_deref() == Some(SELF_TEST_ARG) {
+        let code = match selftest::build(None, &mory_core::JobContext::detached()) {
+            Ok((path, passed)) => {
+                println!("{} {}", if passed { "passed" } else { "FAILED" }, path.display());
+                i32::from(!passed)
+            }
+            Err(e) => {
+                eprintln!("self-test: {e}");
+                2
+            }
+        };
+        drop(log_guard);
+        std::process::exit(code);
+    }
 
     let request = LaunchRequest::parse(std::env::args().skip(1));
 
@@ -145,6 +165,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::run_self_test,
             editor::editor_fonts,
             editor::editor_font_file,
             downloader::downloader_status,

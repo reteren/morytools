@@ -26,6 +26,7 @@ pub mod pdf_editor;
 pub mod pixel_art;
 pub mod remove_bg;
 pub mod repix;
+pub mod selftest;
 pub mod sprite_sheet;
 pub mod text_styler;
 pub mod texture_ripper;

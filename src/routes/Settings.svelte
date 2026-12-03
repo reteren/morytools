@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { open } from '@tauri-apps/plugin-dialog'
+  import { revealItemInDir } from '@tauri-apps/plugin-opener'
   import { onMount } from 'svelte'
 
   import { LANGUAGE_NAMES, errorText, t } from '../lib/i18n/index.svelte'
@@ -13,6 +14,7 @@
   import { rustStyle, seedOf } from '../lib/rust'
   import ThemeEditor from '../lib/components/ThemeEditor.svelte'
   import * as ipc from '../lib/ipc'
+  import { frontendProbe } from '../lib/selftest'
   import { app, navigate, saveSettingsSoon } from '../lib/stores/app.svelte'
   import { checkNow, showUpdate, updates } from '../lib/stores/updates.svelte'
   import type { ConflictPolicy, McpClientStatus, ToolId, Win11MenuStatus } from '../lib/types'
@@ -42,6 +44,26 @@
     mcpClients = await ipc.mcpClients().catch(() => [])
     mcpCommand = await ipc.mcpCommand().catch(() => '')
   })
+
+  let selfTest = $state<{ path: string; passed: boolean } | null>(null)
+  let selfTestBusy = $state(false)
+  let selfTestError = $state<string | null>(null)
+
+  /** Settings → About: the tools on built-in pictures, one zip in Downloads (docs/MACOS.md, stage 2). */
+  async function runSelfTest(): Promise<void> {
+    selfTestBusy = true
+    selfTestError = null
+    selfTest = null
+    try {
+      selfTest = await ipc.runSelfTest(ipc.newJobId('self-test'), await frontendProbe())
+    } catch (e) {
+      selfTestError = errorText(ipc.asMoryError(e))
+    } finally {
+      selfTestBusy = false
+    }
+  }
+
+  const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path
 
   /** Writes the server into one agent's config, or takes it out. */
   async function configureMcp(id: string, on: boolean): Promise<void> {
@@ -413,6 +435,18 @@
       <fieldset>
         <legend>{t('settings.about')}</legend>
         <p class="muted">{t('settings.about.version', { version: __APP_VERSION__ })}</p>
+        <p class="muted small">{t('settings.about.selfTestHint')}</p>
+        <div class="update-row">
+          <button class="btn small" disabled={selfTestBusy} onclick={() => void runSelfTest()}>{t('settings.about.selfTest')}</button>
+          <span class="small" role="status">
+            {#if selfTestBusy}{t('settings.about.selfTestRunning')}
+            {:else if selfTestError}<span class="error-text">{selfTestError}</span>
+            {:else if selfTest}{t(selfTest.passed ? 'settings.about.selfTestPassed' : 'settings.about.selfTestFailed', { name: fileName(selfTest.path) })}{/if}
+          </span>
+          {#if selfTest}
+            <button class="btn small" onclick={() => selfTest && void revealItemInDir(selfTest.path).catch(() => (selfTestError = t('error.revealFile')))}>{t('settings.about.selfTestShow')}</button>
+          {/if}
+        </div>
       </fieldset>
       </div>
       </div>

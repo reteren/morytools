@@ -112,7 +112,7 @@ export const fileUrl = (path: string) => convertFileSrc(path)
 // ---- jobs -------------------------------------------------------------------
 
 let jobCounter = 0
-export const newJobId = (scope: ToolId | `pack-${string}` | 'update') => `${scope}-${Date.now()}-${++jobCounter}`
+export const newJobId = (scope: ToolId | `pack-${string}` | 'update' | 'self-test') => `${scope}-${Date.now()}-${++jobCounter}`
 
 /** The newer version, or null when this one is the newest (D-100). */
 export const updateCheck = () => invoke<UpdateInfo | null>('update_check')
@@ -122,6 +122,8 @@ export const updateDownload = (jobId: string) => invoke<void>('update_download',
 export const updateApply = () => invoke<void>('update_apply')
 
 export const cancelJob = (jobId: string) => invoke<void>('cancel_job', { jobId })
+export const runSelfTest = (jobId: string, frontend: Record<string, unknown>) =>
+  invoke<{ path: string; passed: boolean }>('run_self_test', { jobId, frontend })
 
 /** The quick-action progress window asks for its batch (the window's label picks it). */
 export const quickSnapshot = () => invoke<QuickSnapshot | null>('quick_snapshot')

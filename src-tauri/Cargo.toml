@@ -25,6 +25,8 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
+# The self-test report, one zip.
+zip = { version = "9.1.0", default-features = false, features = ["deflate"] }
 
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"

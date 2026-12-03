@@ -124,6 +124,15 @@ jobs:
           # The app logs to a file (mory_core::paths::logs_dir), not to stdout.
           cp ~/Library/Logs/morytools/* launch/ 2>/dev/null || echo "no app log"
           cat ~/Library/Logs/morytools/* 2>/dev/null | tail -40 || true
+      - name: Self-test
+        # The tools on built-in pictures; the zip lands in ~/Downloads. A
+        # failing check is data for the port, so the step never fails the job.
+        run: |
+          app=target/debug/bundle/macos/morytools.app
+          mkdir -p ~/Downloads
+          "$app/Contents/MacOS/morytools" --self-test | tee launch/self-test.txt || true
+          cp ~/Downloads/morytools-self-test-*.zip launch/ 2>/dev/null || echo "no self-test zip"
+          unzip -p launch/morytools-self-test-*.zip report.json 2>/dev/null | python3 -c "import json,sys; r=json.load(sys.stdin); [print(('ok    ' if c['ok'] else 'FAILED'), c['name'], '-', c['detail']) for c in r['checks']]" || true
       - name: Upload launch result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
