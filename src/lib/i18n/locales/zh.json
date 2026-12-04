@@ -233,7 +233,6 @@
   "compress.av.fit": "压缩到指定大小",
   "compress.av.mb": "大小，MB",
   "compress.av.cpu": "仅 CPU（不用 NVENC）",
-  "compress.av.cpu.mac": "仅 CPU（不用 VideoToolbox）",
   "compress.av.preset": "编码速度",
   "compress.av.preset.fast": "快（文件较大）",
   "compress.av.preset.balanced": "均衡",

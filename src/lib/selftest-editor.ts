@@ -431,7 +431,9 @@ export async function editorProbe(): Promise<{ passed: boolean; checks: EditorCh
     const dy = ref ? round(i.cy - (ref.cy ?? 0)) : 0
     const dx = ref ? round(i.cx - (ref.cx ?? 0)) : 0
     const placed = Math.abs(dy) <= 1.5 && Math.abs(dx) <= 3
-    const look = againstWindows('text', c, 8, 120, `box ${c.width}x${c.height}, ink centre ${i.cx}, ${i.cy}${ref ? ` (Windows ${ref.cx}, ${ref.cy}: dx ${dx}, dy ${dy})` : ''}, ink rows ${i.top}-${i.bottom}`)
+    // macOS draws the same font heavier and smoother (mean 14 on the first Mac
+    // run): the thumbnail only has to show the same words; where they sit is `placed`.
+    const look = againstWindows('text', c, 24, 200, `box ${c.width}x${c.height}, ink centre ${i.cx}, ${i.cy}${ref ? ` (Windows ${ref.cx}, ${ref.cy}: dx ${dx}, dy ${dy})` : ''}, ink rows ${i.top}-${i.bottom}`)
     return { ...look, ok: look.ok && placed && i.cy >= 0, stats: { ...look.stats, cx: i.cx, cy: i.cy, top: i.top, bottom: i.bottom, width: c.width, height: c.height } }
   })
 

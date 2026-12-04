@@ -136,8 +136,12 @@ impl VideoCodec {
     /// Quality level (CRF / CQ / VideoToolbox `-q:v`) for a strength.
     fn quality(self, strength: u8, gpu: bool) -> u32 {
         let points: &[(u8, f32)] = match (self, gpu) {
-            // VideoToolbox counts the other way: 100 is the best.
-            (Self::H264 | Self::Hevc, true) if VIDEOTOOLBOX => &[(0, 75.0), (40, 60.0), (100, 40.0)],
+            // VideoToolbox counts the other way: 100 is the best. The q:v whose
+            // SSIM reaches the CPU's CRF at the same strength, on grainy camera-like
+            // video and on a screen recording, whichever needed more (CI 47319504913,
+            // tools/mac-videotoolbox-quality.sh, D-121).
+            (Self::H264, true) if VIDEOTOOLBOX => &[(0, 90.0), (40, 80.0), (100, 60.0)],
+            (Self::Hevc, true) if VIDEOTOOLBOX => &[(0, 85.0), (40, 70.0), (100, 55.0)],
             (Self::H264, false) => &[(0, 18.0), (40, 24.0), (100, 32.0)],
             (Self::H264, true) => &[(0, 19.0), (40, 26.0), (100, 35.0)],
             (Self::Hevc, false) => &[(0, 22.0), (40, 28.0), (100, 36.0)],
@@ -547,7 +551,9 @@ fn compress_video(
         }
         ffmpeg_run(ffmpeg, input, output, &args, info, ctx)
     };
-    let gpu = encode(codec, opts.cpu_only, ctx, |gpu| attempt(gpu, kbps))?;
+    // Compress is about the size: at the CPU's quality VideoToolbox writes files
+    // 1.5 to 13 times bigger (D-121), so on a Mac Compress always uses the CPU.
+    let gpu = encode(codec, opts.cpu_only || VIDEOTOOLBOX, ctx, |gpu| attempt(gpu, kbps))?;
     // A size limit is a promise: encoders overshoot a little, more on short
     // clips, so a file that did not fit is encoded again with less.
     if let (Some(mb), Some(mut k)) = (opts.target_mb, kbps) {
@@ -696,7 +702,7 @@ mod tests {
         let o = AvOptions::default();
         let gpu = video_args(&i, VideoCodec::H264, true, 40, None, "mp4", &o);
         if VIDEOTOOLBOX {
-            assert!(has(&gpu, ["-c:v", "h264_videotoolbox"]) && has(&gpu, ["-q:v", "60"]));
+            assert!(has(&gpu, ["-c:v", "h264_videotoolbox"]) && has(&gpu, ["-q:v", "80"]));
             assert!(VideoCodec::Av1.gpu_encoder().is_none());
         } else {
             assert!(has(&gpu, ["-c:v", "h264_nvenc"]) && has(&gpu, ["-cq", "26"]));

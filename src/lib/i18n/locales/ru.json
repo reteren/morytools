@@ -233,7 +233,6 @@
   "compress.av.fit": "Уложить в размер",
   "compress.av.mb": "Размер, МБ",
   "compress.av.cpu": "Только процессор (без NVENC)",
-  "compress.av.cpu.mac": "Только процессор (без VideoToolbox)",
   "compress.av.preset": "Скорость кодировщика",
   "compress.av.preset.fast": "Быстро (файл больше)",
   "compress.av.preset.balanced": "Сбалансированно",

@@ -233,7 +233,6 @@
   "compress.av.fit": "Caber num tamanho",
   "compress.av.mb": "Tamanho, MB",
   "compress.av.cpu": "Só CPU (sem NVENC)",
-  "compress.av.cpu.mac": "Só CPU (sem VideoToolbox)",
   "compress.av.preset": "Velocidade do codificador",
   "compress.av.preset.fast": "Rápido (arquivo maior)",
   "compress.av.preset.balanced": "Equilibrado",

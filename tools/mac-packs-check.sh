@@ -87,7 +87,7 @@ check "pdf repair" "$cli" pdf repair "$work/d.pdf" -o "$work/rep.pdf"
 check "pdf protect" "$cli" pdf protect "$work/d.pdf" --user abc --owner def -o "$work/locked.pdf"
 check "pdf unlock" "$cli" pdf unlock "$work/locked.pdf" --password def -o "$work/open.pdf"
 check "pdf watermark" "$cli" pdf watermark "$work/d.pdf" --text DRAFT --tile -o "$work/wm.pdf"
-check "pdf crop" "$cli" pdf crop "$work/d.pdf" --rect 20,20,400,500 -o "$work/crop.pdf"
+check "pdf crop" "$cli" pdf crop "$work/d.pdf" --rect 0.1,0.1,0.9,0.9 -o "$work/crop.pdf"
 check "pdf redact" "$cli" pdf redact "$work/d.pdf" --area 1,50,50,200,60 -o "$work/red.pdf"
 to red.pdf red.txt
 for e in h264_videotoolbox hevc_videotoolbox; do
@@ -98,7 +98,7 @@ done
 if MORY_TEST_URLS="https://www.youtube.com/watch?v=jNQXAC9IVRw" cargo test -q -p mory-tools --lib real_links -- --ignored --nocapture > "$work/dl.log" 2>&1; then
   echo "info    downloader:"; grep -E "^https|^  " "$work/dl.log" | head -6
 else
-  echo "info    downloader failed here:"; grep -vE "Compiling|Finished|Running" "$work/dl.log" | tail -6
+  echo "info    downloader failed here:"; grep -vE "Compiling|Finished|Running" "$work/dl.log" | grep -v "^$" | tail -14
 fi
 # Which q:v of VideoToolbox matches the CPU's quality per strength (numbers, not a pass or fail).
 bash tools/mac-videotoolbox-quality.sh target/vt-quality "$bin/ffmpeg" || echo "info    the VideoToolbox measurement did not finish"

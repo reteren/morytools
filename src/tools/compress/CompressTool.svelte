@@ -26,7 +26,7 @@
   import { Batch, batchPrefs, type Outcome } from '../../lib/batch.svelte'
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
-  import { actionFor, isEditable, keyLabel } from '../../lib/keys'
+  import { actionFor, IS_MAC, isEditable, keyLabel } from '../../lib/keys'
   import { formatBytes, formatDelta, formatDuration } from '../../lib/format'
   import { evalNumber, numeric } from '../../lib/numeric'
   import { app, onFiles, screenGuard, takePending, toast, toastSaved } from '../../lib/stores/app.svelte'
@@ -746,18 +746,21 @@
                 />
               </label>
             {/if}
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={cpuOnly}
-                disabled={busy}
-                onchange={(e) => {
-                  cpuOnly = e.currentTarget.checked
-                  settingsChanged()
-                }}
-              />
-              {t('compress.av.cpu')}
-            </label>
+            <!-- On a Mac Compress always uses the CPU (D-121): nothing to choose. -->
+            {#if !IS_MAC}
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={cpuOnly}
+                  disabled={busy}
+                  onchange={(e) => {
+                    cpuOnly = e.currentTarget.checked
+                    settingsChanged()
+                  }}
+                />
+                {t('compress.av.cpu')}
+              </label>
+            {/if}
             {#if advanced}
               {@const hasVideo = items.some((i) => i.info.kind === 'video')}
               {#if hasVideo}

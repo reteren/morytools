@@ -233,7 +233,6 @@
   "compress.av.fit": "サイズに収める",
   "compress.av.mb": "サイズ（MB）",
   "compress.av.cpu": "CPU のみ（NVENC なし）",
-  "compress.av.cpu.mac": "CPU のみ（VideoToolbox なし）",
   "compress.av.preset": "エンコード速度",
   "compress.av.preset.fast": "速い（ファイルが大きい）",
   "compress.av.preset.balanced": "バランス",
