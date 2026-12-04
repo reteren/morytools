@@ -77,8 +77,30 @@ check "pdf/a" "$cli" pdf pdfa "$work/d.pdf" -o "$work/pdfa.pdf"
 check "pdf ocr" "$cli" pdf ocr "$work/scan.pdf" -o "$work/ocr.pdf"
 to ocr.pdf ocr.txt
 check "ocr found the text" grep -qi hello "$work/ocr.txt"
+# The rest of PDF Editor's operations, all through our mutool (edit.js included).
+check "pdf compare" "$cli" pdf compare "$work/d.pdf" "$work/ocr.pdf"
+check "pdf pages" "$cli" pdf pages "$work/m.pdf" --keep 2,1 -o "$work/pages.pdf"
+check "pdf rotate" "$cli" pdf rotate "$work/m.pdf" 90 --pages 1 -o "$work/rot.pdf"
+check "pdf split" "$cli" pdf split "$work/m.pdf" --each -o "$work/split"
+check "pdf compress" "$cli" pdf compress "$work/scan.pdf" -o "$work/small.pdf"
+check "pdf repair" "$cli" pdf repair "$work/d.pdf" -o "$work/rep.pdf"
+check "pdf protect" "$cli" pdf protect "$work/d.pdf" --user abc --owner def -o "$work/locked.pdf"
+check "pdf unlock" "$cli" pdf unlock "$work/locked.pdf" --password def -o "$work/open.pdf"
+check "pdf watermark" "$cli" pdf watermark "$work/d.pdf" --text DRAFT --tile -o "$work/wm.pdf"
+check "pdf crop" "$cli" pdf crop "$work/d.pdf" --rect 20,20,400,500 -o "$work/crop.pdf"
+check "pdf redact" "$cli" pdf redact "$work/d.pdf" --area 1,50,50,200,60 -o "$work/red.pdf"
+to red.pdf red.txt
 for e in h264_videotoolbox hevc_videotoolbox; do
   if "$bin/ffmpeg" -v error -y -i "$work/a.mp4" -c:v $e -allow_sw 0 -q:v 60 "$work/$e.mp4"; then echo "info    $e works"; else echo "info    $e: no hardware here"; fi
 done
+# Downloader: yt-dlp with our Deno and FFmpeg reads and saves one short video (19 s),
+# video and sound. YouTube often refuses data-centre addresses, so this is info, not a check.
+if MORY_TEST_URLS="https://www.youtube.com/watch?v=jNQXAC9IVRw" cargo test -q -p mory-tools --lib real_links -- --ignored --nocapture > "$work/dl.log" 2>&1; then
+  echo "info    downloader:"; grep -E "^https|^  " "$work/dl.log" | head -6
+else
+  echo "info    downloader failed here:"; grep -vE "Compiling|Finished|Running" "$work/dl.log" | tail -6
+fi
+# Which q:v of VideoToolbox matches the CPU's quality per strength (numbers, not a pass or fail).
+bash tools/mac-videotoolbox-quality.sh target/vt-quality "$bin/ffmpeg" || echo "info    the VideoToolbox measurement did not finish"
 ls -la "$work"
 exit $failed

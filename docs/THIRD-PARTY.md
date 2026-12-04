@@ -35,6 +35,8 @@
 | `psd` 0.3 | чтение PSD (сведённая картинка) | MIT | 10 |
 | `skrifa` 0.44 (+ `read-fonts`; уже был в сборке через `usvg`) | контуры и метрики TTF / OTF / WOFF для открытия шрифта в Font Maker | MIT / Apache-2.0 | 15 |
 | Windows Imaging Component | чтение HEIC / AVIF кодеками Windows | часть Windows | 10 |
+| ImageIO через `sips`, только macOS | чтение HEIC / AVIF на маке (`converter::decode_wic`) | часть macOS | macOS |
+| `screencapture`, только macOS | снимок экрана в Color Picker | часть macOS | macOS |
 
 ## Пакеты (отдельные программы)
 
@@ -49,6 +51,7 @@
 | `inkscape` | Inkscape 1.4.4 — официальный x64 MSI (https://inkscape.org/release/inkscape-1.4.4/), административная распаковка; векторные форматы | **GPL-2.0-or-later**; `LICENSE-Inkscape.txt` в пакете; отдельный процесс (D-003) |
 | `mupdf` (macOS) | MuPDF 1.28.5 `mutool` — наша сборка из исходников Artifex (`tools/build-mupdf-mac.sh`), с Tesseract | **AGPL-3.0**; `LICENSE-MuPDF.txt` в пакете; исходники — https://casper.mupdf.com/downloads/archive/mupdf-1.28.5-source.tar.gz |
 | `libreoffice`, `calibre`, `inkscape`, `ghostscript` (macOS) | те же версии: официальные `.dmg` и conda-forge osx-arm64 | как на Windows |
+| `realesrgan`, `yt-dlp`, `deno`, `pandoc` (macOS) | те же релизы, файлы для мака: `realesrgan-ncnn-vulkan-20220424-macos.zip`, `yt-dlp_macos`, `deno-aarch64-apple-darwin.zip`, `pandoc-3.12.1-arm64-macOS.zip` (`crates/mory-sidecar/src/sources_mac.rs`) | как на Windows; в `realesrgan` для мака нет `vcomp140.dll` |
 | `ghostscript` | Ghostscript 10.08.0 — сборка conda-forge (https://anaconda.org/conda-forge/ghostscript), распаковка `.conda`; PostScript и EPS | **AGPL-3.0**; `LICENSE-Ghostscript.txt` в пакете; отдельный процесс (D-003) |
 | `uniconvertor` | UniConvertor 2.0rc5 — официальный MSI «win64 headless» sK1 project (https://sk1project.net/uc2/), административная распаковка; SK, SK1, FIG, CGM | **AGPL-3.0**; `LICENSE-UniConvertor.rtf` в пакете; отдельный процесс (D-003) |
 | `pandoc` | pandoc 3.12.1 — официальный zip (https://github.com/jgm/pandoc/releases/tag/3.12.1); DocBook | **GPL-2.0-or-later**; `LICENSE-pandoc.rtf`, `COPYRIGHT-pandoc.txt` в пакете; отдельный процесс (D-003) |
