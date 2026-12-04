@@ -105,7 +105,7 @@ function difference(a: Uint8ClampedArray, b: Uint8ClampedArray): { mean: number;
 
 const round = (v: number) => Math.round(v * 100) / 100
 
-/** The picture boxed down to THUMB_W x THUMB_H; colour weighted by alpha, so hidden colour does not count. */
+/** The picture boxed down to THUMB_W x THUMB_H, colour premultiplied by alpha. */
 function thumbnail(c: HTMLCanvasElement): Uint8Array {
   const px = pixels(c)
   const out = new Uint8Array(THUMB_W * THUMB_H * 4)
@@ -127,8 +127,10 @@ function thumbnail(c: HTMLCanvasElement): Uint8Array {
           n++
         }
       }
+      // Premultiplied: a cell that is almost transparent stays almost black
+      // instead of showing the colour of its few faint pixels at full strength.
       const o = (ty * THUMB_W + tx) * 4
-      out.set(a > 0 ? [r / a, g / a, b / a, a / n] : [0, 0, 0, 0], o)
+      out.set([r / (255 * n), g / (255 * n), b / (255 * n), a / n], o)
     }
   }
   return out

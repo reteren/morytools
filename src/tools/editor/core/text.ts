@@ -27,6 +27,18 @@ export function textBox(d: TextData): { width: number; height: number } {
   }
 }
 
+/**
+ * The em square's top above the baseline for the font set on `g`: the font's
+ * ascent scaled so ascent and descent fill one em (the spec's em square, what
+ * Chromium's `top` baseline is).
+ */
+function emAscent(g: CanvasRenderingContext2D, size: number): number {
+  const m = g.measureText('Hg')
+  const up = m.fontBoundingBoxAscent
+  const down = m.fontBoundingBoxDescent
+  return up > 0 && down >= 0 ? (size * up) / (up + down) : size * 0.8
+}
+
 /** Draws the words into `g` through `m` (the text's own pixels -> g's pixels), clipped to the text's box. */
 export function paintText(g: CanvasRenderingContext2D, d: TextData, m: Affine): void {
   const { width, height } = textBox(d)
@@ -38,12 +50,17 @@ export function paintText(g: CanvasRenderingContext2D, d: TextData, m: Affine): 
   g.clip()
   g.font = fontSpec(d.font, d.size)
   g.fillStyle = `rgb(${d.color[0]}, ${d.color[1]}, ${d.color[2]})`
-  g.textBaseline = 'top'
+  // Lines sit on the alphabetic baseline, one em-square ascent below the em
+  // top. Not `textBaseline = 'top'`: WebKit puts that higher above the
+  // letters than Chromium (3.7 px at 26 px Arial, macOS 15 WKWebView, D-120),
+  // so the same layer moved down on a Mac.
+  g.textBaseline = 'alphabetic'
   g.textAlign = d.align
   const x = d.align === 'left' ? 2 : d.align === 'center' ? width / 2 : width - 2
   // Half the leading above each line, as the text box lays it out.
   const lead = (lineH - d.size) / 2
-  d.value.split('\n').forEach((s, i) => g.fillText(s, x, 2 + lead + i * lineH))
+  const ascent = emAscent(g, d.size)
+  d.value.split('\n').forEach((s, i) => g.fillText(s, x, 2 + lead + i * lineH + ascent))
   g.restore()
 }
 
