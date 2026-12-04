@@ -33,7 +33,13 @@ pub fn build(frontend: Option<Value>, ctx: &JobContext) -> MoryResult<(PathBuf, 
         );
     });
     let result = checks.and_then(|checks| {
-        let passed = checks.iter().all(|c| c.ok);
+        // The Editor's checks run in the WebView (src/lib/selftest-editor.ts) and count too.
+        let editor_ok = frontend
+            .as_ref()
+            .and_then(|f| f.pointer("/editor/passed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let passed = checks.iter().all(|c| c.ok) && editor_ok;
         let report = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,

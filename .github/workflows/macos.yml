@@ -159,11 +159,12 @@ jobs:
           rm -f ~/Downloads/morytools-self-test-*.zip
           "$app/Contents/MacOS/morytools" --self-test-window > launch/self-test-window.txt 2>&1 &
           pid=$!
-          for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
-          kill $pid 2>/dev/null && echo "the window self-test did not finish in 60 s"
+          # The Editor's checks (src/lib/selftest-editor.ts) run in the window too.
+          for i in $(seq 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          kill $pid 2>/dev/null && echo "the window self-test did not finish in 180 s"
           cat launch/self-test-window.txt
           for f in ~/Downloads/morytools-self-test-*.zip; do [ -f "$f" ] && cp "$f" launch/window-self-test.zip; done
-          unzip -p launch/window-self-test.zip report.json 2>/dev/null | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['frontend'], indent=1))" || true
+          unzip -p launch/window-self-test.zip report.json 2>/dev/null | python3 -c "import json,sys; f=json.load(sys.stdin)['frontend']; e=f.pop('editor', {}); print(json.dumps(f, indent=1)); print('Editor:', 'passed' if e.get('passed') else 'FAILED', e.get('error', '')); [print(('ok    ' if c['ok'] else 'FAILED'), c['name'], '-', c['detail']) for c in e.get('checks', [])]" || true
           unzip -p launch/morytools-self-test-*.zip report.json 2>/dev/null | python3 -c "import json,sys; r=json.load(sys.stdin); [print(('ok    ' if c['ok'] else 'FAILED'), c['name'], '-', c['detail']) for c in r['checks']]" || true
       - name: MCP server answers
         run: |

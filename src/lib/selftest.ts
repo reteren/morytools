@@ -1,7 +1,8 @@
 // The WebView's half of the self-test (Settings → About, src-tauri/src/selftest.rs):
 // what Rust cannot see from outside — the engine, Canvas 2D readback, the
 // canvas filter, WebGL2 and the Editor's WebGL paths that stand in for the
-// filter on WebKit (D-115). Each probe reports its own error.
+// filter on WebKit (D-115), and the Editor's own checks (selftest-editor.ts).
+// Each probe reports its own error.
 
 type Probe = Record<string, unknown>
 
@@ -31,6 +32,13 @@ function pixel(c: HTMLCanvasElement): number[] {
 export async function frontendProbe(): Promise<Probe> {
   const { canvasFilterWorks } = await import('../tools/editor/core/canvasfilter')
   const { colorSpaceInto, gradientMapInto } = await import('../tools/editor/core/gpufilters')
+  const { editorProbe } = await import('./selftest-editor')
+  let editor: Probe
+  try {
+    editor = { ...(await editorProbe()) }
+  } catch (e) {
+    editor = { passed: false, error: String(e) }
+  }
   return {
     userAgent: navigator.userAgent,
     devicePixelRatio: window.devicePixelRatio,
@@ -57,5 +65,8 @@ export async function frontendProbe(): Promise<Probe> {
       const ran = gradientMapInto(c, c, lut)
       return { ran, rgba: pixel(c), expect: [90, 90, 90, 255] }
     }),
+    // The Editor itself: GPU vs Rust, PSD and project round trips, and the
+    // looks compared with Windows (selftest-editor.ts).
+    editor,
   }
 }
