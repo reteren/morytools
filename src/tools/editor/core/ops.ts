@@ -618,9 +618,9 @@ export function swapLayer(doc: EditorDoc, from: Layer, to: Layer): void {
 /**
  * Layer › Convert to Smart Object: the picked layers (a picked group brings
  * its children) become the contents of one smart object, in the place of the
- * top one, on a canvas just as big as what they cover. One layer hands its
- * opacity, blend and visibility to the object and goes in at full strength,
- * as in Photoshop; several keep theirs inside.
+ * top one, on a canvas just as big as what they cover, their effects included.
+ * One layer hands its opacity, blend, visibility and style to the object and
+ * goes in at full strength; several keep theirs inside.
  */
 export async function convertToSmart(doc: EditorDoc, history: History, runners: Runners, label: string): Promise<Layer | null> {
   const picked = doc.pickedLayers()
@@ -642,9 +642,14 @@ export async function convertToSmart(doc: EditorDoc, history: History, runners: 
     props.visible = only.visible
     props.opacity = only.opacity
     props.blend = only.blend
+    // The style stays on the object, where it can still be edited and reaches
+    // past the contents' canvas (author, 2026-12-04: the effects were cut off
+    // and the Blending Options were gone).
+    props.style = only.style
     only.visible = true
     only.opacity = 1
     only.blend = 'normal'
+    only.style = null
   }
   const picture = await compositeComplete(inner, b.width, b.height, runners)
   const n = placedLayer(props, makeContents(inner, b.width, b.height, picture), boxQuad(b.width, b.height, b.x, b.y))
@@ -692,6 +697,14 @@ export function rasterizeLayer(doc: EditorDoc, history: History, layer: Layer): 
 export function replaceContents(doc: EditorDoc, history: History, contents: SmartContents): void {
   const old = instances(doc.layers, contents.id)
   if (old.length === 0) return
-  const next = old.map((l) => placedLayer(l, contents, remapQuad(docQuadOf(l), l.smart!.contents, contents)))
+  const next = old.map((l) => {
+    const n = placedLayer(l, contents, remapQuad(docQuadOf(l), l.smart!.contents, contents))
+    // The placement stays, so the mask (document coordinates) still fits.
+    if (l.mask) {
+      n.mask = newCanvas(l.mask.width, l.mask.height)
+      ctx2d(n.mask).drawImage(l.mask, 0, 0)
+    }
+    return n
+  })
   docEdit(doc, history, () => old.forEach((l, i) => swapLayer(doc, l, next[i]!)))
 }

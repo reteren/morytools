@@ -339,7 +339,8 @@ export function asMoryError(e: unknown): MoryError {
 // ---- Editor -----------------------------------------------------------------
 
 export async function editorPutPng(blob: Blob, name: string): Promise<string> {
-  return invoke<string>('editor_put_png', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-name': name } })
+  // A header takes only Latin-1: "Фон.png" goes percent-encoded (editor.rs decodes it).
+  return invoke<string>('editor_put_png', new Uint8Array(await blob.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name) } })
 }
 
 export const editorFilter = (jobId: string, input: string, selection: string | null, filter: EditorFilter) =>

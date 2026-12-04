@@ -13,8 +13,9 @@
   import { errorText, t } from '../../lib/i18n/index.svelte'
   import * as ipc from '../../lib/ipc'
   import { toast, toastSaved } from '../../lib/stores/app.svelte'
-  import { BLEND_GROUPS, ctx2d, Layer, newCanvas, type Blend, type EditorDoc } from './core/doc.svelte'
+  import { BLEND_GROUPS, ctx2d, Layer, type Blend, type EditorDoc } from './core/doc.svelte'
   import * as ops from './core/ops'
+  import { layerPicture } from './core/layerio.svelte'
   import { FILTERS, type FilterDef } from './core/filters'
   import { EFFECT_KINDS, type LayerStyle } from './core/layerstyle'
 
@@ -304,13 +305,11 @@
     beforeChange()
     const layer = active
     if (!layer) return
-    const canvas = newCanvas(doc.width, doc.height)
-    const g = ctx2d(canvas)
-    g.globalAlpha = layer.opacity
-    g.drawImage(layer.canvas, layer.x, layer.y)
     try {
+      // The layer alone as it looks: its effects, mask and opacity drawn in.
+      const canvas = await layerPicture(layer, doc, layer.opacity)
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('toBlob failed')), 'image/png'))
-      const staged = await ipc.editorPutPng(blob, `${layer.name}.png`)
+      const staged = await ipc.editorPutPng(blob, layer.name)
       const args = { staged, source: null, tool: 'editor' as const, width: doc.width, height: doc.height, overwrite: false }
       let result = await ipc.saveResult(args)
       if (result.kind === 'exists') {

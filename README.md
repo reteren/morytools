@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version 1.0.5" src="https://img.shields.io/badge/version-1.0.5-f0c02a?style=flat-square&labelColor=0d1117">
+  <img alt="version 1.0.6" src="https://img.shields.io/badge/version-1.0.6-f0c02a?style=flat-square&labelColor=0d1117">
   <img alt="license GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-f0c02a?style=flat-square&labelColor=0d1117">
   <img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-f0c02a?style=flat-square&labelColor=0d1117">
   <img alt="macOS 13+ beta" src="https://img.shields.io/badge/macOS-13%2B%20beta-f0c02a?style=flat-square&labelColor=0d1117">

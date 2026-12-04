@@ -43,8 +43,8 @@ pub async fn editor_put_png(
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(MoryError::InvalidParams("expected raw PNG bytes".into()));
     };
-    let stem = request.headers().get("x-name").and_then(|v| v.to_str().ok()).unwrap_or("layer");
-    let output = state.staging.new_file(stem, "png");
+    let stem = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode);
+    let output = state.staging.new_file(stem.as_deref().filter(|s| !s.is_empty()).unwrap_or("layer"), "png");
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
         editor::put_png(&bytes, &output)?;
@@ -52,6 +52,27 @@ pub async fn editor_put_png(
     })
     .await
     .map_err(|e| MoryError::Other(e.to_string()))?
+}
+
+/// `encodeURIComponent` undone: a header carries only Latin-1, so names come
+/// percent-encoded ("Фон.png" in a Russian Editor). Bad escapes stay as they are.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[tauri::command]
@@ -491,7 +512,15 @@ pub async fn editor_save_psd(
 
 #[cfg(test)]
 mod tests {
-    use super::cut_style_pixels;
+    use super::{cut_style_pixels, percent_decode};
+
+    #[test]
+    fn layer_names_come_percent_encoded() {
+        assert_eq!(percent_decode("%D0%A4%D0%BE%D0%BD.png"), "Фон.png");
+        assert_eq!(percent_decode("Layer%201"), "Layer 1");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("a%zzb%4"), "a%zzb%4");
+    }
 
     /// Backdrop and layer planes over a 4 × 3 rect at (10, 20): each pixel's red is its index,
     /// the layer plane's green marks it as the layer.

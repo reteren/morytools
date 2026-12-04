@@ -77,7 +77,7 @@
   import { carryProps, paintText, renderText, textBox, textLayer } from './core/text'
   import { barShift, docAffine, insideText, linearCss, sameAffine, type TextAlign, type TextData } from './core/textplace'
   import { ensureFont } from './core/fontload'
-  import { loadLayers, runEffect, runnersOf, runStyle, stageCanvas, stageLayers, styleable } from './core/layerio.svelte'
+  import { layerPicture, loadLayers, runEffect, runnersOf, runStyle, stageCanvas, stageLayers, styleable } from './core/layerio.svelte'
   import FontPicker from './FontPicker.svelte'
   import LayersPanel from './LayersPanel.svelte'
   import LayerStylePanel from './LayerStylePanel.svelte'
@@ -2307,7 +2307,16 @@
     // Mid free transform Ctrl+C takes the piece where it is now, not where it
     // was before Ctrl+T, and the transform stays open (author, 2026-11-11).
     const piece = !merged && xform && xform.layer === l ? transformedPiece(xform) : null
-    const src = merged ? { canvas: toSrgb(await completePicture(), doc.color), x: 0, y: 0 } : l ? { canvas: l.canvas, x: l.x, y: l.y } : null
+    // A layer with a style or a mask is copied as it looks: effects and mask
+    // drawn in (author, 2026-12-04), the style itself does not travel.
+    const looks = !!l && ((styleable(l) && styleActive(l.style)) || !!l.mask)
+    const src = merged
+      ? { canvas: toSrgb(await completePicture(), doc.color), x: 0, y: 0 }
+      : l
+        ? looks
+          ? { canvas: await layerPicture(l, doc), x: 0, y: 0 }
+          : { canvas: l.canvas, x: l.x, y: l.y }
+        : null
     if (!src) return
     const cut = piece ?? cutOut(src)
     if (!cut) return

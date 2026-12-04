@@ -18,6 +18,20 @@ export function styleable(l: Layer | undefined | null): l is Layer {
   return !!l && (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.kind === 'fill' || l.kind === 'gradient')
 }
 
+/**
+ * The layer alone as it looks, on a canvas the size of the document: its
+ * style, mask and fill opacity drawn in, normal blend, at `opacity`. What a
+ * PSD bakes, Ctrl+C copies and Quick Export writes (author, 2026-12-04: the
+ * pasted picture comes "with the effects").
+ */
+export async function layerPicture(l: Layer, d: EditorDoc, opacity = 1): Promise<HTMLCanvasElement> {
+  const probe = l.clone(l.name)
+  probe.blend = 'normal'
+  probe.opacity = opacity
+  probe.visible = true
+  return compositeComplete([probe], d.width, d.height, runnersOf(d))
+}
+
 /** Layers from a manifest and its PNGs (a project or a PSD), bottom first. */
 export async function loadLayers(m: ProjectManifest, files: string[]): Promise<Layer[]> {
   let fileIndex = 0
@@ -141,11 +155,7 @@ export async function stageLayers(d: EditorDoc, psd = false): Promise<{ manifest
     // PSD keeps no layer styles here (D-093): the layer goes with its effects baked in.
     const bake = psd && styleable(l) && styleActive(l.style)
     if (bake) {
-      const probe = l.clone(l.name)
-      probe.blend = 'normal'
-      probe.opacity = 1
-      probe.visible = true
-      files.push(await stageCanvas(await compositeComplete([probe], d.width, d.height, runnersOf(d)), `layer-${l.id}`))
+      files.push(await stageCanvas(await layerPicture(l, d), `layer-${l.id}`))
       masks.push(null)
       result.push({ name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend, x: 0, y: 0, locked: l.locked, file: '', kind: 'raster', params: {}, children: [] })
       continue

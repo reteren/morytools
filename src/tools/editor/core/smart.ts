@@ -11,6 +11,7 @@
 import { ctx2d, Layer, newCanvas } from './doc.svelte'
 import { warpCanvas } from './distort'
 import { contentBounds } from './layerxform'
+import { styleActive, styleMargin } from './layerstyle'
 import type { Rect } from './mask'
 import { apply, project, squareToQuad, type Affine, type Point, type Quad } from './transform'
 
@@ -165,8 +166,8 @@ export function instances(layers: Layer[], id: number): Layer[] {
 
 /**
  * What a set of layers covers, document coordinates, off-canvas pixels
- * included. Fills, gradients and live filters have no edge of their own: they
- * cover the document.
+ * included, with what their styles draw around them. Fills, gradients and
+ * live filters have no edge of their own: they cover the document.
  */
 export function layersBounds(layers: Layer[], width: number, height: number): Rect | null {
   let r: Rect | null = null
@@ -185,7 +186,11 @@ export function layersBounds(layers: Layer[], width: number, height: number): Re
   const visit = (nodes: Layer[]): void => {
     for (const l of nodes) {
       if (l.kind === 'group') visit(l.children)
-      else if (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.baked) add(contentBounds(l))
+      else if (l.kind === 'raster' || l.kind === 'smart' || l.kind === 'text' || l.baked) {
+        const b = contentBounds(l)
+        const m = b && styleActive(l.style) ? styleMargin(l.style) : 0
+        add(b && { x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m })
+      }
       else add({ x: 0, y: 0, width, height })
     }
   }
