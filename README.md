@@ -5,7 +5,7 @@
 <h1 align="center">morytools</h1>
 
 <p align="center">
-  A pile of image and media tools for Windows and macOS in one app.<br>
+  A pile of image and media tools for Windows in one app.<br>
   Everything runs on your own computer and nothing gets uploaded anywhere.
 </p>
 
