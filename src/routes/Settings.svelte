@@ -21,6 +21,8 @@
   import type { ConflictPolicy, McpClientStatus, ToolId, Win11MenuStatus } from '../lib/types'
 
   const DESIGNS = ['foundry', 'simple'] as const
+  /** Settings → Interface size in percent; 0 (auto) is its own option (D-125). */
+  const UI_SCALES = [100, 90, 80, 70, 60] as const
 
   const allMissing = $derived(missingOf(packs.infos.map((p) => p.id)))
   const busy = $derived(!!packs.active || packs.queue.length > 0)
@@ -332,6 +334,16 @@
           </div>
           <p class="muted small">{t('settings.appearance.designNote')}</p>
         </div>
+        <label class="stack">
+          <span class="label">{t('settings.appearance.uiScale')}</span>
+          <select class="field" bind:value={s.appearance.uiScale} onchange={saveSettingsSoon}>
+            <option value={0}>{t('settings.appearance.uiScale.auto')}</option>
+            {#each UI_SCALES as p (p)}
+              <option value={p}>{p}%</option>
+            {/each}
+          </select>
+        </label>
+        <p class="muted small">{t('settings.appearance.uiScaleNote')}</p>
         <label class="check">
           <input type="checkbox" bind:checked={s.appearance.reducedMotion} onchange={saveSettingsSoon} />
           {t('settings.appearance.reducedMotion')}

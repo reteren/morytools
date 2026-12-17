@@ -137,6 +137,8 @@ export interface Settings {
     colors: ThemeColors
     userThemes: ThemePreset[]
     reducedMotion: boolean
+    /** Interface size, percent of the layout's own size; 0 = auto (D-125, src-tauri/src/ui_scale.rs). */
+    uiScale: number
   }
   output: {
     location: OutputLocation

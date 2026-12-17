@@ -58,8 +58,10 @@ pub fn get_system_languages() -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
+pub fn set_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> Result<(), MoryError> {
     settings::save(&state.settings_path, &settings)?;
+    let new_scale = settings.appearance.ui_scale;
+    let old_scale = state.settings.lock().unwrap_or_else(|e| e.into_inner()).appearance.ui_scale;
     #[cfg(windows)]
     {
         let old = std::mem::replace(
@@ -74,6 +76,12 @@ pub fn set_settings(state: State<'_, AppState>, settings: Settings) -> Result<()
     #[cfg(not(windows))]
     {
         *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+    }
+    // Settings → Interface size (D-125) applies right away.
+    if new_scale != old_scale {
+        if let Some(w) = app.get_webview_window("main") {
+            crate::ui_scale::refit(&w);
+        }
     }
     Ok(())
 }

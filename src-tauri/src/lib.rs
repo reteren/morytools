@@ -166,6 +166,10 @@ pub fn run() {
             // from Explorer never flashes it.
             if !request.quick {
                 show_main(app.handle());
+                // A laptop screen opens the window maximized (D-125).
+                if let Some(w) = app.get_webview_window("main") {
+                    ui_scale::maximize_if_small(&w);
+                }
             }
             launches::receive(app.handle(), request.clone());
             Ok(())

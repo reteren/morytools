@@ -156,6 +156,9 @@ pub struct AppearanceSettings {
     pub colors: ThemeColors,
     pub user_themes: Vec<UserTheme>,
     pub reduced_motion: bool,
+    /// Interface size in percent of the layout's own size; 0 = auto, which
+    /// shrinks it only on screens too small for it, such as laptops (D-125).
+    pub ui_scale: u32,
 }
 
 impl Default for AppearanceSettings {
@@ -166,6 +169,7 @@ impl Default for AppearanceSettings {
             colors: ThemeColors::default(),
             user_themes: Vec::new(),
             reduced_motion: false,
+            ui_scale: 0,
         }
     }
 }
