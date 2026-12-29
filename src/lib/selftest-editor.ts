@@ -20,6 +20,8 @@ import reference from './selftest-editor-ref.json'
 import { DEFAULT_BRUSH, Stroke } from '../tools/editor/core/brush'
 import { canvasFilterWorks } from '../tools/editor/core/canvasfilter'
 import { rawAvailable, rawDefaults, rawDevelopInto, rawRelease } from '../tools/editor/core/cameraraw'
+import { glitchDefaults, glitchPreset } from '../tools/editor/core/glitchery'
+import { GLITCHERY, glitchInto } from '../tools/editor/core/glitchgpu'
 import { toSrgb } from '../tools/editor/core/colorspace'
 import { compositeComplete } from '../tools/editor/core/composite'
 import { BLENDS, ctx2d, EditorDoc, Layer, newCanvas } from '../tools/editor/core/doc.svelte'
@@ -370,6 +372,27 @@ export async function editorProbe(): Promise<{ passed: boolean; checks: EditorCh
     })
   }
   rawRelease()
+
+  // Glitchery: no reference picture, but what must hold on any machine.
+  await run.check('glitchery', () => {
+    if (!GLITCHERY.available()) return { ok: true, detail: 'no WebGL2 with float targets: the menu item says so' }
+    const glitch = (params: Record<string, number>): Uint8ClampedArray => {
+      const out = newCanvas(W, H)
+      glitchInto(out, src, params)
+      return pixels(out)
+    }
+    const still = difference(glitch(glitchDefaults()), srcPixels)
+    // Through the codec with the finest table: there and back.
+    const codec = difference(glitch({ ...glitchDefaults(), acGain: 1.01 }), srcPixels)
+    const broken = glitch(glitchPreset('meltdown', 7))
+    const again = difference(broken, glitch(glitchPreset('meltdown', 7)))
+    const damage = difference(broken, srcPixels)
+    return {
+      ok: still.max === 0 && codec.p99 <= 6 && again.max === 0 && damage.mean > 5,
+      detail: `untouched max ${still.max}; codec there and back p99 ${codec.p99}; same seed max ${again.max}; damage mean ${damage.mean}`,
+      stats: codec,
+    }
+  })
 
   await run.check('colour profile', () => {
     const table = Array.from({ length: 256 }, (_, i) => i)

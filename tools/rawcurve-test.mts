@@ -23,7 +23,8 @@ import {
 registerHooks({
   resolve: (specifier, context, next) => next(context.parentURL?.includes('/src/tools/editor/core/') && /^\.\/[^.]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
 })
-const { RAW_SECTIONS, rawDefaults, rawEffectiveCurves, rawHex, rawInt, rawIsIdentity, rawKnobVisible, rawOffMask, rawOffSet } = await import('../src/tools/editor/core/cameraraw.ts')
+const { RAW_SECTIONS, rawDefaults, rawEffectiveCurves, rawIsIdentity, rawKnobVisible } = await import('../src/tools/editor/core/cameraraw.ts')
+const { offMask, offSet } = await import('../src/tools/editor/core/paneleffect.ts')
 
 const near = (a: number, b: number, tolerance = 1e-4) => assert.ok(Math.abs(a - b) <= tolerance, `${a} should be within ${tolerance} of ${b}`)
 
@@ -145,8 +146,8 @@ assert.deepEqual([0, 0.24, 0.26, 0.6, 0.76, 1].map(parametricZone), ['curveSh', 
 {
   // Saved layers keep their switched-off sections as bits in this order.
   assert.deepEqual(RAW_SECTIONS.map((s) => s.id), ['light', 'curve', 'color', 'mixer', 'grading', 'effects', 'detail', 'halftone'])
-  assert.ok(!rawOffSet(0b1111111).has('halftone'))
-  assert.equal(rawOffMask(new Set(['halftone'])), 128)
+  assert.ok(!offSet(RAW_SECTIONS, 0b1111111).has('halftone'))
+  assert.equal(offMask(RAW_SECTIONS, new Set(['halftone'])), 128)
 }
 {
   const v = rawDefaults()
@@ -175,9 +176,5 @@ assert.deepEqual([0, 0.24, 0.26, 0.6, 0.76, 1].map(parametricZone), ['curveSh', 
     if (k.options) assert.equal(k.max, k.options.length - 1)
   }
 }
-assert.equal(rawHex(0xff8000), '#ff8000')
-assert.equal(rawHex(0), '#000000')
-assert.equal(rawInt('#ff8000'), 0xff8000)
-assert.equal(rawInt('nonsense'), 0)
 
 console.log('rawcurve: ok')

@@ -12,23 +12,10 @@
 // and one more while the halftone is on.
 
 import { CURVE_ZONES, curvesFrom, curvesLinear, curveTable, isLinear, linearCurves, parametricTable, type ParametricValues, type RawCurves } from './rawcurve'
+import { effectiveValues, OFF_KEY, offSet, type Histogram, type Knob, type KnobValues, type PanelEffect } from './paneleffect'
 
-export type RawValues = Record<string, number>
-
-export interface RawKnob {
-  key: string
-  min: number
-  max: number
-  step: number
-  value: number
-  track?: string
-  /** Shown only while this knob is not at its default. */
-  parent?: string
-  /** Not a slider: the value is an index in this list. */
-  options?: readonly string[]
-  /** Not a slider: the value is a colour, 0xrrggbb. */
-  color?: boolean
-}
+export type RawValues = KnobValues
+export type RawKnob = Knob
 
 export type RawSectionId = 'light' | 'curve' | 'color' | 'mixer' | 'grading' | 'effects' | 'detail' | 'halftone'
 
@@ -135,35 +122,12 @@ export function rawKnobVisible(k: RawKnob, v: RawValues): boolean {
   return true
 }
 
-export const rawHex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
-
-export function rawInt(hex: string): number {
-  return /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : 0
-}
-
 /** The values with the switched-off sections back at their defaults. */
-export function rawEffective(values: RawValues, off: ReadonlySet<RawSectionId>): RawValues {
-  if (off.size === 0) return values
-  const out = { ...values }
-  for (const s of RAW_SECTIONS) if (off.has(s.id)) for (const k of s.knobs) out[k.key] = k.value
-  return out
-}
+export const rawEffective = (values: RawValues, off: ReadonlySet<string>): RawValues => effectiveValues(RAW_SECTIONS, values, off)
 
 /** The curves, straight while their section is switched off. */
-export function rawEffectiveCurves(curves: RawCurves, off: ReadonlySet<RawSectionId>): RawCurves {
+export function rawEffectiveCurves(curves: RawCurves, off: ReadonlySet<string>): RawCurves {
   return off.has('curve') ? linearCurves() : curves
-}
-
-/** Switched-off sections as a number, so they are saved with the layer's values. */
-export const RAW_OFF_KEY = 'offSections'
-export const RAW_ALL_OFF = (1 << RAW_SECTIONS.length) - 1
-
-export function rawOffMask(off: ReadonlySet<RawSectionId>): number {
-  return RAW_SECTIONS.reduce((mask, s, i) => (off.has(s.id) ? mask | (1 << i) : mask), 0)
-}
-
-export function rawOffSet(mask: number): Set<RawSectionId> {
-  return new Set(RAW_SECTIONS.filter((_, i) => mask & (1 << i)).map((s) => s.id))
 }
 
 /** Whether these settings leave the picture as it is (a sub-knob alone does). */
@@ -1044,7 +1008,7 @@ export class RawDeveloper {
   }
 
   /** Histograms of what goes into the tone curves. */
-  curveInput(v: RawValues): [Uint32Array, Uint32Array, Uint32Array] {
+  curveInput(v: RawValues): Histogram {
     const { gl, develop: p } = this.s
     const k = Math.min(1, 256 / Math.max(this.w, this.h))
     const w = Math.max(1, Math.round(this.w * k))
@@ -1163,11 +1127,6 @@ interface Slot {
 const slots: { edit: Slot | null; other: Slot | null } = { edit: null, other: null }
 let outputListener: ((c: HTMLCanvasElement) => void) | null = null
 
-/** Called with each result of the layer being edited (for its histogram). */
-export function setRawListener(listener: ((c: HTMLCanvasElement) => void) | null): void {
-  outputListener = listener
-}
-
 export const rawAvailable = (): boolean => context() !== null
 
 /** The developer of the layer being edited: its input is the picture below. */
@@ -1195,7 +1154,7 @@ function copyInto(out: HTMLCanvasElement, src: HTMLCanvasElement): void {
 export function rawDevelopInto(out: HTMLCanvasElement, src: HTMLCanvasElement, params: Record<string, unknown>, key?: string): boolean {
   const values: RawValues = rawDefaults()
   for (const k of Object.keys(values)) if (typeof params[k] === 'number') values[k] = params[k] as number
-  const off = rawOffSet(typeof params[RAW_OFF_KEY] === 'number' ? (params[RAW_OFF_KEY] as number) : 0)
+  const off = offSet(RAW_SECTIONS, typeof params[OFF_KEY] === 'number' ? params[OFF_KEY] : 0)
   const v = rawEffective(values, off)
   const curves = rawEffectiveCurves(curvesFrom(params), off)
   const editing = typeof params.nonce === 'number'
@@ -1236,13 +1195,13 @@ export function rawHistogramCopy(src: HTMLCanvasElement, scratch: HTMLCanvasElem
 }
 
 /** Red, green and blue histograms of that copy. */
-export function rawHistogramRead(scratch: HTMLCanvasElement): [Uint32Array, Uint32Array, Uint32Array] {
+export function rawHistogramRead(scratch: HTMLCanvasElement): Histogram {
   const g = scratch.getContext('2d', { willReadFrequently: true })!
   return histograms(g.getImageData(0, 0, scratch.width, scratch.height).data)
 }
 
-function histograms(d: Uint8Array | Uint8ClampedArray): [Uint32Array, Uint32Array, Uint32Array] {
-  const out: [Uint32Array, Uint32Array, Uint32Array] = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
+function histograms(d: Uint8Array | Uint8ClampedArray): Histogram {
+  const out: Histogram = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3]! < 16) continue
     out[0][d[i]!]!++
@@ -1250,4 +1209,17 @@ function histograms(d: Uint8Array | Uint8ClampedArray): [Uint32Array, Uint32Arra
     out[2][d[i + 2]!]!++
   }
   return out
+}
+
+export const CAMERA_RAW: PanelEffect = {
+  kind: 'cameraRaw',
+  title: 'editor.raw.title',
+  noGpu: 'editor.raw.noGpu',
+  sections: RAW_SECTIONS,
+  available: rawAvailable,
+  defaults: rawDefaults,
+  initial: rawDefaults,
+  isIdentity: (values, curves, off) => rawIsIdentity(rawEffective(values, off), rawEffectiveCurves(curves, off)),
+  listen: (listener) => (outputListener = listener),
+  release: rawRelease,
 }

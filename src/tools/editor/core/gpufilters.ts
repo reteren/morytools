@@ -22,6 +22,7 @@
 import type { EditorFilter } from '../../../lib/types'
 import { adjustInto, GPU_KINDS } from './adjust'
 import { rawDevelopInto } from './cameraraw'
+import { glitchInto } from './glitchgpu'
 
 /** Filters this module runs (with the colour adjustments of adjust.ts). */
 const KINDS = new Set([
@@ -30,7 +31,7 @@ const KINDS = new Set([
 ])
 
 export function gpuKind(kind: string | null | undefined): boolean {
-  return !!kind && (kind === 'cameraRaw' || KINDS.has(kind) || GPU_KINDS.has(kind))
+  return !!kind && (kind === 'cameraRaw' || kind === 'glitchery' || KINDS.has(kind) || GPU_KINDS.has(kind))
 }
 
 const VERTEX = `#version 300 es
@@ -767,6 +768,7 @@ function drawOut(e: Engine, out: HTMLCanvasElement): boolean {
 export function filterInto(out: HTMLCanvasElement, src: HTMLCanvasElement, f: EditorFilter, inputKey?: string): boolean {
   // Camera Raw lives only here (no Rust twin); `inputKey` lets it keep its blurs between slider steps.
   if ((f.kind as string) === 'cameraRaw') return rawDevelopInto(out, src, f as unknown as Record<string, unknown>, inputKey)
+  if ((f.kind as string) === 'glitchery') return glitchInto(out, src, f as unknown as Record<string, unknown>)
   if (GPU_KINDS.has(f.kind)) return adjustInto(out, src, f)
   if (!KINDS.has(f.kind)) return false
   const e = setup()

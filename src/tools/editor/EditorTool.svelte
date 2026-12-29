@@ -85,7 +85,11 @@
   import GradientEditor from './GradientEditor.svelte'
   import RecolorGroups from './RecolorGroups.svelte'
   import CameraRawPanel from './CameraRawPanel.svelte'
-  import { RAW_ALL_OFF, RAW_OFF_KEY, rawAvailable, rawDefaults, RawDeveloper, rawEditing, rawEffective, rawEffectiveCurves, rawHistogramCopy, rawHistogramRead, rawIsIdentity, rawOffMask, rawOffSet, rawRelease, setRawListener, type RawSectionId, type RawValues } from './core/cameraraw'
+  import GlitchPanel from './GlitchPanel.svelte'
+  import { CAMERA_RAW, RawDeveloper, rawEditing, rawEffective, rawHistogramCopy, rawHistogramRead, type RawValues } from './core/cameraraw'
+  import { GLITCHERY } from './core/glitchgpu'
+  import { glitchSize } from './core/glitchery'
+  import { OFF_KEY, offMask, offSet, type Histogram, type PanelEffect } from './core/paneleffect'
   import { curveParams, curvesFrom, linearCurves, type CurveId, type CurvePoints, type RawCurves } from './core/rawcurve'
 
   type Tool =
@@ -402,8 +406,8 @@
   let jobId = $state<string | null>(null)
   let menu = $state<string | null>(null)
   let dialog = $state<Dialog>(null)
-  /** Filter > Camera Raw is open on this effect layer: its panel takes the right column. */
-  let rawEdit = $state.raw<{ doc: EditorDoc; layer: Layer; created: boolean; original: Record<string, number | boolean | string> } | null>(null)
+  /** Filter > Camera Raw or Glitchery is open on this effect layer: its panel takes the right column. */
+  let rawEdit = $state.raw<{ fx: PanelEffect; doc: EditorDoc; layer: Layer; created: boolean; original: Record<string, number | boolean | string> } | null>(null)
   let rawPicking = $state(false)
   /** Image > Delete color waits for a click on the picture. */
   let deletePicking = $state(false)
@@ -2679,19 +2683,20 @@
     stepDone()
   }
 
-  // Filter > Camera Raw (core/cameraraw.ts): an effect layer. While it is edited
+  // Filter > Camera Raw (core/cameraraw.ts) and Glitchery (core/glitchgpu.ts):
+  // an effect layer, one state for both (`rawEdit.fx` says which). While it is edited
   // the panel replaces Color and Layers, and the view stays free: drag to pan,
   // the wheel, Alt+wheel, Space and the View menu all work.
   interface RawState {
     values: RawValues
     curves: RawCurves
-    off: ReadonlySet<RawSectionId>
+    off: ReadonlySet<string>
   }
   let rawValues = $state.raw<RawValues>({})
   let rawCurves = $state.raw<RawCurves>(linearCurves())
-  let rawOff = $state.raw<ReadonlySet<RawSectionId>>(new Set())
-  let rawHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
-  let rawCurveHist = $state.raw<[Uint32Array, Uint32Array, Uint32Array] | null>(null)
+  let rawOff = $state.raw<ReadonlySet<string>>(new Set())
+  let rawHist = $state.raw<Histogram | null>(null)
+  let rawCurveHist = $state.raw<Histogram | null>(null)
   let rawBefore = $state(false)
   let rawHistTimer = 0
   let rawNonce = 0
@@ -2699,16 +2704,16 @@
   let rawRedo: RawState[] = []
   let rawSettled: RawState = { values: {}, curves: linearCurves(), off: new Set() }
   const rawScratch = typeof document === 'undefined' ? null : document.createElement('canvas')
-  const rawChanged = $derived(!rawIsIdentity(rawEffective(rawValues, rawOff), rawEffectiveCurves(rawCurves, rawOff)))
+  const rawChanged = $derived(!!rawEdit && !rawEdit.fx.isIdentity(rawValues, rawCurves, rawOff))
 
   const rawState = (): RawState => ({ values: rawValues, curves: rawCurves, off: rawOff })
-  const rawParams = (): Record<string, number | string> => ({ ...rawValues, ...curveParams(rawCurves), [RAW_OFF_KEY]: rawOffMask(rawOff) })
+  const rawParams = (): Record<string, number | string> => ({ ...rawValues, ...curveParams(rawCurves), [OFF_KEY]: offMask(rawEdit?.fx.sections ?? [], rawOff) })
 
   /** The sliders reach the layer; the compositor does the rest. */
   function showRaw(): void {
     const e = rawEdit
     if (!e) return
-    e.layer.filterParams = { ...rawParams(), ...(rawBefore ? { [RAW_OFF_KEY]: RAW_ALL_OFF } : {}), nonce: rawNonce }
+    e.layer.filterParams = { ...rawParams(), ...(rawBefore ? { [OFF_KEY]: (1 << e.fx.sections.length) - 1 } : {}), nonce: rawNonce }
     e.layer.touch()
     requestRender()
   }
@@ -2722,22 +2727,22 @@
       rawHistTimer = 0
       if (!rawEdit) return
       rawHist = rawHistogramRead(scratch)
-      rawCurveHist = rawEditing()?.curveInput(rawEffective(rawValues, rawOff)) ?? null
+      if (rawEdit.fx === CAMERA_RAW) rawCurveHist = rawEditing()?.curveInput(rawEffective(rawValues, rawOff)) ?? null
     }, 120)
   }
 
-  function startCameraRaw(existing?: Layer): void {
+  function startPanelEffect(fx: PanelEffect, existing?: Layer): void {
     menu = null
     commitPending()
     if (!doc || busy || rawEdit) return
-    if (!rawAvailable()) return toast(t('editor.raw.noGpu'))
+    if (!fx.available()) return toast(t(fx.noGpu))
     let layer = existing
     if (!layer) {
-      layer = new Layer(t('editor.raw.title'), doc.width, doc.height)
+      layer = new Layer(t(fx.title), doc.width, doc.height)
       layer.kind = 'effect'
-      layer.filterKind = 'cameraRaw'
-      layer.filterParams = rawDefaults()
-      // Only the selection is developed: it becomes the layer's mask.
+      layer.filterKind = fx.kind
+      layer.filterParams = fx.initial()
+      // Only the selection is changed: it becomes the layer's mask.
       const clip = selectionClip()
       if (clip) {
         layer.mask = newCanvas(doc.width, doc.height)
@@ -2746,10 +2751,10 @@
       placeDraft(layer)
     }
     const saved = { ...layer.filterParams }
-    const values = rawDefaults()
+    const values = fx.defaults()
     for (const k of Object.keys(values)) if (typeof saved[k] === 'number') values[k] = saved[k] as number
     rawValues = values
-    rawOff = rawOffSet(typeof saved[RAW_OFF_KEY] === 'number' ? (saved[RAW_OFF_KEY] as number) : 0)
+    rawOff = offSet(fx.sections, typeof saved[OFF_KEY] === 'number' ? saved[OFF_KEY] : 0)
     rawCurves = curvesFrom(saved)
     rawSettled = rawState()
     rawUndo = []
@@ -2759,8 +2764,8 @@
     rawHist = null
     rawCurveHist = null
     rawNonce = Date.now()
-    setRawListener(rawOutput)
-    rawEdit = { doc, layer, created: !existing, original: saved }
+    fx.listen(rawOutput)
+    rawEdit = { fx, doc, layer, created: !existing, original: saved }
     showRaw()
   }
 
@@ -2777,7 +2782,7 @@
   function settleRaw(): void {
     const s = rawSettled
     if (s.values === rawValues && s.curves === rawCurves && s.off === rawOff) return
-    if (JSON.stringify([s.values, s.curves, rawOffMask(s.off)]) === JSON.stringify([rawValues, rawCurves, rawOffMask(rawOff)])) return
+    if (JSON.stringify([s.values, s.curves, [...s.off].sort()]) === JSON.stringify([rawValues, rawCurves, [...rawOff].sort()])) return
     rawUndo.push(s)
     rawRedo = []
     rawSettled = rawState()
@@ -2785,6 +2790,15 @@
 
   function setRawMany(values: RawValues): void {
     rawValues = { ...rawValues, ...values }
+    settleRaw()
+    showRaw()
+  }
+
+  function resetRaw(): void {
+    if (!rawEdit) return
+    rawOff = new Set()
+    rawValues = rawEdit.fx.defaults()
+    rawCurves = linearCurves()
     settleRaw()
     showRaw()
   }
@@ -2803,7 +2817,7 @@
     showRaw()
   }
 
-  function toggleRawSection(id: RawSectionId): void {
+  function toggleRawSection(id: string): void {
     const next = new Set(rawOff)
     if (!next.delete(id)) next.add(id)
     rawOff = next
@@ -2827,8 +2841,8 @@
   function endRaw(): void {
     clearTimeout(rawHistTimer)
     rawHistTimer = 0
-    setRawListener(null)
-    rawRelease()
+    rawEdit?.fx.listen(null)
+    rawEdit?.fx.release()
     rawEdit = null
     rawPicking = false
     rawBefore = false
@@ -2856,18 +2870,27 @@
     if (!e) return
     if (e.created && !rawChanged) return cancelRaw()
     const after = rawParams()
+    // Glitchery can cut the picture itself down to the resolution it was damaged at.
+    const cut = after.resReal === 1 && !rawOff.has('resolution') ? glitchSize(rawValues, e.doc.width, e.doc.height) : null
+    const smooth = after.resDown === 0
+    if ('resReal' in after) after.resReal = 0
     e.layer.filterParams = { ...after }
     e.layer.touch()
-    if (e.created) commitDraft(e.layer, t('editor.raw.title'))
+    if (e.created) commitDraft(e.layer, t(e.fx.title))
     else {
       const { layer, original: before, doc: d } = e
-      history.label = t('editor.raw.title')
+      history.label = t(e.fx.title)
       history.execute({
         do: () => { layer.filterParams = { ...after }; layer.touch(); d.changed() },
         undo: () => { layer.filterParams = { ...before }; layer.touch(); d.changed() },
       })
     }
     endRaw()
+    if (cut && (cut[0] !== e.doc.width || cut[1] !== e.doc.height)) {
+      history.label = t('editor.menu.imageSize')
+      ops.resizeImage(e.doc, history, cut[0], cut[1], smooth)
+      fit()
+    }
     stepDone()
   }
 
@@ -2878,8 +2901,10 @@
 
   // Leaving the Editor gives the GPU its memory back.
   $effect(() => () => {
-    setRawListener(null)
-    rawRelease()
+    for (const fx of [CAMERA_RAW, GLITCHERY]) {
+      fx.listen(null)
+      fx.release()
+    }
   })
 
   /** The keys while the panel is open: the view and its own steps, nothing that edits the picture. */
@@ -3427,7 +3452,8 @@
     }
     if (layer.kind === 'fill') return openFill(layer)
     if ((layer.kind === 'gradient' || layer.kind === 'gradientMap') && layer.gradientValue) return openGradient(layer)
-    if (layer.filterKind === 'cameraRaw') return startCameraRaw(layer)
+    const panel = [CAMERA_RAW, GLITCHERY].find((fx) => fx.kind === layer.filterKind)
+    if (panel) return startPanelEffect(panel, layer)
     if ((layer.kind === 'modifier' || layer.kind === 'effect') && layer.filterKind) {
       const def = FILTERS.find((f) => f.kind === layer.filterKind)
       if (def) openLayerFilter(layer, def)
@@ -5778,7 +5804,8 @@
     {
       id: 'filter',
       items: [
-        { label: t('editor.menu.cameraRaw'), run: () => startCameraRaw(), disabled: !doc },
+        { label: t('editor.menu.cameraRaw'), run: () => startPanelEffect(CAMERA_RAW), disabled: !doc },
+        { label: t('editor.menu.glitchery'), run: () => startPanelEffect(GLITCHERY), disabled: !doc },
         ...FILTERS.filter((f) => f.group !== 'adjust').map((f, i, all) => ({
           label: t(`editor.filter.${f.kind}`) + (f.params.length > 0 ? '…' : ''),
           run: () => openFilter(f),
@@ -6274,7 +6301,25 @@
     bind:clientHeight={sideH}
     use:rustField={{ seed: 5503, targets: '.color, .layer-actions', edges: [0.5, 0.8, 1, 0.6], edgeReach: 9, reach: 10, halo: 0.9, soft: 0.8, stains: 1, floor: 0.12, drips: 0.1, blend: true, smooth: 2 }}
   >
-    {#if rawEdit}
+    {#if rawEdit?.fx === GLITCHERY}
+      <GlitchPanel
+        values={rawValues}
+        width={rawEdit.doc.width}
+        height={rawEdit.doc.height}
+        off={rawOff}
+        histogram={rawHist}
+        before={rawBefore}
+        canApply={!rawEdit.created || rawChanged}
+        onSet={setRaw}
+        onSetMany={setRawMany}
+        onSettle={settleRaw}
+        onToggle={toggleRawSection}
+        onBefore={(hold) => { rawBefore = hold; showRaw() }}
+        onReset={resetRaw}
+        onCancel={cancelRaw}
+        onApply={applyRaw}
+      />
+    {:else if rawEdit}
       <CameraRawPanel
         values={rawValues}
         curves={rawCurves}
@@ -6292,7 +6337,7 @@
         onWhite={setRawWhite}
         onPick={() => (rawPicking = !rawPicking)}
         onBefore={(hold) => { rawBefore = hold; showRaw() }}
-        onReset={() => { rawOff = new Set(); rawValues = rawDefaults(); rawCurves = linearCurves(); settleRaw(); showRaw() }}
+        onReset={resetRaw}
         onCancel={cancelRaw}
         onApply={applyRaw}
       />
@@ -6306,7 +6351,7 @@
     </div>
     {/if}
     {#if doc && !rawEdit}
-            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreateCameraRaw={() => startCameraRaw()} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} onConvertSmart={() => void convertSmart()} onRasterize={rasterize} onLayerStyle={openLayerStyle} onSetStyle={setLayerStyle} onCopyStyle={copyLayerStyle} onPasteStyle={pasteLayerStyle} onClearStyle={clearLayerStyle} />
+            <LayersPanel {doc} {history} onChange={stepDone} beforeChange={commitPending} onCreatePanelEffect={startPanelEffect} onCreateFilter={createFilterLayer} onCreateFill={() => openFill()} onCreateGradient={createGradient} onEditLayer={editLayer} onMerge={() => void mergePickedExact()} onConvertSmart={() => void convertSmart()} onRasterize={rasterize} onLayerStyle={openLayerStyle} onSetStyle={setLayerStyle} onCopyStyle={copyLayerStyle} onPasteStyle={pasteLayerStyle} onClearStyle={clearLayerStyle} />
     {/if}
   </aside>
 
